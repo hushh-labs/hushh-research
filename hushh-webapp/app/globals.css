@@ -12582,13 +12582,25 @@ html.native-android [data-agent-settled-row="true"] {
   pointer-events: none;
   opacity: var(--infinity-shell-top-edge, 0);
   transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  /* App surface rule 30, Muse-style: the status-bar band stays nearly solid
+   * chat canvas so system icons never sit on moving text; below it a light
+   * tint and progressive blur (--top-veil-*) keep scrolled messages faintly
+   * visible under the floating controls and end 12px below the bar. */
   --chat-header-dim: var(--top-veil-dim, 0.12);
-  background: linear-gradient(
-    to bottom,
-    rgb(0 0 0 / var(--chat-header-dim)) 0%,
-    rgb(0 0 0 / var(--chat-header-dim)) 34%,
-    rgb(0 0 0 / calc(var(--chat-header-dim) * 0.45)) 68%,
-    rgb(0 0 0 / 0) 100%
+  background:
+    linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--one-chat-canvas, var(--app-layout-surface)) 88%, transparent) 0,
+      color-mix(in srgb, var(--one-chat-canvas, var(--app-layout-surface)) 88%, transparent)
+        var(--agent-chat-header-safe-top, 0px),
+      transparent calc(var(--agent-chat-header-safe-top, 0px) + 16px)
+    ),
+    linear-gradient(
+      to bottom,
+      rgb(0 0 0 / var(--chat-header-dim)) 0%,
+      rgb(0 0 0 / var(--chat-header-dim)) 34%,
+      rgb(0 0 0 / calc(var(--chat-header-dim) * 0.45)) 68%,
+      rgb(0 0 0 / 0) 100%
   );
   -webkit-backdrop-filter: blur(var(--top-veil-blur, 8px));
   backdrop-filter: blur(var(--top-veil-blur, 8px));

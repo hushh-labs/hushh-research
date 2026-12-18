@@ -1,4 +1,5 @@
 import { readNativeAdkTurn, type NativeAdkTurnOutput } from "@/lib/a2ui/native-adk-visual-stream";
+import { isAgentKnownAwake } from "@/lib/agent/agent-known-awake";
 import { PodNotReachedError, sendWhileAgentWakes, waitForOwnerPod } from "@/lib/agent/owner-pod-wake";
 import { isGmailTodoReview } from "@/lib/agent/gmail-todo-directive-runtime";
 import { browserTaskProgress } from "@/lib/computer-use/chat-progress";
@@ -6,7 +7,6 @@ import { parsePortfolioContextRequest, readPortfolioContext } from "@/lib/kai/po
 import { executePlaidConnectorClientTool, normalizePlaidToolRequest } from "@/lib/kai/plaid-vault/plaid-chat-client-tools";
 import { parseSSEBlocks } from "@/lib/streaming/sse-parser";
 import { ApiService } from "./api-service";
-import { hasRecentAgentAnswer } from "./pod-chat-turn-transport";
 import { boundedAgentEvents } from "./agent-event-boundary";
 import { createAgentStreamLiveness } from "./agent-chat-liveness";
 import {
@@ -39,11 +39,7 @@ export async function admitsNativeCloudChat(
         headers, signal, cache: "no-store",
       }, false, undefined, undefined, active);
     },
-    {
-      signal, isOwnerAgent: async () => active(), onWaking: () => onWaking?.(),
-      // A slow reply from an agent that answered recently is thinking, not starting.
-      isAlreadyAwake: () => hasRecentAgentAnswer(),
-    },
+    { signal, isOwnerAgent: async () => active(), isAlreadyAwake: () => isAgentKnownAwake(), onWaking: () => onWaking?.() },
   );
   if (!response.ok) {
     void response.body?.cancel().catch(() => undefined);
@@ -82,9 +78,10 @@ export async function streamNativeCloudChat(input: {
       () => ApiService.ownerPodRequest("agent-chat", { ...request, signal }, true,
         hushhId => { admittedPod = hushhId; }, admittedPod, active),
       {
-        signal, isOwnerAgent: async () => active(),
+        signal,
+        isOwnerAgent: async () => active(),
+        isAlreadyAwake: () => isAgentKnownAwake(),
         onWaking: () => handlers.onStreamHealth?.({ kind: "waking" }),
-        isAlreadyAwake: () => hasRecentAgentAnswer(),
       },
     ),
     () => watchdog.abort(),

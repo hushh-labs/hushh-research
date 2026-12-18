@@ -24,7 +24,7 @@ for (const viewport of [
     const placeBackground = await placeScreen.evaluate(node => getComputedStyle(node).backgroundColor);
     await page.getByRole("button", { name: "Set up later" }).click();
 
-    const heading = page.getByRole("heading", { name: "Find your circle", exact: true });
+    const heading = page.getByRole("heading", { name: "Build your circle", exact: true });
     await expect(heading).toBeVisible();
     expect(await heading.evaluate(node => {
       const range = document.createRange();
@@ -47,7 +47,7 @@ for (const viewport of [
       overflow: getComputedStyle(node).textOverflow,
       size: parseFloat(getComputedStyle(node).fontSize),
     }))).toMatchObject({ x: false, overflow: "clip" });
-    for (const name of ["Copy", "Share", "Join with a code", "Find contacts", "Open One Location"]) {
+    for (const name of ["Copy", "Share", "Join someone else’s circle", "Find contacts", "Open One Location"]) {
       await expect(page.getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 });
     }
     expect(await circleFrame.evaluate(node => ({

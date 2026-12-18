@@ -181,6 +181,20 @@ it("replaces partial text with ADK's settled answer without repeating it", () =>
   expect(paused.errorCode).toBeUndefined();
 });
 
+it("starts a new paragraph when One speaks again after a tool call", () => {
+  const frame = (partial: boolean, text: string) =>
+    `data: ${JSON.stringify({ author: "one", partial, content: { parts: [{ text }] } })}\n\n`;
+  const first = consumeNativeAdkFrames(createNativeAdkTurnOutput(), frame(false, "Checking your calendar.")).output;
+  const streaming = consumeNativeAdkFrames(first, frame(true, "You are free ") + frame(true, "at 3 PM.")).output;
+  // The text shown while streaming already has the break the settled text keeps.
+  expect(streaming.settledText + streaming.partialText).toBe("Checking your calendar.\n\nYou are free at 3 PM.");
+  const settled = consumeNativeAdkFrames(streaming, frame(false, "You are free at 3 PM.")).output;
+  expect(settled.settledText).toBe("Checking your calendar.\n\nYou are free at 3 PM.");
+  // A segment that already starts or ends with a break is joined as is.
+  const spaced = consumeNativeAdkFrames(createNativeAdkTurnOutput(), frame(false, "One.\n") + frame(false, "Two.")).output;
+  expect(spaced.settledText).toBe("One.\nTwo.");
+});
+
 it("binds saved portfolio facts without inferring missing currency or gain coverage", () => {
   const portfolio = {
     currency: "USD", value: 500, cash: 0,

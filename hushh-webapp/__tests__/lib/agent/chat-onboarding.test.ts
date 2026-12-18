@@ -60,12 +60,12 @@ describe("2-beat chat onboarding sequence", () => {
     const welcome = started.state.turns[0]!;
     expect(welcome.role).toBe("assistant");
     expect(welcome.text).toBe(
-      "Welcome, Kushal. I am One, your private agent on hussh. Two quick touches to make this space yours.",
+      "Hi Kushal, I'm One. I do your daily work for you, with a team of agents: mail, meetings, money, files.",
     );
     expect(welcome.text).not.toMatch(/[—–]/);
     expect(welcome.text.toLowerCase()).not.toContain("sandbox");
+    // One is already the default name, so it is not offered as a choice.
     expect(welcome.chips?.map((c) => c.label)).toEqual([
-      "One",
       "Jack",
       "Max",
       "Custom name",

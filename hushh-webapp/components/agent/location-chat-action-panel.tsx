@@ -1357,7 +1357,9 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
   }
 
   const inRecovery = ["device-permission", "setup-offer", "sharing-off", "device-paused"].includes(stage);
-  const reviewedText = plans?.length ? locationReviewText(plans, selected) : "";
+  // Same-name candidates the person chose between still need masked digits.
+  const reviewedText = plans?.length
+    ? locationReviewText(plans, [...selected, ...(choices ?? []).flatMap(choice => choice.targets)]) : "";
   const choicePage = locationTextPage(currentChoice?.targets ?? [], listPage, (item, index) =>
     `${index + 1}. ${item.label}${item.detail ? ` (${item.detail})` : ""}`);
   const activityPage = locationTextPage(isReadList(intent.action) ? choices?.[0]?.targets ?? [] : [], listPage,
@@ -1450,6 +1452,28 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
     if (stage === "setup" && allowReview && !paused) onOpenLocation?.();
   }, [stage, allowReview, paused, onOpenLocation]);
 
+  const reprepareStaleReview = () => {
+    if (!plans?.length) return;
+    setMembersPage(null);
+    // After a partial send, only the unconfirmed people are reviewed again.
+    const retryTargets: MainLocationTarget[] = selected.length && !delivered.length
+      ? selected
+      : plans.map((plan) => ({
+          label: plan.personDisplayLabel || "Recipient",
+          personUserId: plan.personUserId ?? undefined,
+          grantId: plan.grantId ?? undefined,
+          requestId: plan.requestId ?? undefined,
+          circleId: plan.circleId ?? undefined,
+        }));
+    void withPending((version) =>
+      prepare(
+        { ...intent, attemptId: crypto.randomUUID() },
+        retryTargets,
+        version,
+      ),
+    );
+  };
+
   useLayoutEffect(() => {
     if (paused || !conversational || stage === "setup" || stage === "workspace" || stage === "links" || stage === "public-share" ||
         stage === "check-in" || stage === "self-location" ||
@@ -1488,7 +1512,9 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
       if (decision !== "confirm") return false;
       if (viewCanOfferAsk && currentChoice) { switchViewToAsk(currentChoice.label); return true; }
       if (inRecovery) { void withPending(recoverConversation); return true; }
-      if (stage !== "review" || !reviewedText || !plans?.length || staleReview || failedLabels.length) return false;
+      // Same as Try again: only prepares a fresh review, which still needs its own yes.
+      if (stage === "review" && staleReview && plans?.length && !failedLabels.length) { reprepareStaleReview(); return true; }
+      if (stage !== "review" || !reviewedText || !plans?.length || failedLabels.length) return false;
       setMembersPage(null);
       void withPending(version => commit(version));
       return true;
@@ -1509,7 +1535,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
   const conversationalConfirmLabel =
     stage === "review" && (Boolean(error) || staleReview)
       ? "Try again"
-      : locationConfirmActionLabel(intent);
+      : locationConfirmActionLabel(plans?.[0] ?? intent);
   const recoveryConfirmLabel =
     stage === "device-permission"
       ? "Allow location"
@@ -1520,26 +1546,6 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
           : stage === "sharing-off"
             ? "Turn on location"
             : null;
-  const reprepareStaleReview = () => {
-    if (!plans?.length) return;
-    setMembersPage(null);
-    const retryTargets: MainLocationTarget[] = selected.length
-      ? selected
-      : plans.map((plan) => ({
-          label: plan.personDisplayLabel || "Recipient",
-          personUserId: plan.personUserId ?? undefined,
-          grantId: plan.grantId ?? undefined,
-          requestId: plan.requestId ?? undefined,
-          circleId: plan.circleId ?? undefined,
-        }));
-    void withPending((version) =>
-      prepare(
-        { ...intent, attemptId: crypto.randomUUID() },
-        retryTargets,
-        version,
-      ),
-    );
-  };
   if (conversational && stage !== "setup" && stage !== "workspace" && stage !== "links" && stage !== "public-share" && stage !== "check-in" && stage !== "self-location") return <>
     <LocationChatPermissionRecovery issue={permissionIssue} />
     {stage === "loading" && !paused ? (
@@ -1895,7 +1901,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
     const isExactOverride = effectivePrecision === "precise" && accountPrecision === "approximate";
     const facts = [
       ...(effectiveShareMode === "static_pin"
-        ? [{ label: "Mode", value: "One-time static pin · No live tracking" }]
+        ? [{ label: "Mode", value: "Sent once · Will not update" }]
         : effectiveShareMode === "task_bound"
           ? [{ label: "Mode", value: first.taskLabel || intent.taskLabel ? `Task-bound · ${first.taskLabel ?? intent.taskLabel}` : "Task-bound (max 6h)" }]
           : []),
@@ -1919,7 +1925,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
     return <>
       {results}
       <LocationChatActionCard key={first.planId} model={{
-        phase: "review", title: effectiveShareMode === "static_pin" ? "Send one-time pin" : titles[intent.action], subject: { label }, facts, endAt: end, currentEndAt: oldEnd || undefined,
+        phase: "review", title: effectiveShareMode === "static_pin" ? "Send current location" : titles[intent.action], subject: { label }, facts, endAt: end, currentEndAt: oldEnd || undefined,
         mode: intent.action === "share_live" ? (effectiveShareMode === "static_pin" ? "current" : "live") : undefined,
         description: error ?? (isExactOverride
           ? "Confirming shares your exact coordinates for this share only; your account default remains approximate."

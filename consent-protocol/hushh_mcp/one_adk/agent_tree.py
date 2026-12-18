@@ -2719,7 +2719,9 @@ def _one_roster_tools(
 
         tools.extend([ChatManagementToolset(), ChatInspectionToolset(), TasksAndFeedToolset()])
         if browser_task_hand_available():
-            tools.append(start_browser_task)
+            from hushh_mcp.one_adk.browser_task_wait import wait_for_browser_task
+
+            tools.extend([start_browser_task, wait_for_browser_task])
         if terminal_hand_available():
             tools.extend([terminal_start, terminal_poll, terminal_write, terminal_stop])
     from hushh_mcp.one_adk.advisor_tools import AdvisorToolset
