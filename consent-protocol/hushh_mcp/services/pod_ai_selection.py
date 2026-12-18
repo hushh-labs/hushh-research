@@ -99,23 +99,48 @@ def _from_payload(payload: Mapping[str, Any]) -> Optional[AiSelection]:
         return None
 
 
-def selection_state_from_records(
-    records: Any, *, hushh_id: str, strict: bool = False
-) -> tuple[dict[str, AiSelection], Optional[str], int, Optional[str]]:
-    """Replay saved BYOK configs, active provider, floor, and retired provider for this owner.
+@dataclass(frozen=True)
+class SelectionFold:
+    """Everything the selection readers derive from the log, folded oldest first.
 
-    ``strict`` is for the turn path: a newest record that cannot be read raises, so
-    turns refuse instead of reading "no selection" and falling back. Writes read
-    leniently, so the owner can always replace a damaged record with a fresh choice.
-    Legacy ``azure`` / ``azure_openai`` records advance ``floor`` and gracefully
-    fall back to built-in AI (never marking the store unreadable).
+    Small and bounded (one entry per saved provider), so it can be cached per log
+    instead of keeping every selection record. Treat it as read-only.
     """
-    saved_map: dict[str, AiSelection] = {}
+
+    saved_map: Mapping[str, AiSelection] = field(default_factory=dict)
     active_provider: Optional[str] = None
+    floor: int = 0
     retired_provider: Optional[str] = None
-    floor = 0
-    unreadable = False
+    unreadable: bool = False
+    receipt_seen: bool = False
+    default_receipt: Optional[dict[str, Any]] = None
+
+
+EMPTY_SELECTION_FOLD = SelectionFold()
+
+
+def advance_selection_fold(state: SelectionFold, records: Any, *, hushh_id: str) -> SelectionFold:
+    """Apply ``records`` (oldest first) to ``state``; the input state is never changed."""
+    saved_map: dict[str, AiSelection] = dict(state.saved_map)
+    active_provider = state.active_provider
+    retired_provider = state.retired_provider
+    floor = state.floor
+    unreadable = state.unreadable
+    receipt_seen = state.receipt_seen
+    default_receipt = state.default_receipt
     for record in records or []:
+        raw_payload = (record or {}).get("payload") or {}
+        if (
+            (record or {}).get("kind") == POD_AI_SELECTION_RECORD_KIND
+            and isinstance(raw_payload, Mapping)
+            and raw_payload.get("hushh_id") == hushh_id
+        ):
+            # Startup's default-verification receipt follows the newest owner record.
+            receipt = (
+                raw_payload.get("verifiedDefault") if raw_payload.get("cleared") is True else None
+            )
+            receipt_seen = True
+            default_receipt = dict(receipt) if isinstance(receipt, dict) else None
         if str((record or {}).get("kind") or "") != POD_AI_SELECTION_RECORD_KIND:
             continue
         payload = (record or {}).get("payload") or {}
@@ -173,9 +198,38 @@ def selection_state_from_records(
         else:
             active_provider = None
             unreadable = True
-    if strict and unreadable:
+    return SelectionFold(
+        saved_map=saved_map,
+        active_provider=active_provider,
+        floor=floor,
+        retired_provider=retired_provider,
+        unreadable=unreadable,
+        receipt_seen=receipt_seen,
+        default_receipt=default_receipt,
+    )
+
+
+def selection_state_from_fold(
+    state: SelectionFold, *, strict: bool = False
+) -> tuple[dict[str, AiSelection], Optional[str], int, Optional[str]]:
+    if strict and state.unreadable:
         raise AiSelectionUnavailable("the newest AI selection record could not be read")
-    return saved_map, active_provider, floor, retired_provider
+    return dict(state.saved_map), state.active_provider, state.floor, state.retired_provider
+
+
+def selection_state_from_records(
+    records: Any, *, hushh_id: str, strict: bool = False
+) -> tuple[dict[str, AiSelection], Optional[str], int, Optional[str]]:
+    """Replay saved BYOK configs, active provider, floor, and retired provider for this owner.
+
+    ``strict`` is for the turn path: a newest record that cannot be read raises, so
+    turns refuse instead of reading "no selection" and falling back. Writes read
+    leniently, so the owner can always replace a damaged record with a fresh choice.
+    Legacy ``azure`` / ``azure_openai`` records advance ``floor`` and gracefully
+    fall back to built-in AI (never marking the store unreadable).
+    """
+    state = advance_selection_fold(EMPTY_SELECTION_FOLD, records, hushh_id=hushh_id)
+    return selection_state_from_fold(state, strict=strict)
 
 
 def selection_from_records(
@@ -188,14 +242,36 @@ def selection_from_records(
     return (saved_map.get(active_provider) if active_provider else None), floor
 
 
+async def selection_fold(log: Any, *, hushh_id: str) -> tuple[SelectionFold, int]:
+    """This owner's folded selection state and the log head it covers.
+
+    Folded incrementally and cached per log, so readers no longer decrypt and
+    hold the whole history, and the cache keeps only the folded state.
+    """
+    from hushh_mcp.services.pod_log_fold import fold_kinds
+
+    return await fold_kinds(
+        log,
+        kinds=frozenset({POD_AI_SELECTION_RECORD_KIND}),
+        key=("ai_selection", hushh_id),
+        initial=EMPTY_SELECTION_FOLD,
+        reducer=lambda state, batch: advance_selection_fold(state, batch, hushh_id=hushh_id),
+    )
+
+
+async def read_selection_state(
+    log: Any, *, hushh_id: str
+) -> tuple[dict[str, AiSelection], Optional[str], int, Optional[str]]:
+    """Lenient ``selection_state_from_records`` over the whole log, folded and cached."""
+    state, _ = await selection_fold(log, hushh_id=hushh_id)
+    return selection_state_from_fold(state)
+
+
 async def _snapshot_state(
     log: Any, *, hushh_id: str
 ) -> tuple[dict[str, AiSelection], Optional[str], int, Optional[str], int]:
-    records = await log.replay()
-    saved_map, active_provider, floor, retired_provider = selection_state_from_records(
-        records, hushh_id=hushh_id
-    )
-    last_seq = int(records[-1]["seq"]) if records else 0
+    state, last_seq = await selection_fold(log, hushh_id=hushh_id)
+    saved_map, active_provider, floor, retired_provider = selection_state_from_fold(state)
     return saved_map, active_provider, floor, retired_provider, last_seq
 
 
@@ -221,9 +297,10 @@ async def read_ai_selection(log: Any, *, hushh_id: str) -> tuple[Optional[AiSele
         from hushh_mcp.services.pod_recovery_projection import replay_owner_records
 
         records = await replay_owner_records(log)
-    else:
-        records = await log.replay()
-    return selection_from_records(records, hushh_id=hushh_id, strict=True)
+        return selection_from_records(records, hushh_id=hushh_id, strict=True)
+    state, _ = await selection_fold(log, hushh_id=hushh_id)
+    saved_map, active_provider, floor, _retired = selection_state_from_fold(state, strict=True)
+    return (saved_map.get(active_provider) if active_provider else None), floor
 
 
 def _same_owner_journal(log: Any, authority_log: Any, owner: str) -> bool:
@@ -613,30 +690,24 @@ async def load_active_ai_selection(
             from hushh_mcp.services.pod_memory_service import _resolve_log  # noqa: PLC0415
 
             log = _resolve_log()
-        saved_map: dict[str, AiSelection] = {}
-        active_provider: Optional[str] = None
-        retired_provider: Optional[str] = None
+        state = EMPTY_SELECTION_FOLD
         if hushh_id:
-            if records is None:
-                records = await log.replay() if log is not None else []
-            saved_map, active_provider, _floor, retired_provider = selection_state_from_records(
-                records, hushh_id=hushh_id, strict=True
-            )
+            if records is not None:
+                state = advance_selection_fold(state, records, hushh_id=hushh_id)
+            elif log is not None:
+                state, _ = await selection_fold(log, hushh_id=hushh_id)
+        saved_map, active_provider, _floor, retired_provider = selection_state_from_fold(
+            state, strict=True
+        )
     except Exception as exc:  # noqa: BLE001 - startup must never fail on this read
         logger.warning("pod_ai_selection.load_failed reason=%s", type(exc).__name__)
         _LOAD_FAILED = True
         return None
     _apply_state(saved_map, active_provider, retired_provider)
     selection = _ACTIVE
-    for record in records or []:
-        payload = (record or {}).get("payload") or {}
-        if (
-            (record or {}).get("kind") == POD_AI_SELECTION_RECORD_KIND
-            and isinstance(payload, Mapping)
-            and payload.get("hushh_id") == hushh_id
-        ):
-            receipt = payload.get("verifiedDefault") if payload.get("cleared") is True else None
-            _DEFAULT_VERIFICATION = dict(receipt) if isinstance(receipt, dict) else None
+    if state.receipt_seen:
+        receipt = state.default_receipt
+        _DEFAULT_VERIFICATION = dict(receipt) if receipt is not None else None
     logger.info(
         "pod_ai_selection.loaded configured=%s provider=%s",
         selection is not None,
