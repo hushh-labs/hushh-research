@@ -854,29 +854,29 @@ def test_silent_rolling_horizon_preserves_prefix_cache_and_tool_pairs() -> None:
     compact_horizon_before_model(SimpleNamespace(state={}), short_req)
     assert len(short_req.contents) == len(short_contents)
 
-    # 2. 25 and 26 user turns -> both snap to the same 4-turn quantized horizon anchor (cut_turn=4)
+    # 2. 29 and 30 user turns -> both snap to the same 8-turn block anchor (cut_turn=8)
     #    so Gemini prefix cache hits across consecutive turns, and tool pairs are never split!
-    c25 = [c for i in range(25) for c in _make_turn(i)]
-    c26 = [c for i in range(26) for c in _make_turn(i)]
-    req25 = SimpleNamespace(contents=list(c25))
-    req26 = SimpleNamespace(contents=list(c26))
-    state = {ROLLING_THREAD_DIGEST_STATE_KEY: "Earlier summary: turns 0..3 covered onboarding."}
-    compact_horizon_before_model(SimpleNamespace(state=state), req25)
-    compact_horizon_before_model(SimpleNamespace(state=state), req26)
+    c29 = [c for i in range(29) for c in _make_turn(i)]
+    c30 = [c for i in range(30) for c in _make_turn(i)]
+    req29 = SimpleNamespace(contents=list(c29))
+    req30 = SimpleNamespace(contents=list(c30))
+    state = {ROLLING_THREAD_DIGEST_STATE_KEY: "Earlier summary: turns 0..7 covered onboarding."}
+    compact_horizon_before_model(SimpleNamespace(state=state), req29)
+    compact_horizon_before_model(SimpleNamespace(state=state), req30)
 
-    assert "User question 4" in req25.contents[0].parts[1].text
-    assert "User question 4" in req26.contents[0].parts[1].text
-    assert "Earlier summary" in req25.contents[0].parts[0].text
+    assert "User question 8" in req29.contents[0].parts[1].text
+    assert "User question 8" in req30.contents[0].parts[1].text
+    assert "Earlier summary" in req29.contents[0].parts[0].text
     # Ensure every function_call in kept contents still has its matching function_response
     fc_ids = {
         p.function_call.id
-        for c in req26.contents
+        for c in req30.contents
         for p in (c.parts or [])
         if p.function_call is not None
     }
     fr_ids = {
         p.function_response.id
-        for c in req26.contents
+        for c in req30.contents
         for p in (c.parts or [])
         if p.function_response is not None
     }
@@ -894,12 +894,13 @@ def test_silent_rolling_horizon_preserves_prefix_cache_and_tool_pairs() -> None:
                 parts=[genai_types.Part.from_text(text=f"Secret {i}" if i == 1 else f"Topic {i}")],
             ),
         )
-        for i in range(26)
+        for i in range(27)
     ]
+    # 27 finished turns: the next request holds 28, so one 8-turn block leaves.
     digest, older_cnt = compile_rolling_thread_digest(
         fake_events, {f"{CONSENT_INVOCATIONS_PREFIX}bundle_1": ["inv_1"]}
     )
-    assert older_cnt == 4
+    assert older_cnt == 8
     assert "Secret 1" not in digest
     assert "Topic 0" in digest
 
