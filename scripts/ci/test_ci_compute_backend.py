@@ -650,7 +650,12 @@ class LaneRunnerParity(unittest.TestCase):
         }
         self.assertGreaterEqual(memory_gb[POLICY.raw["worker_pool_machine_type"]], 16)
         self.assertGreaterEqual(memory_gb[POLICY.fallback_machine_type], 16)
-        self.assertNotIn("NODE_OPTIONS", json.dumps(gha.load_yaml(cb.CLOUDBUILD_CONFIG)))
+        config = gha.load_yaml(cb.CLOUDBUILD_CONFIG)
+        self.assertNotIn("NODE_OPTIONS", json.dumps(config))
+        # Build 9cebd2d9: cloud-sdk:slim has no python3, so the verdict step is shell only.
+        verdict = next(step for step in config["steps"] if step["id"] == "verdict")
+        self.assertNotIn("python", " ".join(verdict["args"]))
+        self.assertIn('test "$$conclusion" = success', verdict["args"][-1])
 
     def test_policy_identities_and_doc_exist(self):
         self.assertTrue((ROOT / POLICY.raw["doc"]).exists())
