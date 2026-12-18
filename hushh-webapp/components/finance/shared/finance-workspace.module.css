@@ -49,7 +49,7 @@
 .holdingLayout { display: grid; min-width: 0; }
 .holdingDetails { min-width: 0; }
 @media (min-width: 1024px) {
-  .holdingSheet[data-vaul-drawer-direction="bottom"] { width: min(1120px, calc(100% - 48px)); margin-inline: auto; }
+  .holdingSheet[data-vaul-drawer-direction="bottom"] { width: min(720px, calc(100% - 48px)); margin-inline: auto; }
   .holdingWithHistory { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); }
   .holdingWithHistory > .holdingDetails { border-inline-start: 1px solid var(--border); }
 }
@@ -61,45 +61,31 @@
 .portfolioHome, .portfolioLead, .portfolioLeadRight { display: grid; gap: 12px; min-width: 0; }
 .portfolioHome { padding-bottom: calc(var(--app-bottom-content-clearance, 148px) + 28px); }
 .portfolioHome .portfolioHero {
-  position: relative;
   min-width: 0;
-  isolation: isolate;
-  border-color: #8195ff26;
-  background:
-    radial-gradient(ellipse at 100% 0%, #7774f8a3, transparent 62%),
-    radial-gradient(ellipse at 98% 115%, #40c6c68c, transparent 59%),
-    linear-gradient(132deg, #121b3f, #242c6a 57%, #124c69);
-  color: #f8f9ff;
+  border-radius: var(--app-radius-lg);
+  border-color: var(--app-card-border-standard);
+  background: var(--app-card-surface-default-solid);
+  color: var(--app-label);
 }
-.portfolioHero::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  border-radius: inherit;
-  background: repeating-radial-gradient(circle at 92% 110%, transparent 0 16px, #bfd6ff26 17px 18px);
-  mask-image: linear-gradient(115deg, transparent 43%, black);
-  pointer-events: none;
-}
-.portfolioHeroBody { display: grid; gap: 6px; padding: 16px 18px 14px; }
+.portfolioHeroBody { display: grid; gap: 6px; padding: 18px; }
 .portfolioHeroBody > * { margin-block: 0; }
 .portfolioTopHeader { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.portfolioHeroLabel { margin: 0; color: #e4e6f3; font-size: var(--type-section-label-size); line-height: var(--type-section-label-line); font-weight: 550; }
+.portfolioHeroLabel { margin: 0; color: var(--app-secondary-label); font-size: var(--type-section-label-size); line-height: var(--type-section-label-line); font-weight: 550; }
 .portfolioHeroControls { display: flex; flex: none; align-items: center; gap: 8px; }
-.portfolioSourceBadge { padding: 3px 9px; border-radius: 999px; background: #ffffff24; color: #f8f9ff; font-size: var(--one-type-caption-size); line-height: 18px; font-weight: 650; }
-.portfolioHeroAction { min-height: 44px; width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #f8f9ff; text-align: start; border-radius: var(--app-radius-sm); }
-.portfolioHeroAction:focus-visible { outline: 2px solid #e4e6f3; outline-offset: 3px; }
-.portfolioHeroAction .portfolioValue { min-width: 0; line-height: 1.12; letter-spacing: -0.025em; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.portfolioHeroChevron { display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 50%; background: #d6e7ff20; }
-.portfolioHeroMeta { color: #dce5ff; font-size: 12px; line-height: 18px; }
+.portfolioSourceBadge { padding: 3px 9px; border-radius: 999px; background: var(--app-neutral-fill); color: var(--app-label); font-size: var(--one-type-caption-size); line-height: 18px; font-weight: 650; }
+.portfolioHeroAction { min-height: 44px; width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--app-label); text-align: start; border-radius: var(--app-radius-sm); }
+.portfolioHeroAction:focus-visible { outline: 2px solid var(--app-focus-ring); outline-offset: 3px; }
+.portfolioHeroAction .portfolioValue { min-width: 0; font-size: 1.75rem; line-height: 1.15; letter-spacing: -0.025em; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.portfolioHeroChevron { display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 50%; background: var(--app-neutral-fill); }
+.portfolioHeroMeta { color: var(--app-secondary-label); font-size: 12px; line-height: 18px; }
 .portfolioHeroChange {
   display: inline-block;
   margin-inline-end: 3px;
   padding: 2px 8px;
-  border: 1px solid #e2eaff35;
+  border: 1px solid var(--app-card-border-standard);
   border-radius: 999px;
-  background: #d6e7ff16;
-  color: #fff;
+  background: var(--app-neutral-fill);
+  color: var(--app-label);
   font-weight: 650;
   font-variant-numeric: tabular-nums;
 }
@@ -108,11 +94,11 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   margin-block-start: 7px;
   padding-block-start: 10px;
-  border-top: 1px solid #e3edff35;
-  color: #f8f9ff;
+  border-top: 1px solid var(--app-card-border-standard);
+  color: var(--app-label);
 }
-.portfolioTotals > div + div { border-inline-start: 1px solid #e3edff35; padding-inline-start: 14px; }
-.portfolioTotals dt { color: #dce5ff; font-size: 12px; line-height: 18px; }
+.portfolioTotals > div + div { border-inline-start: 1px solid var(--app-card-border-standard); padding-inline-start: 14px; }
+.portfolioTotals dt { color: var(--app-secondary-label); font-size: 12px; line-height: 18px; }
 .portfolioTotals dd {
   margin: 2px 0 0;
   font-size: var(--one-type-title-size);
@@ -224,7 +210,7 @@
 
 @media (width < 900px) {
   .portfolioBriefingContent { gap: 7px; padding-block: 12px; }
-  .portfolioSlideStage { flex: none; height: 5.75rem; }
+  .portfolioSlideStage { flex: none; height: 7rem; }
   .portfolioScenarioSlide { row-gap: 4px; }
   .portfolioScenarioCopy { display: contents; }
   .portfolioScenarioSlide .portfolioSlideTitle { grid-column: 1 / -1; }
@@ -375,7 +361,7 @@
   }
   .portfolioLeadRight { grid-template-rows: minmax(0, 1fr) auto; gap: 10px; }
   .portfolioLead .portfolioHero { display: grid; }
-  .portfolioLead .portfolioHeroBody { display: flex; flex-direction: column; height: 100%; padding: 19px; }
+  .portfolioLead .portfolioHeroBody { display: flex; flex-direction: column; height: 100%; }
   .portfolioLead .portfolioTotals {
     margin-block-start: auto;
     padding: 10px 12px;
@@ -384,8 +370,8 @@
     background: #11183823;
   }
   .portfolioLead .portfolioHeroMeta:last-of-type { padding-block-end: 12px; }
-  .portfolioLead .portfolioHeroReportAction { width: 34px; height: 34px; background: #ffffff18; border-color: #e4ebff40; color: white; }
-  .portfolioLead .portfolioHeroReportAction:hover { background: #ffffff2b; }
+  .portfolioLead .portfolioHeroReportAction { width: 34px; height: 34px; background: var(--app-neutral-fill); border-color: var(--app-card-border-standard); color: var(--app-label); }
+  .portfolioLead .portfolioHeroReportAction:hover { background: var(--app-neutral-fill-strong); }
   .portfolioLeadRight .portfolioSharingCard {
     background: color-mix(in oklab, var(--app-teal) 8%, var(--app-card-surface-default-solid));
   }

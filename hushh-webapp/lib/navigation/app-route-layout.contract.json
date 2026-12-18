@@ -1262,6 +1262,11 @@
     "route": "/one/location/map",
     "mode": "hidden",
     "persistentChrome": "none",
+    "webLayout": {
+      "mode": "standard",
+      "persistentChrome": "top-only",
+      "pageTopLocalOffset": "-26px"
+    },
     "interactionLayerPolicy": {
       "allowedFamilies": []
     },
@@ -1305,6 +1310,11 @@
     "route": "/one/location/check-in",
     "mode": "hidden",
     "persistentChrome": "none",
+    "webLayout": {
+      "mode": "standard",
+      "persistentChrome": "top-only",
+      "pageTopLocalOffset": "-26px"
+    },
     "interactionLayerPolicy": {
       "allowedFamilies": []
     },
@@ -1334,11 +1344,22 @@
       "cases": [
         {
           "href": "/one/location/check-in",
-          "expected": null
+          "expected": {
+            "href": "/one/location",
+            "mode": "push",
+            "transitionMode": "full"
+          }
+        },
+        {
+          "href": "/one/location/check-in?from=map",
+          "expected": {
+            "href": "/one/location/map",
+            "mode": "push",
+            "transitionMode": "full"
+          }
         }
       ],
-      "kind": "surface-owned",
-      "reason": "/one/location/check-in owns entry or recovery navigation outside the top shell."
+      "kind": "parent"
     }
   },
   {
@@ -1384,6 +1405,7 @@
   {
     "route": "/wallet/open",
     "mode": "hidden",
+    "persistentChrome": "none",
     "exemptionReason": "Anonymous encrypted-file reader outside the signed-in shell; all card decryption stays on the recipient device.",
     "voicePlaybook": {
       "playbookId": "route.wallet.encrypted_file.open",
@@ -1421,6 +1443,7 @@
   {
     "route": "/c/[token]",
     "mode": "hidden",
+    "persistentChrome": "none",
     "exemptionReason": "Public Wallet Profile route is a standalone unauthenticated scan surface outside the signed-in app shell.",
     "voicePlaybook": {
       "playbookId": "route.wallet.card.public.token",

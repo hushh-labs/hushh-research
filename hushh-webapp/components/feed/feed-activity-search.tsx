@@ -269,7 +269,7 @@ export function FeedActivitySearch({ ownerId, getToken, isCurrent, onOpen, onMod
     const showFinance = !named && (!scope || scope === "finance" || scope === "advisor");
     const showFiles = Boolean(query.trim() && submitted?.query === query && (!scope || scope === "drive"));
     const stickySearchBar = (
-      <TopBarRouteExtension width="reading">
+      <TopBarRouteExtension width="agent">
       <div
         data-testid="feed-sticky-search"
         data-top-chrome-collapse-consumer=""

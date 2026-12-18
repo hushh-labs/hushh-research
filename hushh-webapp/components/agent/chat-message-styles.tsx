@@ -97,7 +97,7 @@ export const CHAT_TRANSCRIPT_CLASSNAME =
   "h-full w-full touch-pan-y overscroll-y-contain overflow-y-auto px-4 pt-5 scroll-pt-[calc(148px+var(--agent-chat-header-safe-top,0px))] [scrollbar-gutter:stable_both-edges] scrollbar-thin scrollbar-thumb-muted scrollbar-track-transparent sm:px-5 pb-[max(var(--agent-chat-native-occlusion,0px),calc(var(--agent-chat-composer-bottom,5rem)+max(7.5rem,var(--agent-chat-composer-stack-height,0px)+3.5rem)))] scroll-pb-[max(var(--agent-chat-native-occlusion,0px),calc(var(--agent-chat-composer-bottom,5rem)+max(7.5rem,var(--agent-chat-composer-stack-height,0px)+3.5rem)))] lg:px-6";
 
 export const CHAT_COLUMN_CLASSNAME =
-  "mx-auto flex min-h-full w-full max-w-[var(--app-bottom-shell-max-width)] flex-col gap-3.5";
+  "mx-auto flex min-h-full w-full max-w-[var(--app-shell-agent)] flex-col gap-3.5";
 
 export function chatMessageWidth(isUser: boolean) {
   return isUser ? "min-w-0 max-w-[88%] sm:max-w-[min(76%,42rem)]" : "min-w-0 w-full max-w-none";

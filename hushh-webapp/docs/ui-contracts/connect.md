@@ -150,10 +150,11 @@ The action opens the existing picker; its final confirmation retains its primary
 | **Cancel** on outgoing request | Withdraws the still-pending request; busy feedback remains in the same action slot. |
 | **Respond** on incoming request | Opens pending Consent Center review; does not accept merely by navigating. |
 | **Connected** | Relationship status, not a second connection mutation. |
-| **Explore your network** | Appears below directory search in **Find people** and opens the **Your network** dialog. Multi-degree network preview and discovery preload run only while **Find people** (discovery) is active, not on **My connections**. Closing the dialog returns focus to the trigger without switching connection views. |
+| **Explore the network** | Appears below directory search in **Find people** and opens the **Your network** dialog. Multi-degree network preview and discovery preload run only while **Find people** (discovery) is active, not on **My connections**. Closing the dialog returns focus to the trigger without switching connection views. |
 | Mutual connections | One mutual opens its public profile directly. More than one opens the paginated shared-connections list through `?mutuals=<public person reference>`, including when the preview is unavailable. Every visible mutual has an independent profile control. Back from that profile restores the same mutual list, loaded pages and scroll; Back again restores Find people with its query, directory filter, loaded rows and scroll. Memory is scoped to the signed-in account and authentication session, expires after 15 minutes, and is never persisted. Refresh rechecks current graph and identity eligibility; a visited list remains a list if relationships change, and failed refreshes retain useful rows with Retry. Graph totals can include identities unavailable to view; the list explains that difference. |
 | **Load more people / Retry loading people** | Automatic scroll loading with manual fallback, 20 per page; preserves rows during retry. |
 | **Invite them to One** | Empty People search only, with a usable invite URL: native/Web Share or clipboard fallback. Cancellation is silent. Not offered in RIAs; an empty search does not prove someone lacks an account. |
+| Empty My connections | Once the first page answers with zero accepted relationships (no search, not RIAs, no error), the list shows **No connections yet** with **Sync contacts** (when contact sync is available) and **Find people**. The count and **Refresh** are hidden until there is something to count or refresh. |
 | Loading, empty and unavailable directory | Finding people, no people/RIAs yet, or no query matches. A genuine unavailable state offers **Try again**; rate-limit copy explains the delay without a retry button. |
 
 The visible list and exact-person review are different entry paths. An
@@ -894,7 +895,7 @@ Source: [Messages](../../components/direct-messages/direct-messages-page.tsx),
 
 ## Network discovery and profile journeys
 
-In Find people, **Explore your network** is a separate text action below the
+In Find people, **Explore the network** is a separate text action below the
 directory search. It opens a shared list with **All**, **My connections**,
 **Through connections**, and **Extended network** filters and paginated name
 search. Rows and person profile summaries omit ordinal degree tags (`1st`,

@@ -41,8 +41,19 @@ export async function captureChatLocation() {
   if (blocked) throw new ChatLocationBlocked(blocked);
   if (permission?.state === "denied") OneLocationService.invalidateCapturedPosition();
   // The bus prompts if the host allows it and only accepts a measured fix.
-  const point = await OneLocationService.captureCurrentPosition({ fresh: true, requireMeasurement: true });
-  return { point, reducedAccuracy: permission?.precise === false };
+  const read = () => OneLocationService.captureCurrentPosition({ fresh: true, requireMeasurement: true });
+  try {
+    return { point: await read(), reducedAccuracy: permission?.precise === false };
+  } catch (error) {
+    // On a first share the time spent answering the device's permission
+    // prompt counts against the reading's deadline, so the first reading can
+    // run out even though the person said yes. Read once more, at once, so
+    // they never have to tap again (UAT-22). A refusal is never retried.
+    if (permission?.state === "granted" || isLocationPermissionDeniedError(error)) throw error;
+    const answered = await OneLocationService.getPermissionState().catch(() => null);
+    if (locationBlockReason(answered) || answered?.state === "denied") throw error;
+    return { point: await read(), reducedAccuracy: answered?.precise === false };
+  }
 }
 
 export function LocationChatPermissionRecovery({ issue }: { issue: ChatLocationPermissionIssue }) {

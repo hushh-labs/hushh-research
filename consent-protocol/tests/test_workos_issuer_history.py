@@ -692,6 +692,105 @@ def test_published_emergency_branch_shas_reads_packed_and_loose_refs(tmp_path):
     assert found == frozenset({loose_sha, packed_sha})
 
 
+def test_is_published_production_or_emergency_source_admits_hotfix_ancestors_only(tmp_path):
+    import subprocess
+
+    import emergency_admission
+
+    def git(*args: str) -> str:
+        return subprocess.check_output(  # noqa: S603
+            ["git", *args], cwd=tmp_path, text=True, stderr=subprocess.DEVNULL
+        ).strip()
+
+    git("init")
+    git("config", "user.email", "test@hushh.ai")
+    git("config", "user.name", "Test")
+    (tmp_path / "f.txt").write_text("base\n")
+    git("add", "f.txt")
+    git("commit", "-m", "base")
+    base_sha = git("rev-parse", "HEAD")
+
+    (tmp_path / "f.txt").write_text("hotfix-deployed\n")
+    git("commit", "-am", "hotfix deployed")
+    deployed_hotfix_sha = git("rev-parse", "HEAD")
+
+    (tmp_path / "f.txt").write_text("hotfix-followup\n")
+    git("commit", "-am", "hotfix followup")
+    hotfix_tip_sha = git("rev-parse", "HEAD")
+    git("update-ref", "refs/remotes/origin/hotfix/casa-al2-dast-security-headers", hotfix_tip_sha)
+
+    # Negative control: commit only reachable from feat/* or local HEAD must fail closed.
+    git("checkout", "-b", "feat-branch", base_sha)
+    (tmp_path / "f.txt").write_text("feat-only\n")
+    git("commit", "-am", "feat only")
+    feat_sha = git("rev-parse", "HEAD")
+    git("update-ref", "refs/remotes/origin/feat/unrelated", feat_sha)
+
+    (tmp_path / "f.txt").write_text("unpushed\n")
+    git("commit", "-am", "unpushed")
+    unpushed_sha = git("rev-parse", "HEAD")
+
+    assert emergency_admission.is_published_production_or_emergency_source(tmp_path, hotfix_tip_sha)
+    assert emergency_admission.is_published_production_or_emergency_source(
+        tmp_path, deployed_hotfix_sha
+    )
+    assert not emergency_admission.is_published_production_or_emergency_source(tmp_path, feat_sha)
+    assert not emergency_admission.is_published_production_or_emergency_source(
+        tmp_path, unpushed_sha
+    )
+    assert not emergency_admission.is_published_production_or_emergency_source(tmp_path, "9" * 40)
+    assert not emergency_admission.is_published_production_or_emergency_source(
+        tmp_path, "not-a-sha"
+    )
+
+
+def test_workos_capable_prefers_main_and_caches_emergency_fallback(monkeypatch):
+    import subprocess
+
+    import workos_rollout
+
+    workos_rollout.source_capable.cache_clear()
+    workos_rollout._emergency_source_capable.cache_clear()
+
+    main_sha = "a" * 40
+    hotfix_sha = "b" * 40
+    unreviewed_sha = "c" * 40
+    emergency_calls: list[str] = []
+
+    def fake_source_capable(sha: str) -> bool:
+        if sha == main_sha:
+            return True
+        raise subprocess.CalledProcessError(1, ["git", "merge-base"])
+
+    def fake_emergency(root, sha: str) -> bool:
+        emergency_calls.append(sha)
+        return sha == hotfix_sha
+
+    monkeypatch.setattr(workos_rollout, "source_capable", fake_source_capable)
+    monkeypatch.setattr(
+        workos_rollout, "is_published_production_or_emergency_source", fake_emergency
+    )
+    monkeypatch.setattr(workos_rollout, "_capability_from_anchor", lambda _sha: True)
+
+    try:
+        # Main commits must never invoke the emergency branch ancestor scan.
+        assert workos_rollout._capable(main_sha, None, None, project="hushh-pda") is True
+        assert emergency_calls == []
+
+        # Production emergency fallback must be memoized across repeated audit events.
+        assert workos_rollout._capable(hotfix_sha, None, None, project="hushh-pda") is True
+        assert workos_rollout._capable(hotfix_sha, None, None, project="hushh-pda") is True
+        assert emergency_calls == [hotfix_sha]
+
+        # Negative controls: unreviewed production commits and non-prod projects fail closed.
+        with pytest.raises(ValueError, match="workos_history_source_unknown"):
+            workos_rollout._capable(unreviewed_sha, None, None, project="hushh-pda")
+        with pytest.raises(subprocess.CalledProcessError):
+            workos_rollout._capable(hotfix_sha, None, None, project="hushh-pda-uat")
+    finally:
+        workos_rollout._emergency_source_capable.cache_clear()
+
+
 @pytest.mark.parametrize(
     "defect",
     [

@@ -50,6 +50,33 @@ function resultStatus(
   return "Kept disconnected";
 }
 
+function countContacts(count: number): string {
+  return `${count} ${count === 1 ? "contact" : "contacts"}`;
+}
+
+/** The headline: who is on One, counted as unique people like the list below. */
+export function contactSyncOnOneLine(peopleOnOne: number): string {
+  if (peopleOnOne === 0) return "None of your contacts are on One yet.";
+  return `${peopleOnOne} of your contacts ${peopleOnOne === 1 ? "is" : "are"} on One.`;
+}
+
+/** Why contacts that were read were not checked, so read and checked always agree. */
+export function contactSyncSkippedLine(
+  result: Pick<OneLocationContactSignalResult, "sourcePlatform" | "readContactCount" | "checkedContactCount" | "excludedSelfContactCount" | "uncheckableContactCount" | "unknownContactCount" | "uncheckedContactCount">,
+): string | null {
+  if (result.sourcePlatform !== "google") return null;
+  const skipped = result.readContactCount - result.checkedContactCount;
+  if (skipped <= 0) return null;
+  const explained = result.uncheckableContactCount + result.unknownContactCount + result.uncheckedContactCount;
+  const self = result.excludedSelfContactCount;
+  const lead = `Checked ${result.checkedContactCount} of ${result.readContactCount} contacts.`;
+  if (self > 0 && skipped - explained <= self) {
+    return `${lead} ${self === 1 ? "Your own contact card was" : `${self} cards with your own number were`} skipped.`;
+  }
+  // The detailed reasons are listed below; never leave a gap unexplained.
+  return explained > 0 ? `${lead} The rest are explained below.` : `${lead} ${countContacts(skipped)} could not be checked.`;
+}
+
 export function ContactSyncResultsSheet({
   open,
   onOpenChange,
@@ -215,31 +242,30 @@ export function ContactSyncResultsSheet({
         </SheetHeader>
 
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain">
-          {result.sourcePlatform === "google" ? (
-            <p data-location-type-role="body" className="text-sm text-muted-foreground">
-              Read {result.readContactCount} saved Google{" "}
-              {result.readContactCount === 1 ? "contact" : "contacts"}.
-            </p>
-          ) : null}
-
           {!emptyGoogleBook ? (
-            <div className="grid grid-cols-2 gap-2 min-[480px]:grid-cols-4">
-              {[
-                ["Checked", result.checkedContactCount],
-                // The list and connection outcomes count unique people. One
-                // person can have several matching address-book entries.
-                ["Matched", result.matches.length],
-                ["Connected", connectedCount],
-                ["No match", result.unmatchedContactCount],
-              ].map(([label, count]) => (
-                <div
-                  key={String(label)}
-                  className="rounded-2xl bg-muted/45 px-3 py-2"
-                >
-                  <p className="text-lg font-semibold text-foreground">{count}</p>
-                  <p data-location-type-role="row-description" className="text-xs text-muted-foreground">{label}</p>
-                </div>
-              ))}
+            // Lead with who is on One, then the rest, so every number adds up to what was read.
+            <div data-testid="contact-sync-summary" className="space-y-1">
+              <p data-location-type-role="body" className="text-base font-semibold text-foreground">
+                {contactSyncOnOneLine(result.matches.length)}
+              </p>
+              {connectedCount > 0 ? (
+                <p data-location-type-role="body" className="text-sm text-muted-foreground">
+                  {connectedCount === result.matches.length
+                    ? connectedCount === 1 ? "You’re connected." : "You’re connected with all of them."
+                    : `You’re connected with ${connectedCount} of them.`}
+                </p>
+              ) : null}
+              {result.unmatchedContactCount > 0 ? (
+                <p data-location-type-role="body" className="text-sm text-muted-foreground">
+                  {countContacts(result.unmatchedContactCount)} {result.unmatchedContactCount === 1 ? "is" : "are"} not on One yet.
+                  Inviting them is optional.
+                </p>
+              ) : null}
+              {contactSyncSkippedLine(result) ? (
+                <p data-location-type-role="body" data-testid="contact-sync-skipped" className="text-sm text-muted-foreground">
+                  {contactSyncSkippedLine(result)}
+                </p>
+              ) : null}
             </div>
           ) : null}
 
@@ -283,8 +309,7 @@ export function ContactSyncResultsSheet({
               ) : null}
               {result.uncheckableContactCount ? (
                 <p data-location-type-role="body">
-                  {result.uncheckableContactCount} contacts had no usable phone
-                  number.
+                  {countContacts(result.uncheckableContactCount)} had no usable phone number.
                 </p>
               ) : null}
             </div>
@@ -419,25 +444,31 @@ export function ContactSyncResultsSheet({
           ) : null}
         </div>
 
-        {!emptyGoogleBook ? (
-          <div className="flex shrink-0 justify-center pt-3">
+        <div className="flex shrink-0 flex-col items-center gap-2 pt-3">
+          {!emptyGoogleBook &&
+          (invitations?.enabled ? invitations.candidates.length : result.inviteCandidateCount) ? (
             <Button
               type="button"
               size="prominent"
-              disabled={
-                syncing ||
-                !(invitations?.enabled
-                  ? invitations.candidates.length
-                  : result.inviteCandidateCount)
-              }
+              variant="outline"
+              disabled={syncing}
               onClick={() => void onInvite()}
               className="min-h-11 w-full max-w-[244px]"
             >
               <Send aria-hidden="true" className="mr-2 h-4 w-4" />
               Invite contacts
             </Button>
-          </div>
-        ) : null}
+          ) : null}
+          {/* Done is always there: inviting is optional. */}
+          <Button
+            type="button"
+            size="prominent"
+            onClick={() => onOpenChange(false)}
+            className="min-h-11 w-full max-w-[244px]"
+          >
+            Done
+          </Button>
+        </div>
       </SheetContent>
     </Sheet>
   );

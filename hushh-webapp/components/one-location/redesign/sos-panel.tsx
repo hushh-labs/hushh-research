@@ -659,7 +659,7 @@ export function SosPanel({
                   id="sos-short-message-error"
                   as="p"
                   role="alert"
-                  className="text-[color:var(--app-destructive)]"
+                  className="text-[color:var(--sos-label)]"
                 >
                   Message is too long
                 </HelperText>
@@ -734,7 +734,7 @@ export function SosPanel({
                   disabled && "cursor-not-allowed opacity-65",
                 )}
               >
-                <span data-location-type-role="sms-display" className="font-[family-name:var(--font-app-body)] text-[42px] font-semibold leading-none tracking-normal">
+                <span data-location-type-role="sms-display" className="font-[family-name:var(--font-app-body)] text-[28px] font-semibold leading-9 tracking-normal">
                   SMS
                 </span>
               </button>

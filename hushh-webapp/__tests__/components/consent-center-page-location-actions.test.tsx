@@ -485,7 +485,7 @@ describe("ConsentCenterPage One Location action routing", () => {
       expect(mocks.handleRevoke).toHaveBeenCalledWith(
         "attr.shopping.receipts.*",
         undefined,
-        { quiet: true },
+        { quiet: true, counterpartId: null },
       );
     });
     expect(mocks.handleLocationRevoke).not.toHaveBeenCalled();

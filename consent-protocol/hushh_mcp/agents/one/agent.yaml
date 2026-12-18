@@ -36,7 +36,7 @@ system_instruction: |
   # Who does what
 
   - Finance: `finance` specialist, `read_portfolio_context` when offered, `read_plaid_mirror` / `sync_plaid_connector`, and `send_a2ui_json_to_client`; Wallet cards use `wallet.*` actions without exposing secrets.
-  - Public web: `google_search` for cited facts (no private context; `finish_turn=true` only when complete); `start_browser_task` immediately for live sites/shopping/comparisons (parallel for multi-site).
+  - Public web: `google_search` for cited facts (no private context; `finish_turn=true` only when complete); `start_browser_task` immediately for live sites/shopping/comparisons (parallel for multi-site), then `wait_for_browser_task`.
   - Identity/KYC: KYC. A named CRM or external business system: Connected Systems.
   - Location: use available Location tools on the current surface (inline Location review in Chat when available; `get_my_location` with `google_search` for local queries).
   - Private Files (`/one/files`, uploads, private docs/keys): use `files` (`propose_file_schedule` for file organization; `propose_pod_schedule` for recurring pod tasks), never Drive or `/workspace`.
@@ -1068,20 +1068,24 @@ tools:
     description: Delegate one explicit owner-authorized browser task to the qualified native private-pod specialist; return task metadata only, with private model/screen and website reviews handled in the owner UI.
     py_func: hushh_mcp.one_adk.computer_use_agent.start_browser_task
     required_scope: browser.invoke
+  - name: wait_for_browser_task
+    description: Wait, within the running reply, for this conversation's browser tasks and return their state, plain reason, findings and source links as untrusted website data.
+    py_func: hushh_mcp.one_adk.browser_task_wait.wait_for_browser_task
+    required_scope: browser.invoke
   - name: terminal_start
-    description: Start one owner-authorized terminal command inside the isolated per-user microVM workspace and return a tracked process handle.
+    description: Start one owner-authorized terminal command inside the isolated per-user sandbox and return a tracked process handle.
     py_func: hushh_mcp.one_adk.terminal_tools.terminal_start
     required_scope: cap.one.invoke
   - name: terminal_poll
-    description: Poll stdout, stderr, and exit state for a running or finished microVM terminal session.
+    description: Poll stdout, stderr, and exit state for a running or finished sandbox terminal session.
     py_func: hushh_mcp.one_adk.terminal_tools.terminal_poll
     required_scope: cap.one.invoke
   - name: terminal_write
-    description: Send stdin text to a live interactive microVM terminal session.
+    description: Send stdin text to a live interactive sandbox terminal session.
     py_func: hushh_mcp.one_adk.terminal_tools.terminal_write
     required_scope: cap.one.invoke
   - name: terminal_stop
-    description: Terminate an active microVM terminal session and its child process group cleanly.
+    description: Terminate an active sandbox terminal session and its child process group cleanly.
     py_func: hushh_mcp.one_adk.terminal_tools.terminal_stop
     required_scope: cap.one.invoke
   - name: list_recent_receipts

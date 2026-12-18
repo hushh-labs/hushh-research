@@ -2,8 +2,11 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { CONTACT_ROW_HEIGHT_PX } from "@/components/one-location/redesign/contact-picker/atoms";
 import { VirtualContactList } from "@/components/one-location/redesign/contact-picker/virtual-list";
 import { CONTACT_LIST_CONTROLS_THRESHOLD } from "@/lib/one-location/contact-picker-controls";
+
+const GROUPED_ROW_HEIGHT_PX = CONTACT_ROW_HEIGHT_PX + 1;
 
 /**
  * jsdom gives every element a zero-sized box, so a windowing virtualizer sees
@@ -19,7 +22,7 @@ function withMeasuredViewport(heightPx: number) {
   const rect = vi
     .spyOn(HTMLElement.prototype, "getBoundingClientRect")
     .mockImplementation(function measured(this: HTMLElement) {
-      const height = this.dataset.virtualized === "true" || this.dataset.appScrollRoot === "true" ? heightPx : 58;
+      const height = this.dataset.virtualized === "true" || this.dataset.appScrollRoot === "true" ? heightPx : GROUPED_ROW_HEIGHT_PX;
       const root = this.parentElement?.closest<HTMLElement>('[data-app-scroll-root="true"]');
       const top = this.dataset.virtualized === "true" && root ? 120 - root.scrollTop : 0;
       return {
@@ -41,7 +44,7 @@ function withMeasuredViewport(heightPx: number) {
     function measured(this: HTMLElement) {
       return this.dataset.virtualized === "true" || this.dataset.appScrollRoot === "true"
         ? heightPx
-        : 58;
+        : GROUPED_ROW_HEIGHT_PX;
     },
   );
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(320);
@@ -183,7 +186,7 @@ describe("VirtualContactList", () => {
       // what "windowed" means, and together they fail loudly if this ever
       // regresses to rendering the whole roster.
       const sizer = list.firstElementChild as HTMLElement;
-      expect(parseInt(sizer.style.height, 10)).toBeGreaterThanOrEqual(120 * 58);
+      expect(parseInt(sizer.style.height, 10)).toBeGreaterThanOrEqual(120 * GROUPED_ROW_HEIGHT_PX);
 
     } finally {
       restore();
@@ -248,7 +251,7 @@ describe("VirtualContactList", () => {
       expect(expandedHeight).toBeGreaterThan(initialHeight);
       notifyRows(0);
       expect(parseInt(sizer.style.height, 10)).toBe(expandedHeight);
-      notifyRows(58);
+      notifyRows(GROUPED_ROW_HEIGHT_PX);
       expect(parseInt(sizer.style.height, 10)).toBeLessThan(expandedHeight);
       expect(screen.getAllByTestId("probe-row").length).toBeGreaterThan(0);
     } finally {

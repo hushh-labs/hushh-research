@@ -209,7 +209,7 @@ for (const [width, dark] of [
     ] as const) {
       await expect(locator).toHaveCSS("font-size", size);
       await expect(locator).toHaveCSS("font-weight", weight);
-      await expect(locator).toHaveCSS("font-family", /Plus Jakarta Sans/);
+      await expect(locator).toHaveCSS("font-family", /Google Sans Flex/);
     }
     await expect(preview.getByRole("button", { name: "Task sources", exact: true })).toBeVisible();
     await expect(preview.getByRole("button", { name: "Suggest tasks", exact: true })).toHaveCount(0);

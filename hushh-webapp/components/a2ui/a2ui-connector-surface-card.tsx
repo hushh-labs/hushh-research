@@ -454,23 +454,26 @@ export function A2uiConnectorSurfaceCard({
       }
     }
     if (effectiveStatus === "connect_required") {
-      const hasConnectAction = extracted.some(
+      // Someone who has not connected yet needs one thing: the connect button.
+      // Manage and Refresh belong to the connector page, not this card.
+      const connectActions = extracted.filter(
         (a) => a.intent.startsWith("connector.connect:") || a.intent === "plaid.connect",
       );
-      if (!hasConnectAction) {
-        return [
-          {
-            label: `Connect ${meta.displayName}`,
-            intent: `connector.connect:${provider}`,
-            variant: "primary" as const,
-            semanticRole: "action" as const,
-          },
-        ];
-      }
+      if (connectActions.length > 0) return connectActions.slice(0, 1);
+      return [
+        {
+          label: `Connect ${meta.displayName}`,
+          intent: `connector.connect:${provider}`,
+          variant: "primary" as const,
+          semanticRole: "action" as const,
+        },
+      ];
     }
     return extracted;
   }, [accounts.length, hostedAccount, isGoogle, effectiveStatus, meta.displayName, meta.supportsMultiple, provider, surface]);
 
+  // Nothing is linked yet: show one short line and one button.
+  const firstConnect = effectiveStatus === "connect_required" && accounts.length === 0;
   const primaryActions = actions.filter((a) => a.variant === "primary" || actions.length === 1);
   const secondaryActions = actions.filter((a) => a.variant !== "primary" && actions.length > 1);
 
@@ -500,6 +503,7 @@ export function A2uiConnectorSurfaceCard({
                   : hostedAccount && effectiveStatus === "needs_reauth" ? "Review access to check which account needs attention."
                   : effectiveStatus === "unverified" ? "One could not verify access for this request."
                   : effectiveStatus === "restricted" ? "Review your deployment settings to use this connection."
+                  : firstConnect ? `Connect ${meta.displayName} to continue.`
                   : meta.purpose}
               </SurfaceCardDescription>
             </div>
@@ -590,7 +594,7 @@ export function A2uiConnectorSurfaceCard({
             </p>
           ) : null}
 
-          {result?.checkedAt && !isSigningIn ? (
+          {result?.checkedAt && !isSigningIn && !firstConnect ? (
             <time className="text-xs text-muted-foreground" dateTime={result.checkedAt.toISOString()}>
               Accounts checked {result.checkedAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
             </time>

@@ -1708,7 +1708,12 @@ async def revoke_consent(
                 export_cache=_consent_exports,
             )
         except ConsentLifecycleError as exc:
-            raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+            # The stable code lets the app tell "no live grant matched" apart
+            # from a missing route or proxy, which also answers 404.
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={"code": exc.code, "message": exc.message},
+            ) from exc
         # Return special flag for VAULT_OWNER revocation so client knows to lock vault
         return {
             "status": result["status"],

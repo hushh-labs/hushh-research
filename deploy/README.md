@@ -36,7 +36,7 @@ the exact protected UAT tip against the actual accepted serving base. Main smoke
 alone cannot qualify a Main-only application SHA.
 
 Use the Main-owned **Deploy to UAT** workflow with `operation=inspect`.
-Uncheck `preserve_paused_drive_worker` for this read-only inspection. Its validator
+Leave `preserve_paused_drive_worker` off for this read-only inspection. Its validator
 rejects enabled release options before authentication. Inspection reports
 the protected source, serving revisions and current CI status. It cannot
 change workers or deploy services.
@@ -55,8 +55,8 @@ gh workflow run ci.yml --ref uat -f scope=all -f uat_base_sha="$SERVING_BASE"
 ```
 
 Start a separate deployment from Main with the verified pins. Keep the deployment
-default `preserve_paused_drive_worker=true` unless the independent
-[Drive checks](../.agents/skills/uat-scoped-deploy/references/deploy-proof.md) authorize a change.
+default `preserve_paused_drive_worker=false` unless the independent
+[Drive checks](../.agents/skills/uat-scoped-deploy/references/deploy-proof.md) find paused standalone workers to preserve.
 
 ```bash
 gh workflow run deploy-uat.yml --ref main -f operation=deploy -f scope=auto \

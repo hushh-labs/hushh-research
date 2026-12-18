@@ -22,13 +22,13 @@ import {
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
-  AlertDialogContent,
   AlertDialogDescription,
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { TaskAlertDialogContent } from "@/lib/morphy-ux/ui/task-surfaces";
 import {
   deriveBrowserSessionDisplay,
   deriveSyncDisplay,
@@ -178,8 +178,8 @@ export default function TrustedDevicesPage({
                               aria-label={`${pendingPodRevocations.includes(device.device_id) ? "Retry unlinking" : "Unlink"} ${device.device_name}`}
                               onClick={() => model.choose(device.device_id)}
                               disabled={revoking || changingPuppy !== null || model.uncertain}
-                              size="icon"
-                              variant="ghost"
+                              size="icon-touch"
+                              variant="danger"
                             >
                               <Trash2 className="size-4" />
                             </Button>
@@ -203,8 +203,8 @@ export default function TrustedDevicesPage({
                   otherActiveWebBrowsers.length > 0 ? (
                     <Button
                       type="button"
-                      size="sm"
-                      variant="outline"
+                      size="action"
+                      variant="danger"
                       data-testid="prune-web-browsers-button"
                       disabled={revoking || pruningWeb || model.uncertain}
                       onClick={() => model.openPruneWebConfirm()}
@@ -252,8 +252,8 @@ export default function TrustedDevicesPage({
                           aria-label={`Unlink ${device.device_name}`}
                           onClick={() => model.choose(device.device_id)}
                           disabled={revoking || pruningWeb || changingPuppy !== null || model.uncertain}
-                          size="icon"
-                          variant="ghost"
+                          size="icon-touch"
+                          variant="danger"
                         >
                           <Trash2 className="size-4" />
                         </Button>
@@ -321,7 +321,7 @@ export function TrustedDeviceConfirmation({ model }: { model: TrustedDevicesMode
           if (!open && !revoking) model.cancel();
         }}
       >
-        <AlertDialogContent>
+        <TaskAlertDialogContent taskSize="confirm">
           <AlertDialogHeader>
             <AlertDialogTitle>
               Unlink {pendingRevocation?.device_name || "this device"}?
@@ -332,8 +332,9 @@ export function TrustedDeviceConfirmation({ model }: { model: TrustedDevicesMode
           </AlertDialogHeader>
           <TrustedDeviceProofFields model={model} />
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={revoking}>Cancel</AlertDialogCancel>
+            <AlertDialogCancel size="action" disabled={revoking}>Cancel</AlertDialogCancel>
             <AlertDialogAction
+              size="flow"
               disabled={revoking || model.uncertain || pendingRevocation === null || !model.proof.view?.codeSent}
               onClick={(event) => {
                 event.preventDefault();
@@ -343,7 +344,7 @@ export function TrustedDeviceConfirmation({ model }: { model: TrustedDevicesMode
               {revoking ? "Checking…" : "Unlink device"}
             </AlertDialogAction>
           </AlertDialogFooter>
-        </AlertDialogContent>
+        </TaskAlertDialogContent>
       </AlertDialog>
 
       <AlertDialog
@@ -352,7 +353,7 @@ export function TrustedDeviceConfirmation({ model }: { model: TrustedDevicesMode
           if (!open && !pruningWeb) model.closePruneWebConfirm();
         }}
       >
-        <AlertDialogContent>
+        <TaskAlertDialogContent taskSize="confirm">
           <AlertDialogHeader>
             <AlertDialogTitle>
               {hasCurrentBrowser ? "Sign out other browsers?" : "Sign out all browsers?"}
@@ -364,8 +365,9 @@ export function TrustedDeviceConfirmation({ model }: { model: TrustedDevicesMode
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={pruningWeb}>Cancel</AlertDialogCancel>
+            <AlertDialogCancel size="action" disabled={pruningWeb}>Cancel</AlertDialogCancel>
             <AlertDialogAction
+              size="flow"
               disabled={pruningWeb || model.uncertain}
               onClick={(event) => {
                 event.preventDefault();
@@ -379,7 +381,7 @@ export function TrustedDeviceConfirmation({ model }: { model: TrustedDevicesMode
                   : "Sign out all browsers"}
             </AlertDialogAction>
           </AlertDialogFooter>
-        </AlertDialogContent>
+        </TaskAlertDialogContent>
       </AlertDialog>
     </>
   );

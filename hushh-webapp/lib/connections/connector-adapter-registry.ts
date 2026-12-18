@@ -20,7 +20,8 @@ export type ConnectorContinuationProvider =
   | "plaid"
   | "stripe"
   | "location"
-  | "custom";
+  | "custom"
+  | "browser";
 
 export type ConnectorContinuationWirePayload = {
   provider: ConnectorContinuationProvider;
@@ -141,6 +142,18 @@ const CONNECTOR_ADAPTERS: Readonly<Record<ConnectorContinuationProvider, Connect
       hidden: true,
       prompt:
         "Location access is now allowed. Answer my previous question using my current location.",
+    }),
+  },
+  browser: {
+    provider: "browser",
+    label: "Browser",
+    profileConnectorId: null,
+    supportsInlineDirectiveConnect: false,
+    buildContinuation: () => ({
+      provider: "browser",
+      hidden: true,
+      prompt:
+        "My browser task in this conversation has finished. Tell me what it found, with the source links.",
     }),
   },
   custom: {

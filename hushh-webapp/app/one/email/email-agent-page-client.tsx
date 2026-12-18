@@ -98,7 +98,7 @@ export function EmailAgentPageClient() {
   const fallback = (
     <AppPageShell
       as="main"
-      width="reading"
+      width="agent"
       headerContentSpacing="compact"
       className="min-h-[calc(100dvh-var(--app-top-content-offset,6rem)-var(--app-bottom-content-clearance,7rem))]"
       nativeTest={{

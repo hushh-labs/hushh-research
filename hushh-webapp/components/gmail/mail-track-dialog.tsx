@@ -48,6 +48,7 @@ export function MailTrackDialog({
   session,
   existing,
   onTracked,
+  initialMessage,
 }: {
   open: boolean;
   onClose: () => void;
@@ -56,13 +57,14 @@ export function MailTrackDialog({
   session: TodoWriteParams;
   existing: readonly TodoItem[];
   onTracked: (saved: TodoListState) => void;
+  initialMessage?: Row;
 }) {
   const [query, setQuery] = useState("");
   const [applied, setApplied] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [list, setList] = useState<{ key: string; rows: Rows }>();
   const [listFailed, setListFailed] = useState(false);
-  const [picked, setPicked] = useState<Row>();
+  const [picked, setPicked] = useState<Row | undefined>(initialMessage);
   const [expectation, setExpectation] = useState("");
   const [promise, setPromise] = useState<MailFollowup>();
   const [busy, setBusy] = useState(false);
@@ -106,7 +108,7 @@ export function MailTrackDialog({
   }, [query, applied]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || picked) return;
     const controller = new AbortController();
     setListFailed(false);
     const read = applied ? mail.search(box, applied, controller.signal) : mail.recent(box, controller.signal);
@@ -120,7 +122,7 @@ export function MailTrackDialog({
     return () => controller.abort();
     // `key` already names the mailbox, the query and the retry.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, key, mail]);
+  }, [open, key, mail, picked]);
 
   const rows = list?.key === key ? list.rows : undefined;
   const priorQuotes = useMemo(

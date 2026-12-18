@@ -49,7 +49,7 @@ function FundingDetail({ id }: { id: string }) {
   }, [capture, id, ready, session, valid]);
 
   const result = record?.session === session && ready && valid ? record.value : null;
-  return <AppPageShell as="main" width="reading">
+  return <AppPageShell as="main" width="agent">
     <AppPageContentRegion>
       <article className="space-y-3 p-4">
         <h1 className="text-xl font-semibold">{result ? `Your ${result.direction} ${fundingStatusCopy(result.status)}` : "Transfer history"}</h1>
