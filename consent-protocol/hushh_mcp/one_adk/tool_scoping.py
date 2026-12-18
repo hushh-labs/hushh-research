@@ -371,6 +371,26 @@ CONNECTOR_PROVIDER_FAMILIES: dict[str, str] = {
     "browser": "computer",
 }
 
+# Domain skill -> the families its playbook drives. Loading the playbook with
+# ``load_skill`` is One's own decision about the area, so its tools join on the
+# next step, like ADK's ``adk_additional_tools`` (hushh_mcp/agents/one/skills/).
+SKILL_TOOL_FAMILIES: dict[str, tuple[str, ...]] = {
+    "app-control": ("tasks", "settings"),
+    "browser-and-blind-broker": ("computer",),
+    "calendar-scheduling": ("calendar",),
+    "chat-management": ("chats", "messages"),
+    "consent-and-connections": ("sharing",),
+    "contacts-and-people": ("contacts",),
+    "custom-mcp-connectors": ("apps",),
+    "drive-and-files": ("drive",),
+    "finance-and-wallet": ("finance", "wallet", "receipts"),
+    "gmail-correspondence": ("gmail",),
+    "goals-and-schedules": ("planning",),
+    "location-and-safety": ("location",),
+    "vault-memory-and-secrets": ("memory",),
+}
+_LOAD_SKILL_TOOL_NAME = "load_skill"
+
 _FAMILY_BY_TOOL: dict[str, str] = {
     name: family_id for family_id, (_summary, names) in TOOL_FAMILIES.items() for name in names
 }
@@ -416,10 +436,15 @@ def _history_families(contents: Iterable[Any]) -> list[str]:
             call = getattr(part, "function_call", None)
             response = getattr(part, "function_response", None)
             call_name = getattr(call, "name", None) if call is not None else None
+            args = getattr(call, "args", None) if call is not None else None
             if call_name == LOAD_TOOLS_TOOL_NAME:
-                args = getattr(call, "args", None)
                 if isinstance(args, Mapping):
                     used.extend(_clean_families(args.get("families")))
+                continue
+            if call_name == _LOAD_SKILL_TOOL_NAME:
+                if isinstance(args, Mapping):
+                    skill = str(args.get("skill_name") or "").strip()
+                    used.extend(SKILL_TOOL_FAMILIES.get(skill, ()))
                 continue
             for name in (call_name, getattr(response, "name", None) if response else None):
                 family = tool_family(name) if isinstance(name, str) else None
@@ -477,8 +502,9 @@ def load_tools(families: list[str], tool_context: Any = None) -> dict[str, Any]:
 load_tools.__doc__ = (
     "Load a family of tools before using it. Core tools are always loaded; call this "
     "first whenever the request needs a family below, then call the loaded tool in "
-    "the same turn. Loading is safe, does nothing visible, and stays loaded for the "
-    "rest of the conversation. Families:\n"
+    "the same turn (loading a domain skill with load_skill loads its families too). "
+    "Loading is safe, does nothing visible, and stays loaded for the rest of the "
+    "conversation. Families:\n"
     + "\n".join(f"- {family}: {summary}" for family, (summary, _) in TOOL_FAMILIES.items())
     + '\n\nArgs:\n  families: Family ids to load, for example ["calendar"].'
 )

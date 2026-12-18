@@ -42,7 +42,10 @@
       "family": "mail",
       "prompt": "write an email to my landlord about the leaking kitchen tap",
       "expected": [
-        "open_gmail_email_draft"
+        "open_gmail_email_draft",
+        "search_wiki",
+        "list_my_connections",
+        "search_my_contacts"
       ],
       "expected_family": "gmail",
       "connected": [
