@@ -38,6 +38,19 @@ _PENDING: dict[tuple[str, str, str], asyncio.Task] = {}
 _MAX_PENDING = 64
 _RECENT_TURNS = 4
 
+# Hussh Shared typed chat only. The hub route sets this flag on every request;
+# a Private Pod or on-device run never carries it and keeps its own policy.
+SHARED_CHAT_KEY = "temp:hussh:shared_hub_chat"
+_ATTEMPT_KEY = "temp:hussh:chat_summary_attempt"
+SHARED_SUMMARY_TOKENS = 24_000
+SHARED_SUMMARY_MESSAGES = 40
+SHARED_RECENT_MESSAGES = 10
+# The token trigger waits for two exchanges, so one long pasted document inside
+# the verbatim tail cannot start a new summary on every turn.
+_SHARED_MIN_FOLD_MESSAGES = 4
+# First summary of a very long old chat: the newest part that fits one call.
+_SHARED_SUMMARY_INPUT_CHARS = 400_000
+
 
 class SummaryResult(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -219,10 +232,68 @@ def _text(event: Any) -> str:
     )
 
 
-def summary_snapshot(session: Any) -> dict[str, Any] | None:
-    """A fixed prefix before four recent user turns, fenced by exact event content."""
-    from hushh_mcp.one_adk.consent_redaction import tagged_bundles
+def is_shared_chat(state: Any) -> bool:
+    """True only for a Hussh Shared typed-chat turn admitted by the hub route."""
+    return bool(state is not None and hasattr(state, "get") and state.get(SHARED_CHAT_KEY) is True)
 
+
+def _chat_messages(events: list[Any]) -> list[tuple[int, int]]:
+    """``(first event index, text bytes)`` per visible chat message.
+
+    Only what the person and One said counts. Tool calls, tool results, thoughts
+    and the memory packet are not messages, and the several text pieces One
+    writes around its tool calls in one turn are a single message.
+    """
+    messages: list[tuple[int, int]] = []
+    last: tuple[str, str] | None = None
+    for index, event in enumerate(events):
+        text = _text(event)
+        if not text.strip() or text.startswith("[CURRENT_TURN_CONTEXT]"):
+            continue
+        key = (event.author, str(event.invocation_id or _event_identity(event)))
+        size = len(text.encode("utf-8"))
+        if key == last:
+            start, total = messages[-1]
+            messages[-1] = (start, total + size)
+        else:
+            messages.append((index, size))
+        last = key
+    return messages
+
+
+def _invocation_start(events: list[Any], index: int) -> int:
+    invocation = events[index].invocation_id
+    if not invocation:
+        return index
+    return next(at for at, event in enumerate(events) if event.invocation_id == invocation)
+
+
+def shared_summary_boundary(session: Any) -> int | None:
+    """Where the next Hussh Shared summary should end, or None when none is due."""
+    covered = len(checkpoint_prefix(session, session.state.get(CHECKPOINT_KEY)) or [])
+    messages = [item for item in _chat_messages(session.events) if item[0] >= covered]
+    if len(messages) <= SHARED_RECENT_MESSAGES:
+        return None
+    tokens = math.ceil(sum(size for _, size in messages) / 4)
+    boundary = _invocation_start(session.events, messages[-SHARED_RECENT_MESSAGES][0])
+    folded = sum(1 for index, _ in messages if index < boundary)
+    due = len(messages) >= SHARED_SUMMARY_MESSAGES or (
+        tokens >= SHARED_SUMMARY_TOKENS and folded >= _SHARED_MIN_FOLD_MESSAGES
+    )
+    return boundary if due and boundary > covered else None
+
+
+def _newest_within(messages: list[dict], limit: int) -> list[dict]:
+    kept: list[dict] = []
+    for message in reversed(messages):
+        limit -= len(message["content"])
+        if kept and limit < 0:
+            break
+        kept.append(message)
+    return kept[::-1]
+
+
+def _recent_turns_boundary(session: Any) -> int | None:
     starts = [
         index
         for index, event in enumerate(session.events)
@@ -230,12 +301,20 @@ def summary_snapshot(session: Any) -> dict[str, Any] | None:
     ]
     if len(starts) <= _RECENT_TURNS:
         return None
-    boundary = starts[-_RECENT_TURNS]
-    invocation = session.events[boundary].invocation_id
-    if invocation:
-        boundary = next(
-            index for index, event in enumerate(session.events) if event.invocation_id == invocation
-        )
+    return _invocation_start(session.events, starts[-_RECENT_TURNS])
+
+
+def summary_snapshot(session: Any, *, boundary: int | None = None) -> dict[str, Any] | None:
+    """A fixed prefix before the recent messages, fenced by exact event content.
+
+    Without a boundary the prefix ends before the four most recent user turns.
+    """
+    from hushh_mcp.one_adk.consent_redaction import tagged_bundles
+
+    if boundary is None:
+        boundary = _recent_turns_boundary(session)
+    if boundary is None:
+        return None
     prefix = session.events[:boundary]
     if not prefix or not _event_identity(prefix[-1]):
         return None
@@ -502,6 +581,21 @@ def _record_usage(value: dict) -> None:
     record_chat_context_usage(value)
 
 
+def _schedule_shared_summary(context: Any, session: Any) -> bool:
+    """Start at most one background summary per turn; the reply never waits for it."""
+    state, invocation = context.state, str(context.invocation_id)
+    if state.get(_ATTEMPT_KEY) == invocation:
+        return False
+    state[_ATTEMPT_KEY] = invocation
+    boundary = shared_summary_boundary(session)
+    if boundary is None:
+        return False
+    snapshot = summary_snapshot(session, boundary=boundary)
+    if snapshot is not None:
+        snapshot["messages"] = _newest_within(snapshot["messages"], _SHARED_SUMMARY_INPUT_CHARS)
+    return _schedule(context, snapshot)
+
+
 def chat_memory_before_model(callback_context: Any, llm_request: Any) -> None:
     """Final root callback: account, schedule without awaiting, then fit context."""
     session = callback_context.session
@@ -534,7 +628,9 @@ def chat_memory_before_model(callback_context: Any, llm_request: Any) -> None:
         )
         method = "device_prefix_estimate"
     else:
-        if math.ceil(estimated_bytes * ratio) + reserve >= int(budget.context * 0.75):
+        if is_shared_chat(state):
+            pending = _schedule_shared_summary(callback_context, session)
+        elif math.ceil(estimated_bytes * ratio) + reserve >= int(budget.context * 0.75):
             pending = _schedule(callback_context, summary_snapshot(session))
         final_bytes = fit_recent_context(
             llm_request,
@@ -599,7 +695,9 @@ def chat_memory_after_model(callback_context: Any, llm_response: Any) -> None:
         measured = callback_context.state.get(_REQUEST_BYTES_KEY)
         if isinstance(measured, dict) and count > 0:
             callback_context.state[_CALIBRATION_KEY] = {**measured, "tokens": count}
-        if count + actual["outputReserveTokens"] >= int(actual["contextBudgetTokens"] * 0.75):
+        if not is_shared_chat(callback_context.state) and count + actual[
+            "outputReserveTokens"
+        ] >= int(actual["contextBudgetTokens"] * 0.75):
             actual["summaryPending"] = _schedule(
                 callback_context, summary_snapshot(callback_context.session)
             )

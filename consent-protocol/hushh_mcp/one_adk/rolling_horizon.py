@@ -366,6 +366,12 @@ def compact_horizon_before_model(callback_context: Any, llm_request: Any) -> Non
                 if any(a is not b for a, b in zip(parts, updated_parts, strict=False)):
                     contents[idx].parts = updated_parts
 
+    # One LLM summary replaces this digest for the chats that use it (chat_memory.py).
+    from hushh_mcp.one_adk.chat_memory import is_shared_chat
+
+    if is_shared_chat(getattr(callback_context, "state", None)):
+        return None
+
     # 3. Drop the oldest turns only in whole blocks, on the tool compaction turns.
     cut_turn_pos = history_cut_turns(len(user_turn_indices))
     if cut_turn_pos <= 0:
