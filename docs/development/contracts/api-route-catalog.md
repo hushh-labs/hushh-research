@@ -2736,16 +2736,10 @@ A mid-stream failure aborts the body without a success footer. The platform-awar
 account service accepts bulk JSON beyond the generic small-API 10 MiB cap, but
 requires the complete successful envelope and cancels stalled reads after 240
 seconds. Partial JSON never becomes an apparently complete encrypted backup.
-The Memory download preserves its existing readable-only fallback with explicit
-`meta.restorable_error` when the encrypted half fails and tells the person that
-the encrypted backup was not included. The browser download validates JSON grammar,
-UTF-8, all ten sections, the successful envelope and actual EOF incrementally.
-It composes the existing `meta/readable/restorable` file from Blob parts, excluding
-the top-level consent audit without parsing or reserializing encrypted history.
-The object-returning API remains available for compatibility. Browser Blob storage
-is proportional to file size and its backing store is implementation-dependent;
-this does not establish constant-memory downloads. Native HTTP and share-sheet
-base64 handling remain buffered. Downloaded-file restoration is not implemented.
+The Memory screen's **Download Memory** control does not use this bundle. It
+decrypts only the long-term memory document on the device and saves it as
+`memory.md`. The account export route itself is
+unchanged.
 
 Phone metadata refreshes cannot transfer a verified phone to another actor,
 regardless of their descriptive source. Only a server-validated Firebase phone
