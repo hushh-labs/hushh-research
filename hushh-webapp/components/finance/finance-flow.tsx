@@ -3997,8 +3997,14 @@ export function KaiFlow({
             userId={userId}
             vaultOwnerToken={effectiveVaultOwnerToken ?? ""}
             portfolioData={
-              (flowData.portfolioData ??
-                plaidPortfolioData ?? null) as PortfolioData | null
+              (financialResource?.activeSource === "plaid"
+                ? null
+                : financialResource?.statementPortfolio ??
+                  (flowData.portfolioData &&
+                  flowData.portfolioData !== plaidPortfolioData &&
+                  flowData.portfolioData !== financialResource?.plaidPortfolio
+                    ? flowData.portfolioData
+                    : null)) as PortfolioData | null
             }
             onReupload={handleReimport}
             section={dashboardSection}
