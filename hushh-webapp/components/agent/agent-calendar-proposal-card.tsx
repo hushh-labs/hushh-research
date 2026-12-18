@@ -38,6 +38,9 @@ export type AgentCalendarProposalCardProps = {
   startAt: string | null;
   endAt: string | null;
   timeZone?: string;
+  /** The server's owner-local date and time window, the same words the chat reply uses. */
+  dateLabel?: string;
+  timeWindow?: string;
   attendees: string[];
   location: string | null;
   description?: string | null;
@@ -140,6 +143,8 @@ export function AgentCalendarProposalCard({
   startAt,
   endAt,
   timeZone,
+  dateLabel,
+  timeWindow,
   attendees,
   location,
   description,
@@ -166,8 +171,16 @@ export function AgentCalendarProposalCard({
   const allDay = isCalendarCivilDate(startAt) && isCalendarCivilDate(endAt);
   const seconds = !allDay && startAt && endAt ? Math.round((Date.parse(endAt) - Date.parse(startAt)) / 1000) : 0;
   const duration = seconds > 0 ? `${Math.floor(seconds / 60)} min${seconds % 60 ? ` ${seconds % 60} sec` : ""}` : "";
-  const offset = !allDay && displayZone && startAt ? endAt ? calendarTimeZoneOffsetRange(displayZone, startAt, endAt) : calendarTimeZoneOffset(displayZone, startAt) : undefined;
-  const range = allDay ? formatAllDayRange(startAt, endAt) : [formatRange(startAt, endAt, displayZone), offset, duration].filter(Boolean).join(" · ");
+  // A time is never shown without its zone: with no review zone the device's own zone is named.
+  const offsetZone = displayZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const offset = !allDay && offsetZone && startAt ? endAt ? calendarTimeZoneOffsetRange(offsetZone, startAt, endAt) : calendarTimeZoneOffset(offsetZone, startAt) : undefined;
+  // Prefer the server's local labels so the card reads exactly like the chat reply (R207-10).
+  const serverRange = !allDay && dateLabel && timeWindow ? `${dateLabel}, ${timeWindow}` : "";
+  const range = allDay
+    ? formatAllDayRange(startAt, endAt)
+    : serverRange
+      ? [serverRange, duration].filter(Boolean).join(" · ")
+      : [formatRange(startAt, endAt, displayZone), offset, duration].filter(Boolean).join(" · ");
   const attendeeText = attendeeSummary(attendees);
   const reviewError = validationError || (!title || !startAt || !endAt || !accountId ? "This Calendar review is incomplete. Ask One to show the meeting again." : null);
 
