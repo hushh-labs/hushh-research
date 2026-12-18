@@ -709,8 +709,10 @@
   .brandName { font-size: var(--one-type-title-size); line-height: 22px; }
   .brandIcon, .avatar { width: 40px; height: 40px; }
   .avatar { font-size: var(--one-type-body-size); }
+  .accessory { max-width: calc(100vw - 210px); }
   .chip { font-size: var(--one-type-action-size); }
-  .chipEmail { max-width: 148px; }
+  .accessory .chipEmail,
+  .chipEmail { max-width: min(148px, calc(100vw - 252px)); }
   .brief { gap: 24px; }
   .card { padding: 14px; }
   .row { grid-template-columns: 40px minmax(0, 1fr); grid-template-areas: "icon text" ". action"; }
@@ -719,6 +721,7 @@
   .panel { padding-inline: 16px; }
 }
 @media (max-width: 350px) {
+  .accessory .chipEmail,
   .chipEmail { max-width: 104px; }
   .brief { --foundation-title2-size: var(--one-type-heading-size); --foundation-title3-size: var(--one-type-heading-size); }
 }
