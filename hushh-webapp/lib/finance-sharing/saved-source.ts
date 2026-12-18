@@ -1,9 +1,9 @@
-import { selectProfileFromFinancialDomain } from "@/lib/services/kai-profile-service";
-import { mapPortfolioToDashboardViewModel } from "@/components/kai/views/dashboard-data-mapper";
-import { getStatementSnapshots } from "@/lib/kai/brokerage/financial-sources";
-import { resolveFinancePortfolio } from "@/lib/kai/brokerage/resolve-portfolio-source";
-import { loadFinancialForVault } from "@/lib/kai/plaid-vault/vault-sync";
-import { KaiFinancialResourceService } from "@/lib/kai/kai-financial-resource";
+import { selectProfileFromFinancialDomain } from "@/lib/services/finance-profile-service";
+import { mapPortfolioToDashboardViewModel } from "@/components/finance/views/dashboard-data-mapper";
+import { getStatementSnapshots } from "@/lib/finance/brokerage/financial-sources";
+import { resolveFinancePortfolio } from "@/lib/finance/brokerage/resolve-portfolio-source";
+import { loadFinancialForVault } from "@/lib/finance/plaid-vault/vault-sync";
+import { KaiFinancialResourceService } from "@/lib/finance/finance-financial-resource";
 import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
 import { financeDigest, type FinanceSource } from "./contract";
 import { assertSavedSourceIntegrity } from "./advisor-source-integrity";

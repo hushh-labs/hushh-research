@@ -1,5 +1,5 @@
 import { ROUTES } from "@/lib/navigation/routes";
-import type { AppRuntimeState } from "@/lib/kai/actions/voice-types";
+import type { AppRuntimeState } from "@/lib/finance/actions/voice-types";
 
 export function runtimeState(
   overrides: Partial<AppRuntimeState> = {},

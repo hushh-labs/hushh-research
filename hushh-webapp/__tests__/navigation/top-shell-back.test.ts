@@ -24,12 +24,12 @@ describe("top shell back action", () => {
   });
   it.each(["debate", "summary", "detailed"])("closes the Finance %s selection before leaving Stocks", (view) => {
     expect(resolveTopShellBackAction({
-      pathname: "/one/kai", searchParams: new URLSearchParams({ tab: "analysis", view }),
+      pathname: "/one/finance", searchParams: new URLSearchParams({ tab: "analysis", view }),
       sectionOrigin: null,
     })).toEqual({ href: ROUTES.KAI_ANALYSIS, mode: "replace", transitionMode: "contextual" });
   });
 
-  it.each([ROUTES.KAI_PORTFOLIO, "/one/kai/portfolio/sources"])("returns a Finance import to its opening screen %s", (from) => {
+  it.each([ROUTES.KAI_PORTFOLIO, "/one/finance/portfolio/sources"])("returns a Finance import to its opening screen %s", (from) => {
     const url = new URL(buildKaiImportRoute(from), "https://app.test");
     expect(resolveTopShellBackAction({ pathname: url.pathname, searchParams: url.searchParams })?.href).toBe(from);
     expect(buildKaiImportRoute("https://outside.invalid")).toBe(ROUTES.KAI_IMPORT);

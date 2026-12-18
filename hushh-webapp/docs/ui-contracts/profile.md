@@ -252,9 +252,9 @@ Web edit mode hides its own Back button; it has no equivalent wizard-step
 Back layer in the inspected hook. Native Back closes the horizon decision,
 then moves to the previous question, then parent. Unavailable web content
 asks to reopen; native provides **Try again**. Owners:
-[panel](../../components/profile/profile-kai-preferences-panel.tsx),
-[wizard](../../components/kai/onboarding/KaiPreferencesWizard.tsx), and
-[wizard model](../../components/kai/onboarding/use-kai-preferences-wizard.ts).
+[panel](../../components/profile/profile-finance-preferences-panel.tsx),
+[wizard](../../components/finance/onboarding/FinancePreferencesWizard.tsx), and
+[wizard model](../../components/finance/onboarding/use-finance-preferences-wizard.ts).
 
 ## Security, vault methods, and devices
 

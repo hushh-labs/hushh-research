@@ -11,7 +11,7 @@ import {
   nowSidePaneTimestamp,
   requestOtherSidePanesClose,
 } from "@/components/app-ui/side-pane-surface";
-import { VoiceSurfaceActivityBoundary } from "@/lib/kai/actions/voice-surface-activity";
+import { VoiceSurfaceActivityBoundary } from "@/lib/finance/actions/voice-surface-activity";
 
 afterEach(() => {
   cleanup();

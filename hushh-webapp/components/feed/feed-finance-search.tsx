@@ -14,10 +14,10 @@ import {
   type FinanceFeedRecord,
 } from "@/lib/feed/finance-records";
 import { historicalFundingTerms, loadHistoricalFunding } from "@/lib/feed/historical-funding";
-import { vaultConnections } from "@/lib/kai/plaid-vault/vault-sync";
+import { vaultConnections } from "@/lib/finance/plaid-vault/vault-sync";
 import { feedInstitutionHref, historicalFundingFeedHref } from "@/lib/feed/source-routes";
 import { useFinanceShareContext } from "@/lib/finance-sharing/use-finance-share-context";
-import { KaiHistoryService } from "@/lib/services/kai-history-service";
+import { KaiHistoryService } from "@/lib/services/finance-history-service";
 import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge-model-service";
 
 const RECORD_ICON = {

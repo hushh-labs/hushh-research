@@ -200,17 +200,28 @@ export function useStaleResource<T>({
     });
   }, [cache, cacheKey, commitSnapshotAndData, resourceGeneration, retainOnInvalidate]);
 
+  const renderedRequestKeyRef = useRef(requestKey);
+
   useEffect(() => {
+    const requestKeyChanged = renderedRequestKeyRef.current !== requestKey;
+    renderedRequestKeyRef.current = requestKey;
     const nextSnapshot = cache.peek<T>(cacheKey);
     activeRefreshIdRef.current = null;
     setRenderedRequestKey((prev) => (prev === requestKey ? prev : requestKey));
-    commitSnapshotAndData(nextSnapshot, nextSnapshot?.data ?? null);
-    const nextLoading = enabled && !nextSnapshot;
+    const keepRetainedOnEnabledToggle =
+      !requestKeyChanged &&
+      retainOnInvalidate &&
+      !nextSnapshot &&
+      dataRef.current !== null;
+    if (!keepRetainedOnEnabledToggle) {
+      commitSnapshotAndData(nextSnapshot, nextSnapshot?.data ?? null);
+    }
+    const nextLoading = enabled && !nextSnapshot && !keepRetainedOnEnabledToggle;
     setLoading((prev) => (prev === nextLoading ? prev : nextLoading));
     setRefreshing((prev) => (prev ? false : prev));
     setInvalidated((prev) => (prev ? false : prev));
     setError((prev) => (prev === null ? prev : null));
-  }, [cache, cacheKey, commitSnapshotAndData, enabled, requestScope, requestKey]);
+  }, [cache, cacheKey, commitSnapshotAndData, enabled, requestScope, requestKey, retainOnInvalidate]);
 
   const refresh = useCallback(
     async (options?: { force?: boolean }) => {

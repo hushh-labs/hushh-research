@@ -19,7 +19,7 @@ import {
   type AgentConversationOutcome,
 } from "@/lib/agent/agent-voice-settings";
 import { ROUTES } from "@/lib/navigation/routes";
-import { snapKaiBottomChromeVisible } from "@/lib/navigation/kai-bottom-chrome-visibility";
+import { snapKaiBottomChromeVisible } from "@/lib/navigation/finance-bottom-chrome-visibility";
 import {
   buildSiriOneVoiceLoginRoute,
   resolveSiriOneVoiceHandoffState,

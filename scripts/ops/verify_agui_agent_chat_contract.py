@@ -31,7 +31,7 @@ FORBIDDEN_AGENT_CLIENT = (
 
 def main() -> int:
     failures: list[str] = []
-    retired = ROOT / "consent-protocol/api/routes/kai/agent_chat.py"
+    retired = ROOT / "consent-protocol/api/routes/finance/agent_chat.py"
     if retired.exists():
         failures.append(f"retired route exists: {retired.relative_to(ROOT)}")
     for root in RUNTIME_ROOTS:
