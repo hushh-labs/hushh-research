@@ -235,6 +235,16 @@ def test_incident_admission_precedes_runtime_mutation_and_keeps_main_qualificati
         if name in {"validate-dispatch", "verify-current-production"}:
             assert "uses" not in job
             continue
+        if name == "release-control-center":
+            # Read-only Control Center refresh: describes Cloud Run, writes only the issue.
+            assert job["uses"] == "./.github/workflows/release-control-center-sync.yml"
+            assert job["permissions"] == {
+                "contents": "read",
+                "id-token": "write",
+                "issues": "write",
+            }
+            assert "secrets" not in job and "with" not in job
+            continue
         boundary = next(step for step in job["steps"] if step.get("id") == "dispatch-authority")
         assert "production_emergency.py dispatch" in boundary["run"]
 

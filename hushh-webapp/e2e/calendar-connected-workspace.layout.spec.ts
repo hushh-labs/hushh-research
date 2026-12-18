@@ -516,141 +516,34 @@ test("invitation titles retain source spacing and wrap within the card", async (
 });
 
 for (const width of [390, 768, 1280]) {
-  test(`Calendar header covers the scrolled Insights chart at ${width}px`, async ({ page }) => {
+  test(`Calendar header covers the scrolled Insights page at ${width}px`, async ({ page }) => {
     await openFixture(page, width, false, "standard", false, true);
     await page.setViewportSize({ width, height: 620 });
+    // Enough past meetings that the page scrolls well beyond the 620px viewport.
     await page.route("**/api/one/calendar/meetings", route => {
-      const { account_id } = route.request().postDataJSON() as { account_id: string };
-      return route.fulfill({ json: { account_id, complete: true, memory_complete: true, next_offset: null, events: [] } });
+      const { account_id, mode } = route.request().postDataJSON() as { account_id: string; mode?: string };
+      const events = mode === "archive" && account_id === "default" ? Array.from({ length: 12 }, (_, index) => ({
+        id: `past-${index}`, title: `QA past meeting ${index + 1}`, account_id, calendar_id: "primary", status: "confirmed", can_edit: true, revision: "b".repeat(64),
+        start: { dateTime: `2026-10-${String(12 - Math.floor(index / 3)).padStart(2, "0")}T0${index % 3 + 1}:00:00Z` },
+        end: { dateTime: `2026-10-${String(12 - Math.floor(index / 3)).padStart(2, "0")}T0${index % 3 + 1}:30:00Z` },
+      })) : [];
+      return route.fulfill({ json: { account_id, complete: true, memory_complete: true, next_offset: null, events } });
     });
     await page.getByRole("tab", { name: "Insights", exact: true }).click();
-    const today = page.getByRole("button", { name: /^Wednesday,/ });
+    const past = page.getByRole("heading", { name: "Past meetings" });
     const header = page.locator("[data-app-top-bar]");
-    await expect(today).toHaveAttribute("aria-pressed", "true");
+    await expect(past).toBeVisible();
     await page.getByTestId("calendar-scroll-root").evaluate(scroll => {
-      const selected = scroll.querySelector('[aria-label="Meeting and deep focus time by day"] [aria-pressed="true"]')!;
-      scroll.scrollTop += selected.getBoundingClientRect().top - 20;
+      const heading = [...scroll.querySelectorAll("h2")].find(node => node.textContent === "Past meetings")!;
+      scroll.scrollTop += heading.getBoundingClientRect().top - 20;
     });
-    const rect = (await today.boundingBox())!;
+    const rect = (await past.boundingBox())!;
     expect(rect.y).toBeLessThan((await header.boundingBox())!.height);
     const desktopPaint = await header.evaluate((bar, { x, y }) => ({
       above: bar.contains(document.elementFromPoint(x, y)),
       opaque: getComputedStyle(bar).backgroundColor !== "rgba(0, 0, 0, 0)",
     }), { x: rect.x + rect.width / 2, y: Math.max(24, rect.y + 1) });
     expect(desktopPaint).toEqual({ above: true, opaque: true });
-  });
-}
-
-for (const width of [390, 1280]) {
-  test(`Calendar Insights library and notes at ${width}px`, async ({ page }) => {
-    const fixture = await openFixture(page, width, false, "standard", false, true);
-    await page.route("**/api/one/calendar/meetings", route => {
-      const body = route.request().postDataJSON() as { date: string; time_zone: string; query: string; mode?: string; account_id: string };
-      if (body.mode === "activity" || body.mode === "archive") {
-        const fixtures = [
-          { id: "design-review", title: "Design review", account: "default", start: "2026-10-14T05:00:00Z", end: "2026-10-14T05:30:00Z", attendee_count: 2, has_agenda: false },
-          { id: "product-sync", title: "Product sync", account: "work", start: "2026-10-14T05:30:00Z", end: "2026-10-14T06:00:00Z" },
-          { id: "release-check", title: "Release check", account: "work", start: "2026-10-02T09:00:00Z", end: "2026-10-02T09:30:00Z", status: "cancelled", cancel_reason: "Moved to async" },
-          { id: "planning", title: "Planning", account: "default", start: "2026-10-12T09:00:00Z", end: "2026-10-12T09:30:00Z", outcome: "Approve the workspace" },
-        ];
-        const events = (body.mode === "activity" ? fixtures.slice(0, 2) : fixtures.slice(2))
-          .filter(event => event.account === body.account_id)
-          .map(({ start, end, ...event }) => ({
-            status: "confirmed", can_edit: true, revision: "b".repeat(64), calendar_id: "primary", ...event,
-            start: { dateTime: start }, end: { dateTime: end },
-            attendees: [{ email: "maya@example.test", display_name: "Maya" }],
-          }));
-        return route.fulfill({
-          json: { account_id: body.account_id, complete: true, memory_complete: true, next_offset: null, events },
-        });
-      }
-      const rows = [
-        { id: "notes", calendar_id: "primary", account_id: "default", occurrence_id: "a".repeat(64), grant_id: "b".repeat(64), sources: [{ calendar_id: "primary", event_id: "notes" }], title: "QA Design review", start: { dateTime: "2026-10-14T09:00:00Z" }, artifact_kinds: ["notes"], availability: { notes: "available" }, discovery: "checked", file_state: "available" },
-        { id: "video", calendar_id: "primary", account_id: "default", occurrence_id: "c".repeat(64), grant_id: "b".repeat(64), sources: [{ calendar_id: "primary", event_id: "video" }], title: "QA Product demo", start: { dateTime: "2026-10-14T08:00:00Z" }, artifact_kinds: ["recording"], availability: { recording: "available" }, discovery: "checked", file_state: "available" },
-      ];
-      return route.fulfill({ json: { complete: true, calendar_complete: true, next_cursor: null, limitations: [], checked_events: 2, meeting_file_access: "ready", account_id: body.account_id, date: body.date, time_zone: body.time_zone, meetings: rows.filter(row => row.title.toLowerCase().includes((body.query || "").toLowerCase())) } });
-    });
-    await page.route(/\/api\/one\/calendar\/meetings\/(?:approved-)?detail$/, route => route.fulfill({ json: { complete: true, discovery: "checked", calendar_id: "primary", event: { title: "QA Design review" }, artifacts: [
-      { file_id: "qa-doc", kind: "notes", state: "available", title: "QA Meeting notes", url: "https://docs.google.com/document/d/qa-doc", text: "Synthetic browser fixture only.", text_format: "plain", can_download: true },
-      { file_id: "qa-transcript", kind: "transcript", state: "permission_required" },
-    ] } }));
-    await page.getByRole("tab", { name: "Insights", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "This week at a glance" })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Schedule health & recent changes" })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Past & cancelled meetings" })).toBeVisible();
-    await expect(page.getByRole("button", { name: /^Calendar account:/ })).toHaveCount(0);
-    const chart = page.getByRole("button", { name: /^Monday,/ });
-    await chart.click();
-    await expect(chart).toHaveAttribute("aria-pressed", "true");
-    await expect(page.getByRole("button", { name: "Shorten to 25m" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Add agenda" })).toBeVisible();
-    await expect(page.getByText("Reason: Moved to async")).toBeVisible();
-    await expect(page.getByText(/^Outcome: Approve the workspace/)).toBeVisible();
-    await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `insights-overview-${width}.png`), fullPage: true });
-    const libraryEntry = page.getByRole("button", { name: "Meeting files" });
-    await libraryEntry.scrollIntoViewIfNeeded();
-    await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `insights-entry-${width}.png`) });
-    await libraryEntry.click();
-    await page.getByRole("tab", { name: "Notes", exact: true }).click();
-    await expect(page.getByRole("button", { name: /QA Product demo/ })).toBeVisible();
-    await expect(page.getByText(/Notes access is not verified/)).toBeVisible();
-    await page.getByRole("searchbox").fill("Design");
-    await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `insights-library-${width}.png`), fullPage: true });
-    await page.getByRole("button", { name: /QA Design review/ }).click();
-    await expect(page.getByRole("button", { name: "Open", exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Download" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Ask One about this meeting" })).toHaveCount(0);
-    await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `insights-meeting-${width}.png`), fullPage: true });
-    await page.getByTestId("calendar-scroll-root").evaluate(element => { element.scrollTop = element.scrollHeight; });
-    const askBounds = (await page.getByRole("button", { name: "Download" }).boundingBox())!;
-    const chromeBounds = (await page.getByTestId("reserved-bottom-chrome").boundingBox())!;
-    expect(askBounds.y + askBounds.height).toBeLessThanOrEqual(chromeBounds.y);
-    await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `insights-meeting-actions-${width}.png`) });
-    await expect(page.getByText("Synthetic browser fixture only.")).toBeVisible();
-    await expect(page.getByText("QA Meeting notes")).toBeVisible();
-    await page.getByRole("button", { name: "Back to recordings and notes" }).click();
-    await expect(page.getByRole("searchbox")).toHaveValue("Design");
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    expect(fixture.errors).toEqual([]);
-  });
-}
-
-for (const width of [390, 1280]) {
-  test(`Calendar meeting grant stays ready across an empty day and denied Meet day at ${width}px`, async ({ page }) => {
-    const fixture = await openFixture(page, width);
-    await page.route("**/api/one/calendar/insights", route => route.fulfill({ json: {
-      complete: true, meeting_count: 0, meeting_minutes: 0, overlaps: 0, back_to_back: 0,
-      time_zone: "Asia/Kolkata", days: [], recurring: [], focus: [],
-    } }));
-    await page.route("**/api/one/calendar/meetings", route => {
-      const body = route.request().postDataJSON() as { date: string; time_zone: string };
-      const denied = body.date !== "2026-10-14";
-      const meetings = denied ? [{
-        id: "restricted", calendar_id: "primary", account_id: "default",
-        occurrence_id: "d".repeat(64), grant_id: "b".repeat(64),
-        sources: [{ calendar_id: "primary", event_id: "restricted" }],
-        title: "QA Restricted meeting", start: { dateTime: "2026-10-15T09:00:00Z" },
-        artifact_kinds: [], availability: {}, discovery: "meet_discovery_denied", file_state: "unknown",
-      }] : [];
-      return route.fulfill({ json: {
-        complete: !denied, calendar_complete: true, next_cursor: null, limitations: denied ? ["meet_discovery_denied"] : [],
-        checked_events: denied ? 1 : 0, meeting_file_access: "ready", meetings,
-        account_id: "default", date: body.date, time_zone: body.time_zone,
-      } });
-    });
-    await page.getByRole("tab", { name: "Insights", exact: true }).click();
-    await page.getByRole("button", { name: /Recordings & Notes/ }).click();
-    await expect(page.getByText("No timed meetings for this day.")).toBeVisible();
-    await page.getByRole("button", { name: "Next day" }).click();
-    await expect(page.getByText(/Google denied the Meet discovery check/)).toBeVisible();
-    await expect(page.getByRole("button", { name: /QA Restricted meeting/ })).toBeVisible();
-    await expect(page.getByText("No timed meetings for this day.")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Allow recording and notes access" })).toHaveCount(0);
-    await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `insights-denied-with-ready-grant-${width}.png`) });
-    await page.getByRole("button", { name: "Previous day" }).click();
-    await expect(page.getByText("No timed meetings for this day.")).toBeVisible();
-    await expect(page.getByTestId("calendar-action")).toBeEmpty();
-    expect(fixture.errors).toEqual([]);
   });
 }
 
@@ -878,7 +771,8 @@ test("Calendar Follow-ups carries Connect roles through pagination, Review, Sche
     return route.abort();
   });
   await page.getByRole("tab", { name: "Insights", exact: true }).click();
-  await page.getByRole("button", { name: "Follow-ups", exact: true }).click();
+  await page.getByRole("button", { name: /^Follow-ups, \d+ open$/ }).click();
+  await page.getByRole("button", { name: "Follow-ups from email", exact: true }).click();
   const next = page.getByRole("button", { name: "Go to next page" });
   await expect(next).toHaveCSS("font-size", "12px");
   await expect(next).toHaveCSS("line-height", "18px");

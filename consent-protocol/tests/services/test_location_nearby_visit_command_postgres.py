@@ -423,3 +423,53 @@ async def test_late_old_checkout_cannot_close_new_active_visit(db, monkeypatch):
     ).data == [{"ended_at": None}]
     nearby = OneLocationNearbyPresenceService(store=store, place_rating_factory=lambda: service)
     assert nearby.checkout(user_id="owner")["reviewPrompt"]["visitId"] == str(current)
+
+
+@pytest.mark.asyncio
+async def test_expire_due_closes_open_visit_under_trigger_219_and_allows_fresh_repeat_visit(
+    db, monkeypatch
+):
+    store, values, _, _, _ = await nearby_command(db, monkeypatch)
+    service = rating_fixture(db, monkeypatch)
+    values.pop("command_operation_id")
+    store.upsert_presence(**{**values, "prepared_rating_visit": prepared(service, "venue-a")})
+    first_visit = db.execute_raw("SELECT id, ended_at FROM one_location_nearby_visits").data
+    assert len(first_visit) == 1
+    assert first_visit[0]["ended_at"] is None
+
+    db.execute_raw(
+        """
+        UPDATE one_location_nearby_presences
+        SET checked_in_at = NOW() - INTERVAL '35 minutes',
+            expires_at = NOW() - INTERVAL '5 minutes'
+        """
+    )
+    db.execute_raw(
+        """
+        UPDATE one_location_nearby_visits
+        SET checked_in_at = NOW() - INTERVAL '35 minutes'
+        WHERE id = :id
+        """,
+        {"id": first_visit[0]["id"]},
+    )
+    assert store._expire_due() == 1
+    assert db.execute_raw(
+        "SELECT status, rating_visit_id FROM one_location_nearby_presences"
+    ).data == [{"status": "expired", "rating_visit_id": None}]
+    closed = db.execute_raw(
+        "SELECT id, ended_at FROM one_location_nearby_visits WHERE id = :id",
+        {"id": first_visit[0]["id"]},
+    ).data
+    assert len(closed) == 1
+    assert closed[0]["ended_at"] is not None
+
+    # A repeat check-in at the exact same venue now opens a fresh visit row instead of
+    # colliding with an unclosed prior visit.
+    store.upsert_presence(**{**values, "prepared_rating_visit": prepared(service, "venue-a")})
+    visits = db.execute_raw("SELECT id, ended_at FROM one_location_nearby_visits").data
+    assert len(visits) == 2
+    by_id = {v["id"]: v for v in visits}
+    assert by_id[first_visit[0]["id"]]["ended_at"] is not None
+    fresh_visits = [v for v in visits if v["id"] != first_visit[0]["id"]]
+    assert len(fresh_visits) == 1
+    assert fresh_visits[0]["ended_at"] is None
