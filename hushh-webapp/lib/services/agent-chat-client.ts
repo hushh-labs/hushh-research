@@ -1464,10 +1464,10 @@ const SERVER_TOOL_PRESENTATION: Record<
     message: "Checking Google Drive access.",
     activity: "Checking Drive access",
   },
-  activate_capability_pack: {
+  load_tools: {
     label: "Capabilities",
-    message: "Loaded domain capabilities.",
-    activity: "Loading capabilities",
+    message: "Loaded the tools for this request.",
+    activity: "Loading tools",
   },
   edit_file: {
     label: "Private Files",
