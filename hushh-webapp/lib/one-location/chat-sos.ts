@@ -49,7 +49,7 @@ function currentOwner(session: OwnerSession, generation = LocationBus.getAccount
 }
 
 function requireCurrent(isCurrent: () => boolean) {
-  if (!isCurrent()) throw new Error("The Location session changed. Open Save My Soul again.");
+  if (!isCurrent()) throw new Error("The Location session changed. Open SMS again.");
 }
 
 async function readActiveAlert({ ownerId, token }: OwnerSession) {
@@ -106,7 +106,7 @@ export async function sendChatSos(session: OwnerSession & {
 }): Promise<ChatSosDelivery> {
   const { ownerId, token, review, note } = session;
   if (review.ownerId !== ownerId) throw new Error("Review your own emergency contacts first.");
-  if (alertGrantIds(review).length) throw new Error("Save My Soul is already active.");
+  if (alertGrantIds(review).length) throw new Error("SMS alert is already active.");
   const reviewedReady = review.recipients.filter(isSosShareReadyRecipient);
   if (!reviewedReady.length) throw new Error("No emergency contacts are ready to receive an alert.");
   const isCurrent = currentOwner(session, review.generation);
@@ -130,7 +130,7 @@ export async function sendChatSos(session: OwnerSession & {
       loadChatSosReview({ ownerId, token, isCurrent }),
     ]);
     requireCurrent(isCurrent);
-    if (alertGrantIds(fresh).length) throw new Error("Save My Soul is already active. Review the current alert here.");
+    if (alertGrantIds(fresh).length) throw new Error("SMS alert is already active. Review the current alert here.");
     const recipients = fresh.recipients.filter(isSosShareReadyRecipient);
     const reviewedKeys = new Map(reviewedReady.map((person) => [person.userId, person.keyId]));
     if (!sameSet(review.contactUserIds, fresh.contactUserIds) || recipients.length !== reviewedKeys.size ||

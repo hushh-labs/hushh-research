@@ -141,9 +141,9 @@ export function LocationChatSettings({ token, ownerId, onChanged, autoApprovalIn
   const askTurnOff = (includeSos: boolean) => {
     setReview({
       description: includeSos
-        ? "Save My Soul is active. Turn off Location sharing and stop the emergency share too?"
+        ? "SMS alert is active. Turn off Location sharing and stop the emergency share too?"
         : "Turn off Location sharing? It ends active shares and links, and recipients are notified.",
-      label: includeSos ? "Turn off including Save My Soul" : "Turn off",
+      label: includeSos ? "Turn off including SMS alert" : "Turn off",
       run: (signal) => patchAccount({ sharingState: "off", includeSos }, signal),
     });
   };
@@ -216,7 +216,7 @@ export function LocationChatSettings({ token, ownerId, onChanged, autoApprovalIn
   const askDeviceResume = () => {
     setPermissionIssue(null);
     setReview({
-      description: "Resume updates from this device? This can restart any active shares, including Save My Soul. Your account sharing setting stays as you chose it.",
+      description: "Resume updates from this device? This can restart any active shares, including SMS alerts. Your account sharing setting stays as you chose it.",
       label: "Resume updates",
       run: async (signal) => {
         signal.throwIfAborted();
