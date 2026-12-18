@@ -71,6 +71,22 @@ function Block({ block, startHour, hours, events, accounts, accountIds, now, zon
  * meeting is in view without hunting. The red current-time line sits behind the meeting blocks, which carry
  * the meeting's tint and an identity dot for the account that owns it.
  */
+/**
+ * The day timeline while its meetings load: the same card, at the same height and radius, with the hour
+ * rules drawn, so the settled timeline replaces it in place instead of growing out of a different shape.
+ */
+export function CalendarDayTimelineSkeleton() {
+  return <div className={styles.card} data-calendar-timeline-skeleton aria-hidden="true">
+    <div className={styles.scroller}>
+      <div className={styles.loadingPlot}>
+        {Array.from({ length: 5 }, (_, index) => <i key={index} className={styles.loadingRule} style={{ top: `${index * 25}%` }} />)}
+        <span className={styles.loadingBlock} style={{ top: "12%", height: "16%" }} />
+        <span className={styles.loadingBlock} style={{ top: "48%", height: "22%" }} />
+      </div>
+    </div>
+  </div>;
+}
+
 export function CalendarDayTimeline({ layout, accounts, accountIds, now, zone, date, today, nextKey, multiAccount, selectedKey, onOpen, emptyText }: {
   layout: TimelineLayout; accounts: CalendarBoardAccount[]; accountIds: string[]; now: number; zone: string; date: string; today: string; nextKey: string | null;
   multiAccount: boolean; selectedKey: string | null; emptyText: string;

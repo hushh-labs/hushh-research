@@ -249,6 +249,40 @@ describe("VaultFlow quick-unlock trust (native: automatic only after a success o
     expect(trustLoadMock).toHaveBeenCalledWith("user-trust");
   });
 
+  // A destructive escape must not flash through a transient state. While an
+  // unlock is running it keeps its place but is not visible or reachable; the
+  // settled form shows it in the same place, so nothing moves.
+  it("keeps Delete account and start fresh out of view while Unlocking runs", async () => {
+    nativePasskeyPrimary();
+    trustLoadMock.mockResolvedValue(null);
+    unlockWithMethodMock.mockImplementation(() => new Promise(() => {}));
+
+    render(<VaultFlow user={user} onSuccess={vi.fn()} onSignOut={vi.fn()} />);
+
+    const field = await screen.findByLabelText("Vault password");
+    expect(screen.getByTestId("vault-delete-and-start-fresh")).toBeEnabled();
+    fireEvent.change(field, { target: { value: "a-passphrase" } });
+    fireEvent.click(screen.getByRole("button", { name: "Unlock" }));
+    expect(await screen.findByText(/Unlocking\.\.\./)).toBeTruthy();
+    const link = screen.getByTestId("vault-delete-and-start-fresh");
+    expect(link).toBeDisabled();
+    expect(link.closest("[data-vault-destructive-escape]")).toHaveAttribute("aria-hidden", "true");
+    expect(link.closest("[data-vault-destructive-escape]")).toHaveClass("invisible");
+  });
+
+  it("shows Delete account and start fresh on the settled unlock form", async () => {
+    nativePasskeyPrimary();
+    trustLoadMock.mockResolvedValue(null);
+
+    render(<VaultFlow user={user} onSuccess={vi.fn()} onSignOut={vi.fn()} />);
+
+    expect(await screen.findByLabelText("Vault password")).toBeTruthy();
+    const link = screen.getByTestId("vault-delete-and-start-fresh");
+    expect(link).toBeEnabled();
+    expect(link.closest("[data-vault-destructive-escape]")).not.toHaveAttribute("aria-hidden");
+    expect(link.closest("[data-vault-destructive-escape]")).not.toHaveClass("invisible");
+  });
+
   it("treats a record for another method as no record", async () => {
     nativePasskeyPrimary();
     trustLoadMock.mockResolvedValue({
