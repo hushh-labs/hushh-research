@@ -40,6 +40,7 @@ from hushh_mcp.one_adk import (
 from hushh_mcp.one_adk.agui_turn_timing import TimedADKAgent
 from hushh_mcp.one_adk.files_agent import build_files_agent
 from hushh_mcp.one_adk.tool_scoping import (
+    CONNECTOR_FRONT_DOORS,
     CORE_TOOLS,
     TOOL_FAMILIES,
     load_tools,
@@ -185,13 +186,15 @@ def test_private_files_stay_core_and_drive_joins_only_from_state() -> None:
         scope_tools_on_use_before_model(ctx, req)
         return {d.name for d in req.config.tools[0].function_declarations}
 
+    # Drive is connected here, so only its front-door entry tool is declared.
+    door = {CONNECTOR_FRONT_DOORS["drive"]}
     private_kept = run_scope("find my hushh recovery key in /one/files", SimpleNamespace(state={}))
     assert "files" in private_kept
-    assert drive_tools.isdisjoint(private_kept)
+    assert (drive_tools - door).isdisjoint(private_kept)
 
     # Wording alone never loads Drive; the model's load_tools call does.
     worded = run_scope("ask Kushal for his 2026 Schwab pdf statement", SimpleNamespace(state={}))
-    assert drive_tools.isdisjoint(worded)
+    assert (drive_tools - door).isdisjoint(worded)
     loaded_ctx = SimpleNamespace(state={})
     load_tools(["drive_read", "drive_write"], tool_context=loaded_ctx)
     assert drive_tools <= run_scope("ask Kushal for his 2026 Schwab pdf statement", loaded_ctx)

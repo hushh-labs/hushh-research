@@ -212,8 +212,11 @@ These paths should remain deterministic by design:
 - root One tool surface: `one_adk/tool_scoping.py` declares a fixed core set on
   every model call and adds a tool family (one per connector or product area)
   only from session state: a tool of that family was called in this
-  conversation, One called `load_tools` naming it, or the typed
-  `connectorContinuation` provider marks a just-connected connector. It never
+  conversation, One called `load_tools` naming it or loaded its domain skill,
+  or the typed `connectorContinuation` provider marks a just-connected
+  connector. Large connectors split into read and write families (a read never
+  declares writes); a connected Workspace connector keeps one front-door entry
+  tool declared with the core. It never
   reads the person's words; the keyword packs it replaced are retired. The
   family list is stored per conversation (`hussh:one_tool_families`), only
   grows, and is emitted core first then families in join order, so the cached
