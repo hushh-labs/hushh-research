@@ -839,13 +839,25 @@ _SHARE_LANE_MATCH_SQL = """
 
 
 def _share_lane_match_sql(alias: str = "", *, pin: bool = False) -> str:
-    """Keep live, one-time pin, and emergency replacement lanes independent."""
+    """Keep live, one-time, and emergency replacement lanes independent.
+
+    A one-time grant is a pin or any grant sent with share_mode 'static_pin'
+    (for example an arrival check-in). Sending one never ends or shortens a
+    live share with the same person, and a new live share leaves it alone.
+    """
     qualifier = f"{alias}." if alias else ""
-    pin_operator = "=" if pin else "<>"
-    return (
-        _SHARE_LANE_MATCH_SQL.format(alias=qualifier)
-        + f" AND COALESCE({qualifier}metadata->>'share_kind', '') {pin_operator} 'pin'"
+    one_time = (
+        f"(COALESCE({qualifier}metadata->>'share_kind', '') = 'pin'"
+        f" OR COALESCE({qualifier}metadata->>'share_mode', '') = 'static_pin')"
     )
+    return _SHARE_LANE_MATCH_SQL.format(alias=qualifier) + (
+        f" AND {one_time}" if pin else f" AND NOT {one_time}"
+    )
+
+
+def _is_one_time_grant(share_kind: str | None, share_mode: str | None) -> bool:
+    """Match the one-time lane of ``_share_lane_match_sql``."""
+    return share_kind == "pin" or str(share_mode or "").strip().lower() == "static_pin"
 
 
 def _scheduled_lane_match_sql(*, future_scheduled: bool, alias: str = "") -> str:
@@ -6827,7 +6839,7 @@ class OneLocationAgentService:
                         # below is a module-level constant of static SQL text and the
                         # lane itself is BOUND as `:is_sos_lane`; nothing
                         # caller-supplied reaches this statement.
-                        + _share_lane_match_sql()
+                        + _share_lane_match_sql(pin=bool(params.get("is_one_time")))
                         + _scheduled_lane_match_sql(
                             future_scheduled=bool(params.get("is_future_scheduled"))
                         )
@@ -7165,9 +7177,7 @@ class OneLocationAgentService:
                 new_grant_id=str(grant.get("id") or ""),
                 is_sos_lane=_is_sos_lane(resolved_kind),
             )
-            if reason != "request_approved" and (
-                resolved_kind != "sos" or notify_without_location
-            ):
+            if reason != "request_approved" and (resolved_kind != "sos" or notify_without_location):
                 self._send_location_share_created_notification(
                     grant=grant,
                     owner_user_id=owner_user_id,
@@ -7315,6 +7325,7 @@ class OneLocationAgentService:
             "recipient_key_id": key_id,
             "is_sos_lane": is_sos_lane,
             "is_future_scheduled": is_future_scheduled,
+            "is_one_time": _is_one_time_grant(resolved_kind, normalized_share_mode),
             "capability_scopes": _json_param(LOCATION_CAPABILITY_SCOPES),
             "duration_hours": duration,
             "expires_at": expires_at,
@@ -7361,7 +7372,9 @@ class OneLocationAgentService:
                 # is a module-level constant of static SQL text and the lane itself is
                 # BOUND as `:is_sos_lane`; nothing caller-supplied reaches this
                 # statement.
-                + _share_lane_match_sql()
+                + _share_lane_match_sql(
+                    pin=_is_one_time_grant(resolved_kind, normalized_share_mode)
+                )
                 + _scheduled_lane_match_sql(future_scheduled=is_future_scheduled)
                 + """
                 RETURNING id
@@ -7811,7 +7824,7 @@ class OneLocationAgentService:
             # is a module-level constant of static SQL text with a fixed alias
             # substituted, and the lane itself is BOUND as `:is_sos_lane`; nothing
             # caller-supplied reaches this statement.
-            + _share_lane_match_sql("g", pin=resolved_kind == "pin")
+            + _share_lane_match_sql("g", pin=_is_one_time_grant(resolved_kind, share_mode))
             + _scheduled_lane_match_sql(future_scheduled=False, alias="g")
             + """
                 AND EXISTS (SELECT 1 FROM eligible_recipient)

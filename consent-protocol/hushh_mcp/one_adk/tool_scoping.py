@@ -293,6 +293,7 @@ CLEAN_ROOT_TOOL_INVENTORY: dict[str, tuple[str, ...]] = {
         "set_accent_color",
         "set_agent_name",
         "set_reasoning_trace",
+        "set_queue_while_replying",
         "check_or_enable_notifications",
         "get_current_time",
         "suggest_follow_ups",

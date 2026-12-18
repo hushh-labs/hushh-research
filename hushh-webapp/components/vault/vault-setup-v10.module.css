@@ -149,20 +149,11 @@
   color: #7d9abb !important;
 }
 
+/* Plain body text: no alert colours, so the icon and the words never disagree. */
 .setupDialog :global([data-vault-recovery-warning]) {
   margin-top: 20px;
-  border: 1px solid #f4cc91;
-  border-radius: 13px;
-  background: #fff2dd;
-  color: #8c470c;
   font-size: 13px;
   line-height: 19px;
-}
-
-:global(.dark) .setupDialog :global([data-vault-recovery-warning]) {
-  border-color: #754419;
-  background: #332315;
-  color: #fbc489;
 }
 
 .setupDialog :global([data-vault-recovery-code]) {

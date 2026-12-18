@@ -338,6 +338,7 @@ _ACTIVITY_TOOLS = frozenset(
         "set_accent_color",
         "set_agent_name",
         "set_reasoning_trace",
+        "set_queue_while_replying",
         "check_or_enable_notifications",
         "review_pod_schedule_control",
         "propose_goal_plan",

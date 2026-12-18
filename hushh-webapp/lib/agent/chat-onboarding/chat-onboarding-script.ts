@@ -123,8 +123,8 @@ export const CHAT_ONBOARDING_FOCUS_PLAN: Record<ChatOnboardingFocus | "chat", Ch
   },
 };
 
+/** One stays the default name; the card offers two alternatives and a custom name, never "One" itself. */
 export const ONE_NAME_SUGGESTIONS = {
-  name_one: "One",
   name_jack: "Jack",
   name_max: "Max",
 } as const;
@@ -147,10 +147,6 @@ export type ChatOnboardingChip = {
 };
 
 export const CHAT_ONBOARDING_SKIP_LABEL = "Skip";
-export const CHAT_ONBOARDING_SKIP_HELP: Record<ChatOnboardingQuestionId, string> = {
-  name: "You can rename your private agent anytime.",
-  tone: "Auto-saves to your encrypted style.md. You can adjust this anytime in Memory.",
-};
 
 export function suggestedOneName(id: ChatOnboardingChipId): string | undefined {
   return Object.hasOwn(ONE_NAME_SUGGESTIONS, id)
@@ -208,9 +204,9 @@ export function focusLabel(focus: ChatOnboardingFocus | "chat"): string {
 export const ONE_NAME_QUESTION = "What would you like to call me?";
 
 export function welcomeText(displayName: string): string {
-  const greeting =
-    displayName && displayName !== "there" ? `Welcome, ${displayName}.` : "Welcome.";
-  return `${greeting} I am One, your private agent on hussh. Two quick touches to make this space yours.`;
+  const greeting = displayName && displayName !== "there" ? `Hi ${displayName}, I'm One.` : "Hi, I'm One.";
+  // The name card right below asks the question, so the welcome does not repeat it.
+  return `${greeting} I do your daily work for you, with a team of agents: mail, meetings, money, files.`;
 }
 
 export function focusQuestionText(name: string | null, nameSkipped: boolean): string {
@@ -231,7 +227,7 @@ export function toneQuestionText(name: string | null = null, nameSkipped = false
 export function resumeQuestionText(question: ChatOnboardingQuestionId): string {
   switch (question) {
     case "name":
-      return "Welcome back. Two quick touches to make this space yours.";
+      return "Welcome back.";
     case "tone":
       return "Picking up where we left off. How should I talk with you?";
   }
