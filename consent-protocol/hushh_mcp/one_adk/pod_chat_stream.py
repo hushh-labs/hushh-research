@@ -11,6 +11,7 @@ from ag_ui.encoder import EventEncoder
 from hushh_mcp.one_adk.output_privacy import safe_exception_event
 from hushh_mcp.one_adk.pod_agui_lifetime import PodTimedADKAgent
 from hushh_mcp.one_adk.pod_chat_transport import stream_pod_chat_frames
+from hushh_mcp.one_adk.run_errors import SERVER_RESTARTING_RUN_ERROR
 
 
 async def pod_chat_events(
@@ -45,6 +46,7 @@ async def pod_chat_events(
             busy_frame=busy,
             error_frame=failure,
             transport="ag-ui",
+            restart_frame=lambda: encode(SERVER_RESTARTING_RUN_ERROR),
         )
     ) as stream:
         async for frame in stream:
