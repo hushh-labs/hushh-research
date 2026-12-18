@@ -813,7 +813,7 @@ Canonical streaming is a production contract, not an implementation detail.
 Minimum checks for streaming changes:
 
 - Frontend stream checks: `cd hushh-webapp && npm run test:ci` (includes streaming/parser suites)
-- Backend stream/auth tests: `cd consent-protocol && pytest tests/test_kai_auth_matrix.py`
+- Backend stream/auth tests: `cd consent-protocol && pytest tests/test_finance_auth_matrix.py`
 
 ---
 

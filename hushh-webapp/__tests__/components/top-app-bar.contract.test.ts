@@ -606,7 +606,7 @@ describe("Top app bar responsive contract", () => {
     expect(source).toContain("dark:bg-white/[0.13]");
     expect(read("app/globals.css")).toContain("--app-segmented-active-surface: rgba(255, 255, 255, 0.13)");
     for (const file of [
-      "components/kai/kai-market-hub-page.tsx",
+      "components/finance/finance-market-hub-page.tsx",
       "components/wallet/wallet-workspace.tsx",
       "components/one-location/redesign/location-redesign-hub.tsx",
       "components/calendar/calendar-connected-workspace.tsx",

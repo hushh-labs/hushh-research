@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 
-from hushh_mcp.kai_import.normalize_v2 import (
+from hushh_mcp.finance_import.normalize_v2 import (
     _allocation_mix_from_holdings,
     _to_num,
     build_financial_analytics_v2,
@@ -21,7 +21,7 @@ from hushh_mcp.kai_import.normalize_v2 import (
 
 
 def test_canonical_preserves_only_supplied_dated_balances_and_statement_dates():
-    from hushh_mcp.kai_import.statement_extract import build_raw_statement_extract
+    from hushh_mcp.finance_import.statement_extract import build_raw_statement_extract
 
     supplied = [
         {"date": "2026-07-01", "value": 0},

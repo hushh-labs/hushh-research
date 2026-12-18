@@ -22,7 +22,7 @@ from typing import Any
 import httpx
 from fastapi import APIRouter, HTTPException, Request, status
 
-from api.routes.kai.plaid_vault import (
+from api.routes.finance.plaid_vault import (
     _ITEM_ALREADY_REMOVED_CODES,
     VaultExchangeRequest,
     VaultLinkTokenRequest,

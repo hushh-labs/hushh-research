@@ -1,11 +1,11 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { PortfolioReviewHoldingsTable } from "@/components/kai/holdings/portfolio-review-holdings-table";
-import { ReviewEntriesSheet } from "@/components/kai/holdings/review-entries-sheet";
-import { holdingHasCompanyLogo, toHoldingViewModel } from "@/components/kai/holdings/holding-view-model";
-import { SymbolAvatar } from "@/components/kai/shared/symbol-avatar";
-import { groupHoldingPositions } from "@/lib/kai/holding-positions";
+import { PortfolioReviewHoldingsTable } from "@/components/finance/holdings/portfolio-review-holdings-table";
+import { ReviewEntriesSheet } from "@/components/finance/holdings/review-entries-sheet";
+import { holdingHasCompanyLogo, toHoldingViewModel } from "@/components/finance/holdings/holding-view-model";
+import { SymbolAvatar } from "@/components/finance/shared/symbol-avatar";
+import { groupHoldingPositions } from "@/lib/finance/holding-positions";
 
 const sample = { symbol: "AMZN", name: "Amazon", client_id: "example", identifier_type: "ticker" as const,
   quantity: 1, price: 12, market_value: 12, currency: "USD" };

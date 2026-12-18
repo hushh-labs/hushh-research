@@ -1,12 +1,12 @@
 import type { ReactNode } from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { BiggestMoversCard, IncomeFeesCard, WinnersLosersCard } from "@/components/kai/performance/performance-cards";
-import { PerformanceStrip } from "@/components/kai/performance/performance-strip";
-import type { DashboardSummaryMetrics } from "@/components/kai/views/dashboard-data-mapper";
-import type { DashboardPosition } from "@/components/kai/views/dashboard-portfolio-model";
+import { BiggestMoversCard, IncomeFeesCard, WinnersLosersCard } from "@/components/finance/performance/performance-cards";
+import { PerformanceStrip } from "@/components/finance/performance/performance-strip";
+import type { DashboardSummaryMetrics } from "@/components/finance/views/dashboard-data-mapper";
+import type { DashboardPosition } from "@/components/finance/views/dashboard-portfolio-model";
 
-vi.mock("@/components/app-ui/kai-control-surface", () => ({
+vi.mock("@/components/app-ui/finance-control-surface", () => ({
   KaiControlSurface: ({ open, title, children }: { open: boolean; title: string; children: ReactNode }) =>
     open ? <section role="dialog" aria-label={title}>{children}</section> : null,
 }));

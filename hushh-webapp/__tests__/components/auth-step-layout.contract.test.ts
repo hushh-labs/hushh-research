@@ -58,7 +58,7 @@ vi.mock("@/lib/progress/step-progress-context", () => ({ useStepProgress: () => 
 vi.mock("@/lib/capacitor/platform", () => ({ isWeb: () => true, isAndroid: () => false }));
 vi.mock("@/lib/testing/native-test", () => ({ getNativeTestConfig: () => settlement.native, useNativeTestConfig: () => settlement.native }));
 vi.mock("@/lib/agent/local-onboarding-actions", () => ({ useLocalOnboardingActionHandler: () => undefined }));
-vi.mock("@/lib/kai/actions/voice-surface-metadata", () => ({ usePublishVoiceSurfaceMetadata: () => undefined }));
+vi.mock("@/lib/finance/actions/voice-surface-metadata", () => ({ usePublishVoiceSurfaceMetadata: () => undefined }));
 vi.mock("@/lib/observability/client", () => ({ trackEvent: () => undefined }));
 vi.mock("@/lib/observability/growth", () => ({ resolveGrowthEntrySurface: () => "login", resolveGrowthJourneyForPath: () => null, trackGrowthFunnelStepCompleted: () => undefined }));
 vi.mock("@/lib/morphy-ux/ui", () => ({ Icon: () => null }));

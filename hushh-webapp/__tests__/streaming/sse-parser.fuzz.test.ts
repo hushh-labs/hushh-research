@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { parseSSEBlocks } from "@/lib/streaming/sse-parser";
-import type { ParsedSSEFrame } from "@/lib/streaming/kai-stream-types";
+import type { ParsedSSEFrame } from "@/lib/streaming/finance-stream-types";
 
 /**
  * Property-based fuzz tests for the SSE parser.

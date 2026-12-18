@@ -27,8 +27,8 @@ import { ConsentScopeNestedList } from "../../components/consent/consent-scope-n
 import { ConsentScopeList } from "../../components/consent/consent-scope-list";
 import { Switch } from "../../components/ui/switch";
 import { MaterialRipple } from "../../lib/morphy-ux/material-ripple";
-import { PortfolioSourceSwitcher } from "../../components/kai/portfolio-source-switcher";
-import { PortfolioImportView } from "../../components/kai/views/portfolio-import-view";
+import { PortfolioSourceSwitcher } from "../../components/finance/portfolio-source-switcher";
+import { PortfolioImportView } from "../../components/finance/views/portfolio-import-view";
 import { WalletCardManage } from "../../components/wallet-card/wallet-card-manage";
 import { MailActionsGroup } from "../../components/profile/mail-actions-group";
 import { VoiceControlDomainsGroup } from "../../components/profile/voice-control-domains-group";

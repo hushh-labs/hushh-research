@@ -20,7 +20,7 @@ vi.mock("@/lib/services/auth-service", () => ({
 }));
 
 import { GmailReceiptsService, GmailReceiptRequestError, isRetryableReceiptScanPageError, isReceiptScanInProgressError } from "@/lib/services/gmail-receipts-service";
-import { GMAIL_RECEIPTS_API_TEMPLATES } from "@/lib/services/kai-profile-api-paths";
+import { GMAIL_RECEIPTS_API_TEMPLATES } from "@/lib/services/finance-profile-api-paths";
 
 const liveItem = {
   id: -101,

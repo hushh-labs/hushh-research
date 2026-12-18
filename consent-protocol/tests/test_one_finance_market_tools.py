@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from hushh_mcp.one_adk import finance_market_tools as tools
-from hushh_mcp.operons.kai.fetchers import RealtimeDataUnavailable
+from hushh_mcp.operons.finance.fetchers import RealtimeDataUnavailable
 
 OWNER_ID = "owner-uid-that-must-never-reach-a-provider"
 

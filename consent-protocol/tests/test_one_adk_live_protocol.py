@@ -459,7 +459,7 @@ def test_action_settlement_requires_matching_issued_directive_and_can_retry_afte
 def test_live_context_speaks_only_an_opt_in_subject_never_the_raw_entity():
     context = _sanitize_live_context(
         {
-            "route_family": "/one/kai",
+            "route_family": "/one/finance",
             "spoken_subject": "QCOM",
             # Several surfaces set these to an investor's name or email, so
             # they must not cross the boundary however useful they look.
@@ -480,7 +480,7 @@ def test_live_context_speaks_only_an_opt_in_subject_never_the_raw_entity():
 
 
 def test_live_context_note_omits_the_subject_line_when_none_is_declared():
-    context = _sanitize_live_context({"route_family": "/one/kai"})
+    context = _sanitize_live_context({"route_family": "/one/finance"})
 
     note = _compose_route_context_note(context)
 
