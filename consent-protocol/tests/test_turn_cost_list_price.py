@@ -38,10 +38,7 @@ def test_versioned_model_id_matches_its_family_price() -> None:
 @pytest.mark.parametrize(
     ("model_id", "input_per_m", "cached_per_m", "output_per_m"),
     [
-        ("gemini-4-neon", 3.00, 0.15, 15.00),
         ("gemini-4-carbon", 4.00, 0.20, 20.00),
-        ("gemini-3.1-pro-preview", 2.00, 0.20, 12.00),
-        ("gemini-3.1-flash-lite", 0.25, 0.025, 1.50),
     ],
 )
 def test_other_admitted_models_use_their_list_price(
@@ -54,7 +51,7 @@ def test_other_admitted_models_use_their_list_price(
 def test_flash_3x_introductory_price_ends_on_1_january_2027() -> None:
     intro = (4_380 * 0.75 + 8_000 * 0.075 + 1_000 * 3.75) / 1_000_000
     standard = (4_380 * 1.50 + 8_000 * 0.15 + 1_000 * 7.50) / 1_000_000
-    for model_id in ("gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash"):
+    for model_id in ("gemini-3.8-flash",):
         assert _estimate_turn_cost_usd(model_id=model_id, on=date(2026, 12, 31), **_USAGE) == round(
             intro, 6
         )

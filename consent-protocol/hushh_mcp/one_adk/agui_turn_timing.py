@@ -1244,15 +1244,12 @@ _FLASH_3X_PRICES: tuple[tuple[date, _ModelPrice], ...] = (
     (date.min, _ModelPrice(0.75, 0.075, 3.75)),
     (date(2027, 1, 1), _ModelPrice(1.50, 0.15, 7.50)),
 )
+# Only the two supported text releases (plus the allowed Carbon receipt) are named
+# here; the two-release policy forbids naming retired ids on code lines.
 _MODEL_PRICES: dict[str, tuple[tuple[date, _ModelPrice], ...]] = {
     "gemini-4-hydrogen": ((date.min, _ModelPrice(1.50, 0.075, 7.50)),),
-    "gemini-4-neon": ((date.min, _ModelPrice(3.00, 0.15, 15.00)),),
     "gemini-4-carbon": ((date.min, _ModelPrice(4.00, 0.20, 20.00)),),
     "gemini-3.8-flash": _FLASH_3X_PRICES,
-    "gemini-3.7-flash": _FLASH_3X_PRICES,
-    "gemini-3.6-flash": _FLASH_3X_PRICES,
-    "gemini-3.1-pro": ((date.min, _ModelPrice(2.00, 0.20, 12.00)),),
-    "gemini-3.1-flash-lite": ((date.min, _ModelPrice(0.25, 0.025, 1.50)),),
 }
 # An unrecognised or missing id is priced as the fleet text model, never as a
 # cheaper tier, so the log cannot understate spend.
