@@ -117,7 +117,7 @@ export function AnalysisView({
   return (
     <div className="app-type-compact flex flex-col h-full bg-transparent relative">
       {/* Header - Masked gradient + sticky nav */}
-      <div className="flex-none sticky top-0 z-10 overflow-hidden mb-4">
+      <div className="relative flex-none overflow-hidden mb-4">
         {/* Root layout owns the app gradient; keep header readable with a subtle surface only. */}
         <div className="absolute inset-0 backdrop-blur-md bg-background/40" />
 

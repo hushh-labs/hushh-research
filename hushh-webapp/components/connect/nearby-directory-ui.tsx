@@ -143,7 +143,7 @@ export function NearbyDirectorySearch({
         placeholder={placeholder}
         aria-label={placeholder}
         autoComplete="off"
-        className={cn("h-10 pl-9", value ? "pr-11" : "pr-3.5")}
+        className={cn("h-11 pl-9", value ? "pr-11" : "pr-3.5")}
         data-testid={testId}
       />
       {value ? (
@@ -151,7 +151,7 @@ export function NearbyDirectorySearch({
           type="button"
           aria-label="Clear search"
           onClick={() => onChange("")}
-          className="absolute right-0 top-1/2 inline-flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground/80 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="absolute right-0 top-1/2 inline-flex size-11 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground/80 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <X className="h-4 w-4" aria-hidden />
         </button>

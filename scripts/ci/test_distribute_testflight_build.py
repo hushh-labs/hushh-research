@@ -47,8 +47,16 @@ def configuration() -> subject.DistributionConfiguration:
 
 
 class FakeApple:
-    def __init__(self, *, external_review_state: str | None = "APPROVED") -> None:
+    def __init__(
+        self,
+        *,
+        external_review_state: str | None = "APPROVED",
+        internal_has_all_builds: bool = False,
+        internal_beta_states: list[str] | None = None,
+    ) -> None:
         self.external_review_state = external_review_state
+        self.internal_has_all_builds = internal_has_all_builds
+        self.internal_beta_states = list(internal_beta_states or ["IN_BETA_TESTING"])
         self.assignments: dict[str, set[str]] = {
             INTERNAL_GROUP_ID: set(),
             EXTERNAL_GROUP_ID: set(),
@@ -98,11 +106,27 @@ class FakeApple:
             and "relationships/builds" not in path
         ):
             group_id = path.split("/v1/betaGroups/", 1)[1].split("?", 1)[0]
+            attrs: dict[str, Any] = {"isInternalGroup": group_id == INTERNAL_GROUP_ID}
+            if group_id == INTERNAL_GROUP_ID:
+                attrs["hasAccessToAllBuilds"] = self.internal_has_all_builds
             return {
                 "data": {
                     "type": "betaGroups",
                     "id": group_id,
-                    "attributes": {"isInternalGroup": group_id == INTERNAL_GROUP_ID},
+                    "attributes": attrs,
+                }
+            }
+        if method == "GET" and path == f"/v1/builds/{BUILD_ID}/buildBetaDetail":
+            state = (
+                self.internal_beta_states.pop(0)
+                if len(self.internal_beta_states) > 1
+                else self.internal_beta_states[0]
+            )
+            return {
+                "data": {
+                    "type": "buildBetaDetails",
+                    "id": "beta-detail-1",
+                    "attributes": {"internalBuildState": state},
                 }
             }
         if method == "GET" and "relationships/builds" in path:
@@ -562,6 +586,81 @@ class DistributeTestFlightBuildTests(unittest.TestCase):
                 sleep=lambda s: sleeps.append(s),
             )
         self.assertEqual(ctx.exception.status_code, 403)
+        self.assertEqual(sleeps, [])
+
+    def test_internal_all_builds_group_skips_post_when_in_beta_testing(self) -> None:
+        apple = FakeApple(
+            internal_has_all_builds=True,
+            internal_beta_states=["IN_BETA_TESTING"],
+        )
+        internal = subject.DistributionConfiguration.from_values(
+            internal_group_id=INTERNAL_GROUP_ID,
+            external_group_id="",
+            review_contact_json="",
+            review_notes="",
+            internal_only=True,
+        )
+        result = subject.distribute_valid_build(
+            client=subject.AppStoreConnectClient("test", request=apple.request),
+            app_id=APP_ID,
+            marketing_version="26.12.6",
+            build_number="210",
+            configuration=internal,
+            build_id=BUILD_ID,
+        )
+        self.assertEqual(result["internal"], "active")
+        self.assertEqual(result["internal_assignment"], "automatic_all_builds")
+        self.assertFalse(
+            any(
+                method == "POST" and "relationships/builds" in url
+                for method, url, _ in apple.calls
+            )
+        )
+
+    def test_internal_all_builds_group_polls_processing_until_active(self) -> None:
+        apple = FakeApple(
+            internal_has_all_builds=True,
+            internal_beta_states=["PROCESSING", "READY_FOR_BETA_TESTING", "IN_BETA_TESTING"],
+        )
+        clock = [0.0]
+        sleeps: list[float] = []
+
+        def fake_sleep(seconds: float) -> None:
+            sleeps.append(seconds)
+            clock[0] += seconds
+
+        outcome = subject.confirm_internal_all_builds_distribution(
+            subject.AppStoreConnectClient("test", request=apple.request),
+            INTERNAL_GROUP_ID,
+            BUILD_ID,
+            timeout_seconds=120,
+            poll_interval_seconds=20,
+            now=lambda: clock[0],
+            sleep=fake_sleep,
+        )
+        self.assertEqual(outcome, "automatic_all_builds")
+        self.assertEqual(sleeps, [20.0, 20.0])
+
+    def test_internal_all_builds_group_fails_fast_on_missing_export_compliance(
+        self,
+    ) -> None:
+        apple = FakeApple(
+            internal_has_all_builds=True,
+            internal_beta_states=["MISSING_EXPORT_COMPLIANCE"],
+        )
+        sleeps: list[float] = []
+        with self.assertRaisesRegex(
+            subject.DistributionError, "MISSING_EXPORT_COMPLIANCE"
+        ):
+            subject.confirm_internal_all_builds_distribution(
+                subject.AppStoreConnectClient("test", request=apple.request),
+                INTERNAL_GROUP_ID,
+                BUILD_ID,
+                timeout_seconds=120,
+                poll_interval_seconds=20,
+                now=lambda: 0.0,
+                sleep=lambda s: sleeps.append(s),
+            )
         self.assertEqual(sleeps, [])
 
 

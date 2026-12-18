@@ -52,4 +52,26 @@ describe("AgentMarkdown", () => {
     expect(writeText).toHaveBeenCalledWith("curl -sS https://example.com/a?b=1 -o out.csv");
     expect(screen.getByRole("button", { name: "Code copied" })).toBeInTheDocument();
   });
+  it("keeps one plain space around bold words, inline code, links and punctuation", () => {
+    const { container } = render(
+      <AgentMarkdown
+        text={
+          "The invite for\u2003\u00a0**Ana** at **5:29 AM** is ready" +
+          " ( `works_once` , Google Meet). Your calendar ( [mail@example.com](mailto:mail@example.com) ) is\u200b \u200b**read-only** ."
+        }
+      />,
+    );
+    expect(container.textContent).toBe(
+      "The invite for Ana at 5:29 AM is ready (works_once, Google Meet). Your calendar (mail@example.com) is read-only.",
+    );
+  });
+
+  it("leaves code and ordinary spacing exactly as written", () => {
+    const { container } = render(
+      <AgentMarkdown text={"Run `a  ( b )` then (see below), and keep **this** as is.\n\n```\nx  =  ( 1 )\n```"} />,
+    );
+    expect(container.querySelector("p code")?.textContent).toBe("a  ( b )");
+    expect(container.querySelector("p")?.textContent).toBe("Run a  ( b ) then (see below), and keep this as is.");
+    expect(container.querySelector("pre code")?.textContent).toBe("x  =  ( 1 )");
+  });
 });

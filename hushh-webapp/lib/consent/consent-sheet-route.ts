@@ -110,6 +110,8 @@ export function buildConsentCenterHref(
     actor?: ConsentCenterActor;
     managerView?: ConsentCenterManagerView;
     requestView?: "received" | "sent";
+    /** Opens the lists already searched for this person (Manage access). */
+    query?: string;
   }
 ): string {
   const params = new URLSearchParams();
@@ -129,6 +131,10 @@ export function buildConsentCenterHref(
   }
   if (options?.from) {
     params.set("from", options.from);
+  }
+  const personQuery = options?.query?.trim();
+  if (personQuery) {
+    params.set("q", personQuery.slice(0, 200));
   }
   const query = params.toString();
   return query ? `${ROUTES.CONSENTS}?${query}` : ROUTES.CONSENTS;

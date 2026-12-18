@@ -211,10 +211,7 @@ export function LiveMirrorPreview() { return null; }
 export function NativeFeaturePage({ children }: { children: ReactNode }) { return <>{children}</>; }
 
 // Firebase/provider calls stay synthetic even through native workspace imports.
-export const app = null;
-export const auth = null;
 export const AuthService = { getCurrentUser: () => ({ uid: "fixture-owner" }), getIdToken: async () => "fixture-only" };
-export const getRecaptchaVerifier = () => { throw new Error("Authentication mutations are outside this fixture"); };
 export const prepareRecaptchaVerifier = () => { throw new Error("Authentication mutations are outside this fixture"); };
 export const resetRecaptcha = () => {};
 

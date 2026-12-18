@@ -270,7 +270,7 @@ function UsMarketNewsPage() {
 
   const content = (
     <AppPageShell ref={nativeFrame}
-      width="reading"
+      width="agent"
       className="app-type-compact"
       data-one-type-scale="16-14-12"
       nativeTest={{
@@ -380,7 +380,7 @@ function UsMarketNewsPage() {
             </p>
           ) : null}
 
-          {lastPage?.has_more ? (
+          {filteredRows.length > 0 && lastPage?.has_more && lastPage.next_cursor ? (
             <div className="flex justify-center border-t border-[color:var(--app-card-border-standard)] px-4 py-3 sm:px-5">
               <Button
                 type="button"
@@ -418,7 +418,7 @@ function UsMarketNewsPage() {
   const controls = [];
   if (page > 0) controls.push({ key: "previous", label: "Previous headlines", run: () => setNativeWindow({ key: feedKey, page: page - 1 }) });
   if ((page + 1) * 40 < rows.length) controls.push({ key: "next", label: "Next headlines", run: () => setNativeWindow({ key: feedKey, page: page + 1 }) });
-  if (lastPage?.has_more) controls.push({ key: "load-more", label: "Load more", enabled: !loadingMore, pending: loadingMore, run: loadMore });
+  if (rows.length && lastPage?.has_more && lastPage.next_cursor) controls.push({ key: "load-more", label: "Load more", enabled: !loadingMore, pending: loadingMore, run: loadMore });
   if (controls.length) sections.push({ key: "news-paging", rows: controls });
   if (resyncMessage) sections.push({ key: "news-resync", rows: [{ key: "resync", label: resyncMessage }] });
   if ((firstPageResource.error || firstPageResource.data?.stale) && rows.length) sections.push({ key: "news-stale", rows: [{ key: "stale", label: "Showing saved headlines. Refresh for the latest coverage." }] });
@@ -439,7 +439,7 @@ function KaiIndiaMarketNewsPage() {
 
   return (
     <AppPageShell
-      width="reading"
+      width="agent"
       className="app-type-compact"
       data-one-type-scale="16-14-12"
       nativeTest={{ routeId: ROUTES.KAI_NEWS, marker: "native-route-kai-news", authState: "authenticated", dataState }}

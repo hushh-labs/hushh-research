@@ -321,9 +321,9 @@ describe("Top app bar responsive contract", () => {
     expect(read("app/one/pkm/page.tsx")).toContain(
       '<PkmSettingsShell title="Memory" titleRole="agent" titleVisuallyHidden shellWidth="agent">',
     );
-    expect(read("app/one/pkm/recent/page.tsx")).toMatch(
-      /<PkmSettingsShell\s+title="Recently learned"\s+titleVisuallyHidden/,
-    );
+    const recentMemory = read("app/one/pkm/recent/page.tsx");
+    expect(recentMemory).toMatch(/<PkmSettingsShell\s+title="Recently learned"/);
+    expect(recentMemory).not.toContain("titleVisuallyHidden");
     expect(read("components/profile/pkm-settings-shell.tsx")).toContain(
       "titleVisuallyHidden={titleVisuallyHidden}",
     );

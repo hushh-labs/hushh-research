@@ -134,6 +134,7 @@
 
 
 /* History opens as a full-page detail on phones, not a partial-height sheet. */
+.historyDetail { --one-type-title-size: 20px; }
 .historyDetail[data-slot="drawer-content"] {
   height: 100dvh !important;
   max-height: 100dvh !important;
@@ -148,7 +149,7 @@
     font-family: var(--font-app-body) !important;
     font-size: var(--one-type-title-size) !important;
     font-weight: 600 !important;
-    line-height: 22px !important;
+    line-height: 28px !important;
     letter-spacing: 0 !important;
   }
   .historyDetail :global([data-slot$="-header"]) :global(.ui-text-section-label),

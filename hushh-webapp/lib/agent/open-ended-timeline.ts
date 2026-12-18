@@ -38,7 +38,8 @@ export function parseOpenEndedTimestampMs(iso?: string | null): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function resolveEffectiveTimelineMs(item: TimestampedOpenEndedItem): number | null {
+/** When an item belongs in the timeline: its latest movement, else its creation. */
+export function resolveEffectiveTimelineMs(item: TimestampedOpenEndedItem): number | null {
   return (
     parseOpenEndedTimestampMs(item.timelineAt) ??
     parseOpenEndedTimestampMs(item.updatedAt) ??

@@ -405,7 +405,7 @@ async def test_public_booking_from_confirmed_owner_review(engine, booking, monke
             proposal = await booking_tools.propose_calendar_booking_link(
                 ctx, settings=EventType(max_uses=1)
             )
-            assert proposal["event"]["max_uses"] == 1
+            assert proposal["link"]["Uses"] == "Works for one booking"
             review_id = proposal["directive"]["payload"]["reviewId"]
 
         confirm = {"action": "confirm", "id": review_id}

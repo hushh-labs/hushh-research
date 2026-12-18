@@ -424,7 +424,7 @@ export function EditHoldingModal({
           {/* Symbol */}
           <div>
             <label htmlFor="holding-symbol" className="ui-text-form-label mb-1 block">
-              Symbol <span className="text-destructive" aria-hidden="true">*</span>
+              Symbol <span className="text-muted-foreground" aria-hidden="true">*</span>
             </label>
             <div ref={symbolInputWrapRef} className="relative">
               <input
@@ -487,7 +487,7 @@ export function EditHoldingModal({
           {/* Name */}
           <div>
             <label htmlFor="holding-name" className="ui-text-form-label mb-1 block">
-              Company Name <span className="text-destructive" aria-hidden="true">*</span>
+              Company Name <span className="text-muted-foreground" aria-hidden="true">*</span>
             </label>
             <div ref={nameInputWrapRef} className="relative">
               <input
@@ -550,7 +550,7 @@ export function EditHoldingModal({
           {!cashLike ? <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label htmlFor="holding-quantity" className="ui-text-form-label mb-1 block">
-                Quantity <span className="text-destructive" aria-hidden="true">*</span>
+                Quantity <span className="text-muted-foreground" aria-hidden="true">*</span>
               </label>
 	              <input
                 id="holding-quantity"
@@ -576,7 +576,7 @@ export function EditHoldingModal({
 
             <div>
               <label htmlFor="holding-price" className="ui-text-form-label mb-1 block">
-                Price <span className="text-destructive" aria-hidden="true">*</span>
+                Price <span className="text-muted-foreground" aria-hidden="true">*</span>
               </label>
 	              <input
                 id="holding-price"

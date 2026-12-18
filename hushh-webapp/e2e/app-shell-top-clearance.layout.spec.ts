@@ -483,10 +483,18 @@ test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
           },
           { headingTop: geometry.headingTop },
         );
+        // The veil fades in over 180ms; sample only once it has settled.
+        await expect
+          .poll(() =>
+            page.evaluate(
+              () => getComputedStyle(document.querySelector<HTMLElement>("[data-top-mask]")!, "::after").opacity,
+            ),
+          )
+          .toBe("1");
 
         // 1. Edge-to-edge continuity through the status bar and upper header (`y = 6`):
         //    scrolled content remains visibly present (never blocked by an opaque canvas
-        //    curtain) while smoothly dimmed by the neutral 12% (Light) / 28% (Dark) veil,
+        //    curtain) while muted by the matte veil (16% / 38% dim over a 50% / 40% page-color wash),
         //    with zero white emission (`G` channel stays <= 3 on #ff00aa).
         const topEdgeRgb = await sampleScreenshotPixel(
           page,
@@ -496,26 +504,29 @@ test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
         expect(
           topEdgeRgb[0],
           `${shellLabel} ${profile.name} blocked edge-to-edge content with an opaque curtain at y=6 (got ${topEdgeRgb.join(",")})`,
-        ).toBeGreaterThan(165);
+        ).toBeGreaterThan(profile.htmlClass.includes("dark") ? 70 : 165);
         expect(
           topEdgeRgb[0],
           `${shellLabel} ${profile.name} failed to dim top-edge content at y=6 (got ${topEdgeRgb.join(",")})`,
         ).toBeLessThan(238);
+        // Matte: the page-color wash lifts the green channel a little, but the
+        // content's hue still reads through (never an opaque canvas).
         expect(
           topEdgeRgb[1],
-          `${shellLabel} ${profile.name} emitted white bleed into green channel at y=6 (got ${topEdgeRgb.join(",")})`,
-        ).toBeLessThanOrEqual(3);
+          `${shellLabel} ${profile.name} washed edge-to-edge content out to the canvas at y=6 (got ${topEdgeRgb.join(",")})`,
+        ).toBeLessThan(topEdgeRgb[0] - 60);
 
         // 2. Progressive monotonic dimming through the midpoint of the top veil:
-        //    brighter than `y = 6`, dimmer than raw #ff00aa, and zero white bleed.
+        //    no darker than `y = 6`, dimmer than raw #ff00aa, and zero white bleed.
         const midDissolveRgb = await sampleScreenshotPixel(
           page,
           profile.width / 2,
           Math.round(geometry.maskHeight * 0.48),
         );
-        expect(midDissolveRgb[0]).toBeGreaterThan(topEdgeRgb[0]);
+        // The dim holds evenly under the controls (Muse style), then fades out below them.
+        expect(midDissolveRgb[0]).toBeGreaterThanOrEqual(topEdgeRgb[0] - 2);
         expect(midDissolveRgb[0]).toBeLessThan(250);
-        expect(midDissolveRgb[1]).toBeLessThanOrEqual(3);
+        expect(midDissolveRgb[1]).toBeLessThan(midDissolveRgb[0] - 60);
 
         // 3. Immediately past the 22px trailing skirt, content is 100% un-occluded.
         const belowSkirtRgb = await sampleScreenshotPixel(
@@ -596,8 +607,8 @@ test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
         ? Math.max(64, profile.topInsetPx)
         : profile.topInsetPx;
       expect(geometry.headerHeight).toBeCloseTo(expectedBarHeight + expectedSafeTop, 1);
-      // Must equal compact top-bar + 22px skirt (never 156px or 168px character height).
-      expect(geometry.maskHeight).toBeCloseTo(expectedBarHeight + 22 + expectedSafeTop, 1);
+      // Must equal compact top-bar + 12px skirt (never 156px or 168px character height).
+      expect(geometry.maskHeight).toBeCloseTo(expectedBarHeight + 12 + expectedSafeTop, 1);
       expect(geometry.afterContent === "none" || geometry.afterContent === '""' === false).toBe(true);
 
       await page.evaluate(
@@ -609,20 +620,30 @@ test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
         },
         { probeTop: geometry.probeTop },
       );
+      // The veil fades in over 180ms; sample only once it has settled.
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () => getComputedStyle(document.querySelector<HTMLElement>(".agent-chat-header")!, "::before").opacity,
+          ),
+        )
+        .toBe("1");
 
       const topEdgeRgb = await sampleScreenshotPixel(page, profile.width / 2, 6);
-      expect(topEdgeRgb[0]).toBeGreaterThan(165);
+      // Dark matte (38% dim over a 40% canvas wash) keeps the hue but sits lower.
+      expect(topEdgeRgb[0]).toBeGreaterThan(profile.htmlClass.includes("dark") ? 70 : 165);
       expect(topEdgeRgb[0]).toBeLessThan(238);
-      expect(topEdgeRgb[1]).toBeLessThanOrEqual(3);
+      expect(topEdgeRgb[1]).toBeLessThan(topEdgeRgb[0] - 60);
 
       const midDissolveRgb = await sampleScreenshotPixel(
         page,
         profile.width / 2,
         Math.round(geometry.maskHeight * 0.48),
       );
-      expect(midDissolveRgb[0]).toBeGreaterThan(topEdgeRgb[0]);
+      // The dim holds evenly under the controls (Muse style), then fades out below them.
+        expect(midDissolveRgb[0]).toBeGreaterThanOrEqual(topEdgeRgb[0] - 2);
       expect(midDissolveRgb[0]).toBeLessThan(250);
-      expect(midDissolveRgb[1]).toBeLessThanOrEqual(3);
+      expect(midDissolveRgb[1]).toBeLessThan(midDissolveRgb[0] - 60);
 
       const belowSkirtRgb = await sampleScreenshotPixel(
         page,

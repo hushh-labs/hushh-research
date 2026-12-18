@@ -173,9 +173,34 @@ def _selected(**outputs: bool) -> Run:
         outputs={
             **{name: "true" if on else "false" for name, on in selected.items()},
             "auth_health_only": "false",
+            "database": "true",
         },
         results=results,
     )
+
+
+DATABASE_SHARDS = (
+    "protocol-database-check",
+    "protocol-database-check-two",
+    "protocol-database-check-three",
+    "protocol-database-check-four",
+)
+
+
+def _database_deferred(run: Run) -> Run:
+    """A pull request to dev whose changes touch no database input."""
+    deferred = replace(
+        run,
+        base_ref="dev",
+        outputs={
+            **run.outputs,
+            "database": "false",
+            "database_reason": "no database input changed",
+        },
+    )
+    for shard in DATABASE_SHARDS:
+        deferred = deferred.with_result(shard, "skipped")
+    return deferred
 
 
 def _dispatch(run: Run) -> Run:
@@ -310,7 +335,26 @@ def _failing_runs() -> list[tuple[str, Run]]:
         ("dispatch-frontend-scope", replace(DISPATCH, scope="frontend")),
         ("dispatch-backend-scope", replace(DISPATCH, scope="backend")),
         ("dispatch-unknown-scope", replace(DISPATCH, scope="unknown")),
+        (
+            "database-selection-undecided",
+            replace(EVERYTHING, outputs={**EVERYTHING.outputs, "database": ""}),
+        ),
+        # Deferral exists only for pull requests to dev; everything else runs them.
+        (
+            "database-deferred-in-merge-queue",
+            replace(_database_deferred(EVERYTHING), event="merge_group"),
+        ),
+        ("database-deferred-on-dispatch", _dispatch(_database_deferred(EVERYTHING))),
+        ("database-deferred-into-main", replace(_database_deferred(EVERYTHING), base_ref="main")),
+        ("database-deferred-into-uat", replace(_database_deferred(EVERYTHING), base_ref="uat")),
     ]
+    for shard in DATABASE_SHARDS:
+        runs.append(
+            (
+                f"database-deferred-but-{shard}-failed",
+                _database_deferred(EVERYTHING).with_result(shard, "failure"),
+            )
+        )
     return runs
 
 
@@ -340,6 +384,8 @@ def _passing_runs() -> list[tuple[str, Run]]:
             "release-without-native-impact",
             replace(_dispatch(_selected(frontend=True, backend=True, document=True)), scope="all"),
         ),
+        ("database-deferred-on-pr-to-dev", _database_deferred(EVERYTHING)),
+        ("database-deferred-backend-only", _database_deferred(_selected(backend=True))),
     ]
     return runs
 
@@ -739,3 +785,44 @@ def test_operator_preflight_binds_gate_to_current_canonical_attempt(monkeypatch,
             run()
     else:
         assert run()["attempt"] == 2
+
+
+def test_deferred_database_contracts_say_the_merge_queue_runs_them(tmp_path: Path) -> None:
+    passed, output = _verdict(_database_deferred(EVERYTHING), tmp_path)
+    assert passed, output
+    assert "They run in the merge queue" in output
+    assert (
+        "| Database contracts | deferred to the merge queue | no database input changed |" in output
+    )
+    # Negative control: a selected database lane prints no deferral.
+    passed, output = _verdict(replace(EVERYTHING, base_ref="dev"), tmp_path)
+    assert passed, output
+    assert "deferred to the merge queue" not in output
+
+
+def test_database_shards_defer_only_on_explicit_false_selection() -> None:
+    jobs = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))["jobs"]
+    for shard in DATABASE_SHARDS:
+        assert "needs['preflight-gate'].outputs.database != 'false'" in jobs[shard]["if"]
+    for other in (
+        "protocol-check",
+        "protocol-check-two",
+        "protocol-check-three",
+        "mcp-package-check",
+        "integration-check",
+    ):
+        assert "outputs.database" not in jobs[other]["if"]
+    assert jobs["preflight-gate"]["outputs"]["database"] == "${{ needs.paths.outputs.database }}"
+    # Outside a pull request, or when the selector did not answer, the lane runs.
+    assert jobs["paths"]["outputs"]["database"] == (
+        "${{ github.event_name == 'pull_request' && steps.database.outputs.database || 'true' }}"
+    )
+    record = next(
+        step
+        for step in jobs["ci-status"]["steps"]
+        if step.get("name") == "Record tested merge inputs"
+    )
+    assert record["env"]["QUEUE_DATABASE_DEFERRED"] == (
+        "${{ (needs['preflight-gate'].outputs.database == 'true' || "
+        "needs['preflight-gate'].outputs.backend == 'false') && 'false' || 'true' }}"
+    )

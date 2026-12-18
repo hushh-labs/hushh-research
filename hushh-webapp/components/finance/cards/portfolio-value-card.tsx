@@ -5,7 +5,6 @@ import { SurfaceCard, SurfaceCardContent } from "@/components/app-ui/surfaces";
 import { ChevronRight } from "@/components/icons";
 import { formatPlaidBalanceDate, type PortfolioImportLabel } from "@/components/finance/views/portfolio-display-facts";
 import styles from "@/components/finance/shared/finance-workspace.module.css";
-import { cn } from "@/lib/utils";
 import { useCoarseClock } from "@/lib/perf/use-periodic-task";
 import { formatSavedPortfolioMoney } from "@/lib/finance/market-value-format";
 
@@ -45,7 +44,7 @@ export function PortfolioValueCard({ source, importLabel, value, invested, inves
           ) : null}
         </div>
         <button type="button" aria-label="View performance" data-voice-control-id="show_portfolio_performance" className={styles.portfolioHeroAction} onClick={onOpenPerformance}>
-          <span className={cn(styles.portfolioValue, "text-3xl sm:text-4xl")}>{money(value)}</span>
+          <span className={styles.portfolioValue}>{money(value)}</span>
           <span className={styles.portfolioHeroChevron} aria-hidden="true"><ChevronRight size={18} /></span>
         </button>
         {change != null ? (

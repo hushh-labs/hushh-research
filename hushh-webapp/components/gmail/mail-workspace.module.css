@@ -172,19 +172,21 @@
 
 /* Portals inherit the shared dialog title role, independently of section headings. */
 .portal {
-  --foundation-title2-size: var(--one-type-title-size);
-  --foundation-title2-line: 22px;
+  --one-type-title-size: 20px;
+  --one-type-title-line: 28px;
+  --foundation-title2-size: 20px;
+  --foundation-title2-line: 28px;
   --foundation-title2-weight: 600;
-  --foundation-title3-size: var(--one-type-title-size);
-  --foundation-title3-line: 22px;
+  --foundation-title3-size: 20px;
+  --foundation-title3-line: 28px;
   --foundation-title3-weight: 600;
-  --type-navigation-title-size: var(--one-type-title-size);
-  --type-navigation-title-line: 22px;
+  --type-navigation-title-size: 20px;
+  --type-navigation-title-line: 28px;
   --type-navigation-title-weight: 600;
 }
 .portal :global(:is([data-slot="dialog-title"], [data-slot="drawer-title"], [data-slot="sheet-title"], [data-slot="alert-dialog-title"])) {
-  font-size: var(--one-type-title-size) !important;
-  line-height: 22px !important;
+  font-size: 20px !important;
+  line-height: 28px !important;
   font-weight: 600 !important;
 }
 .portal :global(:is([data-slot="dialog-description"], [data-slot="drawer-description"], [data-slot="sheet-description"], [data-slot="alert-dialog-description"])) {
@@ -199,8 +201,10 @@
 }
 .fullPageTitle,
 .callback {
-  --foundation-title1-size: var(--one-type-title-size);
-  --foundation-title1-line: 22px;
+  --one-type-title-size: 28px;
+  --one-type-title-line: 36px;
+  --foundation-title1-size: 28px;
+  --foundation-title1-line: 36px;
   --foundation-title1-weight: 600;
 }
 .callbackStatus :global(p) {

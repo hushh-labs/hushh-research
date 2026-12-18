@@ -180,7 +180,8 @@ describe("SettingsRow", () => {
 
     expect(globalsCss).toContain("--type-page-subtitle-size: 15px;");
     expect(globalsCss).toContain("--type-page-subtitle-line: 20px;");
-    expect(globalsCss).toContain("--type-row-label-size: 17px;");
+    expect(globalsCss).toContain("--type-row-label-size: 14px;");
+    expect(globalsCss).toContain("--type-row-label-weight: 550;");
     expect(globalsCss).toContain("--type-row-label-line: 22px;");
     expect(globalsCss).toContain("--type-row-description-size: 13px;");
     expect(globalsCss).toContain("--type-row-description-line: 18px;");

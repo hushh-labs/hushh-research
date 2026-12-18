@@ -222,6 +222,10 @@ const apiServiceStub: Record<string, unknown> = {
   : /^\/api\/kai\/gmail\/receipts\/(notice(\/source)?|detail)$/.test(path)
     ? window.fetch(path, options as RequestInit)
     : Promise.reject(new Error('Unhandled fixture network request')),
+ // The fixture serves Mail briefs through the client's JSON fallback.
+ apiFetchStream: (path: string) => path === '/api/one/mail/overview/brief/stream'
+  ? Promise.resolve(new Response(null, { status: 404 }))
+  : Promise.reject(new Error('Unhandled fixture stream request')),
  // The tracked-Follow-ups fixture stands in for an owner whose private runtime holds the mailbox.
  getPersonalAgentStatus: async () => ({ hostingMode: document.documentElement.dataset.fixturePrivateMail === 'true' ? 'byoc' : 'shared' }),
  getPersonalAgentStatusForRouting: async () => ({ hostingMode: document.documentElement.dataset.fixturePrivateMail === 'true' ? 'byoc' : 'shared' }),

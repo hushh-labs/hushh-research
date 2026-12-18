@@ -7,6 +7,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PrivateMailOverview } from "@/components/gmail/private-mail-overview";
+import type { AttentionItem } from "@/lib/mail/mail-brief-client";
+import type { CardActions } from "@/components/gmail/mail-card-menu";
 import type { PrivateMailAccount } from "@/lib/services/private-google-connections";
 
 const service = vi.hoisted(() => ({
@@ -21,7 +23,7 @@ const session = vi.hoisted(() => ({
   brief: undefined,
   briefUpdating: false,
   briefError: false,
-  retryBrief: () => undefined,
+  retryBrief: vi.fn(),
   recentRows: undefined,
   recentScope: "scope",
   rememberRecent: () => undefined,
@@ -38,7 +40,12 @@ vi.mock("@/lib/vault/vault-context", () => ({
 const decide = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => ({ success: true })));
 vi.mock("@/lib/services/todo-list-pkm-service", () => ({ TodoListPkmService: { decideMailItem: decide } }));
 vi.mock("@/lib/mail/private-mail-session", () => ({ usePrivateMailSession: () => session }));
-const panel = vi.hoisted(() => ({ props: undefined as undefined | { onDraft: (request: { key: string; sourceId: string; draft: string | null }) => void; onWhy: (target: unknown) => void; onOpenIntent?: (sourceId: string) => void; onDraftIntent?: (request: { key: string; sourceId: string; draft: string | null }) => void } }));
+const trash = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/services/email-delivery-service", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/services/email-delivery-service")>();
+  return { ...actual, EmailDeliveryService: { trashOverviewMessage: trash } };
+});
+const panel = vi.hoisted(() => ({ props: undefined as undefined | { cardActions: CardActions; onDraft: (request: { key: string; sourceId: string; draft: string | null }) => void; onWhy: (target: unknown) => void; onOpenIntent?: (sourceId: string) => void; onDraftIntent?: (request: { key: string; sourceId: string; draft: string | null }) => void } }));
 vi.mock("@/components/gmail/mail-brief-panel", () => ({
   MailBriefPanel: (props: NonNullable<typeof panel.props>) => {
     panel.props = props;
@@ -77,6 +84,8 @@ function mount(onDraft = vi.fn()) {
 
 beforeEach(() => {
   decide.mockClear();
+  session.retryBrief.mockClear();
+  trash.mockReset();
   vault.unlocked = true;
   Object.assign(session, { mailItems: [] });
   Object.values(service).forEach((fn) => fn.mockReset());
@@ -642,5 +651,32 @@ describe("All Mail", () => {
     // The mailbox that is still being read for the first time asks nothing and lists nothing.
     expect(screen.queryByTestId("scan-window")).toBeNull();
     expect(screen.queryByTestId("mailbox-status")).toBeNull();
+  });
+});
+
+describe("Overview Delete email", () => {
+  const card = {
+    title: "Estimate for shelving",
+    action: { sourceId: source("one") },
+    evidence: [{ sourceId: source("one"), from: "Sharukhan", on: "", direction: "received", quote: "" }],
+  } as AttentionItem;
+
+  it("allows cancel without touching Gmail and refreshes after confirmed success", async () => {
+    mount();
+    const openDelete = () => act(() => panel.props!.cardActions.deleteEmail?.(card));
+    openDelete();
+    const confirm = screen.getByRole("alertdialog", { name: "Delete email?" });
+    expect(confirm).toHaveTextContent("me@example.com");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(trash).not.toHaveBeenCalled();
+    expect(session.retryBrief).not.toHaveBeenCalled();
+    openDelete();
+    trash.mockResolvedValue(undefined);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Move to Trash" })); });
+    expect(trash).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      userId: "owner", account: "acct", connection: "cred", source: source("one"),
+    }));
+    expect(session.retryBrief).toHaveBeenCalledOnce();
+    expect(decide).not.toHaveBeenCalled();
   });
 });

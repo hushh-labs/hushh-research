@@ -99,7 +99,7 @@ from the accepted-path union), and there's no upside to the separate label.
 dispatcher already recognises"** (`"analyze"`, `"import"`, `"history"`,
 `"dashboard"`, `"home"`, `"profile"`, `"consent"`)?
 → `kai_command`, resolved by `executeKaiCommand` in
-`hushh-webapp/lib/kai/command-executor.ts` — a plain string switch, every
+`hushh-webapp/lib/finance/command-executor.ts` — a plain string switch, every
 branch a `router.push`, no fetch calls anywhere in it. This is really
 navigation wearing an action's clothes (`analysis.start`'s "analyze" command
 just routes to the analysis preview; the actual backend analysis call happens
@@ -153,7 +153,7 @@ client-side, no server round trip needed) or `"kind": "server_only"`
 (the client can never know; don't try).
 
 **Registration is not enforcement — verify separately, don't assume.**
-`evaluateKaiActionAvailability` (`hushh-webapp/lib/kai/actions/kai-action-gateway.ts`)
+`evaluateKaiActionAvailability` (`hushh-webapp/lib/finance/actions/finance-action-gateway.ts`)
 is the actual client-side enforcer, and it only branches on a subset of the
 guards the registry calls "projection": confirmed wired today are
 `auth_signed_in` / `auth_required`, `vault_unlocked`, `portfolio_required`,

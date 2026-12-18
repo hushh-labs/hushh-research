@@ -16,7 +16,7 @@ describe("private agent chat failures", () => {
     ["MODEL_UNAVAILABLE", /briefly unavailable/],
     ["TEXT_AUTHORITY_ENDED", /access changed/],
     ["TEXT_CONTENT_FILTERED", /filtered/],
-    ["AGENT_RUNTIME_EMPTY_RESPONSE", /did not receive a response/],
+    ["AGENT_RUNTIME_EMPTY_RESPONSE", /did not finish/],
     ["AGENT_RUNTIME_UNFINISHED_WORK", /Check whether it went through/],
     ["OWNER_AI_KEY_REFUSED", /did not accept your key/],
     ["OWNER_AI_QUOTA_EXCEEDED", /out of quota/],

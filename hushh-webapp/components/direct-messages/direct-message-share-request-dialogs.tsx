@@ -855,7 +855,7 @@ export function DirectMessageLocationShareDialog({
       open={open}
       onOpenChange={(next) => !submitting && onOpenChange(next)}
     >
-      <TaskDialogContent data-one-type-scale="16-14-12" data-messages-type-scale className="consent-presentation-surface">
+      <TaskDialogContent size="form" data-one-type-scale="16-14-12" data-messages-type-scale className="consent-presentation-surface">
         <TaskSurfaceHeader>
           <DialogTitle>Share live location with {peerDisplayName}</DialogTitle>
           <DialogDescription>
@@ -1158,7 +1158,7 @@ export function DirectMessageWalletShareDialog({
         if (!submitting) onOpenChange(next);
       }}
     >
-      <TaskDialogContent data-one-type-scale="16-14-12" data-messages-type-scale className="consent-presentation-surface">
+      <TaskDialogContent size="form" data-one-type-scale="16-14-12" data-messages-type-scale className="consent-presentation-surface">
         <TaskSurfaceHeader>
           <DialogTitle>{setupMode ? "Set up card sharing" : `Share a Wallet card with ${peerDisplayName}`}</DialogTitle>
           <DialogDescription>

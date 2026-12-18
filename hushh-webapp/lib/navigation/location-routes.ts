@@ -17,3 +17,10 @@ export function isFocusedLocationBottomTask(
     (action === "ask" || action === "share" || action === "sos")
   );
 }
+
+/** Overlay tasks inside the Location map that need exclusive access to their exit controls. */
+export function isFocusedLocationMapRoute(pathname: string): boolean {
+  return pathname === ROUTES.ONE_LOCATION_CHECK_IN ||
+    pathname === ROUTES.ONE_LOCATION_MAP ||
+    pathname.startsWith(`${ROUTES.ONE_LOCATION_MAP}/`);
+}
