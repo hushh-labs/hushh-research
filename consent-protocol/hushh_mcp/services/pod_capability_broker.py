@@ -138,7 +138,8 @@ def _root_broker_secret() -> bytes:
     raw = (os.getenv(BROKER_SEAL_SECRET_ENV) or "").strip()
     if len(raw) < 16:
         raise PodCapabilityBrokerUnavailable(
-            f"hub custody broker signing material is unconfigured ({BROKER_SEAL_SECRET_ENV})"
+            "hub custody broker signing material is unconfigured: "
+            f"set {BROKER_SEAL_SECRET_ENV}; see consent-protocol/.env.example"
         )
     return raw.encode("utf-8")
 
@@ -232,7 +233,10 @@ def _hub_aead_unwrap_keks(*, secret: Optional[bytes] = None) -> list[tuple[str, 
             if all(not hmac.compare_digest(legacy_kek, kek) for _, kek in candidates):
                 candidates.append(("legacy_app_signing_key", legacy_kek))
     if not candidates:
-        raise PodCapabilityBrokerUnavailable("hub custody broker signing material is unconfigured")
+        raise PodCapabilityBrokerUnavailable(
+            "hub custody broker signing material is unconfigured: "
+            f"set {BROKER_SEAL_SECRET_ENV}; see consent-protocol/.env.example"
+        )
     return candidates
 
 
