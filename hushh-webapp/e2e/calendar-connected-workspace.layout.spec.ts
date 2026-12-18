@@ -408,10 +408,10 @@ for (const width of [320, 375, 390, 1440]) {
     await expect(card).toContainText(/10:00.{1,3}10:30 AM\s+with\s+Priya Mehta/i);
     await expect(card).not.toContainText(/@|From One|Compare times|free for all|works for you|\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\b/);
     await expect(card.getByText(/UTC|IST|GMT/)).toHaveCount(0);
-    // A clash is the cream card with its amber border; Accept sits left of Decline at one width, both at least 44px tall.
+    // A clash is the cream card with its amber border; Decline sits left of Accept at one width, both at least 44px tall.
     expect(await card.evaluate(element => [getComputedStyle(element).backgroundColor, getComputedStyle(element).borderTopColor, getComputedStyle(element).borderTopLeftRadius])).toEqual(["rgb(255, 249, 235)", "rgb(245, 230, 196)", "18px"]);
     const [acceptBox, declineBox] = [(await card.getByRole("button", { name: "Accept", exact: true }).boundingBox())!, (await card.getByRole("button", { name: "Decline QA Product Sync", exact: true }).boundingBox())!];
-    expect(acceptBox.x + acceptBox.width, "Accept first, Decline second").toBeLessThanOrEqual(declineBox.x);
+    expect(declineBox.x + declineBox.width, "Decline on the left, Accept on the right").toBeLessThanOrEqual(acceptBox.x);
     expect(Math.abs(acceptBox.width - declineBox.width)).toBeLessThanOrEqual(1);
     expect(Math.min(acceptBox.height, declineBox.height)).toBeGreaterThanOrEqual(44);
     await expect(card.getByRole("link", { name: "Join" })).toHaveAttribute("href", "https://accounts.google.com/AccountChooser?Email=qa-owner%40example.com&continue=https%3A%2F%2Fmeet.google.com%2Fabc-defg-hij%3Fauthuser%3Dqa-owner%2540example.com");
