@@ -385,9 +385,11 @@ describe("three-account Calendar board", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Insights" }));
     const insights = screen.getByRole("region", { name: "Calendar insights" });
     expect(within(insights).queryByRole("button", { name: /^Calendar account:/ })).toBeNull();
+    // The hero banner names what is pending; the page's own sections follow it, each once.
     expect(within(insights).getAllByRole("heading", { level: 2 }).map(heading => heading.textContent)).toEqual([
-      "After meetings", "Follow-ups", "Past meetings",
+      expect.stringMatching(/pending actions?$|all caught up$/), "After meetings", "Follow-ups", "Past meetings",
     ]);
+    expect(within(insights).getByRole("button", { name: "This week" })).toHaveAttribute("aria-haspopup", "dialog");
     for (const account of status.accounts) {
       openMenu(/Show schedule for/);
       fireEvent.click(await screen.findByRole("menuitemradio", { name: new RegExp(account.google_email) }));
@@ -433,10 +435,13 @@ describe("three-account Calendar board", () => {
     expect(screen.getByTestId("calendar-account-chip")).toHaveTextContent("third@example.com");
     fireEvent.click(screen.getByRole("tab", { name: "Invitations" }));
     expect(screen.getAllByRole("tab").map(tab => tab.textContent)).toEqual(["Schedule", "Invitations", "Insights"]);
-    // The page heading and the Booking control share one line; links open in a dialog from that control.
-    const heading = screen.getByRole("heading", { name: "Needs your reply" });
-    expect(heading.closest('[role="tabpanel"]')).toHaveAttribute("id", "top-shell-calendar-panel-invitations");
-    expect(within(heading.parentElement!).getByRole("button", { name: "Booking" })).toHaveAttribute("aria-haspopup", "dialog");
+    // The hero banner holds Booking (once) beside the illustration and names what needs a reply; links open in a dialog from that control.
+    const hero = document.querySelector<HTMLElement>('[data-calendar-hero-banner="invitations"]')!;
+    expect(hero.closest('[role="tabpanel"]')).toHaveAttribute("id", "top-shell-calendar-panel-invitations");
+    expect(within(hero).getByRole("heading", { level: 2 })).toHaveTextContent(/need your reply$|All invitations handled$/);
+    expect(within(hero).getByRole("button", { name: "Booking" })).toHaveAttribute("aria-haspopup", "dialog");
+    expect(screen.getAllByRole("button", { name: "Booking" })).toHaveLength(1);
+    expect(screen.queryByText(/Time requests/)).toBeNull();
     // Invitations has no picker of its own: the account chip beside the profile is the one selector.
     const invitations = screen.getAllByRole("region", { name: "Invitations" })[0]!;
     expect(within(invitations).queryByText("Calendar account")).toBeNull();
