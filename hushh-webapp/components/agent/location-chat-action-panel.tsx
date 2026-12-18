@@ -8,7 +8,7 @@ import { LocationChatE2eActions, isE2eLocationAction } from "@/components/agent/
 import { LocationChatSharePicker, type PrivateLocationSelection } from "@/components/agent/location-chat-action/location-chat-share-picker";
 import { LocationChatPublicShare } from "@/components/agent/location-chat-action/location-chat-public-share";
 import { LocationChatPublicLinks } from "@/components/agent/location-chat-action/location-chat-public-links";
-import { captureChatLocation, chatLocationPermissionIssue, enableChatDeviceLocation, LocationChatPermissionRecovery, syncChatLocationPermission, type ChatLocationPermissionIssue } from "@/components/agent/location-chat-action/location-chat-permission";
+import { captureChatLocation, chatLocationPermissionIssue, enableChatDeviceLocation, LocationChatPermissionRecovery, type ChatLocationPermissionIssue } from "@/components/agent/location-chat-action/location-chat-permission";
 import { LocationChatSend } from "./location-chat-action/location-chat-send";
 import { MapRendererAccess } from "@/components/one-location/map-renderer-access";
 import { useCoarseClock } from "@/lib/perf/use-periodic-task";
@@ -98,7 +98,16 @@ async function capturePoint(
     captureChatLocation(),
     getLocationAccountSettings(token),
   ]);
-  syncChatLocationPermission(settings.user_id, token, "granted");
+  if (
+    settings.user_id &&
+    settings.sharing_consent_accepted_at &&
+    settings.os_permission_reported !== "granted" &&
+    typeof updateLocationAccountSettings === "function"
+  ) {
+    void updateLocationAccountSettings(token, { osPermissionReported: "granted" })
+      .then(({ settings: updated }) => LocationAccountSettingsResource.write(settings.user_id, updated))
+      .catch(() => undefined);
+  }
   if (forSharing && settings.sharing_state !== "on") throw new Error("Location sharing is off in your account.");
   if (!Number.isFinite(position.latitude) || Math.abs(position.latitude) > 90 ||
       !Number.isFinite(position.longitude) || Math.abs(position.longitude) > 180) {
