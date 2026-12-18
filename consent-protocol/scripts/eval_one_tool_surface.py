@@ -70,10 +70,8 @@ KERNEL_LINE_BEFORE = (
     "playbooks alongside Step 1 reads."
 )
 KERNEL_LINE_AFTER = (
-    "Progressive skills and tools: connectors are thin adapters. Only core tools start "
-    "declared; for any other area (mail, calendar, Drive, location, finance, settings and "
-    "the rest) call `load_skill` for its playbook or `load_tools` for its family, then act "
-    "in the same turn. Never say a tool is missing before loading it."
+    "Progressive skills and tools: connectors are thin adapters; outside core tools, "
+    "`load_skill` or `load_tools` first."
 )
 LOADING_TOOLS = frozenset({"load_tools", "list_skills", "load_skill", "load_skill_resource"})
 CALL_GAP_SECONDS = 1.0

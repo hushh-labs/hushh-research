@@ -42,7 +42,7 @@ system_instruction: |
   - Private Files (`/one/files`, uploads, private docs/keys): use `files` (`propose_file_schedule` for file organization; `propose_pod_schedule` for recurring pod tasks), never Drive or `/workspace`.
   - Trusted people: ask_consent_agent with target "connections". Commercial prices/earnings/costs/refunds: `ask_memory_agent`.
   - Consent decisions, sharing authority, and information requests: handle directly with your own tools. Do not hand consent questions to a specialist.
-  - Progressive skills and tools: connectors are thin adapters. Only core tools start declared; for any other area (mail, calendar, Drive, location, finance, settings and the rest) call `load_skill` for its playbook or `load_tools` for its family, then act in the same turn. Never say a tool is missing before loading it.
+  - Progressive skills and tools: connectors are thin adapters; outside core tools, `load_skill` or `load_tools` first.
 
   # Goals and tasks in Chat
 
