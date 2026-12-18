@@ -100,7 +100,11 @@ Describe = Callable[[str, str, str], "dict[str, Any] | None"]
 
 
 def utc_now() -> str:
-    return dt.datetime.now(dt.UTC).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return (
+        dt.datetime.now(dt.timezone.utc)
+        .replace(microsecond=0)
+        .strftime("%Y-%m-%dT%H:%M:%SZ")
+    )
 
 
 # --------------------------------------------------------------------------- collect
@@ -109,10 +113,14 @@ def utc_now() -> str:
 def _default_describe(project: str, region: str, service: str) -> dict[str, Any] | None:
     env = dict(os.environ)
     env["CLOUDSDK_CORE_DISABLE_PROMPTS"] = "1"
-    return rtp._describe_cloud_run_service(project=project, region=region, service=service, env=env)
+    return rtp._describe_cloud_run_service(
+        project=project, region=region, service=service, env=env
+    )
 
 
-def collect_lane(lane: str, *, describe: Describe | None = None, now: str | None = None) -> dict[str, Any]:
+def collect_lane(
+    lane: str, *, describe: Describe | None = None, now: str | None = None
+) -> dict[str, Any]:
     """Read the serving revision and deploy SHA of each service in one lane."""
     cfg = LANES[lane]
     reader = describe or _default_describe
@@ -176,7 +184,10 @@ class GitFacts:
         return None
 
     def has_commit(self, sha: str) -> bool:
-        return bool(SHA40_RE.fullmatch(sha)) and self._git("cat-file", "-e", f"{sha}^{{commit}}").returncode == 0
+        return (
+            bool(SHA40_RE.fullmatch(sha))
+            and self._git("cat-file", "-e", f"{sha}^{{commit}}").returncode == 0
+        )
 
     def version_at(self, sha: str) -> str | None:
         if not self.has_commit(sha):
@@ -185,7 +196,11 @@ class GitFacts:
         if proc.returncode != 0:
             return None
         try:
-            return str(rvc.load_canonical_release_config(self.repo_root, raw_text=proc.stdout)["version"])
+            return str(
+                rvc.load_canonical_release_config(self.repo_root, raw_text=proc.stdout)[
+                    "version"
+                ]
+            )
         except (rvc.UnsafeReleaseBundle, KeyError):
             return None
 
@@ -203,7 +218,14 @@ def extract_operator_notice(body: str) -> str:
     """Return the operator-written block between the header line and the ring table."""
     lines = body.splitlines()
     try:
-        start = next(i for i, line in enumerate(lines) if line.startswith("**Last Updated:**")) + 1
+        start = (
+            next(
+                i
+                for i, line in enumerate(lines)
+                if line.startswith("**Last Updated:**")
+            )
+            + 1
+        )
         end = next(i for i, line in enumerate(lines) if line.strip() == RING_HEADING)
     except StopIteration:
         return ""
@@ -216,7 +238,9 @@ def _short(sha: str) -> str:
     return sha[:SHORT_SHA_LEN]
 
 
-def _ring_facts(ring_env: str, lanes: Mapping[str, Mapping[str, Any]]) -> dict[str, Any] | None:
+def _ring_facts(
+    ring_env: str, lanes: Mapping[str, Mapping[str, Any]]
+) -> dict[str, Any] | None:
     """Return {web, backend} revision facts for a ring, or None when not fully readable."""
     source = RING_SOURCES.get(ring_env)
     if not source:
@@ -232,7 +256,11 @@ def _ring_facts(ring_env: str, lanes: Mapping[str, Mapping[str, Any]]) -> dict[s
         if not entry:
             return None
         target = entry.get("stage") if slot == "stage" else entry
-        if not target or not target.get("revision") or not SHA40_RE.fullmatch(str(target.get("sha") or "")):
+        if (
+            not target
+            or not target.get("revision")
+            or not SHA40_RE.fullmatch(str(target.get("sha") or ""))
+        ):
             return None
         facts[key] = target
     return facts
@@ -258,9 +286,13 @@ def merge_live_state(
         lane, _slot = source
         facts = _ring_facts(ring_env, lanes)
         if facts is None:
-            notes.append(f"{ring.get('name', ring_env)}: live Cloud Run state unavailable, kept previous values")
+            notes.append(
+                f"{ring.get('name', ring_env)}: live Cloud Run state unavailable, kept previous values"
+            )
             continue
-        before = {field: ring.get(field) for field in ("web_revision", "backend_revision")}
+        before = {
+            field: ring.get(field) for field in ("web_revision", "backend_revision")
+        }
         web_sha = str(facts["web"]["sha"])
         backend_sha = str(facts["backend"]["sha"])
         ring["web_revision"] = facts["web"]["revision"]
@@ -295,7 +327,9 @@ def merge_live_state(
                 store["version"] = str(testflight["version"])
                 store["build_code"] = str(testflight["build"])
                 store["status"] = "UPLOADED"
-                store["notes"] = f"Recorded on {testflight_recorded} UTC from the TestFlight upload run."
+                store["notes"] = (
+                    f"Recorded on {testflight_recorded} UTC from the TestFlight upload run."
+                )
                 break
     return new, notes
 
@@ -313,9 +347,13 @@ def ring_changes(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[str]:
         prior = old_rings.get(str(ring.get("environment"))) or {}
         for field in SYNCED_RING_FIELDS:
             if prior.get(field) != ring.get(field):
-                changes.append(f"{ring.get('name')}: {field} {prior.get(field)!r} -> {ring.get(field)!r}")
+                changes.append(
+                    f"{ring.get('name')}: {field} {prior.get(field)!r} -> {ring.get(field)!r}"
+                )
     if old.get("canonical_version") != new.get("canonical_version"):
-        changes.append(f"canonical_version {old.get('canonical_version')!r} -> {new.get('canonical_version')!r}")
+        changes.append(
+            f"canonical_version {old.get('canonical_version')!r} -> {new.get('canonical_version')!r}"
+        )
     if old.get("mobile_stores") != new.get("mobile_stores"):
         changes.append("mobile_stores: iOS TestFlight row updated")
     return changes
@@ -340,21 +378,33 @@ def plan_publish(
     """Decide the new issue body. ``body`` is None when nothing should be written."""
     snapshot = rvc.extract_snapshot_from_markdown(current_body)
     if not isinstance(snapshot, dict) or not isinstance(snapshot.get("rings"), list):
-        return PublishPlan(None, [], ["No embedded snapshot found in the issue body; refusing to write."])
+        return PublishPlan(
+            None,
+            [],
+            ["No embedded snapshot found in the issue body; refusing to write."],
+        )
     notice = extract_operator_notice(current_body)
     if notice:
         snapshot = {**snapshot, "operator_notice": notice}
-    merged, notes = merge_live_state(snapshot, lanes, git, testflight=testflight, testflight_recorded=now[:10])
+    merged, notes = merge_live_state(
+        snapshot, lanes, git, testflight=testflight, testflight_recorded=now[:10]
+    )
     if _canonical(merged) == _canonical(snapshot):
         return PublishPlan(None, [], notes)
     merged["updated_at"] = now
     merged["live_sync"] = {
         "source": "release-control-center-sync",
         "run_url": run_url,
-        "lanes_read": sorted(lane for lane, state in lanes.items() if state.get("services")),
+        "lanes_read": sorted(
+            lane for lane, state in lanes.items() if state.get("services")
+        ),
         "db_schema_basis": "highest release migration in the serving backend commit",
     }
-    return PublishPlan(rvc.render_control_center_markdown(merged), ring_changes(snapshot, merged), notes)
+    return PublishPlan(
+        rvc.render_control_center_markdown(merged),
+        ring_changes(snapshot, merged),
+        notes,
+    )
 
 
 def load_lane_states(lane_dir: Path) -> dict[str, dict[str, Any]]:
@@ -366,7 +416,11 @@ def load_lane_states(lane_dir: Path) -> dict[str, dict[str, Any]]:
             payload = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             continue
-        if isinstance(payload, dict) and payload.get("schema") == LANE_SCHEMA and payload.get("lane") in LANES:
+        if (
+            isinstance(payload, dict)
+            and payload.get("schema") == LANE_SCHEMA
+            and payload.get("lane") in LANES
+        ):
             states[str(payload["lane"])] = payload
     return states
 
@@ -383,12 +437,16 @@ def _gh(*args: str, stdin: str | None = None) -> str:
         check=False,
     )
     if proc.returncode != 0:
-        raise RuntimeError(f"gh {args[0]} {args[1] if len(args) > 1 else ''} failed (exit {proc.returncode})")
+        raise RuntimeError(
+            f"gh {args[0]} {args[1] if len(args) > 1 else ''} failed (exit {proc.returncode})"
+        )
     return proc.stdout
 
 
 def read_issue_body(repo: str, issue: int) -> str:
-    return _gh("issue", "view", str(issue), "--repo", repo, "--json", "body", "--jq", ".body")
+    return _gh(
+        "issue", "view", str(issue), "--repo", repo, "--json", "body", "--jq", ".body"
+    )
 
 
 def write_issue_body(repo: str, issue: int, body: str) -> None:
@@ -415,26 +473,40 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_collect = sub.add_parser("collect", help="Read one lane's serving Cloud Run state (read-only)")
+    p_collect = sub.add_parser(
+        "collect", help="Read one lane's serving Cloud Run state (read-only)"
+    )
     p_collect.add_argument("--lane", required=True, choices=sorted(LANES))
     p_collect.add_argument("--output", required=True, type=Path)
 
-    p_publish = sub.add_parser("publish", help="Rewrite the Control Center issue when live state drifted")
+    p_publish = sub.add_parser(
+        "publish", help="Rewrite the Control Center issue when live state drifted"
+    )
     p_publish.add_argument("--lane-dir", required=True, type=Path)
     p_publish.add_argument("--repo", default=DEFAULT_REPO)
     p_publish.add_argument("--issue", type=int, default=DEFAULT_ISSUE)
-    p_publish.add_argument("--body-file", type=Path, help="Read the current body from a file instead of GitHub")
+    p_publish.add_argument(
+        "--body-file",
+        type=Path,
+        help="Read the current body from a file instead of GitHub",
+    )
     p_publish.add_argument("--testflight-version", default="")
     p_publish.add_argument("--testflight-build", default="")
     p_publish.add_argument("--run-url", default="")
-    p_publish.add_argument("--dry-run", action="store_true", help="Never write; print lengths and headers only")
+    p_publish.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Never write; print lengths and headers only",
+    )
 
     args = parser.parse_args(argv)
 
     if args.command == "collect":
         state = collect_lane(args.lane)
         args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        args.output.write_text(
+            json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
         services = state["services"]
         _summary(
             [f"- Lane `{args.lane}`: read {len(services)}/{len(SERVICES)} services"]
@@ -443,10 +515,15 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     current = (
-        args.body_file.read_text(encoding="utf-8") if args.body_file else read_issue_body(args.repo, args.issue)
+        args.body_file.read_text(encoding="utf-8")
+        if args.body_file
+        else read_issue_body(args.repo, args.issue)
     )
     testflight = (
-        {"version": args.testflight_version.strip(), "build": args.testflight_build.strip()}
+        {
+            "version": args.testflight_version.strip(),
+            "build": args.testflight_build.strip(),
+        }
         if args.testflight_version.strip() and args.testflight_build.strip()
         else None
     )
@@ -461,10 +538,14 @@ def main(argv: list[str] | None = None) -> int:
     lines = ["### Release Control Center sync"]
     lines += [f"- Note: {note}" for note in plan.notes]
     if plan.body is None:
-        lines.append(f"- In sync: issue #{args.issue} already matches live state; nothing written.")
+        lines.append(
+            f"- In sync: issue #{args.issue} already matches live state; nothing written."
+        )
         _summary(lines)
         return 0
-    lines.append(f"- Drift: {len(plan.changes)} field(s) differ from issue #{args.issue}.")
+    lines.append(
+        f"- Drift: {len(plan.changes)} field(s) differ from issue #{args.issue}."
+    )
     lines += [f"  - {change}" for change in plan.changes]
     if args.dry_run:
         lines.append(f"- Dry run: rendered {len(plan.body)} characters; not written.")
