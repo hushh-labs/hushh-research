@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { isPrivatePkmExportScope } from "@/lib/consent/pkm-scope-policy";
 import { buildPersonalKnowledgeModelStructureArtifacts } from "@/lib/personal-knowledge-model/manifest";
-import { applyConnectionLink, applySnapshot, recomputeDerived } from "@/lib/kai/plaid-vault/projection";
-import type { FinancialDomain, PlaidVaultSnapshot } from "@/lib/kai/plaid-vault/types";
+import { applyConnectionLink, applySnapshot, recomputeDerived } from "@/lib/finance/plaid-vault/projection";
+import type { FinancialDomain, PlaidVaultSnapshot } from "@/lib/finance/plaid-vault/types";
 
 import {
   FIRST_PLATYPUS,

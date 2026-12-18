@@ -1194,3 +1194,91 @@ def test_circle_trip_does_not_extend_requests_or_non_circle_shares(circle_trip, 
     with pytest.raises(location.OneLocationAgentError):
         plans.prepare(**{**terms, "circle_id": None}, duration_hours=48)
     assert db.execute_raw("SELECT id FROM one_location_chat_plans").data == []
+
+
+def _grant_states(db):
+    rows = db.execute_raw("SELECT id::text AS id, status FROM one_location_share_grants").data
+    return {row["id"]: row["status"] for row in rows}
+
+
+def _one_time(service, kind):
+    """Send the current location once, by chat or by an arrival check-in."""
+    if kind == "chat":
+        plan = LocationChatPlanService(service()).prepare(
+            user_id="owner", action="share_live", person_user_id="other", share_mode="static_pin"
+        )
+        done = LocationChatPlanService(service()).execute(
+            user_id="owner", plan_id=plan["planId"], envelope=envelope()
+        )
+        return done["receipt"]["grantId"]
+    return service().create_grant(
+        owner_user_id="owner",
+        recipient_user_id="other",
+        recipient_key_id="key",
+        duration_hours=1,
+        reason="check_in",
+        share_kind="check_in",
+        share_mode="static_pin",
+        enforce_connection=True,
+    )["id"]
+
+
+def _sos(service):
+    return service().create_grant_with_initial_envelope(
+        owner_user_id="owner",
+        recipient_user_id="other",
+        recipient_key_id="key",
+        duration_hours=8,
+        client_operation_id=str(uuid4()),
+        confirmed_at=datetime.now(UTC),
+        envelope=envelope(),
+        share_kind="sos",
+        reason="sos_panic",
+        enforce_connection=False,
+    )["grant"]["id"]
+
+
+@pytest.mark.parametrize("kind", ["chat", "check_in"])
+def test_one_time_location_never_ends_a_live_share(location_plans, kind):
+    service, db = location_plans
+    db.execute_raw(
+        "INSERT INTO one_location_sms_contacts(owner_user_id, contact_user_id) VALUES('owner', 'other')"
+    )
+    sos_id = _sos(service)
+    live_id = offer(service)["receipt"]["grantId"]
+    live_expiry = db.execute_raw(
+        "SELECT expires_at FROM one_location_share_grants WHERE id = CAST(:id AS UUID)",
+        {"id": live_id},
+    ).data[0]["expires_at"]
+
+    # Live, then one-time: the live share keeps running, unchanged.
+    once_id = _one_time(service, kind)
+    assert _grant_states(db) == {sos_id: "active", live_id: "active", once_id: "active"}
+    assert (
+        db.execute_raw(
+            "SELECT expires_at FROM one_location_share_grants WHERE id = CAST(:id AS UUID)",
+            {"id": live_id},
+        ).data[0]["expires_at"]
+        == live_expiry
+    )
+    assert service().view_latest_envelope(recipient_user_id="other", grant_id=live_id)
+
+    # One-time, then a new live share: the new live share replaces only the old one.
+    new_live_id = offer(service)["receipt"]["grantId"]
+    assert _grant_states(db) == {
+        sos_id: "active",
+        live_id: "revoked",
+        once_id: "active",
+        new_live_id: "active",
+    }
+
+    # Stopping one ends exactly that one.
+    service().revoke_grant(owner_user_id="owner", grant_id=new_live_id)
+    assert _grant_states(db)[once_id] == "active"
+    service().revoke_grant(owner_user_id="owner", grant_id=once_id)
+    assert _grant_states(db) == {
+        sos_id: "active",
+        live_id: "revoked",
+        once_id: "revoked",
+        new_live_id: "revoked",
+    }

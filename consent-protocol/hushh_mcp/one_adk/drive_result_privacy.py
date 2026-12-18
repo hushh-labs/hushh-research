@@ -195,6 +195,7 @@ def _trace_provider_for_tool(tool_name: str, result: dict[str, Any]) -> str | No
         "set_accent_color",
         "set_agent_name",
         "set_reasoning_trace",
+        "set_queue_while_replying",
         "check_or_enable_notifications",
     }:
         return "memory"
@@ -245,7 +246,7 @@ def _trace_provider_for_tool(tool_name: str, result: dict[str, Any]) -> str | No
         return "wallet"
     if tool_name == "google_search":
         return "web"
-    if tool_name == "start_browser_task":
+    if tool_name in {"start_browser_task", "wait_for_browser_task"}:
         return "browser"
     return (
         raw_provider if isinstance(raw_provider, str) and raw_provider in _TRACE_PROVIDERS else None

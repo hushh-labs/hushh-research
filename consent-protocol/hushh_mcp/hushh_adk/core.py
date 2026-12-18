@@ -63,7 +63,7 @@ class HushhAgent(LlmAgent):
     agent = HushhAgent(name="kai", model="gemini-pro", tools=[my_tool], ...)
 
     # From a YAML manifest file
-    agent = HushhAgent.from_manifest("agents/kai/manifest.yaml")
+    agent = HushhAgent.from_manifest("agents/finance/manifest.yaml")
     """
 
     # ADK 2.x LlmAgent is a pydantic model with extra="forbid"; Hussh-specific
@@ -299,7 +299,7 @@ def _import_dotted_path(dotted: str) -> Any:
 
     Example::
 
-        _import_dotted_path("hushh_mcp.agents.kai.tools.perform_fundamental_analysis")
+        _import_dotted_path("hushh_mcp.agents.finance.tools.perform_fundamental_analysis")
 
     Raises:
         ImportError: if the path is outside the allowed package boundary, the

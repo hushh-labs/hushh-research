@@ -24,3 +24,13 @@
     border-radius: 24px 0 0 24px;
   }
 }
+
+
+/* The framed desktop rail enters from the side. The sheet's phone transition
+   must not carry its full height into the desktop translation. */
+@media (min-width: 768px) {
+  .framedRail {
+    --tw-enter-translate-y: 0px;
+    --tw-exit-translate-y: 0px;
+  }
+}

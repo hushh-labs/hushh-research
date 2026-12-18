@@ -344,7 +344,7 @@
   gap: 8px;
   padding: 18px 18px 14px;
   border: 1px solid var(--app-card-border-standard);
-  border-radius: 22px;
+  border-radius: 18px;
   background: var(--app-card-surface-default-solid);
   /* A card sits above the page: a hairline edge and a soft, wide shadow, not a flat outline. */
   box-shadow: 0 1px 2px rgb(16 24 40 / 0.05), 0 14px 30px -20px rgb(16 24 40 / 0.28);
@@ -417,7 +417,13 @@
 .detailSender { white-space: normal; overflow-wrap: anywhere; }
 .metaFoot { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
 .card > .metaFoot { align-items: flex-start; }
-.people { display: flex; flex: none; align-items: center; }
+.people { display: flex; flex: none; align-items: center; position: relative; z-index: 1; }
+.avatarSlot { position: relative; }
+.avatarSlot + .avatarSlot { margin-left: -5px; }
+.avatarSlot:hover, .avatarSlot:focus-within { z-index: 1; }
+.avatarControl { display: block; margin-block: -4px; padding: 4px 0; border: 0; border-radius: 50%; background: transparent; -webkit-touch-callout: none; }
+.avatarControl:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 1px; }
+.avatarIdentity { position: absolute; z-index: 1; inset-block-end: calc(100% + 4px); inset-inline-start: 0; width: max-content; max-inline-size: min(240px, 65vw); padding: 5px 8px; border: 1px solid var(--app-separator); border-radius: 8px; background: var(--app-card-surface-default-solid); color: var(--foreground); font-size: 12px; overflow-wrap: anywhere; pointer-events: none; }
 .person {
   display: grid;
   width: 28px;
@@ -425,14 +431,14 @@
   place-items: center;
   border: 2px solid var(--app-card-surface-default-solid);
   border-radius: 999px;
-  background: var(--app-accent-tint);
-  color: var(--app-accent);
+  background: hsl(var(--mail-avatar-hue) 58% 88%);
+  color: hsl(var(--mail-avatar-hue) 65% 24%);
   font-size: 12px;
   line-height: 1;
   font-weight: 700;
   letter-spacing: 0;
 }
-.person + .person { margin-left: -5px; background: var(--app-neutral-fill); color: var(--app-secondary-label); }
+:global(.dark) .person { background: hsl(var(--mail-avatar-hue) 32% 24%); color: hsl(var(--mail-avatar-hue) 65% 88%); }
 .person .personFallback { background: transparent; color: inherit; font: inherit; }
 .facts { display: flex; min-width: 0; min-height: 20px; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; }
 .fact {
@@ -511,7 +517,7 @@
   padding: 4px 20px;
   list-style: none;
   border: 1px solid var(--app-card-border-standard);
-  border-radius: 22px;
+  border-radius: 18px;
   background: var(--app-card-surface-default-solid);
   box-shadow: 0 1px 2px rgb(16 24 40 / 0.05), 0 14px 30px -22px rgb(16 24 40 / 0.24);
 }
@@ -703,8 +709,10 @@
   .brandName { font-size: var(--one-type-title-size); line-height: 22px; }
   .brandIcon, .avatar { width: 40px; height: 40px; }
   .avatar { font-size: var(--one-type-body-size); }
+  .accessory { max-width: calc(100vw - 210px); }
   .chip { font-size: var(--one-type-action-size); }
-  .chipEmail { max-width: 148px; }
+  .accessory .chipEmail,
+  .chipEmail { max-width: min(148px, calc(100vw - 252px)); }
   .brief { gap: 24px; }
   .card { padding: 14px; }
   .row { grid-template-columns: 40px minmax(0, 1fr); grid-template-areas: "icon text" ". action"; }
@@ -713,6 +721,7 @@
   .panel { padding-inline: 16px; }
 }
 @media (max-width: 350px) {
+  .accessory .chipEmail,
   .chipEmail { max-width: 104px; }
   .brief { --foundation-title2-size: var(--one-type-heading-size); --foundation-title3-size: var(--one-type-heading-size); }
 }

@@ -36,7 +36,7 @@ import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-
 import { chatReadIsBlocked, subscribeChatLayerChanges } from "@/lib/interaction/chat-read-visibility";
 import { useChatAlertVisibility } from "@/lib/notifications/chat-alert-visibility";
 import { FeedPushPrompt } from "@/components/feed/feed-push-prompt";
-import { useVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { useVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 import { AgentDockPortal } from "@/components/agent/agent-dock";
 import laneStyles from "./circle-chat-lane.module.css";
 import inlineStyles from "./circle-chat-inline.module.css";
@@ -1027,7 +1027,7 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
         <DropdownMenuTrigger asChild>
           <button type="button" className={`${SHELL_ICON_BUTTON_CLASSNAME} ${chatLane ? `${laneStyles.attachButton} !h-11 !w-11` : "!h-11 !w-11"}`} aria-label="Attach photo, video, or document" disabled={sending || Boolean(pending)}>{chatLane ? <Plus aria-hidden="true" className="size-5" /> : <ImageIcon aria-hidden="true" className="size-5" />}</button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" side="top" className="min-w-40" data-messages-type-scale={chatLane || undefined}>
+        <DropdownMenuContent align="start" side="top" className="min-w-40" data-one-type-scale="16-14-12" data-messages-type-scale={chatLane || undefined}>
           <DropdownMenuItem onSelect={() => fileInput.current?.click()}>
             <ImageIcon className="h-4 w-4" aria-hidden="true" /> Photo
           </DropdownMenuItem>

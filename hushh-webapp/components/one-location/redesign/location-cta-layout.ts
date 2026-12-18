@@ -15,10 +15,10 @@ export const PUBLIC_LINK_CREATE_FORM_CLASSNAME =
 
 export const PUBLIC_LINK_DURATION_GROUP_CLASSNAME = "w-full max-w-[11rem]";
 
-export const PUBLIC_LINK_SELECT_CLASSNAME = "h-12 rounded-full px-4";
+export const PUBLIC_LINK_SELECT_CLASSNAME = "h-11 rounded-[14px] px-4";
 
-export const PUBLIC_LINK_PRIMARY_CTA_CLASSNAME =
-  "ui-text-button-label h-[50px] min-h-[50px] w-auto max-w-full self-start rounded-full px-6 bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)] hover:bg-[color:var(--app-accent)]/90";
+export const PUBLIC_LINK_CREATE_BUTTON_CLASSNAME =
+  "ui-text-button-label h-11 min-h-11 w-auto max-w-full self-start rounded-full px-6";
 
 export const DURATION_EQUAL_BUTTONS_GROUP_CLASSNAME =
   "grid w-full grid-cols-3 gap-2";

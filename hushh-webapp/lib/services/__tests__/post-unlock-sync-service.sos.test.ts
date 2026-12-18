@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 
-vi.mock("@/lib/services/kai-profile-sync-service", () => ({
+vi.mock("@/lib/services/finance-profile-sync-service", () => ({
   KaiProfileSyncService: {
     syncPendingToVault: vi.fn(async () => ({ synced: true })),
   },
@@ -24,7 +24,7 @@ describe("PostUnlockSyncService", () => {
   });
 
   it("propagates a vault sync failure instead of swallowing it", async () => {
-    const { KaiProfileSyncService } = await import("@/lib/services/kai-profile-sync-service");
+    const { KaiProfileSyncService } = await import("@/lib/services/finance-profile-sync-service");
     (
       KaiProfileSyncService.syncPendingToVault as unknown as ReturnType<typeof vi.fn>
     ).mockRejectedValueOnce(new Error("vault boom"));

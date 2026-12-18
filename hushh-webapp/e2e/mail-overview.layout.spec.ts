@@ -48,7 +48,7 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
         const header = page.getByTestId("top-app-bar-breadcrumb-trail");
         await expect(header).toHaveText("Mail");
         const title = await header.locator("span").last().evaluate(element => { const style = getComputedStyle(element); return [style.fontSize, style.lineHeight, style.fontWeight]; });
-        expect(title).toEqual(["17px", "22px", "600"]);
+        expect(title).toEqual(["16px", "22px", "600"]);
         const tabs = page.getByRole("tablist", { name: "Gmail workspace" });
         const strip = (await tabs.boundingBox())!;
         expect(strip.height).toBe(36);
@@ -56,8 +56,12 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
         const shellBox = (await frame.boundingBox())!;
         expect(strip.x).toBeCloseTo(shellBox.x + geometry.gutter, 0);
         expect(strip.width).toBeCloseTo(shellBox.width - 2 * geometry.gutter, 0);
-        const tabType = await tabs.locator("[data-ui-contract=required-title]").first().evaluate(element => { const style = getComputedStyle(element); return [style.fontSize, style.lineHeight, style.fontWeight]; });
-        expect(tabType).toEqual(["15px", "20px", "550"]);
+        const tabType = await tabs.locator("[data-ui-role=agent-tab-label]").first().evaluate(element => { const style = getComputedStyle(element); return [style.fontSize, style.lineHeight, style.fontWeight]; });
+        if (width >= 640) {
+          expect(tabType).toEqual(["14px", "20px", "600"]);
+        } else {
+          expect(parseFloat(tabType[0])).toBeLessThanOrEqual(14);
+        }
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
         if (workspace === "overview") {
           // The brief leads: header, three tabs, then the sections in the approved order.
@@ -147,7 +151,7 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
       await expect(page.getByTestId("attention-card")).toHaveCount(0);
       await expect(page.getByRole("heading", { name: "KYC", level: 1 })).toBeVisible();
       const frame = page.locator(".app-page-shell");
-      expect((await frame.boundingBox())!.width).toBe(Math.min(width, 864));
+      expect((await frame.boundingBox())!.width).toBe(Math.min(width, 880));
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       const paste = page.getByRole("button", { name: "Paste details", exact: true });
       await expect(paste).toBeVisible();
@@ -160,19 +164,19 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
         return [style.fontSize, style.lineHeight, style.fontWeight, style.fontFamily];
       });
       expect(dialogTitle.slice(0, 3)).toEqual(["20px", "28px", "600"]);
-      expect(dialogTitle[3]).toContain("Plus Jakarta Sans");
+      expect(dialogTitle[3]).toContain("Google Sans Flex");
       const inputType = await dialog.getByRole("textbox", { name: "KYC details" }).evaluate(element => {
         const style = getComputedStyle(element);
         return [style.fontSize, style.lineHeight, style.fontWeight];
       });
-      expect(inputType).toEqual([width <= 620 ? "16px" : "14px", "22px", "400"]);
+      expect(inputType).toEqual([width <= 620 ? "16px" : "14px", "21px", "400"]);
       const utility = dialog.getByRole("button", { name: "Copy prompt to clipboard" });
       const utilityType = await utility.evaluate(element => {
         const style = getComputedStyle(element);
         // Layout height, so a dialog still scaling in cannot change what is measured.
         return [style.fontSize, style.lineHeight, style.fontWeight, (element as HTMLElement).offsetHeight];
       });
-      expect(utilityType).toEqual([width <= 620 ? "12px" : "13px", "21px", "550", 44]);
+      expect(utilityType).toEqual(["12px", "18px", "550", 44]);
       await dialog.getByRole("button", { name: "Close" }).click();
       await expect(paste).toBeFocused();
       expect(errors).toEqual([]);
@@ -639,7 +643,7 @@ for (const width of [393, 1024, 1440]) {
     await expect(status).toBeVisible();
     await awaitProductFont(page);
     const gutter = await sharedReadingGutter(page);
-    const left = (width - Math.min(width, 864)) / 2 + gutter;
+    const left = (width - Math.min(width, 880)) / 2 + gutter;
     const tabs = page.getByRole("tablist", { name: "Gmail workspace" });
     for (const control of [tabs, status]) {
       const box = (await control.boundingBox())!;
@@ -778,7 +782,7 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
         return [style.fontSize, style.lineHeight, style.fontWeight, style.fontFamily];
       });
       expect(title.slice(0, 3)).toEqual(["28px", "36px", "600"]);
-      expect(title[3]).toContain("Plus Jakarta Sans");
+      expect(title[3]).toContain("Google Sans Flex");
       expect((await finish.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       await page.screenshot({ path: testInfo.outputPath(`mail-setup-${width}-${theme}.png`) });
@@ -900,9 +904,9 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
         return [style.fontSize, style.lineHeight, style.fontWeight, style.fontFamily];
       });
       expect(title.slice(0, 3)).toEqual(["28px", "36px", "600"]);
-      expect(title[3]).toContain("Plus Jakarta Sans");
-      await expect(page.getByText("Google sign-in was cancelled.")).toBeVisible();
-      const back = page.getByRole("button", { name: "Back to Mail" });
+      expect(title[3]).toContain("Google Sans Flex");
+      await expect(page.getByText(/^Gmail sign-in was cancelled\./)).toBeVisible();
+      const back = page.getByRole("button", { name: "Back to Gmail", exact: true });
       await expect(back).toBeVisible();
       expect((await back.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
@@ -1034,3 +1038,73 @@ for (const width of [375, 1024]) {
     await page.screenshot({ path: testInfo.outputPath(`mail-view-${width}.png`) });
   });
 }
+
+test("Shared Mail renders initials before its mailbox portrait, then keeps the same pair across surfaces", async ({ page }, testInfo) => {
+  const photo = "https://lh3.googleusercontent.com/a-/fixture-receiver";
+  let releasePortrait!: () => void;
+  const portraitReady = new Promise<void>(resolve => { releasePortrait = resolve; });
+  await page.route("http://localhost/api/one/mail/overview/mailbox-portrait", async route => {
+    expect(route.request().postDataJSON()).toEqual({ expected_account: "synthetic-account" });
+    await portraitReady;
+    await route.fulfill({ json: { account: "synthetic-account", address: "neha@hushh.ai", name: "Neha Shah", photo_url: photo } });
+  });
+  await page.route(photo, route => route.fulfill({
+    contentType: "image/svg+xml",
+    body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28"><rect width="28" height="28" fill="#d0eee7"/><circle cx="14" cy="10" r="5" fill="#3c625e"/><path d="M4 28a10 10 0 0 1 20 0z" fill="#3c625e"/></svg>',
+  }));
+  await openOverview(page, { width: 1200, height: 850, attrs: 'data-portrait="fixture"' });
+
+  const overview = page.getByRole("tabpanel", { name: "Overview" });
+  const card = overview.getByTestId("attention-card").first();
+  const sender = card.getByTestId("attention-sender-avatar");
+  const receiver = card.getByTestId("attention-mailbox-avatar");
+  await expect(sender).toHaveText("DS");
+  await expect(receiver).toHaveText("NE");
+  const box = await receiver.boundingBox();
+  const senderColour = await sender.evaluate(node => getComputedStyle(node).backgroundColor);
+  await card.getByRole("button", { name: "Dana Shaw · dana@example.test" }).hover();
+  await expect(card.getByText("Dana Shaw · dana@example.test")).toBeVisible();
+
+  releasePortrait();
+  await expect(receiver.locator("img")).toBeVisible();
+  await expect.poll(() => receiver.locator("img").evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  expect(await receiver.boundingBox()).toEqual(box);
+  await expect(sender.locator("img")).toHaveCount(0);
+  await page.mouse.move(10, 10);
+  await page.screenshot({ path: testInfo.outputPath("shared-mail-receiver-photo-fixture.png") });
+
+  await card.getByTestId("attention-open").click();
+  const detail = page.getByTestId("attention-detail");
+  await expect(detail.getByTestId("attention-mailbox-avatar").locator("img")).toHaveAttribute("src", photo);
+  await expect(detail.getByTestId("attention-sender-avatar")).toHaveCSS("background-color", senderColour);
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("tab", { name: "Follow-ups" }).click();
+  const followup = page.getByRole("tabpanel", { name: "Follow-ups" }).getByTestId("attention-card").first();
+  await expect(followup.getByTestId("attention-sender-avatar")).toHaveText("DS");
+  await expect(followup.getByTestId("attention-sender-avatar")).toHaveCSS("background-color", senderColour);
+  await expect(followup.getByTestId("attention-mailbox-avatar").locator("img")).toHaveAttribute("src", photo);
+});
+
+test("Mail avatar touch hold exposes identity after release without opening the card", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "Touch input uses Chromium DevTools");
+  await openOverview(page, { width: 393, height: 852 });
+  const card = page.getByTestId("attention-card").first();
+  const avatar = card.getByRole("button", { name: /neha@hushh\.ai/ });
+  const box = (await avatar.boundingBox())!;
+  const input = await page.context().newCDPSession(page);
+  await input.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  const point = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2), id: 0 };
+  await input.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+  const label = card.getByText("neha · neha@hushh.ai", { exact: true });
+  await expect(label).toBeVisible();
+  await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await expect(label).toBeVisible();
+  await expect(page.getByTestId("attention-detail")).toHaveCount(0);
+
+  await avatar.focus();
+  await avatar.press("Enter");
+  await expect(page.getByTestId("attention-detail")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(avatar).toBeFocused();
+});

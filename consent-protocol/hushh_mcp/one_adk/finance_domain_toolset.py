@@ -5,8 +5,7 @@ Plaid/NWS mirrors, Portfolio Optimizer (with 1-tap losing-holding-to-Advisor
 brief), stock research previews, verified Advisor search + Form ADV Part 2A
 brochure fees, statement artifact import (with ADK ``ToolConfirmation``),
 inline Wallet directives (zero PAN/CVV in LLM), and Earnings summary into
-one flat ADK ``BaseToolset`` mounted on Root One behind
-``one_finance_chat_semantic_brain``.
+one flat ADK ``BaseToolset`` mounted on Root One.
 
 Every owner-scoped tool strictly asserts ``tool_context.user_id == pod_owner_id``
 (fail-closed on mismatch) and never mixes currencies or fabricates missing values.
@@ -26,7 +25,7 @@ from google.adk.agents.readonly_context import ReadonlyContext
 from google.adk.tools import BaseTool, FunctionTool, ToolContext
 from google.adk.tools.base_toolset import BaseToolset, ToolPredicate
 
-from hushh_mcp.agents.kai.stock_committee_adk import (
+from hushh_mcp.agents.finance.stock_committee_adk import (
     enrich_quote_with_shared_company_facts,
     fetch_shared_news,
     fetch_shared_peer_quotes,
@@ -50,22 +49,21 @@ from hushh_mcp.one_adk.finance_market_tools import (
 )
 from hushh_mcp.one_adk.native_portfolio_context import (
     STATE_IN_POD_PORTFOLIO_MIRROR,
+    STATE_PORTFOLIO_OPTIMIZER_REQUESTED,
     STATE_PORTFOLIO_THREAD_ID,
     cache_ephemeral_portfolio_mirror,
     get_ephemeral_portfolio_mirror,
 )
 from hushh_mcp.one_adk.pod_artifact_service import PodEncryptedArtifactService
 from hushh_mcp.one_adk.portfolio_context_contract import STATE_PORTFOLIO_CONTEXT_ENABLED
+from hushh_mcp.one_adk.portfolio_sectors import compute_canonical_sector_breakdown
 from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE as _STATE_PENDING_DIRECTIVE
 from hushh_mcp.one_adk.statement_artifact_staging import (
     commit_staged_statement_artifact,
     load_staged_statement_manifest,
     stage_statement_import_artifact,
 )
-from hushh_mcp.runtime_settings import (
-    one_finance_chat_semantic_brain_enabled,
-    pod_mode,
-)
+from hushh_mcp.runtime_settings import pod_mode
 
 logger = logging.getLogger(__name__)
 
@@ -333,13 +331,6 @@ async def _load_in_pod_financial_mirror(
         if isinstance(ephemeral, dict):
             return _normalize_financial_mirror(ephemeral)
 
-    from hushh_mcp.one_adk.finance_accelerator_plugin import consume_active_finance_prefetch
-
-    for prefetch_key in ("pod_pkm_portfolio", "pod_pkm_plaid_nws"):
-        prefetched = await consume_active_finance_prefetch(prefetch_key, expected_owner_id=owner_id)
-        if isinstance(prefetched, dict):
-            return _normalize_financial_mirror(prefetched)
-
     try:
         from hushh_mcp.services.pod_pkm_resolver import resolve_pod_pkm_store
 
@@ -555,6 +546,7 @@ def compute_portfolio_analytics(mirror: dict[str, Any]) -> dict[str, Any]:
         else "Check account tax status (taxable vs IRA/401k) before selling or harvesting losses."
     )
 
+    sector_breakdown = compute_canonical_sector_breakdown(holdings)
     return {
         "single_stock_pct": pct(single_stock_val),
         "etf_pct": pct(etf_val),
@@ -580,6 +572,7 @@ def compute_portfolio_analytics(mirror: dict[str, Any]) -> dict[str, Any]:
             "top_losses_by_amount": top_losses_by_amount[:8],
             "worst_losses_by_pct": worst_losses_by_pct[:6],
         },
+        **({"sector_breakdown": sector_breakdown} if sector_breakdown is not None else {}),
         "taxable_rebalancing_note": taxable_note,
     }
 
@@ -603,7 +596,10 @@ async def read_portfolio_snapshot(
                 "next_tool": "read_portfolio_context",
                 "message": (
                     "Call read_portfolio_context(section='holdings', source='active', detail='expanded') "
-                    "to decrypt the owner's active portfolio from their unlocked vault."
+                    "ALONE to decrypt the owner's active portfolio from their unlocked vault. Do NOT "
+                    "call read_portfolio_snapshot or any other tool again afterward because "
+                    "read_portfolio_context locks the rest of the turn read-only and returns the "
+                    "complete live holdings, canonical GICS sectors, and optimizer analytics directly."
                 ),
             }
         return {
@@ -615,6 +611,11 @@ async def read_portfolio_snapshot(
     analytics = compute_portfolio_analytics(mirror)
     return {
         "status": "ok",
+        "authoritative_live_portfolio": True,
+        "grounding_note": (
+            "Use ONLY these live portfolio totals, positions, cash, sectors, and unrealized "
+            "gains/losses; never substitute older portfolio figures from AGENT MEMORY."
+        ),
         "section": (
             section
             if section in {"holdings", "allocation", "performance", "sources"}
@@ -650,10 +651,13 @@ async def read_plaid_financial_posture(
             "institution_count": 0,
             "account_count": 0,
             "has_nws_report": False,
+            "next_tool": "read_portfolio_context",
             "note": (
                 "Plaid is not linked; the owner may still have an imported brokerage statement "
-                "in their unlocked vault. Call read_portfolio_context alone before stating "
-                "there is no portfolio."
+                "with cash balance in their unlocked vault. Call "
+                "read_portfolio_context(section='holdings', source='active', detail='expanded') "
+                "alone BEFORE answering cash, liquidity, or affordability questions so you report "
+                "exact saved brokerage cash alongside offering Plaid for bank checking/savings."
             ),
         }
     raw_derived = mirror.get("financial_derived_v1")
@@ -667,11 +671,33 @@ async def read_plaid_financial_posture(
     institutions: list[Any] = raw_institutions if isinstance(raw_institutions, list) else []
     raw_accounts = derived_v1.get("accounts")
     accounts: list[Any] = raw_accounts if isinstance(raw_accounts, list) else []
+    inst_count = int(derived_v1.get("institution_count") or len(institutions))
+    acct_count = int(derived_v1.get("account_count") or len(accounts))
+    if not derived_v1 and inst_count == 0 and acct_count == 0 and nws_report is None:
+        return {
+            "status": "not_connected",
+            "connected": False,
+            "institution_count": 0,
+            "account_count": 0,
+            "has_nws_report": False,
+            "saved_brokerage_cash_value": _safe_float(mirror.get("cash_value")),
+            "saved_portfolio_total_value": _safe_float(mirror.get("total_value")),
+            "saved_portfolio_currency": str(mirror.get("currency") or "USD").strip().upper()
+            or "USD",
+            "saved_portfolio_observation_date": mirror.get("observation_date"),
+            "note": (
+                "No Plaid bank account is linked yet, but saved brokerage portfolio cash is "
+                "available above. Answer cash/goal affordability directly from "
+                "saved_brokerage_cash_value while noting that checking/savings accounts are not "
+                "linked via Plaid yet."
+            ),
+            "mirror_source": "pod_pkm_store",
+        }
     return {
         "status": "ok",
         "connected": True,
-        "institution_count": int(derived_v1.get("institution_count") or len(institutions)),
-        "account_count": int(derived_v1.get("account_count") or len(accounts)),
+        "institution_count": inst_count,
+        "account_count": acct_count,
         "observation_date": mirror.get("observation_date"),
         "is_stale_gt_30d": bool(mirror.get("is_stale_gt_30d", False)),
         "financial_derived_v1": derived_v1,
@@ -926,6 +952,11 @@ def _compute_portfolio_optimizer_payload(
 
     return {
         "status": "ok",
+        "authoritative_live_portfolio": True,
+        "grounding_note": (
+            "Use ONLY these live portfolio totals, positions, cash, losers, and analytics; "
+            "never cite older portfolio totals or holdings from AGENT MEMORY."
+        ),
         "risk_profile": risk_profile,
         "currency": currency,
         "observation_date": observation_date,
@@ -979,12 +1010,18 @@ async def run_portfolio_optimizer(
     mirror = await _load_in_pod_financial_mirror(tool_context, owner_id=user_id)
     if not isinstance(mirror, dict):
         if _portfolio_device_bridge_available(tool_context):
+            # The follow-up read renders the optimizer card in this turn.
+            tool_context.state[STATE_PORTFOLIO_OPTIMIZER_REQUESTED] = True
             return {
                 "status": "needs_portfolio_context",
                 "next_tool": "read_portfolio_context",
                 "message": (
                     "Call read_portfolio_context(section='holdings', source='active', detail='expanded') "
-                    "first to decrypt the owner's portfolio holdings, then call run_portfolio_optimizer again."
+                    "ALONE to decrypt the owner's live portfolio holdings and automatically render the "
+                    "inline Portfolio Health & Optimizer card. Do NOT call run_portfolio_optimizer or "
+                    "any other tool again after read_portfolio_context because read_portfolio_context "
+                    "locks the turn read-only and returns the complete live holdings and optimizer "
+                    "analytics directly for your final answer."
                 ),
             }
         return {
@@ -1192,13 +1229,15 @@ async def search_verified_advisors(
         extra_kwargs["investor_persona"] = investor_persona.strip()
     if locality.strip():
         extra_kwargs["locality"] = locality.strip()
-    if holding_loss.strip() and getattr(_search_verified_advisors, "__module__", "").startswith(
-        "hushh_mcp."
-    ):
-        extra_kwargs["portfolio_focus"] = holding_loss.strip()
+    effective_query = query.strip()
+    if holding_loss.strip():
+        if getattr(_search_verified_advisors, "__module__", "").startswith("hushh_mcp."):
+            extra_kwargs["portfolio_focus"] = holding_loss.strip()
+        else:
+            effective_query = f"{effective_query} {holding_loss.strip()}".strip()
     result = await _search_verified_advisors(
         tool_context=tool_context,
-        query=query.strip(),
+        query=effective_query,
         specialty=specialty,
         max_results=max_results,
         **extra_kwargs,
@@ -1637,8 +1676,6 @@ class FinanceDomainToolset(BaseToolset):
         self,
         readonly_context: ReadonlyContext | None = None,
     ) -> list[BaseTool]:
-        if not one_finance_chat_semantic_brain_enabled():
-            return []
         if readonly_context is not None:
             state = getattr(readonly_context, "state", None)
             getter = getattr(state, "get", None)

@@ -10,8 +10,12 @@ import { applyA2uiMessage, type A2uiSurfaces } from "./surface-store";
 const ONE_ROOT = "one";
 const A2UI_TOOL = "send_a2ui_json_to_client";
 const NATIVE_ERROR_CODES = [
+  "CHAT_LIMIT_REACHED",
   "POD_CHAT_BUSY", "POD_CHAT_UPDATING", "AGENT_ERROR", "PUPPY_NOT_CONFIGURED",
   "PUPPY_SESSION_UNAVAILABLE", "PUPPY_KEY_REFUSED", "PUPPY_UNAVAILABLE",
+  "RESOURCE_EXHAUSTED", "MODEL_UNAVAILABLE", "TEXT_AUTHORITY_ENDED", "TEXT_CONTENT_FILTERED",
+  "AGENT_RUNTIME_EMPTY_RESPONSE", "AGENT_RUNTIME_UNFINISHED_WORK",
+  "OWNER_AI_KEY_REFUSED", "OWNER_AI_QUOTA_EXCEEDED", "CHAT_KEY_REQUIRED",
 ] as const;
 const NATIVE_EVENTS = new Set([
   "message",
@@ -84,6 +88,15 @@ function browserTaskReceipt(value: unknown): NativeBrowserTaskReceipt | null {
     binding: { owner_id: binding.owner_id, task_id: binding.task_id } };
 }
 
+/**
+ * Each settled text is one model call. When One speaks again after a tool
+ * call, the new words start a new paragraph instead of running into the last
+ * sentence ("calendar.You are free").
+ */
+function segmentBreak(before: string, next: string): string {
+  return before && !/\s$/.test(before) && !/^\s/.test(next) ? "\n\n" : "";
+}
+
 /** Consume one public projection from an admitted native ADK stream. */
 function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locationChatReview: boolean): NativeAdkTurnOutput {
   const event = object(value);
@@ -93,7 +106,9 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
   const projected = parts.map(object).filter(part => part && part.thought !== true);
   const text = projected.map(part => typeof part?.text === "string" ? part.text : "").join("");
   if (event.partial === true) {
-    return text ? { ...output, partialText: output.partialText + text } : output;
+    if (!text) return output;
+    const lead = output.partialText ? "" : segmentBreak(output.settledText, text);
+    return { ...output, partialText: output.partialText + lead + text };
   }
   let surfaces = output.surfaces;
   let locationChatProposal = output.locationChatProposal;
@@ -154,7 +169,12 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
   // provisional chunks instead of appending the same answer twice.
   const eventId = typeof event.id === "string" && /^[A-Za-z0-9_.:-]{1,160}$/.test(event.id)
     ? event.id : undefined;
-  return { ...next, settledText: output.settledText + text, partialText: "", serverMessageId: eventId };
+  return {
+    ...next,
+    settledText: output.settledText + segmentBreak(output.settledText, text) + text,
+    partialText: "",
+    serverMessageId: eventId,
+  };
 }
 
 function clientDirectiveEvent(value: unknown): NativeClientDirective | null {

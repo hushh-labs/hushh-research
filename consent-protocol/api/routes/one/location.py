@@ -129,6 +129,7 @@ class CreateGrantRequest(_CamelModel):
     )
     reason: str | None = Field(default=None, max_length=300)
     share_kind: str | None = Field(default=None, alias="shareKind", max_length=40)
+    notify_without_location: bool = Field(default=False, alias="notifyWithoutLocation")
 
 
 class CreateGrantWithEnvelopeRequest(CreateGrantRequest):
@@ -2346,6 +2347,7 @@ def create_location_grant(
                 duration_mode=payload.duration_mode,
                 reason=payload.reason,
                 share_kind=payload.share_kind,
+                notify_without_location=payload.notify_without_location,
                 source_circle_id=(
                     str(payload.source_circle_id) if payload.source_circle_id is not None else None
                 ),

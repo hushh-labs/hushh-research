@@ -32,6 +32,7 @@ from hushh_mcp.services.pod_chat_task_journal import (
     enabled,
     now_ms,
 )
+from hushh_mcp.services.pod_fold_checkpoint import fold_matching
 from hushh_mcp.services.pod_session_authority import SCOPE_POD_ACT
 
 
@@ -65,7 +66,7 @@ class _ReviewedCreateLog:
         self.journal = journal
         self.approval = approval
         self.require_open = journal.owner.log.require_open
-        self.replay_since = journal.owner.log.replay_since
+        self.fold_since = journal.owner.log.fold_since
 
     async def append(self, kind: str, payload: dict):
         task = self.approval
@@ -300,10 +301,11 @@ class ChatTasks:
         review = task.pending_review
         if not task.fenced_create or not review:
             return task
-        records, cursor = await self.owner.log.replay_since(None)
+        # Always from record 1, never from a checkpoint: the to-do checkpoint holds only
+        # surviving tasks, so a created-then-removed task would look like it never landed.
+        records, cursor = await fold_matching(self.owner.log, None, {POD_TASKS_EVENT_KIND})
         if not cursor or any(
-            record["kind"] == POD_TASKS_EVENT_KIND
-            and record["payload"].get("owner_id") == task.owner_id
+            record["payload"].get("owner_id") == task.owner_id
             and record["payload"].get("task_id") == effect_id
             for record in records
         ):

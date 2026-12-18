@@ -16,6 +16,8 @@ export type LinkFields = {
   title: string;
   duration_minutes: LinkDuration;
   location_config: { kind: LinkPlaceKind; value: string };
+  /** One guest, one booking: the link stops working after its first use. */
+  max_uses?: 1;
 };
 
 /** The title a link carries until the owner types one of their own. */

@@ -25,10 +25,16 @@ import type { BriefPart } from "@/lib/mail/use-mail-brief";
 import { usePrivateMailSession } from "@/lib/mail/private-mail-session";
 import { MailFollowupsService, type DraftObligation, type KnownPromise } from "@/lib/services/mail-followups-service";
 import { ownerSignatureName } from "@/lib/mail/owner-signature-name";
-import type { VerifiedAddressPeople } from "@/lib/profile/verified-address-people";
 import type { PrivateMailAccount } from "@/lib/services/private-google-connections";
 import { TodoListPkmService } from "@/lib/services/todo-list-pkm-service";
 import { useVault } from "@/lib/vault/vault-context";
+import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { AlertDialog, AlertDialogCancel, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
+import { TaskAlertDialogContent } from "@/lib/morphy-ux/ui/task-surfaces";
+import { EmailDeliveryError, EmailDeliveryService } from "@/lib/services/email-delivery-service";
+import type { TodoItem } from "@/lib/services/todo-list-pkm-service";
+import { MailTrackDialog } from "./mail-track-dialog";
 import type { DraftRequest } from "./mail-brief";
 import { MailBriefPanel } from "./mail-brief-panel";
 import { MailWhySheet, type WhyTarget } from "./mail-brief-why";
@@ -50,6 +56,7 @@ export type PrivateDraftRequest = {
 };
 
 type Mailbox = MailOrigin;
+type CardMessage = { box: Mailbox; evidence: BriefEvidence; title: string; scope: string };
 /** One mailbox as this screen shows it: its brief, and whether that is being refreshed or could not be read. */
 type Lane = { mailbox: PrivateMailAccount; box: Mailbox; brief?: MailBrief; updating: boolean; error: boolean };
 
@@ -114,7 +121,6 @@ function sourceEvidence(row: ReminderRow): BriefEvidence | null {
  */
 export function PrivateMailOverview({
   mailbox,
-  people,
   onDraft,
   onOpenFollowups,
   onOpenReceipt,
@@ -122,7 +128,6 @@ export function PrivateMailOverview({
   onUnlock,
 }: {
   mailbox: PrivateMailAccount;
-  people?: VerifiedAddressPeople;
   onDraft: (request: PrivateDraftRequest) => void;
   onOpenFollowups: () => void;
   onOpenReceipt: (findingId: string) => void;
@@ -228,6 +233,66 @@ export function PrivateMailOverview({
     };
   }, [session, viewAll, lanes, cards]);
   const retry = session?.retryBrief;
+  const scope = JSON.stringify([userId, box.account, box.connection, viewAll]);
+  const liveScope = useRef<string | null>(scope);
+  useEffect(() => {
+    liveScope.current = scope;
+    return () => { liveScope.current = null; };
+  }, [scope]);
+  const [trackTarget, setTrackTarget] = useState<CardMessage | null>(null);
+  const [savedTasks, setSavedTasks] = useState<readonly TodoItem[]>([]);
+  useEffect(() => {
+    let active = true;
+    setSavedTasks([]);
+    void session?.savedTasks?.then(
+      (value) => { if (active) setSavedTasks(value.tasks); },
+      () => undefined,
+    );
+    return () => { active = false; };
+  }, [session?.savedTasks]);
+  const [deleteTarget, setDeleteTarget] = useState<CardMessage | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const deleteFlight = useRef(false);
+  const [deleteError, setDeleteError] = useState("");
+  const [trashBlocked, setTrashBlocked] = useState(new Set<string>());
+
+  const cardMessage = useCallback((card: AttentionItem): CardMessage | null => {
+    const origin = card.origin ?? (viewAll ? null : box);
+    const evidence = card.evidence.find((row) => row.sourceId === card.action.sourceId);
+    if (!origin || !evidence || !lanes.some((lane) => sameBox(lane.box, origin))) return null;
+    return { box: origin, evidence, title: card.title, scope };
+  }, [box, lanes, scope, viewAll]);
+
+  async function moveToTrash() {
+    const target = deleteTarget;
+    if (!target || !persistence || target.scope !== scope || deleteFlight.current) return;
+    const source = target.evidence.sourceId;
+    if (trashBlocked.has(source)) return;
+    const epoch = snapshotVaultSessionEpoch();
+    const current = () => liveScope.current === target.scope && isVaultSessionEpochCurrent(epoch);
+    deleteFlight.current = true;
+    setDeleteBusy(true);
+    setDeleteError("");
+    try {
+      await EmailDeliveryService.trashOverviewMessage({
+        userId: persistence.userId, ...placeOf(target.box), source, isCurrent: current,
+      });
+      if (current()) {
+        setTrashBlocked(previous => new Set(previous).add(source));
+        setDeleteTarget(null);
+        retry?.();
+      }
+    } catch (failure) {
+      if (!current()) return;
+      if (failure instanceof EmailDeliveryError && failure.code === "GMAIL_MAILBOX_OUTCOME_UNKNOWN") {
+        setTrashBlocked(previous => new Set(previous).add(source));
+      }
+      setDeleteError(failure instanceof EmailDeliveryError ? failure.message : "Couldn’t review this message. Try again.");
+    } finally {
+      deleteFlight.current = false;
+      setDeleteBusy(false);
+    }
+  }
 
   // Every decision is one Task; saving it is the whole effect. None of them touches an email.
   const decide = useCallback(
@@ -326,12 +391,27 @@ export function PrivateMailOverview({
           remindAt: reminderInstant(when),
           status: "pending",
         }),
+      track: (card) => {
+        const message = cardMessage(card);
+        if (!message) return;
+        if (!persistence) { onUnlock(); return; }
+        setTrackTarget(message);
+      },
+      deleteEmail: (card) => {
+        const message = cardMessage(card);
+        if (!message) return;
+        if (!persistence) { onUnlock(); return; }
+        setDeleteError(trashBlocked.has(message.evidence.sourceId)
+          ? "Check Gmail for the result before trying this change again."
+          : "");
+        setDeleteTarget(message);
+      },
       openEmail: (card: AttentionItem) => {
         const source = card.evidence.find((row) => row.sourceId === card.action.sourceId);
         setWhy(source ? { title: card.title, evidence: [source], openFirst: true } : { title: card.title, evidence: card.evidence });
       },
     }),
-    [decide, metaOf],
+    [cardMessage, decide, metaOf, onUnlock, persistence, trashBlocked],
   );
 
   // A decision stays true to the mail: a snooze whose conversation moved on is lifted, and a reminder
@@ -500,7 +580,6 @@ export function PrivateMailOverview({
   }, [lanes]);
 
   if (!session || !brief) return null;
-  const ownerInitial = (box.address || "").trim().charAt(0).toUpperCase() || "Y";
   return (
     <>
       {viewAll ? (
@@ -525,9 +604,7 @@ export function PrivateMailOverview({
         now={now}
         cardActions={cardActions}
         reminders={{ rows, actions: reminderActions, canWrite: persistence !== null }}
-        ownerInitial={ownerInitial}
         mailboxAddress={box.address}
-        people={people}
         draftBusy={null}
         draftFailure={null}
         onWhy={setWhy}
@@ -570,6 +647,35 @@ export function PrivateMailOverview({
         onReconnect={onReconnect}
         onUnlock={onUnlock}
       />
+      {persistence && trackTarget?.scope === scope ? (
+        <MailTrackDialog open box={trackTarget.box} session={persistence}
+          initialMessage={{ source: trackTarget.evidence.sourceId, subject: trackTarget.title, sender: trackTarget.evidence.from }}
+          existing={savedTasks} onTracked={(state) => setSavedTasks(state.tasks)}
+          onClose={() => setTrackTarget(null)} />
+      ) : null}
+      <AlertDialog
+        open={Boolean(persistence && deleteTarget?.scope === scope)}
+        onOpenChange={(open) => { if (!open && !deleteFlight.current) setDeleteTarget(null); }}
+      >
+        <TaskAlertDialogContent taskSize="confirm" onEscapeKeyDown={(event) => {
+          if (deleteFlight.current) event.preventDefault();
+        }}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete email?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Move “{deleteTarget?.title}” to Trash in {deleteTarget?.box.address || "this mailbox"}.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {deleteError ? <p role="alert">{deleteError}</p> : null}
+          <AlertDialogFooter>
+            <AlertDialogCancel size="action" disabled={deleteBusy}>Cancel</AlertDialogCancel>
+            <Button type="button" size="flow" variant="destructive" onClick={() => void moveToTrash()}
+              disabled={deleteBusy || !deleteTarget || trashBlocked.has(deleteTarget.evidence.sourceId)}>
+              {deleteBusy ? "Moving to Trash…" : "Move to Trash"}
+            </Button>
+          </AlertDialogFooter>
+        </TaskAlertDialogContent>
+      </AlertDialog>
       <MailWhySheet
         target={why}
         vaultOwnerToken={null}

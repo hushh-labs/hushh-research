@@ -86,12 +86,12 @@ describe("navigation routes", () => {
     expect(isPublicRoute("/one/location/invite/token/private")).toBe(false);
   });
   it("builds Finance URLs with one explicit canonical tab", () => {
-    expect(buildKaiMarketRoute("market")).toBe("/one/kai?tab=market");
+    expect(buildKaiMarketRoute("market")).toBe("/one/finance?tab=market");
     expect(buildKaiMarketRoute("analysis", { ticker: "AAPL" })).toBe(
-      "/one/kai?tab=analysis&ticker=AAPL",
+      "/one/finance?tab=analysis&ticker=AAPL",
     );
     expect(buildKaiMarketRoute("portfolio", { tab: "analysis" })).toBe(
-      "/one/kai?tab=portfolio",
+      "/one/finance?tab=portfolio",
     );
   });
 
@@ -157,7 +157,7 @@ describe("navigation routes", () => {
     );
     expect(
       buildProfileRoute({ panel: "preferences", detail: "kai-preferences" }),
-    ).toBe("/one/profile/preferences/kai");
+    ).toBe("/one/profile/preferences/finance");
     expect(buildProfileRoute({ panel: "preferences", detail: "gemini" })).toBe(
       "/one/profile/preferences/gemini",
     );
@@ -310,6 +310,7 @@ describe("navigation routes", () => {
 
     expect(isPublicRoute("/ria")).toBe(false);
     expect(isPublicRoute("/one")).toBe(false);
+    expect(isPublicRoute("/one/finance")).toBe(false);
     expect(isPublicRoute("/one/kai")).toBe(false);
     expect(isPublicRoute("/kai")).toBe(false);
     expect(isPublicRoute("/one/profile")).toBe(false);
@@ -369,10 +370,14 @@ describe("navigation routes", () => {
     expect(isRiaRoute("/ria/clients")).toBe(true);
     expect(isRiaRoute("/ria/clients/client-123")).toBe(true);
 
+    expect(isRiaRoute("/one/finance")).toBe(false);
     expect(isRiaRoute("/one/kai")).toBe(false);
   });
 
   it("keeps canonical One finance routes shared while legacy Kai routes stay investor-scoped", () => {
+    expect(getRouteScope("/one/finance")).toBe("shared");
+    expect(getRouteScope("/one/finance/analysis")).toBe("shared");
+    expect(routePersonaForScope(getRouteScope("/one/finance/analysis"))).toBeNull();
     expect(getRouteScope("/one/kai")).toBe("shared");
     expect(getRouteScope("/one/kai/analysis")).toBe("shared");
     expect(routePersonaForScope(getRouteScope("/one/kai/analysis"))).toBeNull();
@@ -420,6 +425,7 @@ describe("navigation routes", () => {
       true,
     );
     expect(isOneSetupSurfaceRoute("/one")).toBe(false);
+    expect(isOneSetupSurfaceRoute("/one/finance")).toBe(false);
     expect(isOneSetupSurfaceRoute("/one/kai")).toBe(false);
   });
 

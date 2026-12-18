@@ -741,12 +741,19 @@ class OneLocationCircleService:
         key_id = str(row.get("key_id") or "").strip()
         public_key_jwk = _json_object(row.get("public_key_jwk"))
         can_receive_location = bool(key_id and public_key_jwk)
+        raw_role = str(row.get("role") or "member")
+        membership_metadata = _json_object(row.get("membership_metadata") or row.get("metadata"))
+        effective_role = (
+            "admin"
+            if raw_role == "member" and bool((membership_metadata or {}).get("circle_admin"))
+            else raw_role
+        )
         return {
             "userId": str(row.get("user_id") or ""),
             "displayName": display_name or "Circle member",
             "publicPersonRef": str(row.get("public_person_ref") or "") or None,
             "photoUrl": str(row.get("custom_photo_url") or row.get("photo_url") or "") or None,
-            "role": str(row.get("role") or "member"),
+            "role": effective_role,
             "joinedAt": _iso(row.get("joined_at")),
             "phoneVerified": bool(row.get("phone_verified")),
             "secureLocationReady": can_receive_location,
@@ -1078,6 +1085,7 @@ class OneLocationCircleService:
                 f"""
                 SELECT
                   membership.user_id, membership.role, membership.joined_at,
+                  membership.metadata AS membership_metadata,
                   identity.display_name, identity.email, identity.photo_url,
                   identity.custom_photo_url, identity.phone_verified,
                   recipient_key.key_id, recipient_key.public_key_jwk,
@@ -1328,6 +1336,7 @@ class OneLocationCircleService:
                     AND {_TRUSTED_ROSTER_VIEWER_SQL.format(circle="circle", membership="viewer", viewer="viewer_user_id")}
                 ), candidates AS (
                   SELECT membership.user_id, membership.role, membership.joined_at,
+                         membership.metadata AS membership_metadata,
                          identity.display_name, identity.email, identity.photo_url,
                          identity.custom_photo_url, identity.phone_verified,
                          profile.public_person_ref,
@@ -6332,6 +6341,101 @@ class OneLocationCircleService:
             status=status,
         )
         return result
+
+    def set_member_role(
+        self,
+        *,
+        owner_user_id: str,
+        circle_id: str,
+        member_user_id: str,
+        role: str,
+    ) -> dict[str, Any]:
+        """Promote or demote an active circle member between 'admin' and 'member'."""
+        cleaned_circle_id = _clean_circle_id(circle_id)
+        target_id = str(member_user_id or "").strip()
+        normalized_role = str(role or "").strip().lower()
+        if normalized_role not in {"admin", "member"}:
+            raise OneLocationCircleError(
+                "LOCATION_CIRCLE_ROLE_INVALID",
+                "Role must be admin or member.",
+                status_code=422,
+            )
+        if not target_id:
+            raise OneLocationCircleError(
+                "LOCATION_CIRCLE_MEMBER_REQUIRED",
+                "Select a member to update.",
+                status_code=422,
+            )
+        try:
+            circle_result = self._db.execute_raw(
+                """
+                SELECT id, owner_user_id
+                FROM one_location_circles
+                WHERE id = CAST(:circle_id AS UUID)
+                  AND status = 'active'
+                """,
+                {"circle_id": cleaned_circle_id},
+            )
+            circle_row = next(iter(circle_result.data or []), None)
+            if not circle_row:
+                raise OneLocationCircleError(
+                    "LOCATION_CIRCLE_NOT_FOUND",
+                    "Circle not found.",
+                    status_code=404,
+                )
+            if str(circle_row.get("owner_user_id") or "") != owner_user_id:
+                raise OneLocationCircleError(
+                    "LOCATION_CIRCLE_FORBIDDEN",
+                    "Only the circle owner can manage admins.",
+                    status_code=403,
+                )
+            if target_id == owner_user_id:
+                raise OneLocationCircleError(
+                    "LOCATION_CIRCLE_OWNER_IMMUTABLE",
+                    "The circle owner role cannot be changed.",
+                    status_code=422,
+                )
+            updated_result = self._db.execute_raw(
+                """
+                UPDATE one_location_circle_memberships
+                SET metadata = CASE
+                      WHEN :is_admin THEN jsonb_set(
+                        COALESCE(metadata, '{}'::jsonb),
+                        '{circle_admin}',
+                        'true'::jsonb,
+                        true
+                      )
+                      ELSE COALESCE(metadata, '{}'::jsonb) - 'circle_admin'
+                    END,
+                    updated_at = NOW()
+                WHERE circle_id = CAST(:circle_id AS UUID)
+                  AND user_id = :member_user_id
+                  AND status = 'active'
+                  AND role = 'member'
+                RETURNING user_id, role, metadata
+                """,
+                {
+                    "circle_id": cleaned_circle_id,
+                    "member_user_id": target_id,
+                    "is_admin": normalized_role == "admin",
+                },
+            )
+            updated = next(iter(updated_result.data or []), None)
+            if not updated:
+                raise OneLocationCircleError(
+                    "LOCATION_CIRCLE_MEMBER_NOT_FOUND",
+                    "Member was not found in this circle.",
+                    status_code=404,
+                )
+            return {
+                "circleId": cleaned_circle_id,
+                "memberUserId": target_id,
+                "role": normalized_role,
+            }
+        except OneLocationCircleError:
+            raise
+        except Exception as exc:
+            raise self._safe_db_failure("set_member_role", exc) from exc
 
     def remove_member(
         self,

@@ -94,6 +94,42 @@ def _clean_text(value: object, *, limit: int) -> str:
     return "".join(ch for ch in text if ch.isprintable())[:limit].strip()
 
 
+def _split_focus_topics(raw: str, *, limit: int = 10) -> list[str]:
+    """Split semicolon/comma-separated topics without breaking inside parentheses or numbers like $1,452."""
+    parts: list[str] = []
+    buf: list[str] = []
+    depth = 0
+    length = len(raw)
+    for idx, ch in enumerate(raw):
+        if ch == "(":
+            depth += 1
+            buf.append(ch)
+        elif ch == ")":
+            depth = max(0, depth - 1)
+            buf.append(ch)
+        elif ch == ";" and depth == 0:
+            chunk = "".join(buf).strip()
+            if chunk:
+                parts.append(chunk)
+            buf = []
+        elif ch == "," and depth == 0:
+            prev_is_digit = idx > 0 and raw[idx - 1].isdigit()
+            next_is_digit = idx + 1 < length and raw[idx + 1].isdigit()
+            if prev_is_digit and next_is_digit:
+                buf.append(ch)
+            else:
+                chunk = "".join(buf).strip()
+                if chunk:
+                    parts.append(chunk)
+                buf = []
+        else:
+            buf.append(ch)
+    tail = "".join(buf).strip()
+    if tail:
+        parts.append(tail)
+    return parts[:limit]
+
+
 def _admit_owner(tool_context: ToolContext) -> tuple[str | None, dict[str, Any] | None]:
     state = getattr(tool_context, "state", None)
     if state is None:
@@ -129,11 +165,6 @@ async def _load_advisors_state(owner_id: str) -> dict[str, Any]:
     port = _advisors_port.get()
     if port is not None:
         return await port.read_advisors(owner_id)
-    from hushh_mcp.one_adk.finance_accelerator_plugin import consume_active_finance_prefetch
-
-    prefetched = await consume_active_finance_prefetch("advisors_feed", expected_owner_id=owner_id)
-    if isinstance(prefetched, dict):
-        return dict(prefetched)
     if pod_mode():
         return await OwnerFeedAdvisorsPort().read_advisors(owner_id)
     from hushh_mcp.services.pod_data_door import _read_advisors, project_advisors_state
@@ -541,6 +572,15 @@ async def search_verified_advisors(
         )
         locality_label = _advisor_locality_label(adv)
         focus_label = eff_focus or clean_specialty or "portfolio review"
+        from hushh_mcp.services.advisor_review_directory import format_numeric_fee_summary
+
+        fee_display = format_numeric_fee_summary(
+            str(adv.get("feeStructure") or adv.get("feeSummary") or ""),
+            name=str(adv.get("name") or ""),
+            bio=str(adv.get("bio") or ""),
+            certifications=list(adv.get("certifications") or []),
+            services=list(adv.get("specialties") or []),
+        )
         results.append(
             {
                 "name": adv.get("name"),
@@ -551,8 +591,7 @@ async def search_verified_advisors(
                 "verified": bool(adv.get("verified", True)),
                 "specialties": list(adv.get("specialties") or []),
                 "locality": locality_label or None,
-                "fee_structure": adv.get("feeStructure")
-                or "Disclosed in advisor plan prior to engagement",
+                "fee_structure": fee_display,
                 "commission_disclosure": adv.get("commissionDisclosure")
                 or "Review Form ADV and FINRA BrokerCheck disclosures before engaging",
                 "fit_rationale": _fit_rationale(
@@ -616,9 +655,7 @@ async def prepare_advisor_review_brief(
             "message": "Provide at least one focus topic for the advisor review brief.",
         }
 
-    topics = [
-        part.strip() for part in clean_topics_raw.replace(";", ",").split(",") if part.strip()
-    ][:10]
+    topics = _split_focus_topics(clean_topics_raw, limit=10)
 
     is_general = clean_crd.lower() in {"general", "tbd", "unassigned", "any"}
     matched_advisor: dict[str, Any] | None = None

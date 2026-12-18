@@ -28,6 +28,7 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, StreamingResponse
+from starlette.types import Receive, Scope, Send
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
 from hushh_mcp.services.agent_sandbox.k8s_claim_allocator import (
@@ -58,6 +59,83 @@ _EDGE_PLACEMENT_WINDOW_SECONDS = 60
 _TERMINAL_HEALTH_STATUSES = frozenset(
     {"hydration_failed", "storage_unavailable", "error", "failed", "unhealthy"}
 )
+
+# Per-owner bulkhead (#9744 decision record, rule 1). The edge is one Cloud Run instance with
+# 80 request slots. On 2026-12-16 one owner's hung requests filled all 80 and every other
+# owner got 429s. No owner may hold more than this many proxied HTTP requests at once; the
+# next one is refused immediately with a retryable "waking" answer the app already handles.
+OWNER_INFLIGHT_LIMIT = 8
+# Slots only person-driven requests (chat, wake, actions) may use, so background reads can
+# never take an owner's last slots away from a chat turn.
+OWNER_RESERVED_INTERACTIVE_SLOTS = 2
+# Background reads answer in milliseconds from a running agent. A stuck agent must not hold
+# a slot for the 240 s chat stream deadline.
+BACKGROUND_READ_TIMEOUT_S = 20.0
+SANDBOX_OWNER_BUSY_CODE = "SANDBOX_OWNER_BUSY"
+SANDBOX_NOT_RUNNING_CODE = "SANDBOX_NOT_RUNNING"
+_OWNER_BUSY_RETRY_AFTER_S = 2
+_NOT_RUNNING_RETRY_AFTER_S = 10
+
+
+@dataclass(frozen=True)
+class BackgroundRoute:
+    """A read the app makes on its own, not because the person asked (rule 2).
+
+    It never starts or keeps awake a private agent: on a stopped agent the edge answers
+    "not running" without claiming a pod, and on a running agent it does not reset the idle
+    timer. ``read_timeout_s`` of ``None`` keeps the normal stream deadline.
+    """
+
+    method: str
+    path: re.Pattern[str]
+    read_timeout_s: float | None
+
+
+# The one explicit set, matched on method and the path under /u/{owner}/. Everything else is
+# interactive and keeps today's behaviour. Callers (hushh-webapp):
+#   live/readiness  lib/one-voice/readiness.tsx, polled for the voice button
+#   goals-plan      lib/services/pod-goals-plan-sync.ts, base read before a sync
+#   connectors      lib/services/private-google-connections.ts; on "waking" the app itself
+#                   asks POST /api/one/pod/wake, the explicit door, before reading again
+#   followups/brief lib/services/mail-followups-service.ts, same explicit-wake reader; it
+#                   streams without a heartbeat, so it keeps the stream deadline
+BACKGROUND_ROUTES: tuple[BackgroundRoute, ...] = (
+    BackgroundRoute("GET", re.compile(r"api/one/pod/live/readiness"), BACKGROUND_READ_TIMEOUT_S),
+    BackgroundRoute("GET", re.compile(r"api/one/pod/goals-plan"), BACKGROUND_READ_TIMEOUT_S),
+    BackgroundRoute(
+        "GET",
+        re.compile(r"api/one/pod/connectors/(?:gmail|calendar|drive|contacts)(?:/accounts)?"),
+        BACKGROUND_READ_TIMEOUT_S,
+    ),
+    BackgroundRoute("POST", re.compile(r"api/one/pod/gmail/followups/brief"), None),
+)
+
+
+def background_route(method: str, subpath: str) -> BackgroundRoute | None:
+    """Return the background route a request matches, or ``None`` for interactive work."""
+    clean_method = str(method or "").upper()
+    clean_path = str(subpath or "").strip("/")
+    for route in BACKGROUND_ROUTES:
+        if route.method == clean_method and route.path.fullmatch(clean_path):
+            return route
+    return None
+
+
+class OwnerSlot:
+    """One admitted request in an owner's bulkhead. ``release`` is idempotent."""
+
+    __slots__ = ("_manager", "_owner", "_released")
+
+    def __init__(self, manager: SandboxEdgeGatewayManager, owner: str) -> None:
+        self._manager = manager
+        self._owner = owner
+        self._released = False
+
+    def release(self) -> None:
+        if self._released:
+            return
+        self._released = True
+        self._manager._release_owner_slot(self._owner)
 
 
 class SandboxActivationError(RuntimeError):
@@ -301,6 +379,7 @@ class SandboxEdgeGatewayManager:
         self._leases: dict[str, ActiveOwnerLease] = {}
         self._retiring: dict[str, _Retirement] = {}
         self._owner_locks: dict[str, asyncio.Lock] = {}
+        self._owner_inflight: dict[str, int] = {}
         self._hub_http_client: httpx.AsyncClient | None = None
         self._hub_http_loop: asyncio.AbstractEventLoop | None = None
         self._proxy_http_client: httpx.AsyncClient | None = None
@@ -369,6 +448,35 @@ class SandboxEdgeGatewayManager:
 
     def active_count(self) -> int:
         return len(self._leases)
+
+    def owner_inflight(self, hushh_id: str) -> int:
+        return self._owner_inflight.get(hushh_id, 0)
+
+    def try_acquire_owner_slot(self, hushh_id: str, *, background: bool) -> OwnerSlot | None:
+        """Admit one request into the owner's bulkhead, or refuse it when the owner is full.
+
+        Check and increment run without an await between them, so they are atomic on the
+        event loop. Background requests stop short of the slots reserved for interactive work.
+        """
+        reserved = OWNER_RESERVED_INTERACTIVE_SLOTS if background else 0
+        used = self._owner_inflight.get(hushh_id, 0)
+        if used >= OWNER_INFLIGHT_LIMIT - reserved:
+            return None
+        self._owner_inflight[hushh_id] = used + 1
+        return OwnerSlot(self, hushh_id)
+
+    def _release_owner_slot(self, hushh_id: str) -> None:
+        remaining = self._owner_inflight.get(hushh_id, 0) - 1
+        if remaining > 0:
+            self._owner_inflight[hushh_id] = remaining
+        else:
+            self._owner_inflight.pop(hushh_id, None)
+
+    def running_lease(self, hushh_id: str) -> ActiveOwnerLease | None:
+        """The owner's lease if its agent is running now. Never claims, never renews."""
+        if hushh_id in self._retiring:
+            return None
+        return self._leases.get(hushh_id)
 
     def get_lease(self, hushh_id: str) -> ActiveOwnerLease | None:
         return self._leases.get(hushh_id)
@@ -909,6 +1017,31 @@ class SandboxEdgeGatewayManager:
         return reaped
 
 
+class _GuardedStreamingResponse(StreamingResponse):
+    """A stream that runs ``on_close`` once however the response ends.
+
+    A generator's ``finally`` never runs when the client is gone before the first body
+    chunk, so per-request counters are settled here as well.
+    """
+
+    def __init__(
+        self,
+        content: AsyncIterator[bytes],
+        *,
+        on_close: Callable[[], Awaitable[None]],
+        status_code: int,
+        headers: dict[str, str],
+    ) -> None:
+        super().__init__(content, status_code=status_code, headers=headers)
+        self._on_close = on_close
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await self._on_close()
+
+
 def _filter_headers(headers: Any) -> dict[str, str]:
     out: dict[str, str] = {}
     for k, v in headers.items():
@@ -1215,6 +1348,41 @@ def create_sandbox_edge_gateway_app(
             headers=headers,
         )
 
+    def _owner_busy_response(request: Request) -> JSONResponse:
+        # "waking" tells the app the request never reached the agent, so retrying is safe.
+        headers = {
+            "X-Hussh-Pod-State": "waking",
+            "Retry-After": str(_OWNER_BUSY_RETRY_AFTER_S),
+            "Cache-Control": "no-store",
+            **_cors_headers(request),
+        }
+        return JSONResponse(
+            status_code=503,
+            content={
+                "code": SANDBOX_OWNER_BUSY_CODE,
+                "message": "Your private agent is busy with other requests. Try again shortly.",
+            },
+            headers=headers,
+        )
+
+    def _not_running_response(request: Request) -> JSONResponse:
+        # Same retryable shape as "waking": the request never reached an agent. The code says
+        # nothing is starting; only chat, the app opening or POST /api/one/pod/wake starts it.
+        headers = {
+            "X-Hussh-Pod-State": "waking",
+            "Retry-After": str(_NOT_RUNNING_RETRY_AFTER_S),
+            "Cache-Control": "no-store",
+            **_cors_headers(request),
+        }
+        return JSONResponse(
+            status_code=503,
+            content={
+                "code": SANDBOX_NOT_RUNNING_CODE,
+                "message": "Your private agent is not running. It starts when you open One.",
+            },
+            headers=headers,
+        )
+
     def _unavailable_response(
         request: Request,
         *,
@@ -1303,32 +1471,79 @@ def create_sandbox_edge_gateway_app(
                 headers={**_cors_headers(request), "Cache-Control": "private, no-store"},
             )
 
+        owner = str(hushh_id or "").strip()
+        if not _OWNER_ID_RE.fullmatch(owner):
+            raise HTTPException(
+                status_code=400,
+                detail={"code": SANDBOX_OWNER_ID_INVALID, "message": "Invalid owner identifier"},
+            )
+        background = background_route(request.method, clean_sub)
+        slot = manager.try_acquire_owner_slot(owner, background=background is not None)
+        if slot is None:
+            return _owner_busy_response(request)
+        handed_over = False
+        try:
+            response = await _forward_owner_http(
+                request,
+                owner,
+                clean_sub,
+                background=background,
+                scheduled_worker=scheduled_worker,
+                dispatch_deadline_s=float(DISPATCH_DEADLINE_SECONDS),
+                slot=slot,
+            )
+            # A stream keeps its slot until the person's connection closes.
+            handed_over = isinstance(response, _GuardedStreamingResponse)
+            return response
+        finally:
+            if not handed_over:
+                slot.release()
+
+    async def _forward_owner_http(
+        request: Request,
+        hushh_id: str,
+        clean_sub: str,
+        *,
+        background: BackgroundRoute | None,
+        scheduled_worker: bool,
+        dispatch_deadline_s: float,
+        slot: OwnerSlot,
+    ) -> Response:
         body = await request.body()
         req_headers = _filter_headers(request.headers)
         req_headers["X-Forwarded-Prefix"] = f"/u/{hushh_id}"
         qs = request.url.query
         cors_hdrs = _cors_headers(request)
+        # Only the person (chat, the app opening, an explicit wake) keeps an agent awake.
+        keeps_awake = background is None
 
         for attempt in range(2):
-            try:
-                edge_phase("lease")
-                lease = await manager.ensure_owner_lease(hushh_id)
-            except HTTPException:
-                raise
-            except SandboxActivationError as exc:
-                edge_failure(exc)
-                return _unavailable_response(
-                    request,
-                    code=exc.code,
-                    phase=exc.phase,
-                    message="Personal sandbox could not finish starting. Try again shortly.",
-                )
-            except (TimeoutError, httpx.HTTPError, RuntimeError) as exc:
-                edge_failure(exc)
-                return _waking_response(request)
+            if background is not None:
+                running = manager.running_lease(hushh_id)
+                if running is None:
+                    return _not_running_response(request)
+                lease = running
+            else:
+                try:
+                    edge_phase("lease")
+                    lease = await manager.ensure_owner_lease(hushh_id)
+                except HTTPException:
+                    raise
+                except SandboxActivationError as exc:
+                    edge_failure(exc)
+                    return _unavailable_response(
+                        request,
+                        code=exc.code,
+                        phase=exc.phase,
+                        message="Personal sandbox could not finish starting. Try again shortly.",
+                    )
+                except (TimeoutError, httpx.HTTPError, RuntimeError) as exc:
+                    edge_failure(exc)
+                    return _waking_response(request)
 
             lease.active_http_count += 1
-            lease.last_activity_s = manager._clock_s()
+            if keeps_awake:
+                lease.last_activity_s = manager._clock_s()
             target = f"http://{lease.pod_ip}:{lease.port}/{clean_sub}" + (f"?{qs}" if qs else "")
             client = manager._get_proxy_http_client()
             try:
@@ -1338,12 +1553,17 @@ def create_sandbox_edge_gateway_app(
                     content=body if body else None,
                     headers=req_headers,
                 )
+                read_timeout_s: float | None = None
                 if scheduled_worker:
                     # A verified Cloud Tasks wake can outlive the interactive read timeout.
                     # Keep normal connect, write, pool and owner-request limits in place.
+                    read_timeout_s = dispatch_deadline_s
+                elif background is not None:
+                    read_timeout_s = background.read_timeout_s
+                if read_timeout_s is not None:
                     built.extensions["timeout"] = {
                         **built.extensions["timeout"],
-                        "read": float(DISPATCH_DEADLINE_SECONDS),
+                        "read": read_timeout_s,
                     }
                 edge_phase("upstream_headers")
                 upstream = await client.send(built, stream=True)
@@ -1370,7 +1590,8 @@ def create_sandbox_edge_gateway_app(
                 lease.active_http_count = max(0, lease.active_http_count - 1)
                 raise
 
-            lease.last_activity_s = manager._clock_s()
+            if keeps_awake:
+                lease.last_activity_s = manager._clock_s()
             resp_headers = _filter_headers(upstream.headers)
             _overlay_response_headers(
                 resp_headers,
@@ -1383,6 +1604,24 @@ def create_sandbox_edge_gateway_app(
                 resp_headers.setdefault("Cache-Control", "no-cache, no-store, no-transform")
                 resp_headers.setdefault("X-Accel-Buffering", "no")
                 edge_phase("stream")
+                finished = False
+
+                async def _finish(
+                    upstream_resp: httpx.Response = upstream,
+                    active_lease: ActiveOwnerLease = lease,
+                ) -> None:
+                    # Runs once whether the stream ends, fails, or the person disconnects
+                    # before or during the body, so neither counter can leak.
+                    nonlocal finished
+                    if finished:
+                        return
+                    finished = True
+                    active_lease.active_http_count = max(0, active_lease.active_http_count - 1)
+                    if keeps_awake:
+                        active_lease.last_activity_s = manager._clock_s()
+                    slot.release()
+                    with contextlib.suppress(Exception):
+                        await upstream_resp.aclose()
 
                 async def _stream_sse(
                     upstream_resp: httpx.Response = upstream,
@@ -1390,17 +1629,16 @@ def create_sandbox_edge_gateway_app(
                 ) -> AsyncIterator[bytes]:
                     try:
                         async for chunk in upstream_resp.aiter_raw():
-                            active_lease.last_activity_s = manager._clock_s()
+                            if keeps_awake:
+                                active_lease.last_activity_s = manager._clock_s()
                             if chunk:
                                 yield chunk
                     finally:
-                        active_lease.active_http_count = max(0, active_lease.active_http_count - 1)
-                        active_lease.last_activity_s = manager._clock_s()
-                        with contextlib.suppress(Exception):
-                            await upstream_resp.aclose()
+                        await _finish()
 
-                return StreamingResponse(
+                return _GuardedStreamingResponse(
                     _stream_sse(),
+                    on_close=_finish,
                     status_code=upstream.status_code,
                     headers=resp_headers,
                 )
@@ -1409,7 +1647,8 @@ def create_sandbox_edge_gateway_app(
                 raw_content = await upstream.aread()
             finally:
                 lease.active_http_count = max(0, lease.active_http_count - 1)
-                lease.last_activity_s = manager._clock_s()
+                if keeps_awake:
+                    lease.last_activity_s = manager._clock_s()
                 with contextlib.suppress(Exception):
                     await upstream.aclose()
 

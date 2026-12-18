@@ -146,7 +146,7 @@ POD_FILES_ALWAYS_ON_TOOLS: frozenset[str] = frozenset({"files", "propose_file_sc
 ADK_SKILL_ALWAYS_ON_TOOLS: frozenset[str] = frozenset(
     {"list_skills", "load_skill", "load_skill_resource"}
 )
-# Suppressed under STATE_NATIVE_VISUAL_CHAT when one_finance_chat_semantic_brain is active
+# Suppressed under STATE_NATIVE_VISUAL_CHAT
 # so Root One relies on deterministic <1ms Morphy-One A2UI auto-projection instead of
 # duplicate legacy show_* Finance card tools.
 LEGACY_FINANCE_CARD_TOOLS: frozenset[str] = frozenset(
@@ -293,6 +293,7 @@ CLEAN_ROOT_TOOL_INVENTORY: dict[str, tuple[str, ...]] = {
         "set_accent_color",
         "set_agent_name",
         "set_reasoning_trace",
+        "set_queue_while_replying",
         "check_or_enable_notifications",
         "get_current_time",
         "suggest_follow_ups",
@@ -320,13 +321,31 @@ _PACK_KEYWORDS: tuple[tuple[str, frozenset[str], tuple[str, ...]], ...] = (
         (
             "location",
             "circle",
+            "where am i",
             "where is",
             "where are",
+            "who can see",
             "sharing my location",
+            "stop sharing",
+            "hide my location",
             "live map",
             "nearby",
             "eta",
             "/one/location",
+            "sos",
+            "save my soul",
+            "emergency contact",
+            "check me in",
+            "check in",
+            "check-in",
+            "geofence",
+            "save this place",
+            "save place",
+            "saved place",
+            "auto-approve",
+            "auto approve",
+            "ghost mode",
+            "public link",
         ),
     ),
     (
@@ -625,10 +644,6 @@ def suppress_legacy_finance_cards_before_model(callback_context: Any, llm_reques
     Preserves the exact relative declaration order of every remaining tool so Gemini's
     implicit prefix cache remains byte-stable across turns.
     """
-    from hushh_mcp.runtime_settings import one_finance_chat_semantic_brain_enabled
-
-    if not one_finance_chat_semantic_brain_enabled():
-        return False
     state = getattr(callback_context, "state", None)
     if (
         state is None

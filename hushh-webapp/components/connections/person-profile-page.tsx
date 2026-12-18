@@ -19,6 +19,7 @@ import type { ToolResultPublic } from "@/lib/one-voice/protocol";
 import { useVoiceToolEffects } from "@/lib/one-voice/session-store";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { buildConsentCenterHref } from "@/lib/consent/consent-sheet-route";
 import { Capacitor } from "@capacitor/core";
 import { usePeriodicTask } from "@/lib/perf/use-periodic-task";
 import { ChevronDown, LockKeyhole, FileText, Share2, Settings, ChevronRight, CreditCard, MessageCircle, ShieldCheck, Mail, Phone } from "@/components/icons";
@@ -29,6 +30,7 @@ import { AppPageShell } from "@/components/app-ui/app-page-shell";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import styles from "./person-profile-page.module.css";
 import { Button } from "@/lib/morphy-ux/button";
+import { navigateDirectMessage } from "@/lib/direct-messages/navigate-direct-message";
 import { useAuth } from "@/hooks/use-auth";
 import { useVault } from "@/lib/vault/vault-context";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -76,7 +78,6 @@ import {
 import {
   resolvePersonRefFromProfilePathname,
   buildPersonProfileRoute,
-  ROUTES,
 } from "@/lib/navigation/routes";
 import {
   DEFAULT_REQUEST_DURATION_HOURS,
@@ -84,12 +85,24 @@ import {
 } from "@/lib/agent/action-directive-summary";
 import { useLocalOnboardingActionHandler } from "@/lib/agent/local-onboarding-actions";
 import { oneLocationErrorMessage } from "@/lib/one-location/error-message";
-import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
-import { VOICE_CONFIRM_DATA_KEY } from "@/lib/kai/actions/voice-action-card";
+import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
+import { VOICE_CONFIRM_DATA_KEY } from "@/lib/finance/actions/voice-action-card";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { subscribeToConnectionGraphChanges } from "@/lib/connections/connection-graph-events";
 
 type Props = { personRef: string; initialProfile: PublicPersonProfile | null; embedded?: boolean; calendarPresentation?: boolean; onNetworkReady?: () => void };
+
+
+/**
+ * Manage access from a person opens Consent already narrowed to that person
+ * (their name in the search field), not the whole unfiltered list.
+ */
+export function personAccessHref(displayName: string | null | undefined, from?: string | null): string {
+  return buildConsentCenterHref("active", {
+    query: displayName || undefined,
+    from: from || undefined,
+  });
+}
 
 function renderCategoryIcon(domain: string) {
   const { Icon, tone } = resolveScopePhosphorIcon({ domain });
@@ -955,8 +968,8 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
       : { status: "blocked", summary: "The request review is not ready yet." };
   }, { enabled: Boolean(viewerProfile) });
   useLocalOnboardingActionHandler("people.profile.manage_consent", async () => {
-    router.push(ROUTES.CONSENTS);
-    return { status: "started", summary: "Opening the Consent Center." };
+    router.push(personAccessHref(profile?.displayName, pathname));
+    return { status: "started", summary: "Opening access for this person." };
   }, { enabled: Boolean(viewerProfile) });
   const packets = usePersonProfilePackets({ signedIn: Boolean(user), personRef: resolvedPersonRef,
     ownerName: profile?.displayName || "this person", relationship: relationship?.status,
@@ -1123,8 +1136,17 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
           ) : null}
           </>}
           primaryActions={<>
+            {canRequest && !embedded ? (
+              <Button type="button" size="prominent" variant="blue-gradient" effect="fill"
+                className="h-[50px] min-h-[50px]"
+                onClick={() => void navigateDirectMessage(router, { personRef: resolvedPersonRef })}>
+                <MessageCircle className="size-5" aria-hidden="true" />
+                Message
+              </Button>
+            ) : null}
             {viewerProfile ? (
-              <Button type="button" size="compact" variant="blue-gradient" effect="fill" aria-label="Browse available information" onClick={() => availableSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}>
+              <Button type="button" size="standard" variant={canRequest && !embedded ? "none" : "blue-gradient"}
+                effect={canRequest && !embedded ? "fade" : "fill"} className="min-h-11" aria-label="Browse available information" onClick={() => availableSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}>
                 <FileText className="h-5 w-5" aria-hidden="true" />
                 Browse
               </Button>
@@ -1185,7 +1207,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
           footer={<>
             {viewerProfile ? (
               <>
-                <Button type="button" size="compact" variant="none" effect="fade" className={styles.manage} data-voice-control-id="person-profile-manage-consent" onClick={() => router.push(ROUTES.CONSENTS)}>
+                <Button type="button" size="compact" variant="none" effect="fade" className={styles.manage} data-voice-control-id="person-profile-manage-consent" onClick={() => router.push(personAccessHref(profile.displayName, pathname))}>
                   <Settings className="h-5 w-5" aria-hidden="true" />
                   <span>Manage access</span>
                   <ChevronRight className="h-4 w-4" aria-hidden="true" />

@@ -11,7 +11,7 @@ import {
   isKaiTestProfileUser,
 } from "@/components/ria/ria-client-test-profile";
 import { NearbyAroundYou } from "@/components/ria/nearby/nearby-around-you";
-import { AdvisorReviewHub } from "@/components/kai/advisor/advisor-review-hub";
+import { AdvisorReviewHub } from "@/components/finance/advisor/advisor-review-hub";
 import { SettingsGroup, SegmentedTabs } from "@/components/profile/settings-ui";
 import { Badge } from "@/components/ui/badge";
 import { useAuth } from "@/hooks/use-auth";
@@ -26,7 +26,7 @@ import {
   type RiaClientListResponse,
 } from "@/lib/services/ria-service";
 import { useLocalOnboardingActionHandler } from "@/lib/agent/local-onboarding-actions";
-import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 import { RIA_TONE_BADGE } from "@/lib/ria/ria-tone";
 import { RIA_COPY } from "@/lib/ria/ria-screen-copy";
 import { cn } from "@/lib/utils";

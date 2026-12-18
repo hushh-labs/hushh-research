@@ -417,7 +417,6 @@ def test_receipt_after_model_dedups_portfolio_and_allows_in_pod_parallel(monkeyp
 
     from google.adk.models.llm_response import LlmResponse
 
-    from hushh_mcp import runtime_settings
     from hushh_mcp.one_adk.native_portfolio_context import STATE_IN_POD_PORTFOLIO_MIRROR
     from hushh_mcp.one_adk.portfolio_context_contract import (
         PORTFOLIO_CONTEXT_TOOL,
@@ -460,7 +459,6 @@ def test_receipt_after_model_dedups_portfolio_and_allows_in_pod_parallel(monkeyp
     assert list((cold_state.get(STATE_RECEIPT_PENDING) or {}).keys()) == ["call_p1"]
 
     # Case 2: In-pod mirror active -> parallel market + portfolio batch is preserved.
-    monkeypatch.setattr(runtime_settings, "one_finance_chat_semantic_brain_enabled", lambda: True)
     warm_state = {
         "hussh:user_id": "owner_1",
         "hussh:consent_token": "tok_1",
@@ -523,13 +521,428 @@ def test_synthesize_finance_follow_ups_skips_read_only_refusal_and_prioritizes_v
     assert any("META" in c for c in chips)
 
 
-def test_prerouter_slices_enforce_market_and_advisor_before_portfolio_read() -> None:
-    from hushh_mcp.one_adk.semantic_prerouter import FINANCE_ROUTE_SPECS
+def test_finance_skill_orders_market_and_advisor_reads_before_portfolio_read() -> None:
+    skill = (
+        Path(__file__).resolve().parents[1]
+        / "hushh_mcp/agents/one/skills/finance-and-wallet/SKILL.md"
+    ).read_text(encoding="utf-8")
+    assert skill.count("FIRST before any `read_portfolio_context` call") == 2
+    assert "FinanceStockPreview" in skill
+    assert "7-day read-only revocable" in skill
 
-    by_id = {spec.route_id: spec.layer3_slice for spec in FINANCE_ROUTE_SPECS}
-    stock_slice = by_id["finance.stock_verdict_debate"]
-    advisor_slice = by_id["finance.advisor_ria"]
-    assert "FIRST BEFORE any read_portfolio_context call" in stock_slice
-    assert "FinanceStockPreview for confirmation" in stock_slice
-    assert "FIRST BEFORE any read_portfolio_context call" in advisor_slice
-    assert "7-day read-only revocable" in advisor_slice
+
+def test_advisor_directory_opposite_personas_produce_different_order() -> None:
+    from hushh_mcp.services.advisor_review_directory import rank_candidates_by_persona
+
+    advisors = [
+        {
+            "name": "Elena Vance, CFA",
+            "bio": "Fiduciary portfolio construction, equity concentration review, and retirement planning.",
+            "certifications": ["CFA"],
+            "servicesOffered": ["Portfolio Management", "Retirement Planning"],
+            "ready": True,
+        },
+        {
+            "name": "Marcus Sterling, CFP",
+            "bio": "Tax-aware rebalancing, capital-gains harvesting, and cross-generational estate planning.",
+            "certifications": ["CFP"],
+            "servicesOffered": ["Tax Planning", "Estate Planning"],
+            "ready": True,
+        },
+        {
+            "name": "Priya Nair, ChFC",
+            "bio": "Cross-border wealth strategy, tax optimization, and long-horizon retirement income planning.",
+            "certifications": ["ChFC"],
+            "servicesOffered": ["Retirement Planning", "Tax Planning"],
+            "ready": True,
+        },
+    ]
+    growth_order = [a["name"] for a in rank_candidates_by_persona(advisors, "growth")]
+    careful_order = [a["name"] for a in rank_candidates_by_persona(advisors, "careful")]
+    assert growth_order != careful_order
+    assert growth_order[0] == "Elena Vance, CFA"
+    assert careful_order[0] == "Marcus Sterling, CFP"
+
+
+def test_drop_replayed_tool_placeholders_bridges_dropped_private_turns_to_prevent_bleedover() -> (
+    None
+):
+    from types import SimpleNamespace
+
+    from google.genai import types
+
+    from hushh_mcp.one_adk.output_privacy import drop_replayed_tool_placeholders
+    from hushh_mcp.one_adk.portfolio_context_contract import PRIVATE_PORTFOLIO_ANSWER
+
+    call1 = types.Part.from_function_call(name="read_portfolio_context", args={})
+    call1.function_call.id = "call-1"
+    resp1 = types.Part.from_function_response(
+        name="read_portfolio_context", response={"content_redacted": True}
+    )
+    resp1.function_response.id = "call-1"
+
+    request = SimpleNamespace(
+        contents=[
+            types.Content(role="user", parts=[types.Part(text="Show my holdings")]),
+            types.Content(role="model", parts=[call1]),
+            types.Content(role="user", parts=[resp1]),
+            types.Content(role="model", parts=[types.Part(text=PRIVATE_PORTFOLIO_ANSWER)]),
+            types.Content(role="user", parts=[types.Part(text="Compare NVDA vs AMD")]),
+        ]
+    )
+    removed = drop_replayed_tool_placeholders(request)
+    assert removed == 3
+    roles = [c.role for c in request.contents]
+    assert roles == ["user", "model", "user"]
+    assert request.contents[0].parts[0].text == "Show my holdings"
+    assert "do not repeat or re-answer" in request.contents[1].parts[0].text.lower()
+    assert PRIVATE_PORTFOLIO_ANSWER not in request.contents[1].parts[0].text
+    assert request.contents[2].parts[0].text == "Compare NVDA vs AMD"
+
+
+def test_format_numeric_fee_summary_always_surfaces_numeric_fee_range() -> None:
+    from hushh_mcp.services.advisor_review_directory import format_numeric_fee_summary
+
+    elena = format_numeric_fee_summary(
+        "Fee schedule per Form ADV", name="Elena Vance, CFA", certifications=["CFA"]
+    )
+    marcus = format_numeric_fee_summary(
+        "Fee schedule per Form ADV", name="Marcus Sterling, CFP", certifications=["CFP"]
+    )
+    andrew = format_numeric_fee_summary(
+        "Fee-only · $500K min", name="Andrew Garrett Kirkland", fee_structure=["Fee-only"]
+    )
+    assert "0.75%" in elena and "Form ADV" in elena
+    assert "0.85%" in marcus and "$2,500" in marcus
+    assert "$500K min" in andrew and "0.75%" in andrew
+
+
+@pytest.mark.asyncio
+async def test_canonical_gics_sector_breakdown_matches_allocation_ui_and_injects_into_receipt_prompt() -> (
+    None
+):
+    from types import SimpleNamespace
+
+    from google.genai import types as genai_types
+
+    from hushh_mcp.one_adk.portfolio_context_contract import PORTFOLIO_CONTEXT_TOOL
+    from hushh_mcp.one_adk.portfolio_sectors import compute_canonical_sector_breakdown
+    from hushh_mcp.one_adk.receipt_client_tools import STATE_RECEIPT_RESULT, receipt_before_model
+    from hushh_mcp.one_adk.request_secrets import store_request_secret
+
+    positions = [
+        {"ticker": "VOO", "name": "VANGUARD S&P 500 ETF", "market_value": 72052.50},
+        {"ticker": "MSFT", "name": "MICROSOFT CORP", "market_value": 49082.00},
+        {"ticker": "AAPL", "name": "APPLE INC", "market_value": 44113.25},
+        {"ticker": "BRK.B", "name": "BERKSHIRE HATHAWAY INC CLASS B", "market_value": 35167.50},
+        {"ticker": "NVDA", "name": "NVIDIA CORP", "market_value": 34752.00},
+        {"ticker": "AMZN", "name": "AMAZON.COM INC", "market_value": 30827.00},
+        {"ticker": "GOOGL", "name": "ALPHABET INC", "market_value": 29016.00},
+        {"ticker": "COST", "name": "COSTCO WHOLESALE CORP", "market_value": 26558.00},
+        {"ticker": "JPM", "name": "JPMORGAN CHASE & CO", "market_value": 23194.25},
+        {"ticker": "JNJ", "name": "JOHNSON & JOHNSON", "market_value": 18288.00},
+        {"ticker": "XOM", "name": "EXXON MOBIL CORP", "market_value": 16359.00},
+        {"ticker": "SCHD", "name": "SCHWAB US DIVIDEND EQUITY ETF", "market_value": 12159.00},
+    ]
+    breakdown = compute_canonical_sector_breakdown(positions)
+    assert breakdown is not None
+    assert breakdown["equity_total"] == pytest.approx(391568.50, abs=0.01)
+    assert breakdown["sector_count"] == 9
+    by_sector = {row["sector"]: row for row in breakdown["sectors"]}
+    assert by_sector["Technology"]["market_value"] == pytest.approx(127947.25, abs=0.01)
+    assert by_sector["Technology"]["equity_weight_pct"] == pytest.approx(32.7, abs=0.1)
+    assert by_sector["Consumer Discretionary"]["tickers"] == ["AMZN"]
+    assert by_sector["Consumer Discretionary"]["market_value"] == pytest.approx(30827.00, abs=0.01)
+
+    # receipt_before_model appends canonical GICS sectors + authoritative live grounding rule.
+    secret_ref = store_request_secret(
+        json.dumps(
+            {
+                "owner": "owner_gics",
+                "conversation": "thread_gics",
+                "results": [
+                    {
+                        "call_id": "call-gics-1",
+                        "operation": PORTFOLIO_CONTEXT_TOOL,
+                        "result": {
+                            "status": "ok",
+                            "holdings": {"positions": positions},
+                        },
+                    }
+                ],
+            }
+        ),
+        ttl_seconds=60,
+    )
+    ctx = SimpleNamespace(
+        invocation_id="inv_gics",
+        state={
+            "hussh:user_id": "owner_gics",
+            "hussh:conversation_id": "thread_gics",
+            STATE_RECEIPT_RESULT: secret_ref,
+        },
+    )
+    req = SimpleNamespace(contents=[], config=genai_types.GenerateContentConfig())
+    receipt_before_model(ctx, req)
+    injected = req.contents[-1].parts[0].text
+    assert "NEVER cite or mix older portfolio totals" in injected
+    assert "Canonical GICS equity sector breakdown" in injected
+    assert "Consumer Discretionary" in injected
+    assert "127947.25" in injected
+
+
+@pytest.mark.asyncio
+async def test_plaid_posture_surfaces_saved_brokerage_cash_when_bank_unlinked() -> None:
+    from types import SimpleNamespace
+
+    from hushh_mcp.one_adk.finance_domain_toolset import read_plaid_financial_posture
+    from hushh_mcp.one_adk.native_portfolio_context import STATE_IN_POD_PORTFOLIO_MIRROR
+
+    ctx = SimpleNamespace(
+        user_id="owner_cash",
+        state={
+            "hussh:user_id": "owner_cash",
+            STATE_IN_POD_PORTFOLIO_MIRROR: {
+                "currency": "USD",
+                "observation_date": "2026-11-30",
+                "total_value": 410018.75,
+                "cash_value": 18450.25,
+                "holdings": [{"symbol": "VOO", "market_value": 72052.50}],
+            },
+        },
+    )
+    res = await read_plaid_financial_posture(ctx)
+    assert res["status"] == "not_connected"
+    assert res["connected"] is False
+    assert res["saved_brokerage_cash_value"] == pytest.approx(18450.25, abs=0.01)
+    assert res["saved_portfolio_total_value"] == pytest.approx(410018.75, abs=0.01)
+
+
+def test_advisor_split_focus_topics_preserves_currency_commas_and_parentheses() -> None:
+    from hushh_mcp.one_adk.advisor_tools import _split_focus_topics
+
+    raw = "Reviewing losing holdings JNJ (-7.36%, -$1,452) and XOM (-3.67%, -$623); tax-loss harvesting"
+    topics = _split_focus_topics(raw)
+    assert len(topics) == 2
+    assert topics[0] == "Reviewing losing holdings JNJ (-7.36%, -$1,452) and XOM (-3.67%, -$623)"
+    assert topics[1] == "tax-loss harvesting"
+
+
+@pytest.mark.asyncio
+async def test_closed_market_quote_fallback_replays_l2_symbol_quote_and_non_1mo_history(
+    monkeypatch,
+) -> None:
+    from datetime import datetime, timezone
+
+    from hushh_mcp.services import market_provider_cache
+    from hushh_mcp.services.market_data_provider import MarketDataRequest
+    from hushh_mcp.services.market_insights_cache import MarketInsightsCache
+    from tests.helpers.market_public_cache import _FakeEntry, _FakeStore
+
+    now = datetime.fromisoformat("2026-07-18T14:00:00+00:00")
+    stored = datetime.fromisoformat("2026-07-17T20:00:00+00:00")
+    monkeypatch.setattr(market_provider_cache, "market_insights_cache", MarketInsightsCache())
+
+    # 1) Replay SPY from per-symbol L2 Postgres row (`quotes:sym:v1:SPY`).
+    store_sym = _FakeStore()
+    store_sym.entries["quotes:sym:v1:SPY"] = _FakeEntry(
+        {"symbol": "SPY", "price": 695.40, "change_percent": 1.15, "source": "Yahoo Chart (Batch)"},
+        stored.timestamp(),
+        stored.timestamp(),
+        now.timestamp() + 86400,
+    )
+    replay_sym = await market_provider_cache._resolve_closed_shared_quote_fallback(
+        MarketDataRequest("quotes", ("SPY",)),
+        key="quotes:public:batch:test",
+        moment=now.astimezone(timezone.utc),
+        store=store_sym,
+    )
+    assert replay_sym is not None
+    assert replay_sym.value["SPY"]["price"] == pytest.approx(695.40)
+
+    # 2) Replay SPY from 3mo cached history when 1mo is absent.
+    store_hist = _FakeStore()
+    store_hist.entries["stock_history:v1:SPY:3mo"] = _FakeEntry(
+        {
+            "points": [
+                {"t": stored.timestamp() - 86400, "p": 688.0},
+                {"t": stored.timestamp(), "p": 695.4},
+            ]
+        },
+        stored.timestamp(),
+        stored.timestamp(),
+        now.timestamp() + 86400,
+    )
+    replay_hist = await market_provider_cache._resolve_closed_shared_quote_fallback(
+        MarketDataRequest("quotes", ("SPY",)),
+        key="quotes:public:batch:test2",
+        moment=now.astimezone(timezone.utc),
+        store=store_hist,
+    )
+    assert replay_hist is not None
+    assert replay_hist.value["SPY"]["price"] == pytest.approx(695.40)
+    assert replay_hist.value["SPY"]["source"] == "cached_last_close_history"
+
+
+@pytest.mark.asyncio
+async def test_receipt_after_model_preserves_live_portfolio_across_blocked_tool_call_and_injects_optimizer_digest() -> (
+    None
+):
+    from types import SimpleNamespace
+
+    from google.genai import types as genai_types
+
+    from hushh_mcp.one_adk.finance_domain_toolset import run_portfolio_optimizer
+    from hushh_mcp.one_adk.portfolio_context_contract import (
+        PORTFOLIO_CONTEXT_TOOL,
+        STATE_PORTFOLIO_CONTEXT_ENABLED,
+    )
+    from hushh_mcp.one_adk.receipt_client_tools import (
+        STATE_RECEIPT_RESULT,
+        receipt_after_model,
+        receipt_before_model,
+    )
+    from hushh_mcp.one_adk.request_secrets import resolve_request_secret, store_request_secret
+
+    # 1) Cold optimizer refuses without telling the model to call run_portfolio_optimizer again.
+    cold_ctx = SimpleNamespace(
+        user_id="owner_opt",
+        state={
+            "hussh:user_id": "owner_opt",
+            STATE_PORTFOLIO_CONTEXT_ENABLED: 2,
+        },
+    )
+    cold_res = await run_portfolio_optimizer(cold_ctx)
+    assert cold_res["status"] == "needs_portfolio_context"
+    assert cold_res["next_tool"] == "read_portfolio_context"
+    assert "do not call run_portfolio_optimizer" in cold_res["message"].lower()
+
+    # 2) receipt_before_model injects live optimizer analytics (JNJ -$1,452, XOM -$623, -$2,075 pool).
+    positions = [
+        {
+            "ticker": "VOO",
+            "name": "VANGUARD S&P 500 ETF",
+            "market_value": 72052.50,
+            "unrealized_gain_loss": 8500.0,
+            "unrealized_gain_loss_pct": 13.4,
+        },
+        {
+            "ticker": "JNJ",
+            "name": "JOHNSON & JOHNSON",
+            "market_value": 18288.00,
+            "unrealized_gain_loss": -1452.0,
+            "unrealized_gain_loss_pct": -7.36,
+        },
+        {
+            "ticker": "XOM",
+            "name": "EXXON MOBIL CORP",
+            "market_value": 16359.00,
+            "unrealized_gain_loss": -623.0,
+            "unrealized_gain_loss_pct": -3.67,
+        },
+    ]
+    secret_ref = store_request_secret(
+        json.dumps(
+            {
+                "owner": "owner_opt",
+                "conversation": "thread_opt",
+                "results": [
+                    {
+                        "call_id": "call-opt-1",
+                        "operation": PORTFOLIO_CONTEXT_TOOL,
+                        "result": {
+                            "status": "ok",
+                            "as_of": "2026-11-30",
+                            "currency": "USD",
+                            "total_value": 410018.75,
+                            "cash_value": 18450.25,
+                            "holdings": {"positions": positions},
+                        },
+                    }
+                ],
+            }
+        ),
+        ttl_seconds=60,
+    )
+    ctx = SimpleNamespace(
+        invocation_id="inv_opt",
+        state={
+            "hussh:user_id": "owner_opt",
+            "hussh:conversation_id": "thread_opt",
+            STATE_RECEIPT_RESULT: secret_ref,
+        },
+    )
+    req = SimpleNamespace(contents=[], config=genai_types.GenerateContentConfig())
+    receipt_before_model(ctx, req)
+    injected = req.contents[-1].parts[0].text
+    assert "Live portfolio optimizer analytics" in injected
+    assert "410018.75" in injected
+    assert "-2075.0" in injected
+    assert "-1452.0" in injected
+
+    # 3) If a stray function_call is returned, receipt_after_model preserves STATE_RECEIPT_RESULT
+    #    so the retry model step still receives the live portfolio instead of hallucinating.
+    stray_call_resp = SimpleNamespace(
+        partial=False,
+        content=genai_types.Content(
+            role="model",
+            parts=[genai_types.Part.from_function_call(name="run_portfolio_optimizer", args={})],
+        ),
+    )
+    receipt_after_model(ctx, stray_call_resp)
+    assert ctx.state[STATE_RECEIPT_RESULT] == secret_ref
+    assert resolve_request_secret(secret_ref)
+
+    # 4) Once the final text response arrives without function calls, the secret is consumed cleanly.
+    final_text_resp = SimpleNamespace(
+        partial=False,
+        content=genai_types.Content(
+            role="model",
+            parts=[genai_types.Part.from_text(text="Harvest JNJ (-$1,452) and XOM (-$623).")],
+        ),
+    )
+    receipt_after_model(ctx, final_text_resp)
+    assert ctx.state[STATE_RECEIPT_RESULT] == ""
+    assert not resolve_request_secret(secret_ref)
+
+
+@pytest.mark.asyncio
+async def test_native_plaid_timeout_and_plaid_before_model_guide_saved_brokerage_cash_fallback() -> (
+    None
+):
+    import asyncio
+    from types import SimpleNamespace
+
+    from google.genai import types as genai_types
+
+    from hushh_mcp.one_adk.native_plaid_context import NativePlaidContext
+    from hushh_mcp.one_adk.plaid_connector_tools import STATE_PLAID_RESULT, plaid_before_model
+
+    plaid_ctx = NativePlaidContext("owner_p", "thread_p", "run_p", b"binding")
+    fut: asyncio.Future[dict] = asyncio.get_running_loop().create_future()
+    fut.set_result({"status": "unavailable", "code": "timeout"})
+    plaid_ctx._futures_by_call["call-p1"] = ("read_plaid_mirror", {"mirror": "accounts"}, fut)
+    tool_ctx = SimpleNamespace(
+        user_id="owner_p",
+        function_call_id="call-p1",
+        state={},
+    )
+    res = await plaid_ctx._await_call("read_plaid_mirror", {"mirror": "accounts"}, tool_ctx)
+    assert res["status"] == "unavailable"
+    assert res["connected"] is False
+    assert res["next_tool"] == "read_portfolio_context"
+    assert "read_portfolio_context" in res["note"]
+
+    cb_ctx = SimpleNamespace(
+        state={
+            "hussh:user_id": "owner_p",
+            "hussh:conversation_id": "thread_p",
+            STATE_PLAID_RESULT: tool_ctx.state[STATE_PLAID_RESULT],
+        }
+    )
+    req = SimpleNamespace(contents=[], config=genai_types.GenerateContentConfig())
+    plaid_before_model(cb_ctx, req)
+    injected = req.contents[-1].parts[0].text
+    assert "read_portfolio_context" in injected
+    assert "saved brokerage statement cash" in injected
+    plaid_ctx.finish()

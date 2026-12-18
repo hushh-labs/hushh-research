@@ -341,7 +341,7 @@ vi.mock("@/lib/navigation/routes", () => ({
   },
 }));
 
-vi.mock("@/lib/kai/ticker-universe-cache", () => ({
+vi.mock("@/lib/finance/ticker-universe-cache", () => ({
   preloadTickerUniverse: mocks.tickerUniverse.preloadTickerUniverse,
   searchTickerUniverseRemote: mocks.tickerUniverse.searchTickerUniverseRemote,
 }));

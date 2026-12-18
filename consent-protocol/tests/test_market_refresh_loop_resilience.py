@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 import pytest
 
-import api.routes.kai.market_insights as mi_mod
+import api.routes.finance.market_insights as mi_mod
 
 
 async def _instant_sleep(_seconds: float) -> None:
@@ -37,7 +37,7 @@ async def test_loop_continues_after_refresh_exception() -> None:
     with (
         patch.object(mi_mod, "_run_refresh_with_advisory_lock", side_effect=_flaky_refresh),
         patch.object(mi_mod, "_market_refresh_interval_seconds", return_value=0.001),
-        patch("api.routes.kai.market_insights.asyncio") as mock_asyncio,
+        patch("api.routes.finance.market_insights.asyncio") as mock_asyncio,
     ):
         # Make asyncio.sleep a no-op coroutine
         async def _noop(*_a, **_kw):
@@ -79,7 +79,7 @@ async def test_loop_keeps_running_after_multiple_failures() -> None:
             mi_mod, "_run_refresh_with_advisory_lock", side_effect=_multi_fail_then_cancel
         ),
         patch.object(mi_mod, "_market_refresh_interval_seconds", return_value=0.001),
-        patch("api.routes.kai.market_insights.asyncio") as mock_asyncio,
+        patch("api.routes.finance.market_insights.asyncio") as mock_asyncio,
     ):
 
         async def _noop(*_a, **_kw):

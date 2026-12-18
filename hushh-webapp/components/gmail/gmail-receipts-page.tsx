@@ -1,6 +1,7 @@
 "use client";
 
-import { MAX_MAIL_ACCOUNTS, usePrivateMailSession } from "@/lib/mail/private-mail-session";
+import { MAX_MAIL_ACCOUNTS, useMailOnScreen, usePrivateMailSession } from "@/lib/mail/private-mail-session";
+import { TaskAlertDialogContent } from "@/lib/morphy-ux/ui/task-surfaces";
 import { MailFollowupsScreen, type MailDraftRequest } from "./mail-followups-screen";
 import { PrivateMailState } from "./private-mail-state";
 import type { MailAccountIntent } from "@/lib/one/connector-credential-seal";
@@ -24,7 +25,9 @@ import {
   AppPageHeaderRegion,
   AppPageShell,
 } from "@/components/app-ui/app-page-shell";
-import { PageHeader } from "@/components/app-ui/page-sections";
+import { AgentHeaderIcon, PageHeader } from "@/components/app-ui/page-sections";
+import { SurfaceCard } from "@/components/app-ui/surfaces";
+import { KycAgentIcon } from "@/components/icons/agents";
 import GmailInformationRequestsSection from "@/components/gmail/gmail-information-requests-section";
 import { ReceiptHistory } from "@/components/gmail/receipt-history";
 import { ReceiptSyncToolbar, receiptSyncStatus } from "@/components/gmail/receipt-sync-toolbar";
@@ -74,7 +77,6 @@ import {
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
-  AlertDialogContent,
   AlertDialogDescription,
   AlertDialogFooter,
   AlertDialogHeader,
@@ -87,7 +89,7 @@ import { morphyToast } from "@/lib/morphy-ux/morphy";
 import { roleSolid } from "@/lib/morphy-ux/tokens/semantic-roles";
 import { withDeadline } from "@/lib/utils/with-deadline";
 import { useAuth } from "@/hooks/use-auth";
-import { useVerifiedAddressPeople } from "@/lib/profile/use-verified-address-people";
+import { useMailboxPortrait } from "@/lib/mail/use-mailbox-portrait";
 import { DurableResourceError } from "@/lib/services/durable-resource-error";
 import { subscribeDurableOwnerReset } from "@/lib/services/secure-durable-resource-service";
 import { openMailComposeInChat, openMailReplyInChat } from "@/lib/mail/mail-compose-handoff";
@@ -152,7 +154,7 @@ import {
   usePublishVoiceSurfaceMetadata,
   useVoiceSurfaceControlTracking,
   type VoiceSurfacePublisherRole,
-} from "@/lib/kai/actions/voice-surface-metadata";
+} from "@/lib/finance/actions/voice-surface-metadata";
 import { useLocalOnboardingActionHandler } from "@/lib/agent/local-onboarding-actions";
 import { HushhAuth } from "@/lib/capacitor";
 
@@ -244,6 +246,7 @@ function MailPageContent({
   const mailSession = usePrivateMailSession();
   const privateMail = !standaloneKyc && journeyVariant === "workspace" && mailSession?.private;
   const privateMailbox = privateMail ? mailSession.selected : null;
+  useMailOnScreen(Boolean(privateMail));
   // This component is hosted on both /one/gmail and /one/setup/gmail, so the
   // origin handed to the agent has to be the live path, not a route constant.
   const pathname = usePathname();
@@ -875,17 +878,6 @@ function MailPageContent({
 
   const isConnected = gmail.presentation.isConnected;
   const mailboxAddress = gmail.status?.google_email ?? null;
-  const mailPeople = useVerifiedAddressPeople({
-    userId: userId ?? "",
-    accountKey: receiptAccountKey ?? "",
-    enabled: Boolean(user && isVaultUnlocked && isConnected && journeyVariant === "workspace" && !standaloneKyc),
-    getIdToken: async () => {
-      if (!user) throw new Error("Sign in to Mail.");
-      return user.getIdToken();
-    },
-    vaultOwnerToken,
-    fetchOwnerAvatarWhenCold: false,
-  });
   // Back from Recurring returns to All receipts before it leaves the workspace.
   useBackLayer(normalizeStaticExportPathname(pathname), receiptsWorkspaceActive && isConnected && receiptsView === "recurring" ? 1 : 0, () => { setReceiptsView("all"); return true; });
   // What needs the owner, what changed and what is confirmed done, for this one mailbox.
@@ -897,6 +889,15 @@ function MailPageContent({
     vaultOwnerToken: vaultOwnerToken ?? null,
     connected: Boolean(isConnected && journeyVariant === "workspace"),
     active: !privateMail && !mailSession?.resolving && journeyVariant === "workspace" && Boolean(isConnected) && (workspace === "overview" || workspace === "followups"),
+  });
+  const mailboxPortrait = useMailboxPortrait({
+    userId,
+    account: briefExpectedAccount,
+    address: mailboxAddress,
+    revision: gmail.status?.mailbox_grant_revision,
+    vaultOwnerToken,
+    ready: !gmail.oauthCompletionPending && !privateMail && isVaultUnlocked && !mailSession?.resolving &&
+      journeyVariant === "workspace" && !standaloneKyc && isConnected && Boolean(mailBrief.brief.data),
   });
   const [draftBusy, setDraftBusy] = useState<string | null>(null);
   const [draftFailure, setDraftFailure] = useState<{ key: string; message: string } | null>(null);
@@ -2457,9 +2458,8 @@ function MailPageContent({
   const briefProps = {
     brief: mailBrief.brief,
     stage: mailBrief.stage,
-    ownerInitial: (gmail.status?.google_email ?? "").trim().charAt(0).toUpperCase() || "Y",
     mailboxAddress,
-    people: mailPeople,
+    mailboxPortrait,
     draftBusy,
     draftFailure,
     onWhy: setWhyTarget,
@@ -2508,12 +2508,10 @@ function MailPageContent({
   const content = (
     <AppPageShell ref={nativeFrame}
       as="div"
-      // The workspace shares Location's agent column with the top bar and the
-      // tab strip; setup and KYC keep the narrower reading measure.
-      width={journeyVariant === "workspace" && !standaloneKyc ? "agent" : "reading"}
+      width="agent"
       headerContentSpacing="compact"
-      data-one-type-scale="16-14-12"
-      className={`${mailStyles.typography} ${journeyVariant === "workspace" && !standaloneKyc ? mailStyles.workspaceClearance : `${mailStyles.fullPageTitle} pb-[calc(var(--app-bottom-fixed-ui,96px)+1.5rem)]`}`}
+      data-one-type-scale={standaloneKyc ? undefined : "16-14-12"}
+      className={`${mailStyles.typography} ${journeyVariant === "workspace" && !standaloneKyc ? mailStyles.workspaceClearance : `${!standaloneKyc ? mailStyles.fullPageTitle : ""} pb-[calc(var(--app-bottom-fixed-ui,96px)+1.5rem)]`}`}
       nativeTest={{
         routeId: standaloneKyc
           ? ROUTES.ONE_KYC
@@ -2547,10 +2545,18 @@ function MailPageContent({
         }
       >
         {standaloneKyc ? (
-          <PageHeader
-            title="KYC"
-            description="Review information requests and approve each response."
-          />
+          <SurfaceCard className="p-[18px] [--foundation-title1-size:var(--type-page-title-size)] [--foundation-title1-line:var(--type-page-title-line)]">
+            <PageHeader
+              title="KYC"
+              description="Review information requests and approve each response."
+              leading={
+                <AgentHeaderIcon
+                  icon={KycAgentIcon}
+                  className="rounded-[10px] bg-[color:var(--app-accent-surface)] text-[color:var(--app-accent-deep)]"
+                />
+              }
+            />
+          </SurfaceCard>
         ) : (
         <PageHeader
           title="Mail"
@@ -2677,7 +2683,7 @@ function MailPageContent({
               value={workspace}
               onValueChange={setWorkspace}
               panels={{
-                overview: privateMail ? (privateMailbox ? <PrivateMailOverview key={privateMailbox.credentialId} mailbox={privateMailbox} people={mailPeople}
+                overview: privateMail ? (privateMailbox ? <PrivateMailOverview key={privateMailbox.credentialId} mailbox={privateMailbox}
                     onDraft={requestPrivateDraft} onOpenFollowups={() => setWorkspace("followups")} onOpenReceipt={openReceiptFinding}
                     onReconnect={() => reconnectPrivateMailbox(privateMailbox)} onUnlock={() => setShowVaultUnlock(true)} /> : privateMailState) : (
                   <>
@@ -2706,9 +2712,8 @@ function MailPageContent({
                           session={{userId,vaultKey,vaultOwnerToken}}
                           fallback={<MailFollowups
                         brief={mailBrief.brief}
-                        ownerInitial={briefProps.ownerInitial}
                         mailboxAddress={mailboxAddress}
-                        people={mailPeople}
+                        mailboxPortrait={mailboxPortrait}
                         draftBusy={draftBusy}
                         draftFailure={draftFailure}
                         onWhy={setWhyTarget}
@@ -2722,9 +2727,8 @@ function MailPageContent({
                       />} /> :
                         <MailFollowups
                         brief={mailBrief.brief}
-                        ownerInitial={briefProps.ownerInitial}
                         mailboxAddress={mailboxAddress}
-                        people={mailPeople}
+                        mailboxPortrait={mailboxPortrait}
                         draftBusy={draftBusy}
                         draftFailure={draftFailure}
                         onWhy={setWhyTarget}
@@ -2786,7 +2790,7 @@ function MailPageContent({
         open={showDisconnectConfirm}
         onOpenChange={setShowDisconnectConfirm}
       >
-        <AlertDialogContent data-one-type-scale="16-14-12" className={`${mailStyles.typography} ${mailStyles.portal} w-[calc(100%-1rem)] sm:max-w-md`}>
+        <TaskAlertDialogContent taskSize="confirm" data-one-type-scale="16-14-12" className={`${mailStyles.typography} ${mailStyles.portal}`}>
           <AlertDialogHeader>
             <AlertDialogTitle>Disconnect Mail?</AlertDialogTitle>
             <AlertDialogDescription>
@@ -2795,10 +2799,11 @@ function MailPageContent({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="flex-col-reverse gap-2 sm:flex-row">
-            <AlertDialogCancel disabled={gmailActionBusy === "disconnect"}>
+            <AlertDialogCancel size="action" disabled={gmailActionBusy === "disconnect"}>
               Keep connected
             </AlertDialogCancel>
             <AlertDialogAction
+              size="flow"
               variant="destructive"
               className={`${roleSolid("danger").fill} ${roleSolid("danger").fg} hover:bg-[color:var(--app-destructive)] hover:opacity-90`}
               disabled={gmailActionBusy === "disconnect"}
@@ -2813,7 +2818,7 @@ function MailPageContent({
               Disconnect
             </AlertDialogAction>
           </AlertDialogFooter>
-        </AlertDialogContent>
+        </TaskAlertDialogContent>
       </AlertDialog></NativeMailReactOnly>
       {/* No control: a finished sync saves itself to private memory, so Chat
           with One can answer from it. */}

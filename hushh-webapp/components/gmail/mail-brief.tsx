@@ -20,7 +20,6 @@ import type { PointerEvent, ReactNode } from "react";
 
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import { SwipeKeepRemoveRow } from "@/components/app-ui/swipe-keep-remove-row";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 
 import type {
   AttentionItem,
@@ -41,10 +40,11 @@ import {
 } from "@/lib/mail/mail-overview-copy";
 import type { ReceiptPriceUpdate } from "@/lib/mail/receipt-price-update";
 import type { BriefPart } from "@/lib/mail/use-mail-brief";
-import { verifiedAddressPerson, type VerifiedAddressPeople } from "@/lib/profile/verified-address-people";
+import { mailAvatarIdentity, mailReceiverIdentity, type MailboxPortrait } from "@/lib/mail/mail-avatar-identity";
 import connectType from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
 import styles from "./mail-brief.module.css";
 import mailStyles from "./mail-workspace.module.css";
+import { MailCardAvatars } from "./mail-card-avatars";
 import { MailAttentionRail } from "./mail-attention-rail";
 import { MailCardMenu, type CardActions } from "./mail-card-menu";
 import { MailReminders, type ReminderActions } from "./mail-reminders";
@@ -59,14 +59,6 @@ export const OVERVIEW_ATTENTION_LIMIT = 4;
 
 /** How many Recent updates are drawn at once. Each "Show more" adds one more page, so a long week stays light to scroll. */
 export const UPDATES_PAGE_SIZE = 10;
-
-function initials(name: string): string {
-  const parts = name.replace(/[<>"]/g, "").trim().split(/\s+/).filter(Boolean);
-  const first = parts[0] ?? "";
-  const last = parts.length > 1 ? (parts[parts.length - 1] ?? "") : "";
-  const letters = last ? `${first.charAt(0)}${last.charAt(0)}` : first.slice(0, 2);
-  return (letters || "?").toUpperCase();
-}
 
 const DRAFT_LABEL = { draft_reply: "Draft reply", draft_followup: "Review follow-up" } as const;
 
@@ -110,9 +102,9 @@ function openIntent(hint: ((sourceId: string) => void) | undefined, sourceId: st
 
 export function AttentionCard({
   item,
-  ownerInitial,
+  primary = false,
   mailboxAddress,
-  people,
+  mailboxPortrait,
   now,
   busy,
   failure,
@@ -123,9 +115,9 @@ export function AttentionCard({
   onMore,
 }: {
   item: AttentionItem;
-  ownerInitial: string;
+  primary?: boolean;
   mailboxAddress?: string | null;
-  people?: VerifiedAddressPeople;
+  mailboxPortrait?: MailboxPortrait | null;
   now?: Date;
   busy: boolean;
   failure: string | null;
@@ -144,7 +136,6 @@ export function AttentionCard({
   const titleId = useId();
   const mailboxId = useId();
   const mailbox = item.origin?.address;
-  const receivingAddress = mailbox || mailboxAddress;
   const mailboxDescription = mailbox ? mailboxId : undefined;
   const [detailOpen, setDetailOpen] = useState<boolean | null>(null);
   const detailTrigger = useRef<HTMLButtonElement>(null);
@@ -187,20 +178,13 @@ export function AttentionCard({
     action();
   };
   const sender = item.evidence.find(row => row.sourceId === item.action.sourceId && row.direction === "received");
-  const senderPhoto = people && verifiedAddressPerson(people, sender?.senderAddress)?.photoUrl;
-  const mailboxPhoto = people && verifiedAddressPerson(people, receivingAddress)?.photoUrl;
-  const avatars = (
-    <div className={styles.people} aria-hidden="true" data-testid="attention-people">
-      <Avatar className={styles.person} data-testid="attention-sender-avatar">
-        {senderPhoto ? <AvatarImage src={senderPhoto} alt="" referrerPolicy="no-referrer" /> : null}
-        <AvatarFallback className={styles.personFallback}>{initials(sender?.from ?? item.person)}</AvatarFallback>
-      </Avatar>
-      <Avatar className={styles.person} data-testid="attention-mailbox-avatar">
-        {mailboxPhoto ? <AvatarImage src={mailboxPhoto} alt="" referrerPolicy="no-referrer" /> : null}
-        <AvatarFallback className={styles.personFallback}>{receivingAddress?.trim().charAt(0).toUpperCase() || ownerInitial}</AvatarFallback>
-      </Avatar>
-    </div>
-  );
+  const senderIdentity = mailAvatarIdentity(sender?.from ?? item.person, sender?.senderAddress);
+  const receiverIdentity = mailReceiverIdentity(item.origin, mailboxAddress, mailboxPortrait);
+  function openDetails(trigger: HTMLButtonElement) {
+    detailTrigger.current = trigger;
+    restoreDetailFocus.current = true;
+    setDetailOpen(true);
+  }
   const whyButton = (
     <button type="button" className={styles.link} aria-describedby={!detailOpen ? mailboxDescription : undefined} onClick={() => handOff(why)} data-testid="why-this">
       <Workflow aria-hidden="true" className="size-4 shrink-0" />
@@ -210,7 +194,7 @@ export function AttentionCard({
   const draftButton = (
     <button
       type="button"
-      className={`${styles.pill} ${followup ? styles.pillPrimary : ""}`}
+      className={`${styles.pill} ${primary || detailOpen ? styles.pillPrimary : ""}`}
       disabled={busy}
       aria-busy={busy}
       aria-describedby={!detailOpen ? mailboxDescription : undefined}
@@ -240,22 +224,18 @@ export function AttentionCard({
         {mailbox ? <span id={mailboxId} hidden>Mailbox: {mailbox}</span> : null}
         <h3 id={titleId} className={styles.cardTitle} data-testid="attention-title">{item.title}</h3>
         <button
-          ref={detailTrigger}
           type="button"
           className={styles.cardOpen}
           aria-label={`View details: ${item.title}`}
           aria-describedby={mailboxDescription}
           aria-haspopup="dialog"
-          onClick={() => {
-            restoreDetailFocus.current = true;
-            setDetailOpen(true);
-          }}
+          onClick={event => openDetails(event.currentTarget)}
           {...openIntent(onOpenIntent, item.action.sourceId)}
           data-testid="attention-open"
         />
         <hr className={styles.rule} />
         <div className={styles.metaFoot}>
-          {avatars}
+          <MailCardAvatars sender={senderIdentity} receiver={receiverIdentity} onOpen={openDetails} />
           <div className={styles.cardMeta}>
             <span className={styles.fact} data-testid="attention-meta">
               <Clock aria-hidden="true" className="size-4 shrink-0" />
@@ -361,7 +341,7 @@ export function AttentionCard({
               ) : null}
             </div>
             <div className={styles.metaFoot}>
-              {avatars}
+              <MailCardAvatars sender={senderIdentity} receiver={receiverIdentity} />
               {whyButton}
             </div>
             <div className={styles.actionRow}>
@@ -578,9 +558,8 @@ export type MailBriefSectionsProps = {
   inlineSuggestions?: boolean;
   brief: BriefPart<MailBrief>;
   receiptUpdates: ReceiptPriceUpdate[];
-  ownerInitial: string;
   mailboxAddress?: string | null;
-  people?: VerifiedAddressPeople;
+  mailboxPortrait?: MailboxPortrait | null;
   /** The draft being prepared, by card key. Only one runs at a time. */
   draftBusy: string | null;
   draftFailure: { key: string; message: string } | null;
@@ -682,13 +661,13 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
         ) : null}
         {brief.data && shown.length ? (
           <MailAttentionRail>
-            {shown.map((item) => (
+            {shown.map((item, index) => (
               <AttentionCard
                 key={`${item.origin?.account ?? ""}/${item.id}`}
+                primary={index === 0}
                 item={item}
-                ownerInitial={props.ownerInitial}
                 mailboxAddress={props.mailboxAddress}
-                people={props.people}
+                mailboxPortrait={props.mailboxPortrait}
                 now={props.now}
                 busy={props.draftBusy === item.id}
                 failure={props.draftFailure?.key === item.id ? props.draftFailure.message : null}

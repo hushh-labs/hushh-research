@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { getFinancialCompatibilityView } from "@/lib/kai/brokerage/financial-sources";
+import { getFinancialCompatibilityView } from "@/lib/finance/brokerage/financial-sources";
 
 describe("financial reader compatibility", () => {
   it("produces the same active holdings from v6 and normalized v7 storage", () => {

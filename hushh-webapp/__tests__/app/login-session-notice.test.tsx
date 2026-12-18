@@ -106,13 +106,13 @@ describe("login terminal-session notice", () => {
 
     render(<LoginPage />);
 
-    await waitFor(() =>
-      expect(mocks.toastSuccess).toHaveBeenCalledWith(
-        "This account’s information was deleted. Contact support if you cannot start again.",
-        { id: "auth-session-account-deleted" },
-      ),
-    );
+    // One message, in one place: the in-flow banner above sign-in, never a floating toast too.
+    expect(screen.getByRole("status")).toHaveTextContent("Account deleted. You can now start fresh.");
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+    await waitFor(() => expect(mocks.historyReplace).toHaveBeenCalled());
+    expect(mocks.toastSuccess).not.toHaveBeenCalled();
     expect(mocks.toastError).not.toHaveBeenCalled();
+    expect(screen.getByRole("status")).not.toHaveTextContent("Contact support");
     expect(mocks.historyReplace).toHaveBeenCalledWith(
       window.history.state,
       "",
@@ -124,25 +124,19 @@ describe("login terminal-session notice", () => {
     mocks.search = "auth_notice=account_deletion_requested";
     render(<LoginPage />);
 
-    expect(screen.getByRole("status")).toHaveTextContent("Deletion requested. Cleanup continues");
-    await waitFor(() =>
-      expect(mocks.toastInfo).toHaveBeenCalledWith(
-        "Deletion requested. Cleanup continues; sign in to check progress.",
-        { id: "auth-session-account-deletion-requested" },
-      ),
-    );
+    expect(screen.getByRole("status")).toHaveTextContent("Deleting your account…");
+    await waitFor(() => expect(mocks.historyReplace).toHaveBeenCalled());
+    expect(mocks.toastInfo).not.toHaveBeenCalled();
     expect(mocks.toastSuccess).not.toHaveBeenCalled();
   });
 
-  it("keeps confirmed fresh start visible after the success toast fades", async () => {
+  it("keeps confirmed fresh start visible as one in-flow message", async () => {
     mocks.search = "auth_notice=account_deleted_ready_to_start_fresh";
     render(<LoginPage />);
 
-    expect(screen.getByRole("status")).toHaveTextContent("Continue below to start fresh");
-    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith(
-      "Your old account is deleted. Continue below to start fresh.",
-      { id: "auth-session-account-deleted-ready" },
-    ));
+    expect(screen.getByRole("status")).toHaveTextContent("Account deleted. You can now start fresh.");
+    await waitFor(() => expect(mocks.historyReplace).toHaveBeenCalled());
+    expect(mocks.toastSuccess).not.toHaveBeenCalled();
   });
 
   it("shows pending identity cleanup without inviting a new account", async () => {
@@ -151,10 +145,8 @@ describe("login terminal-session notice", () => {
 
     expect(screen.getByRole("status")).toHaveTextContent("Account removal still needs attention");
     expect(screen.getByRole("status")).not.toHaveTextContent("start fresh");
-    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith(
-      expect.stringContaining("Account removal still needs attention"),
-      { id: "auth-session-account-deletion-finishing" },
-    ));
+    await waitFor(() => expect(mocks.historyReplace).toHaveBeenCalled());
+    expect(mocks.toastError).not.toHaveBeenCalled();
   });
 
   it("explains a fail-closed sign-out without claiming uncertain deletion succeeded", async () => {
@@ -162,12 +154,11 @@ describe("login terminal-session notice", () => {
 
     render(<LoginPage />);
 
-    await waitFor(() =>
-      expect(mocks.toastError).toHaveBeenCalledWith(
-        "We couldn't confirm whether account deletion finished. For your security, we signed you out and won't retry it automatically. Please check your connection before signing in again.",
-        { id: "auth-session-account-deletion-uncertain" },
-      ),
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "We couldn't confirm whether account deletion finished. For your security, we signed you out and won't retry it automatically. Please check your connection before signing in again.",
     );
+    await waitFor(() => expect(mocks.historyReplace).toHaveBeenCalled());
+    expect(mocks.toastError).not.toHaveBeenCalled();
     expect(mocks.historyReplace).toHaveBeenCalledWith(
       window.history.state,
       "",
@@ -213,7 +204,7 @@ describe("login terminal-session notice", () => {
 it("separates deleted account from pending cloud erasure and requires deliberate fresh sign-in", () => {
   mocks.search = "auth_notice=account_deleted_cloud_pending";
   render(<LoginPage />);
-  expect(screen.getByRole("status")).toHaveTextContent("Your account is deleted. Some cloud resources are awaiting permanent deletion.");
+  expect(screen.getByRole("status")).toHaveTextContent("Account deleted. Some cloud cleanup is still finishing.");
   expect(screen.queryByTestId("redirect-path")).toBeNull();
   fireEvent.click(screen.getByRole("button", {name: "Start fresh"}));
   expect(screen.getByTestId("redirect-path")).toHaveTextContent("organic");
@@ -229,7 +220,7 @@ it("retires the outer deletion notice once signed-in recovery or Start fresh mou
   mocks.optionalAuth = null;
   mocks.search = "auth_notice=account_deletion_requested";
   const view = render(<LoginPage />);
-  expect(screen.getByRole("status")).toHaveTextContent("Deletion requested. Cleanup continues");
+  expect(screen.getByRole("status")).toHaveTextContent("Deleting your account…");
   mocks.optionalAuth = { user: { uid: "fresh-user" }, accountRegistration: { status: "deleted_ready_to_start_fresh" } };
   view.rerender(<LoginPage />);
   expect(screen.queryByRole("status")).toBeNull();

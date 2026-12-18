@@ -83,6 +83,9 @@ def is_read_only_request() -> bool:
 _SAFE_REQUEST_ID_REGEX = re.compile(r"^[a-zA-Z0-9_.:-]{8,128}$")
 
 _EXPECTED_STATUS_BY_ROUTE: dict[tuple[str, str], set[int]] = {
+    ("GET", "/api/finance/analyze/run/active"): {404},
+    ("POST", "/api/finance/analyze/run/start"): {409},
+    ("GET", "/api/finance/market/insights/{user_id}"): {401},
     ("GET", "/api/kai/analyze/run/active"): {404},
     ("POST", "/api/kai/analyze/run/start"): {409},
     ("GET", "/api/pkm/metadata/{user_id}"): {401, 404},

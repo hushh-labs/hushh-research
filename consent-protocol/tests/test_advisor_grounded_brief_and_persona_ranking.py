@@ -113,7 +113,6 @@ async def test_search_verified_advisors_ranks_differently_by_persona_and_localit
 async def test_prepare_advisor_review_brief_is_grounded_and_projects_inline_card(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
     mirror = {
         "currency": "USD",
         "observation_date": "2026-10-31",

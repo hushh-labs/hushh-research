@@ -7,12 +7,12 @@ import {
   within,
 } from "@testing-library/react";
 import { useState } from "react";
-import type { KaiPreferences } from "@/lib/services/kai-profile-service";
+import type { KaiPreferences } from "@/lib/services/finance-profile-service";
 import { beforeEach, expect, it, vi } from "vitest";
 import { FinanceImportOnboardingSetupClient } from "@/app/one/setup/finance/import/finance-import-onboarding-setup-client";
 import FinanceOnboardingSetupPage from "@/app/one/setup/finance/page";
-import { PortfolioPersona } from "@/components/kai/advisor/portfolio-persona";
-import { DetailedPersonaForm } from "@/components/kai/onboarding/detailed-persona-form";
+import { PortfolioPersona } from "@/components/finance/advisor/portfolio-persona";
+import { DetailedPersonaForm } from "@/components/finance/onboarding/detailed-persona-form";
 import { unwindBackLayer } from "@/lib/navigation/back-layers";
 
 const state = vi.hoisted(() => ({
@@ -66,7 +66,7 @@ vi.mock("@/lib/finance-sharing/use-finance-share-context", () => ({
           },
   }),
 }));
-vi.mock("@/lib/services/kai-profile-service", () => ({
+vi.mock("@/lib/services/finance-profile-service", () => ({
   KaiProfileService: {
     savePreferences: state.savePreferences,
     getProfile: state.getProfile,
@@ -103,7 +103,7 @@ vi.mock("@/lib/services/pre-vault-user-state-service", () => ({
     isSetupResolved: () => false,
   },
 }));
-vi.mock("@/components/kai/kai-flow", () => ({
+vi.mock("@/components/finance/finance-flow", () => ({
   KaiFlow: (props: {
     onSetupSourceSettled: typeof state.source;
     onSetupPersonaBack?: () => void;

@@ -5467,7 +5467,7 @@ class TestContractDrivenNavigationJourneys:
 
         assert journey == {
             "goal_id": "goal.analysis.start_debate",
-            "destination_route": "/one/kai?tab=analysis",
+            "destination_route": "/one/finance?tab=analysis",
             "destination_screen": "kai_analysis",
             "navigation_action_id": "route.kai_analysis",
             "label": "Open stock analysis preview",

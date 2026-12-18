@@ -121,7 +121,8 @@ for (const [token, value] of [
   ["--type-section-label-line", "20px"],
   ["--type-section-label-weight", "600"],
   ["--type-section-label-tracking", "normal"],
-  ["--type-row-label-size", "17px"],
+  ["--type-row-label-size", "14px"],
+  ["--type-row-label-weight", "550"],
   ["--type-row-label-line", "22px"],
   ["--type-row-label-tracking", "normal"],
   ["--type-row-description-size", "13px"],
@@ -258,7 +259,7 @@ expectNotIncludes(
 );
 
 for (const repoPath of [
-  "components/kai/shared/kai-typography.ts",
+  "components/finance/shared/finance-typography.ts",
   "components/dashboard/one-agent-roster.tsx",
 ]) {
   const source = read(repoPath);

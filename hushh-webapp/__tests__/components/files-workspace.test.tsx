@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { attempts, files, fileEntry, session } from "../fixtures/files-workspace";
 import { FilesWorkspace } from "@/components/files/files-workspace";
@@ -118,6 +118,27 @@ describe("Files form submission", () => {
     expect(screen.queryByText(/Reconnect pod/i)).toBeNull();
     expect(screen.getByRole("button", { name: "New folder" })).toBeDisabled();
   });
+  it("ends the Files loading state when the library read never settles", async () => {
+    vi.useFakeTimers();
+    try {
+      files.list.mockImplementation(() => new Promise(() => {}));
+      render(<FilesWorkspace />);
+      await act(async () => {});
+      expect(files.list).toHaveBeenCalled();
+      const signal = files.list.mock.calls.at(-1)?.[3] as AbortSignal;
+      expect(signal.aborted).toBe(false);
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+
+      expect(signal.aborted).toBe(true);
+      expect(screen.getByText("Couldn't reach Files right now.")).toBeVisible();
+      expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+      expect(screen.queryByText("Opening Files…")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("silently wakes a sleeping sandbox with a calm warming state and loads entries without error UI", async () => {
     files.list
       .mockRejectedValueOnce(new Error("SANDBOX_WAKING"))

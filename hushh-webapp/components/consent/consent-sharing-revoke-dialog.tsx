@@ -1,19 +1,31 @@
 "use client";
 
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 
-/** Consent revocation confirmation; shows refund and processing-cost details only for paid access. */
+import { TaskAlertDialogContent } from "@/lib/morphy-ux/ui/task-surfaces";
+
+/**
+ * The one stop-sharing confirmation for every path (Active row, grant detail,
+ * History, Profile). It says who loses access, what they lose, that it stops
+ * at once and that past use stays in History. Refund and processing-cost
+ * details appear only for paid access.
+ */
 export function ConsentSharingRevokeDialog({
   open,
   onOpenChange,
   counterpartLabel,
+  informationLabel = null,
   isPaid = false,
+  isPaidCalendar = false,
   onConfirm,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   counterpartLabel: string;
+  /** What they lose, in plain words ("Everything in your memory"). */
+  informationLabel?: string | null;
   isPaid?: boolean;
+  isPaidCalendar?: boolean;
   onConfirm: () => void;
 }) {
   return (
@@ -21,36 +33,45 @@ export function ConsentSharingRevokeDialog({
             open={open}
             onOpenChange={onOpenChange}
           >
-            <AlertDialogContent data-one-type-scale="16-14-12" size="sm" className="consent-presentation-surface">
+            <TaskAlertDialogContent taskSize="confirm" className="consent-presentation-surface">
               <AlertDialogHeader>
                 <AlertDialogTitle>
                   Stop sharing with {counterpartLabel}?
                 </AlertDialogTitle>
                 <AlertDialogDescription>
-                  They lose this access right away. The change stays visible in
-                  History.
-                  {isPaid ? (
+                  {informationLabel?.trim()
+                    ? `${informationLabel.trim()} stops being shared with them right away. Past use stays in History.`
+                    : "They lose this access right away. Past use stays in History."}
+                  {isPaid && isPaidCalendar ? (
                     <>
                       {" "}
-                      For paid access, unused calendar time is refunded. You
-                      bear processing costs that are not returned; a refund can
-                      reduce your earnings below zero. Revocation remains
+                      For paid calendar bookings, unused calendar time is
+                      refunded. You bear processing costs that are not
+                      returned; a refund can reduce your earnings below zero.
+                      Revocation remains available while settlement is being
+                      reconciled.
+                    </>
+                  ) : isPaid ? (
+                    <>
+                      {" "}
+                      Processing costs are not returned. Revocation remains
                       available while settlement is being reconciled.
                     </>
                   ) : null}
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
-                <AlertDialogCancel>Keep sharing</AlertDialogCancel>
+                <AlertDialogCancel size="action">Keep sharing</AlertDialogCancel>
                 <AlertDialogAction
                   variant="destructive"
                   onClick={onConfirm}
-                  className="h-11 w-full sm:w-auto"
+                  size="flow"
                 >
                   Stop sharing
                 </AlertDialogAction>
               </AlertDialogFooter>
-            </AlertDialogContent>
+            </TaskAlertDialogContent>
           </AlertDialog>
   );
 }
+

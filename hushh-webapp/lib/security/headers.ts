@@ -18,6 +18,28 @@ const API_CONTENT_SECURITY_POLICY = "default-src 'none'; frame-ancestors 'none'"
 const ONE_COPY_CONTENT_API_PATH =
   /^\/api\/connectors\/google_drive\/sharing\/requests\/[0-9a-f-]{36}\/one-copy\/files\/[0-9a-f-]{36}\/content$/i;
 
+const FIREBASE_CUSTOM_AUTH_ORIGINS = [
+  "https://id.hussh.ai",
+  "https://id.hussh.si",
+  "https://id.hushh.ai",
+  "https://id.hushh.si",
+] as const;
+
+const TRUSTED_AUTH_HOST_PATTERN =
+  /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:hussh\.ai|hussh\.si|hushh\.ai|hushh\.si|firebaseapp\.com|web\.app)$/i;
+
+function resolveFirebaseAuthFrameOrigins(): string[] {
+  const origins: string[] = [...FIREBASE_CUSTOM_AUTH_ORIGINS];
+  const configured = (process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN || "").trim().toLowerCase();
+  if (configured && TRUSTED_AUTH_HOST_PATTERN.test(configured)) {
+    const origin = `https://${configured}`;
+    if (!origins.includes(origin)) {
+      origins.push(origin);
+    }
+  }
+  return origins;
+}
+
 export function buildWebContentSecurityPolicy({
   isProduction,
   isHttps,
@@ -72,6 +94,35 @@ export function buildWebContentSecurityPolicy({
       ? []
       : ["http://localhost:*", "http://127.0.0.1:*", "ws://localhost:*", "ws://127.0.0.1:*"]),
   ];
+  const authFrameOrigins = resolveFirebaseAuthFrameOrigins();
+  const frameSrc = [
+    "'self'",
+    ...authFrameOrigins,
+    "https://accounts.google.com",
+    "https://apis.google.com",
+    "https://content.googleapis.com",
+    "https://*.firebaseapp.com",
+    "https://*.web.app",
+    "https://www.google.com",
+    "https://www.recaptcha.net",
+    "https://maps.google.com",
+    "https://drive.google.com",
+    "https://docs.google.com",
+    "https://cdn.plaid.com",
+    "https://*.plaid.com",
+    "https://connect.stripe.com",
+    "https://js.stripe.com",
+    "https://verify.stripe.com",
+    "https://appleid.apple.com",
+    "https://login.microsoftonline.com",
+  ];
+  const formAction = [
+    "'self'",
+    ...authFrameOrigins,
+    "https://accounts.google.com",
+    "https://appleid.apple.com",
+    "https://login.microsoftonline.com",
+  ];
   const directives = [
     "default-src 'self'",
     `script-src ${scriptSrc.join(" ")}`,
@@ -80,11 +131,11 @@ export function buildWebContentSecurityPolicy({
     "img-src 'self' data: blob: https:",
     "media-src 'self' data: blob: https:",
     "worker-src 'self' blob:",
-    "frame-src 'self' https://accounts.google.com https://apis.google.com https://content.googleapis.com https://*.firebaseapp.com https://*.web.app https://www.google.com https://www.recaptcha.net https://maps.google.com https://drive.google.com https://docs.google.com https://cdn.plaid.com https://*.plaid.com https://connect.stripe.com https://js.stripe.com https://verify.stripe.com https://appleid.apple.com https://login.microsoftonline.com",
+    `frame-src ${frameSrc.join(" ")}`,
     `connect-src ${connectSrc.join(" ")}`,
     "object-src 'none'",
     "base-uri 'self'",
-    "form-action 'self' https://accounts.google.com https://appleid.apple.com https://login.microsoftonline.com",
+    `form-action ${formAction.join(" ")}`,
     "frame-ancestors 'self'",
     ...(isProduction && isHttps ? ["upgrade-insecure-requests"] : []),
   ];

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { CheckCircle2 } from "@/components/icons";
+import { Calendar, CheckCircle2 } from "@/components/icons";
 
 import { CalendarConnectIllustration } from "@/components/calendar/calendar-connect-illustration";
 import { Button } from "@/components/ui/button";
@@ -66,9 +66,15 @@ export function CalendarConnectHero({
       className={`${presentationStyles.setup} mx-auto flex w-full max-w-[420px] flex-col items-center pb-8 text-center md:max-w-[480px]`}
       data-testid="calendar-connect-hero"
     >
-      <div className="w-full max-w-[340px] md:max-w-[376px]">
-        <CalendarConnectIllustration />
-      </div>
+      {journeyVariant === "onboarding" ? (
+        <span className="grid size-11 place-items-center rounded-[10px] bg-[var(--app-accent-surface)] text-[var(--app-accent)]" aria-hidden="true">
+          <Calendar className="size-6" />
+        </span>
+      ) : (
+        <div className="w-full max-w-[340px] md:max-w-[376px]">
+          <CalendarConnectIllustration />
+        </div>
+      )}
 
       <h1 id="calendar-connect-title" className="ui-text-agent-title mt-3">
         Bring your schedule{" "}
@@ -84,7 +90,7 @@ export function CalendarConnectHero({
 
       <Button
         type="button"
-        size="prominent"
+        size={journeyVariant === "onboarding" ? "flow" : "prominent"}
         disabled={busy}
         onClick={onConnect}
         className="mx-auto mt-4 w-full max-w-[244px] shrink-0 bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)] hover:bg-[color:var(--app-accent-hover)]"

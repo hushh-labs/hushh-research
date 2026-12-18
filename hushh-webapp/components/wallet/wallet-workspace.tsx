@@ -1,5 +1,6 @@
 "use client";
 
+import { TaskAlertDialogContent } from "@/lib/morphy-ux/ui/task-surfaces";
 import { useNativeWorkspacePresentation } from "@/lib/capacitor/use-native-workspace";
 import { withNativeFeedbackScope } from "@/lib/capacitor/native-feedback-sink";
 import { subscribeToPkmDomainChanges } from "@/lib/pkm/pkm-domain-change-events";
@@ -17,7 +18,6 @@ import { subscribeToPkmDomainChanges } from "@/lib/pkm/pkm-domain-change-events"
  * States and the reveal rule live in `lib/wallet/wallet-view-state.ts`.
  */
 
-import profileStyles from "@/components/profile/profile-your-account.module.css";
 import {
   useCallback,
   useDeferredValue,
@@ -63,7 +63,6 @@ import {
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
-  AlertDialogContent,
   AlertDialogDescription,
   AlertDialogFooter,
   AlertDialogHeader,
@@ -1289,7 +1288,7 @@ export function WalletWorkspace() {
           ) : null}
           </div>
           {!nativeWallet ? <div className={WALLET_TAB_PANEL}>
-            {ready && activeTab === "add" ? <div className="w-full pb-4">
+            {ready && activeTab === "add" ? <div className="mx-auto w-full max-w-[560px] pb-4">
               <SecureCardAddForm
                 key={`${renderedOwnerId}:${filing?.secretId ?? "new"}:${offerNickname ?? ""}:${formRevision}`}
                 backRoute={ROUTES.ONE_WALLET} collectSecurityCode showIntroduction={false}
@@ -1317,7 +1316,7 @@ export function WalletWorkspace() {
             onNativeFallback={walletPresentation.retireForWeb}
           /> : null}
           <SettingsDetailPanel open={nativeWallet && ready && walletAccessOpen} onOpenChange={setWalletAccessOpen} title="Wallet access" description="Manage Wallet-wide permissions and sharing history."
-            surfaceClassName={`${presentationStyles.walletPortal} ${presentationStyles.walletDialog}`} desktopMaxWidth="680px" desktopMaxWidthClassName="sm:!max-w-[680px]"
+            surfaceClassName={`${presentationStyles.walletPortal} ${presentationStyles.walletDialog}`} desktopMaxWidth="720px" desktopMaxWidthClassName="sm:!max-w-[720px]"
             onCloseAutoFocus={event => { event.preventDefault(); walletAccessTrigger.current?.focus({ preventScroll: true }); }}>
             {ready ? <div data-one-type-scale="16-14-12" className="contents"><WalletSharing key={renderedOwnerId} cards={cards} profile={walletIdentity} active={walletAccessOpen} getHistoryContext={getHistoryContext} receivedHistory={false} /></div> : null}
           </SettingsDetailPanel>
@@ -1330,7 +1329,7 @@ export function WalletWorkspace() {
             if (!open) setRemoveTarget(null);
           }}
         >
-          <AlertDialogContent data-one-type-scale="16-14-12" className={cn(profileStyles.accountDialog, profileStyles.dangerDialog, presentationStyles.walletDialog)} data-testid="one-wallet-remove-confirm">
+          <TaskAlertDialogContent taskSize="confirm" data-one-type-scale="16-14-12" className={presentationStyles.walletDialog} data-testid="one-wallet-remove-confirm">
             <AlertDialogHeader>
               <AlertDialogTitle>Remove {removeTitle}?</AlertDialogTitle>
               <AlertDialogDescription>
@@ -1338,16 +1337,17 @@ export function WalletWorkspace() {
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
-              <AlertDialogCancel data-testid="one-wallet-remove-cancel">Keep card</AlertDialogCancel>
+              <AlertDialogCancel size="action" data-testid="one-wallet-remove-cancel">Keep card</AlertDialogCancel>
               <AlertDialogAction
                 variant="destructive"
+                size="flow"
                 onClick={() => confirmRemove()}
                 data-testid="one-wallet-remove-confirm-action"
               >
                 Remove card
               </AlertDialogAction>
             </AlertDialogFooter>
-          </AlertDialogContent>
+          </TaskAlertDialogContent>
         </AlertDialog>
 
         {ready && !introductionOpen && vaultKey && vaultOwnerToken && cardRequestId ? <WalletCardRequestReview key={`${renderedOwnerId}:${cardRequestId}`} requestId={cardRequestId} cards={cards} getContext={getHistoryContext} onClose={closeCardRequest} /> : null}

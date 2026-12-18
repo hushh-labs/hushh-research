@@ -374,7 +374,7 @@ export type OneLocationCircleInvite = {
 };
 
 export type OneLocationCircleKind = "family" | "friends" | "other";
-export type OneLocationCircleRole = "owner" | "member";
+export type OneLocationCircleRole = "owner" | "admin" | "member";
 
 export type OneLocationCircleViewerCapabilities = {
   canInviteMembers: boolean;
