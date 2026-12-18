@@ -23,10 +23,13 @@ class UncertainSave extends Error {
 }
 
 /** Booking links for the Invitations tab: one quiet row to make a link, then the links people can use. */
+/** The Booking control inside the hero banner: a plain 14px semibold blue link, no fill and no border, 44px tall to touch. */
+const BOOKING_BANNER_CLASS = "inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-1 text-[14px] font-semibold leading-[1.4] text-[#0a58ca] hover:text-[#0044a8] active:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a58ca] disabled:opacity-60 dark:text-[#8ec5ff] dark:hover:text-[#b4d6ff]";
+
 export function BookingLinksCard({ getIdToken, status, preferredAccountId, close, variant = "card" }: {
   getIdToken: () => Promise<string>;
-  /** `pill` is the compact Booking control that sits beside the Invitations heading and opens everything in one dialog. */
-  variant?: "card" | "pill";
+  /** `pill` is the compact Booking control that sits beside the Invitations heading and opens everything in one dialog. `banner` is the same control drawn as the plain blue link in the Invitations hero banner. */
+  variant?: "card" | "pill" | "banner";
   status?: GoogleCalendarStatus;
   /** The account chosen in Calendar. A link books into it when it can be written to. */
   preferredAccountId?: string;
@@ -206,12 +209,12 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
   </>;
   const dialog = (creating || readyLink) ? <BookingLinkDialog busy={busy} error={formError} canCreate={canCreate}
     unavailableMessage={unavailableMessage} link={readyLink} startSharing={sharingExisting}
-    manage={variant === "pill" ? manageBody : undefined} manageCount={links.length + pending.length}
+    manage={variant === "pill" || variant === "banner" ? manageBody : undefined} manageCount={links.length + pending.length}
     onSubmit={fields => void submitNew(fields)} onClose={closeDialog} onRestoreFocus={() => trigger.current?.focus()} /> : null;
 
-  if (variant === "pill") return <>
-    <button type="button" aria-haspopup="dialog" disabled={busy}
-      className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border border-[#bfdbfe] bg-[#eff6ff] px-3.5 text-[14px] font-semibold leading-5 text-[#0071e3] transition-[background-color,opacity] duration-150 hover:bg-[#dbeafe] active:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0071e3] disabled:opacity-60 dark:border-[#2f8ff0]/40 dark:bg-[#2f8ff0]/15 dark:text-[#8ec5ff] dark:hover:bg-[#2f8ff0]/25"
+  if (variant === "pill" || variant === "banner") return <>
+    <button type="button" aria-haspopup="dialog" disabled={busy} data-calendar-booking-trigger={variant}
+      className={variant === "banner" ? BOOKING_BANNER_CLASS : "inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border border-[#bfdbfe] bg-[#eff6ff] px-3.5 text-[14px] font-semibold leading-5 text-[#0071e3] transition-[background-color,opacity] duration-150 hover:bg-[#dbeafe] active:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0071e3] disabled:opacity-60 dark:border-[#2f8ff0]/40 dark:bg-[#2f8ff0]/15 dark:text-[#8ec5ff] dark:hover:bg-[#2f8ff0]/25"}
       onClick={event => { trigger.current = event.currentTarget; setFormError(""); setCreating(true); }}>
       <Link2 aria-hidden="true" size={16} strokeWidth={1.75} />Booking
       {pending.length ? <span className="ml-0.5 grid min-w-5 place-items-center rounded-full bg-[#0071e3] px-1.5 text-[12px] font-semibold leading-5 text-white" aria-label={`${pending.length} booking ${pending.length === 1 ? "request needs" : "requests need"} your approval`}>{pending.length}</span> : null}

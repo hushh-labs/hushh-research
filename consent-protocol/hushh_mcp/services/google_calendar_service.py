@@ -28,6 +28,13 @@ from db.db_client import get_db
 from hushh_mcp.consent.audit_logger import get_trace_id
 from hushh_mcp.services import calendar_proposal_options as proposal_options
 from hushh_mcp.services import google_calendar_booking as booking
+from hushh_mcp.services.calendar_read_runtime import (
+    calendar_http_client,
+    current_server_timing,
+    invalidate_calendar_reads,
+    read_flights,
+    timed,
+)
 from hushh_mcp.services.calendar_time_zone import normalize_time_zone
 from hushh_mcp.services.google_calendar_proposals import (
     CalendarProposalStore,
@@ -219,6 +226,9 @@ class GoogleCalendarService:
     ) -> dict[str, Any]:
         # Include token refresh and grant checks in one wall-clock read budget.
         # Mutations keep their existing timeout and are never retried here.
+        if access != "read":
+            # Nothing remembered for this owner may outlive a write, before or after it lands.
+            invalidate_calendar_reads(user_id)
         try:
             async with asyncio.timeout(
                 CALENDAR_READ_DEADLINE_SECONDS if access == "read" else None
@@ -247,6 +257,9 @@ class GoogleCalendarService:
                 status_code=503,
                 reason_code="calendar_unavailable",
             ) from exc
+        finally:
+            if access != "read":
+                invalidate_calendar_reads(user_id)
 
     async def _request_with_authority(
         self,
@@ -262,11 +275,14 @@ class GoogleCalendarService:
         expected_binding: tuple[str, ...] | None = None,
         before_write: Callable[[], Awaitable[None]] | None = None,
     ) -> dict[str, Any]:
-        before = (
-            await self.connections.read_grant_binding(user_id=user_id, service="calendar")
-            if access == "read" or expected_binding is not None
-            else None
-        )
+        if (timing := current_server_timing()) is not None:
+            timing.mark_once("auth", "request start to first Calendar call")
+        with timed("authority"):
+            before = (
+                await self.connections.read_grant_binding(user_id=user_id, service="calendar")
+                if access == "read" or expected_binding is not None
+                else None
+            )
         if expected_binding is not None and before != expected_binding:
             raise GoogleConnectionError(
                 "Google Calendar connection changed",
@@ -297,13 +313,14 @@ class GoogleCalendarService:
                 else "calendar_not_connected",
             )
         try:
-            list_token = getattr(self.connections, "calendar_list_access_token", None)
-            if required_scope == CALENDAR_LIST_READ_SCOPE and callable(list_token):
-                token = await list_token(user_id=user_id)
-            else:
-                token = await self.connections.access_token(
-                    user_id=user_id, service="calendar", access_level=access
-                )
+            with timed("token"):
+                list_token = getattr(self.connections, "calendar_list_access_token", None)
+                if required_scope == CALENDAR_LIST_READ_SCOPE and callable(list_token):
+                    token = await list_token(user_id=user_id)
+                else:
+                    token = await self.connections.access_token(
+                        user_id=user_id, service="calendar", access_level=access
+                    )
         except GoogleConnectionError as exc:
             reason = {
                 "google_not_connected": "calendar_not_connected",
@@ -315,11 +332,12 @@ class GoogleCalendarService:
             raise GoogleConnectionError(
                 str(exc), status_code=exc.status_code, reason_code=reason or exc.reason_code
             ) from exc
-        current = (
-            await self.connections.read_grant_binding(user_id=user_id, service="calendar")
-            if access == "read" or expected_binding is not None
-            else None
-        )
+        with timed("authority"):
+            current = (
+                await self.connections.read_grant_binding(user_id=user_id, service="calendar")
+                if access == "read" or expected_binding is not None
+                else None
+            )
         if (access == "read" or expected_binding is not None) and (
             current is None or current != before
         ):
@@ -328,9 +346,11 @@ class GoogleCalendarService:
                 status_code=409,
                 reason_code="calendar_connection_changed",
             )
-        if required_scope and not await self.connections.has_service_scope(
-            user_id=user_id, service="calendar", scope=required_scope
-        ):
+        with timed("authority"):
+            scope_allowed = not required_scope or await self.connections.has_service_scope(
+                user_id=user_id, service="calendar", scope=required_scope
+            )
+        if not scope_allowed:
             raise GoogleConnectionError(
                 "Allow access to your subscribed calendars to use this read",
                 status_code=403,
@@ -339,21 +359,75 @@ class GoogleCalendarService:
         request_headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
         if headers:
             request_headers.update(headers)
+        flights = read_flights()
+        if access == "read" and before_write is None and current is not None:
+            # Identical display reads in flight share one Google call. The key carries the owner and the exact
+            # account grant, so one owner's or one account's answer is never served to another.
+            return await flights.load(
+                flights.key(
+                    user_id=user_id,
+                    binding=current,
+                    method=method,
+                    path=path,
+                    params={"query": params, "body": payload, "headers": headers},
+                ),
+                lambda: self._provider_exchange(
+                    user_id=user_id,
+                    method=method,
+                    path=path,
+                    access=access,
+                    params=params,
+                    payload=payload,
+                    request_headers=request_headers,
+                    current=current,
+                    expected_binding=expected_binding,
+                    before_write=before_write,
+                ),
+            )
+        return await self._provider_exchange(
+            user_id=user_id,
+            method=method,
+            path=path,
+            access=access,
+            params=params,
+            payload=payload,
+            request_headers=request_headers,
+            current=current,
+            expected_binding=expected_binding,
+            before_write=before_write,
+        )
+
+    async def _provider_exchange(
+        self,
+        *,
+        user_id: str,
+        method: str,
+        path: str,
+        access: Literal["read", "manage"],
+        params: dict[str, Any] | None,
+        payload: dict[str, Any] | None,
+        request_headers: dict[str, str],
+        current: tuple[str, ...] | None,
+        expected_binding: tuple[str, ...] | None,
+        before_write: Callable[[], Awaitable[None]] | None,
+    ) -> dict[str, Any]:
         timeout = _CALENDAR_READ_ATTEMPT_TIMEOUT if access == "read" else 20
-        async with httpx.AsyncClient(timeout=timeout) as client:
+        # Reads share one keep-alive client; a write opens its own connection.
+        async with calendar_http_client(reads=access == "read", timeout=timeout) as client:
             for attempt in range(2 if access == "read" else 1):
                 try:
                     if before_write is not None:
                         await before_write()
-                    response = await self._provider_request(
-                        client,
-                        method=method,
-                        path=path,
-                        access=access,
-                        params=params,
-                        payload=payload,
-                        headers=request_headers,
-                    )
+                    with timed("google_api"):
+                        response = await self._provider_request(
+                            client,
+                            method=method,
+                            path=path,
+                            access=access,
+                            params=params,
+                            payload=payload,
+                            headers=request_headers,
+                        )
                 except httpx.TransportError as exc:
                     if access == "read" and attempt == 0:
                         await asyncio.sleep(0.1 + secrets.randbelow(150) / 1000)
