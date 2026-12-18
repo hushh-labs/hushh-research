@@ -45,6 +45,35 @@ export type TopShellBreadcrumbConfig = {
   hideBack?: boolean;
 };
 
+/** The bottom tab bar's peers: each is a tab root, never another's child. */
+const PRIMARY_TAB_ROOT_PATHS: ReadonlySet<string> = new Set([
+  ROUTES.HOME,
+  ROUTES.ONE_HOME,
+  ROUTES.CONNECT,
+  ROUTES.ONE_FEED,
+]);
+
+/**
+ * Whether the top bar draws its back arrow.
+ *
+ * A tab root has none. Its declared parent is another tab (Connect and Feed
+ * name Dashboard), which is a peer in the bottom tab bar, so an arrow there
+ * pointed sideways. The parent itself is kept for system Back and gestures;
+ * only the visible arrow goes. A nested state inside a tab (a Circle,
+ * mutuals, a Feed record) climbs within the same screen and keeps its arrow,
+ * and so does a tab opened from a real origin (`?from=/one/profile`).
+ */
+export function showsTopShellBackArrow(
+  pathname: string,
+  breadcrumb: Pick<TopShellBreadcrumbConfig, "backHref" | "hideBack"> | null | undefined,
+): boolean {
+  if (!breadcrumb || breadcrumb.hideBack) return false;
+  const here = normalizeBreadcrumbPathname(pathname);
+  if (!PRIMARY_TAB_ROOT_PATHS.has(here)) return true;
+  const parent = normalizeBreadcrumbPathname(breadcrumb.backHref);
+  return parent === here || !PRIMARY_TAB_ROOT_PATHS.has(parent);
+}
+
 /**
  * Keep the visible top-bar trail to immediate context only.
  *
