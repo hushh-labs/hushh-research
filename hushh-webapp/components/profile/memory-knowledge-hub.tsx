@@ -1,6 +1,6 @@
 "use client";
 
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useReducer, useState } from "react";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { useAuth } from "@/hooks/use-auth";
@@ -15,6 +15,7 @@ import {
   CORE_AGENT_MARKDOWN_IDS,
   CORE_AGENT_MARKDOWN_META,
   peekCoreAgentMarkdownFile,
+  subscribeCoreAgentMarkdownFiles,
 } from "@/lib/pkm/agent-core-markdown-files";
 import { useVault } from "@/lib/vault/vault-context";
 
@@ -45,6 +46,12 @@ export function MemoryKnowledgeHub({
   const [wikiOverview, setWikiOverview] = useState<WikiOverview | null>(() =>
     userId ? peekFilesWikiOverviewCache(userId) : null,
   );
+  // Core files live in the Personal wiki folder; re-read their saved state on change.
+  const [, refreshCoreFiles] = useReducer((tick: number) => tick + 1, 0);
+  useEffect(() => {
+    if (!userId) return;
+    return subscribeCoreAgentMarkdownFiles(userId, refreshCoreFiles);
+  }, [userId]);
 
   useEffect(() => {
     if (!userId || !vaultKey) {
@@ -93,16 +100,21 @@ export function MemoryKnowledgeHub({
 
   const pageCount = wikiOverview?.pages.length ?? 0;
   const pendingCount = wikiOverview?.candidateReceipts.length ?? 0;
+  const savedCoreCount = CORE_AGENT_MARKDOWN_IDS.filter((docId) => {
+    const doc = peekCoreAgentMarkdownFile(userId, docId);
+    return Boolean(doc?.persisted && !doc.isDefaultTemplate && doc.markdown.trim());
+  }).length;
+  const wikiSummary = [
+    pageCount > 0 ? `${pageCount} ${pageCount === 1 ? "page" : "pages"}` : null,
+    savedCoreCount > 0 ? `${savedCoreCount} ${savedCoreCount === 1 ? "core file" : "core files"}` : null,
+    pendingCount > 0 ? `${pendingCount} to review` : null,
+  ].filter(Boolean);
+  // The folder always holds the core files below, so it is never described as empty.
   const wikiDescription = !filesAvailable
     ? "Open your Personal wiki folder in Files."
-    : pageCount > 0 || pendingCount > 0
-      ? [
-          pageCount > 0 ? `${pageCount} ${pageCount === 1 ? "page" : "pages"}` : null,
-          pendingCount > 0 ? `${pendingCount} to review` : null,
-        ]
-          .filter(Boolean)
-          .join(" · ")
-      : "No saved pages yet · Open Personal wiki in Files";
+    : wikiSummary.length > 0
+      ? wikiSummary.join(" · ")
+      : "Your core files are below · Open Personal wiki in Files";
 
   return (
     <div className="space-y-4">
