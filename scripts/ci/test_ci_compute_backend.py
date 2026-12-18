@@ -1,0 +1,722 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Hushh
+"""Contracts for the Cloud Build compute mirror (docs/operations/ci/cloud-build-compute-mirror.md).
+
+Covers: expression semantics, lane selection parity with ci.yml, the default
+(github) job graph staying unchanged, gate wiring, the backend and adoption
+decision tables, idempotency keys, and lane-runner parity with GitHub runners.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import itertools
+import json
+import re
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ci_compute_backend as cb  # noqa: E402
+import cloudbuild_lane_runner as runner  # noqa: E402
+import gha_workflow as gha  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[2]
+WORKFLOW = gha.load_yaml(ROOT / ".github" / "workflows" / "ci.yml")
+POLICY = cb.load_policy()
+SUFFIX = "needs['preflight-gate'].outputs.compute != 'cloudbuild'"
+STATUS = {
+    "cancelled": lambda: False,
+    "always": lambda: True,
+    "success": lambda: True,
+    "failure": lambda: False,
+}
+DEFAULT_MATRIX = '{"shard":["1/3","2/3","3/3"]}'
+
+
+def preflight(
+    frontend="false",
+    backend="false",
+    android="false",
+    document="false",
+    database="true",
+    ios="false",
+) -> dict:
+    return {
+        "frontend": frontend,
+        "backend": backend,
+        "android": android,
+        "document": document,
+        "database": database,
+        "ios": ios,
+        "editor": "false",
+    }
+
+
+def needs(outputs: dict, matrix: str = DEFAULT_MATRIX) -> dict:
+    return {"preflight-gate": dict(outputs), "ui-contracts": {"unit_matrix": matrix}}
+
+
+def job_runs(job_id: str, outputs: dict, compute: str, inputs: dict | None = None) -> bool:
+    ctx = {
+        "needs": {
+            "preflight-gate": {"result": "success", "outputs": {**outputs, "compute": compute}},
+            "ui-contracts": {"result": "success", "outputs": {}},
+        },
+        "inputs": inputs or {},
+        "github": {"event_name": "pull_request"},
+        "vars": {},
+    }
+    return gha.truthy(
+        gha.evaluate(WORKFLOW["jobs"][job_id].get("if", "success()"), ctx, status=STATUS)
+    )
+
+
+class ExpressionSemantics(unittest.TestCase):
+    def ev(self, text, ctx=None):
+        return gha.evaluate(text, ctx or {}, status=STATUS)
+
+    def test_logical_operators_return_operand_values(self):
+        self.assertEqual(self.ev("'' || 'fallback'"), "fallback")
+        self.assertEqual(self.ev("'a' && 'b'"), "b")
+        self.assertEqual(self.ev("null && 'b'"), None)
+
+    def test_github_coercion_rules(self):
+        ctx = {"inputs": {}}
+        self.assertTrue(self.ev("inputs.production_recovery_sha == ''", ctx))
+        self.assertTrue(self.ev("'ABC' == 'abc'"))
+        self.assertFalse(self.ev("'true' == true"))
+        self.assertTrue(self.ev("!cancelled() && 1 == 1.0"))
+
+    def test_functions_and_templates(self):
+        ctx = {"github": {"base_ref": "dev"}, "x": '{"shard":["1/1"]}'}
+        self.assertEqual(
+            self.ev("format('origin/{0}', github.base_ref || 'main')", ctx), "origin/dev"
+        )
+        self.assertEqual(self.ev("fromJSON(x).shard[0]", ctx), "1/1")
+        self.assertEqual(gha.render("a ${{ github.base_ref }} b", ctx), "a dev b")
+        with self.assertRaises(gha.ExpressionError):
+            self.ev("unknownFunction()")
+
+
+class LaneSelectionParity(unittest.TestCase):
+    def test_policy_lanes_are_exactly_the_linux_lane_jobs(self):
+        linux = {
+            job_id
+            for job_id, job in WORKFLOW["jobs"].items()
+            if "preflight-gate" in (job.get("needs") or [])
+            and str(job.get("runs-on", "")).startswith("ubuntu")
+            and job_id not in ("cloudbuild-lanes", "ci-status")
+        }
+        self.assertEqual(set(POLICY.lanes), linux)
+        self.assertNotIn("ios-native-check", POLICY.lanes)
+
+    def test_selection_matches_ci_yml_for_every_selection_combination(self):
+        flags = ("true", "false")
+        for frontend, backend, android, document, database in itertools.product(flags, repeat=5):
+            outputs = preflight(frontend, backend, android, document, database)
+            selected = {
+                lane.job
+                for lane in cb.select_lanes(WORKFLOW, POLICY, needs(outputs), "pull_request")
+            }
+            for compute in ("", "github", "shadow"):
+                expected = {job for job in POLICY.lanes if job_runs(job, outputs, compute)}
+                self.assertEqual(selected, expected, (outputs, compute))
+            # cloudbuild: no Linux lane runs on GitHub; iOS is untouched.
+            self.assertFalse([job for job in POLICY.lanes if job_runs(job, outputs, "cloudbuild")])
+            self.assertEqual(
+                job_runs("ios-native-check", {**outputs, "ios": "true"}, "cloudbuild"), True
+            )
+
+    def test_fixture_table(self):
+        frontend = [
+            "web-core-check",
+            "web-targeted-check",
+            "web-full-suite-check@1/3",
+            "web-full-suite-check@2/3",
+            "web-full-suite-check@3/3",
+            "integration-check",
+        ]
+        backend = [
+            "protocol-check",
+            "protocol-check-two",
+            "protocol-check-three",
+            "protocol-database-check",
+            "protocol-database-check-two",
+            "protocol-database-check-three",
+            "protocol-database-check-four",
+            "mcp-package-check",
+            "integration-check",
+        ]
+        table = [
+            (preflight(frontend="true"), frontend),
+            (preflight(backend="true"), backend),
+            (
+                preflight(backend="true", database="false"),
+                [lane for lane in backend if "database" not in lane],
+            ),
+            (preflight(document="true"), ["integration-check"]),
+            (preflight(android="true"), ["android-native-check"]),
+            (preflight(ios="true"), []),
+            (preflight(), []),
+        ]
+        for outputs, expected in table:
+            lanes = [
+                lane.id
+                for lane in cb.select_lanes(WORKFLOW, POLICY, needs(outputs), "pull_request")
+            ]
+            self.assertEqual(sorted(lanes), sorted(expected), outputs)
+
+    def test_unit_matrix_follows_ui_contracts_plan(self):
+        lanes = cb.select_lanes(
+            WORKFLOW, POLICY, needs(preflight(frontend="true"), '{"shard":["1/1"]}'), "pull_request"
+        )
+        self.assertIn("web-full-suite-check@1/1", [lane.id for lane in lanes])
+
+    def test_recovery_runs_keep_unsharded_partitions(self):
+        lanes = cb.select_lanes(
+            WORKFLOW,
+            POLICY,
+            needs(preflight(backend="true")),
+            "pull_request",
+            inputs={"production_recovery_sha": "a" * 40},
+        )
+        self.assertNotIn("protocol-check-two", [lane.job for lane in lanes])
+
+
+class DefaultGraphUnchanged(unittest.TestCase):
+    """With CI_COMPUTE_BACKEND unset the job graph behaves exactly as before."""
+
+    def test_lane_conditions_only_gain_the_offload_conjunct(self):
+        for job in POLICY.lanes:
+            condition = " ".join(str(WORKFLOW["jobs"][job]["if"]).split())
+            self.assertTrue(condition.endswith("&& " + SUFFIX), job)
+            self.assertEqual(condition.count("compute"), 1, job)
+
+    def test_compute_output_comes_only_from_opt_in_steps(self):
+        gate = WORKFLOW["jobs"]["preflight-gate"]
+        self.assertEqual(gate["outputs"]["compute"], "${{ steps.compute-plan.outputs.compute }}")
+        planner = [
+            s
+            for s in gate["steps"]
+            if "compute" in str(s.get("id", "")) or "backup compute" in str(s.get("name", ""))
+        ]
+        self.assertGreaterEqual(len(planner), 5)
+        for step in planner:
+            condition = str(step.get("if", ""))
+            self.assertTrue(
+                "vars.CI_COMPUTE_BACKEND" in condition
+                or condition == "steps.compute-auth.outcome == 'success'",
+                step.get("name"),
+            )
+            if step.get("id") in ("compute-auth", "compute-sdk", "compute-plan"):
+                self.assertTrue(step.get("continue-on-error"), step.get("name"))
+        # Unset or github never matches the opt-in condition.
+        condition = planner[0]["if"]
+        for value in ("", "github", "GITHUB-typo"):
+            ctx = {
+                "vars": {"CI_COMPUTE_BACKEND": value},
+                "github": {"event_name": "pull_request"},
+                "inputs": {},
+            }
+            self.assertFalse(gha.truthy(gha.evaluate(condition, ctx, status=STATUS)), value)
+
+    def test_fork_pull_requests_skip_workload_identity(self):
+        condition = next(
+            s
+            for s in WORKFLOW["jobs"]["preflight-gate"]["steps"]
+            if s.get("name") == "Check out backup compute policy"
+        )["if"]
+
+        def pr(head_repo):
+            return {
+                "vars": {"CI_COMPUTE_BACKEND": "cloudbuild"},
+                "inputs": {},
+                "github": {
+                    "event_name": "pull_request",
+                    "repository": "hushh-labs/hushh-research",
+                    "event": {"pull_request": {"head": {"repo": {"full_name": head_repo}}}},
+                },
+            }
+
+        self.assertFalse(gha.truthy(gha.evaluate(condition, pr("someone/fork"), status=STATUS)))
+        self.assertTrue(
+            gha.truthy(gha.evaluate(condition, pr("hushh-labs/hushh-research"), status=STATUS))
+        )
+        queue = {
+            "vars": {"CI_COMPUTE_BACKEND": "cloudbuild"},
+            "inputs": {},
+            "github": {
+                "event_name": "merge_group",
+                "repository": "hushh-labs/hushh-research",
+                "event": {},
+            },
+        }
+        self.assertTrue(gha.truthy(gha.evaluate(condition, queue, status=STATUS)))
+
+    def test_coordinator_is_skipped_unless_planned(self):
+        job = WORKFLOW["jobs"]["cloudbuild-lanes"]
+        for compute, expected in (
+            ("", False),
+            ("github", False),
+            ("cloudbuild", True),
+            ("shadow", True),
+        ):
+            ctx = {
+                "needs": {"preflight-gate": {"result": "success", "outputs": {"compute": compute}}}
+            }
+            self.assertEqual(gha.truthy(gha.evaluate(job["if"], ctx, status=STATUS)), expected)
+
+    def test_gate_substitutes_every_offloaded_lane(self):
+        gate = WORKFLOW["jobs"]["ci-status"]
+        self.assertIn("cloudbuild-lanes", gate["needs"])
+        script = gate["steps"][0]["run"]
+        coordinator_outputs = WORKFLOW["jobs"]["cloudbuild-lanes"]["outputs"]
+        for job in POLICY.lanes:
+            self.assertIn(
+                f"needs['cloudbuild-lanes'].outputs['{job}'] || needs['{job}'].result", script
+            )
+            self.assertEqual(coordinator_outputs[job], f"${{{{ steps.lanes.outputs['{job}'] }}}}")
+        self.assertIn("needs['ios-native-check'].result", script)
+        self.assertNotIn("cloudbuild-lanes'].outputs['ios-native-check", script)
+
+    def test_reusable_callers_grant_the_requested_permissions(self):
+        for name, job in (
+            ("queue-validation.yml", "combined-checks"),
+            ("validate-production-recovery-source.yml", "functional"),
+        ):
+            caller = gha.load_yaml(ROOT / ".github" / "workflows" / name)
+            self.assertEqual(caller["jobs"][job]["permissions"].get("id-token"), "write", name)
+            self.assertEqual(caller["jobs"][job]["permissions"].get("actions"), "read", name)
+
+
+class BackendDecision(unittest.TestCase):
+    def decide(self, mode, **overrides):
+        args = dict(
+            event="pull_request",
+            fork=False,
+            exact_source=False,
+            lanes_needed=6,
+            auth_ok=True,
+            ongoing_builds=0,
+            queue=cb.QueueStats(0, 0),
+            policy=POLICY,
+        )
+        args.update(overrides)
+        return cb.decide_backend(mode, **args).backend
+
+    def test_github_and_unknown_modes_stay_on_github(self):
+        for mode in ("", "github", "GitHub", "cloud", None):
+            self.assertEqual(self.decide(mode), "github")
+
+    def test_explicit_modes(self):
+        self.assertEqual(self.decide("cloudbuild"), "cloudbuild")
+        self.assertEqual(self.decide("shadow"), "shadow")
+
+    def test_every_doubt_falls_back_to_github(self):
+        for override in (
+            dict(event="workflow_dispatch"),
+            dict(fork=True),
+            dict(exact_source=True),
+            dict(lanes_needed=0),
+            dict(auth_ok=False),
+            dict(ongoing_builds=None),
+            dict(ongoing_builds=POLICY.max_ongoing_builds),
+        ):
+            self.assertEqual(self.decide("cloudbuild", **override), "github", override)
+
+    def test_auto_threshold_table(self):
+        jobs, seconds = POLICY.queued_jobs_threshold, POLICY.oldest_queued_seconds_threshold
+        table = [
+            (cb.QueueStats(jobs - 1, seconds), "github"),
+            (cb.QueueStats(jobs, 0), "cloudbuild"),
+            (cb.QueueStats(0, seconds + 1), "cloudbuild"),
+            (cb.QueueStats(0, 0), "github"),
+            (None, "github"),
+        ]
+        for queue, expected in table:
+            self.assertEqual(self.decide("auto", queue=queue), expected, queue)
+
+    def test_queue_stats_count_only_queued_ubuntu_jobs(self):
+        now = dt.datetime(2026, 12, 18, 12, 0, tzinfo=dt.timezone.utc)
+        jobs = [
+            {"status": "queued", "labels": ["ubuntu-24.04"], "created_at": "2026-12-18T11:50:00Z"},
+            {"status": "queued", "labels": ["xcode-27"], "created_at": "2026-12-18T11:00:00Z"},
+            {
+                "status": "in_progress",
+                "labels": ["ubuntu-24.04"],
+                "created_at": "2026-12-18T11:00:00Z",
+            },
+        ]
+        stats = cb.queue_stats(jobs, "ubuntu", now)
+        self.assertEqual((stats.queued_jobs, stats.oldest_queued_seconds), (1, 600.0))
+
+
+class AdoptionDecision(unittest.TestCase):
+    def rec(self, status, minute, attempt="1", origin="github"):
+        return cb.BuildRecord(
+            f"b{minute}", status, f"2026-12-18T12:{minute:02d}:00Z", attempt, origin
+        )
+
+    def decide(self, builds, attempt="1"):
+        return cb.decide_adoption(builds, run_attempt=attempt, max_infra_retries=1)
+
+    def test_table(self):
+        table = [
+            ([], "submit"),
+            ([self.rec("SUCCESS", 1, origin="dev")], "adopt"),
+            ([self.rec("FAILURE", 2), self.rec("SUCCESS", 1)], "adopt"),
+            ([self.rec("WORKING", 1)], "attach"),
+            ([self.rec("QUEUED", 2), self.rec("TIMEOUT", 1)], "attach"),
+            ([self.rec("FAILURE", 1)], "fail"),
+            ([self.rec("TIMEOUT", 1)], "submit"),
+            ([self.rec("CANCELLED", 1)], "submit"),
+            ([self.rec("INTERNAL_ERROR", 2), self.rec("TIMEOUT", 1)], "fail"),
+        ]
+        for builds, expected in table:
+            self.assertEqual(self.decide(builds).kind, expected, builds)
+
+    def test_explicit_github_rerun_resubmits_once_per_attempt(self):
+        self.assertEqual(self.decide([self.rec("FAILURE", 1)], attempt="2").kind, "submit")
+        self.assertEqual(
+            self.decide([self.rec("FAILURE", 2, attempt="2")], attempt="2").kind, "fail"
+        )
+
+
+class IdempotencyKey(unittest.TestCase):
+    FACTS = cb.Facts(
+        "pull_request",
+        "a" * 40,
+        "b" * 40,
+        "dev",
+        "7",
+        "c" * 40,
+        "hushh-labs/hushh-research",
+        {"preflight-gate": {"document": "true"}},
+    )
+
+    def payload(self, lane, facts=None, origin="github", run_id="1"):
+        return (facts or self.FACTS).lane_payload(
+            lane, WORKFLOW, origin=origin, run_id=run_id, run_attempt="1"
+        )
+
+    def test_key_ignores_who_ran_it_but_not_what_was_tested(self):
+        lane = cb.Lane("integration-check")
+        key = cb.idempotency_key(self.payload(lane), "cfg")
+        self.assertEqual(
+            key, cb.idempotency_key(self.payload(lane, origin="dev", run_id="9"), "cfg")
+        )
+        variants = [
+            self.payload(lane, cb.Facts(**{**self.FACTS.__dict__, "sha": "d" * 40})),
+            self.payload(lane, cb.Facts(**{**self.FACTS.__dict__, "event": "merge_group"})),
+            self.payload(lane, cb.Facts(**{**self.FACTS.__dict__, "base_sha": "e" * 40})),
+            self.payload(
+                lane,
+                cb.Facts(
+                    **{**self.FACTS.__dict__, "needs": {"preflight-gate": {"document": "false"}}}
+                ),
+            ),
+            self.payload(cb.Lane("mcp-package-check")),
+        ]
+        for variant in variants:
+            self.assertNotEqual(key, cb.idempotency_key(variant, "cfg"))
+        self.assertNotEqual(key, cb.idempotency_key(self.payload(lane), "cfg2"))
+
+    def test_merge_queue_never_adopts_pull_request_builds(self):
+        lane = cb.Lane("protocol-check")
+        queue = cb.Facts(**{**self.FACTS.__dict__, "event": "merge_group"})
+        self.assertNotEqual(
+            cb.idempotency_key(self.payload(lane), "c"),
+            cb.idempotency_key(self.payload(lane, queue), "c"),
+        )
+
+    def test_only_env_shaping_needs_enter_the_key(self):
+        self.assertEqual(
+            cb.referenced_needs(WORKFLOW["jobs"]["integration-check"]),
+            [("preflight-gate", "document")],
+        )
+        self.assertEqual(cb.referenced_needs(WORKFLOW["jobs"]["web-full-suite-check"]), [])
+
+    def test_tags_are_valid_and_carry_cancellation_handles(self):
+        lane = cb.Lane("web-full-suite-check", "2/3")
+        payload = self.payload(lane)
+        tags = cb.lane_tags(lane, payload, cb.idempotency_key(payload, "c"))
+        self.assertIn("ln-web-full-suite-check-2of3", tags)
+        self.assertIn("run-1-a1", tags)
+        self.assertIn("pr-7", tags)
+
+    def test_build_always_runs_as_the_worker_identity(self):
+        lane = cb.Lane("protocol-check")
+        config = gha.load_yaml(cb.CLOUDBUILD_CONFIG)
+        body = cb.build_body(POLICY, config, self.payload(lane), ["hussh-ci"], 35)
+        self.assertEqual(
+            body["serviceAccount"],
+            f"projects/{POLICY.project}/serviceAccounts/{POLICY.worker_service_account}",
+        )
+        self.assertEqual(body["options"]["logging"], "GCS_ONLY")
+        self.assertTrue(body["logsBucket"].startswith(f"gs://{POLICY.logs_bucket}"))
+        self.assertEqual(body["substitutions"]["_SHA"], "a" * 40)
+        self.assertNotIn("availableSecrets", body)
+        self.assertNotIn("secretEnv", json.dumps(config))
+
+    def test_aggregate_matches_github_matrix_results(self):
+        self.assertEqual(
+            cb.aggregate({"w@1/3": "success", "w@2/3": "failure", "p": "success"}),
+            {"w": "failure", "p": "success"},
+        )
+        self.assertEqual(
+            cb.aggregate({"w@1/3": "cancelled", "w@2/3": "success"}), {"w": "cancelled"}
+        )
+
+
+class AdoptionTrust(unittest.TestCase):
+    """Labels only index builds; a build is reused only if it provably ran the canonical lane."""
+
+    FACTS = IdempotencyKey.FACTS
+    CONFIG = gha.load_yaml(cb.CLOUDBUILD_CONFIG)
+
+    def payload(self, event="pull_request", lane=None):
+        lane = lane or cb.Lane("protocol-check")
+        facts = cb.Facts(**{**self.FACTS.__dict__, "event": event})
+        return facts.lane_payload(lane, WORKFLOW, origin="github", run_id="1", run_attempt="1")
+
+    def genuine(self, payload, status="SUCCESS"):
+        key = cb.idempotency_key(payload, "cfg")
+        body = cb.build_body(
+            POLICY, self.CONFIG, payload, cb.lane_tags(cb.Lane(payload["job"]), payload, key), 30
+        )
+        # What the API returns: server fields added to steps, same definitions.
+        steps = [{**step, "status": status, "timing": {"startTime": "x"}} for step in body["steps"]]
+        return {
+            **body,
+            "id": "genuine",
+            "status": status,
+            "createTime": "2026-12-18T12:00:00Z",
+            "steps": steps,
+        }
+
+    def problems(self, build, payload):
+        return cb.build_trust_problems(build, policy=POLICY, config=self.CONFIG, payload=payload)
+
+    def test_matching_build_is_adopted(self):
+        payload = self.payload()
+        build = self.genuine(payload)
+        self.assertEqual(self.problems(build, payload), [])
+        records = cb.trusted_records([build], policy=POLICY, config=self.CONFIG, payload=payload)
+        self.assertEqual(
+            cb.decide_adoption(records, run_attempt="1", max_infra_retries=1).kind, "adopt"
+        )
+
+    def test_label_only_fake_build_is_rejected(self):
+        payload = self.payload()
+        genuine = self.genuine(payload)
+        fake = {
+            "id": "fake",
+            "status": "SUCCESS",
+            "createTime": "2026-12-18T12:01:00Z",
+            "tags": genuine["tags"],
+            "steps": [{"name": "ubuntu", "args": ["true"]}],
+        }
+        self.assertTrue(self.problems(fake, payload))
+        records = cb.trusted_records(
+            [fake], policy=POLICY, config=self.CONFIG, payload=payload, notes=[]
+        )
+        self.assertEqual(
+            cb.decide_adoption(records, run_attempt="1", max_infra_retries=1).kind, "submit"
+        )
+
+    def test_wrong_service_account_is_rejected(self):
+        payload = self.payload()
+        for account in (
+            "",
+            "projects/hushh-pda-dev/serviceAccounts/621416509462-compute@developer.gserviceaccount.com",
+        ):
+            build = {**self.genuine(payload), "serviceAccount": account}
+            self.assertTrue(
+                any("service account" in p for p in self.problems(build, payload)), account
+            )
+
+    def test_step_drift_is_rejected(self):
+        payload = self.payload()
+        build = self.genuine(payload)
+        build["steps"][1] = {**build["steps"][1], "args": ["-c", "exit 0"]}
+        self.assertIn(
+            "steps differ from the base branch deploy/ci.cloudbuild.yaml",
+            self.problems(build, payload),
+        )
+        extra = self.genuine(payload)
+        extra["steps"].append({"name": "ubuntu", "args": ["true"]})
+        self.assertTrue(self.problems(extra, payload))
+
+    def test_input_drift_is_rejected(self):
+        payload = self.payload()
+        for name, value in (("_SHA", "f" * 40), ("_BASE_SHA", "f" * 40)):
+            build = self.genuine(payload)
+            build["substitutions"] = {**build["substitutions"], name: value}
+            self.assertIn(f"{name} does not match", self.problems(build, payload))
+        other_lane = self.genuine(self.payload(lane=cb.Lane("mcp-package-check")))
+        self.assertIn("lane fact job does not match", self.problems(other_lane, payload))
+        secret = {**self.genuine(payload), "availableSecrets": {"secretManager": [{"env": "X"}]}}
+        self.assertIn("build requests secrets", self.problems(secret, payload))
+
+    def test_source_env_and_destination_drift_is_rejected(self):
+        payload = self.payload()
+        source = {
+            **self.genuine(payload),
+            "source": {"storageSource": {"bucket": "x", "object": "y"}},
+        }
+        self.assertIn("build carries uploaded source", self.problems(source, payload))
+        genuine = self.genuine(payload)
+        env = {**genuine, "options": {**genuine["options"], "env": ["NODE_OPTIONS=--x"]}}
+        self.assertIn("build sets options.env", self.problems(env, payload))
+        logs = {**self.genuine(payload), "logsBucket": "gs://someone-else/logs"}
+        self.assertIn("logs bucket differs", self.problems(logs, payload))
+        for name, value in (("_PR", "999"), ("_RESULTS_BUCKET", "someone-else")):
+            build = self.genuine(payload)
+            build["substitutions"] = {**build["substitutions"], name: value}
+            self.assertIn(f"{name} does not match", self.problems(build, payload))
+
+    def test_pull_request_build_is_never_adopted_for_merge_group(self):
+        pr_build = self.genuine(self.payload("pull_request"))
+        queue = self.payload("merge_group")
+        self.assertIn(
+            "built for pull_request, requested merge_group", self.problems(pr_build, queue)
+        )
+        records = cb.trusted_records([pr_build], policy=POLICY, config=self.CONFIG, payload=queue)
+        self.assertEqual(records, [])
+
+
+class LaneRunnerParity(unittest.TestCase):
+    """The Cloud Build lane reproduces the GitHub job, not a restatement of it."""
+
+    SUPPORTED = {
+        "actions/checkout",
+        "actions/setup-node",
+        "actions/setup-python",
+        "astral-sh/setup-uv",
+        "actions/setup-java",
+        "android-actions/setup-android",
+        "actions/upload-artifact",
+        *runner.CACHE_ACTIONS,
+    }
+
+    def facts(self, job, shard=""):
+        return {
+            "event": "pull_request",
+            "sha": "a" * 40,
+            "base_sha": "b" * 40,
+            "base_ref": "dev",
+            "pr": "7",
+            "pr_head_sha": "c" * 40,
+            "repository": "hushh-labs/hushh-research",
+            "job": job,
+            "shard": shard,
+            "needs": {"preflight-gate": {"document": "true"}},
+            "origin": "github",
+            "run_id": "1",
+            "run_attempt": "1",
+        }
+
+    def test_every_action_in_every_lane_has_an_equivalent(self):
+        def actions(steps):
+            for step in steps:
+                uses = step.get("uses")
+                if not uses:
+                    continue
+                name = uses.split("@")[0]
+                if name.startswith("./"):
+                    composite = gha.load_yaml(ROOT / name / "action.yml")
+                    yield from actions(composite["runs"]["steps"])
+                else:
+                    yield name
+
+        for job in POLICY.lanes:
+            missing = set(actions(WORKFLOW["jobs"][job]["steps"])) - self.SUPPORTED
+            self.assertFalse(missing, job)
+
+    def test_lanes_never_read_secrets_or_the_github_token(self):
+        # Exact-source steps (UAT candidate, production recovery) may use the
+        # token, but those runs are never offloaded (decide_backend keeps them).
+        exact = ("inputs.uat_candidate_sha != ''", "inputs.production_recovery_sha != ''")
+        for job in POLICY.lanes:
+            body = {k: v for k, v in WORKFLOW["jobs"][job].items() if k != "steps"}
+            self.assertNotRegex(json.dumps(body), r"secrets\.|github\.token", job)
+            for step in WORKFLOW["jobs"][job]["steps"]:
+                if any(marker in str(step.get("if", "")) for marker in exact):
+                    continue
+                self.assertNotRegex(
+                    json.dumps(step), r"secrets\.|github\.token", (job, step.get("name"))
+                )
+
+    def test_lane_env_is_evaluated_from_ci_yml(self):
+        with tempfile.TemporaryDirectory() as home:
+            original = runner.HOME
+            runner.HOME = Path(home)
+            try:
+                for job in POLICY.lanes:
+                    shard = "1/3" if job == "web-full-suite-check" else ""
+                    job_runner = runner.JobRunner(
+                        self.facts(job, shard), WORKFLOW, WORKFLOW["jobs"][job], POLICY.raw
+                    )
+                    expected = {
+                        k: gha.render(v, job_runner.ctx, status=STATUS)
+                        for k, v in {
+                            **WORKFLOW.get("env", {}),
+                            **WORKFLOW["jobs"][job].get("env", {}),
+                        }.items()
+                    }
+                    self.assertEqual(job_runner.job_env, expected, job)
+                    self.assertEqual(job_runner.job_env["CI_VALIDATION_LEVEL"], "focused")
+                    for key in ("CI", "GITHUB_ACTIONS", "RUNNER_OS", "GITHUB_EVENT_PATH", "LANG"):
+                        self.assertIn(key, job_runner.base_env)
+                    event = json.loads(Path(job_runner.github["event_path"]).read_text())
+                    self.assertEqual(event["pull_request"]["head"]["sha"], "c" * 40)
+            finally:
+                runner.HOME = original
+
+    def test_command_files_and_service_options(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp, "env")
+            path.write_text("A=1\nB<<EOF\nx\ny\nEOF\nC=a=b\n")
+            self.assertEqual(runner.parse_command_file(path), {"A": "1", "B": "x\ny", "C": "a=b"})
+        health = runner.parse_service_options(
+            WORKFLOW["jobs"]["protocol-check"]["services"]["command-postgres"]["options"]
+        )
+        self.assertEqual(health["Retries"], 10)
+        with self.assertRaises(runner.LaneError):
+            runner.parse_service_options("--privileged true")
+
+    def test_machines_match_github_runner_memory(self):
+        # GitHub ubuntu-24.04: 4 CPUs, 16 GB. Build 56d19332 ran tsc out of heap on 8 GB.
+        # Default-pool types the Cloud Build API accepts (E2_HIGHCPU_16 is rejected).
+        default_pool_gb = {
+            "E2_MEDIUM": 4,
+            "E2_HIGHCPU_8": 8,
+            "N1_HIGHCPU_8": 7,
+            "E2_HIGHCPU_32": 32,
+            "N1_HIGHCPU_32": 28,
+        }
+        self.assertIn(POLICY.fallback_machine_type, default_pool_gb)
+        self.assertGreaterEqual(default_pool_gb[POLICY.fallback_machine_type], 16)
+        self.assertEqual(POLICY.raw["worker_pool_machine_type"], "e2-standard-4")  # 4 CPUs, 16 GB
+        config = gha.load_yaml(cb.CLOUDBUILD_CONFIG)
+        self.assertNotIn("NODE_OPTIONS", json.dumps(config))
+        # Build 9cebd2d9: cloud-sdk:slim has no python3, so the verdict step is shell only.
+        verdict = next(step for step in config["steps"] if step["id"] == "verdict")
+        self.assertNotIn("python", " ".join(verdict["args"]))
+        self.assertIn('test "$$conclusion" = success', verdict["args"][-1])
+
+    def test_policy_identities_and_doc_exist(self):
+        self.assertTrue((ROOT / POLICY.raw["doc"]).exists())
+        self.assertTrue(
+            re.fullmatch(r"group:?[^@\s]+@[^@\s]+|[^@\s]+@[^@\s]+", POLICY.developer_group)
+        )
+        self.assertEqual(POLICY.raw["default_mode"], "github")
+        self.assertEqual(POLICY.raw["primary"], "github")
+
+
+if __name__ == "__main__":
+    unittest.main()
