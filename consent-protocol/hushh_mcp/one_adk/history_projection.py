@@ -381,6 +381,7 @@ _ACTIVITY_TOOLS = frozenset(
         "list_skills",
         "load_skill",
         "load_skill_resource",
+        "load_tools",
         "list_recent_messages",
         "read_message_thread",
         "list_circle_messages",
