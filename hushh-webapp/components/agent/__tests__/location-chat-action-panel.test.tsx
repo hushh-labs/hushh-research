@@ -844,6 +844,16 @@ test("stopAll and pause_updates execute inline E2E actions and parse new proposa
   expect(parsed?.shareMode).toBe("static_pin");
   expect(parsed?.precision).toBe("city");
 
+  vi.mocked(OneLocationService.getState).mockResolvedValueOnce({
+    recipients: [],
+    ownerGrants: [{ id: "g1", ownerUserId: "owner", recipientUserId: "maya", status: "active", expiresAt: location.expiry }],
+    receivedGrants: [],
+    requests: [],
+    referrals: [],
+    publicInvites: [],
+    publicInviteSubmissions: [],
+    capabilityScopes: [],
+  } as never);
   render(<LocationChatActionPanel proposal={{ id: "stop-all", action: "stop", stopAll: true }} ownerId="owner" token="token" allowReview onUnlock={() => {}} />);
   // Safety negative control: stopAll must NOT auto-execute on mount before explicit confirmation.
   expect(OneLocationService.revokeAllOwnerGrants).not.toHaveBeenCalled();
