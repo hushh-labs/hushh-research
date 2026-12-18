@@ -367,9 +367,18 @@ def compact_horizon_before_model(callback_context: Any, llm_request: Any) -> Non
                     contents[idx].parts = updated_parts
 
     # One LLM summary replaces this digest for the chats that use it (chat_memory.py).
-    from hushh_mcp.one_adk.chat_memory import is_shared_chat
+    # When no summary could be made for a long time, the digest takes over again
+    # rather than resending the whole chat on every message.
+    from hushh_mcp.one_adk.chat_memory import (
+        SHARED_SUMMARY_MESSAGES,
+        is_shared_chat,
+        summary_coverage,
+    )
 
-    if is_shared_chat(getattr(callback_context, "state", None)):
+    if is_shared_chat(getattr(callback_context, "state", None)) and (
+        len(user_turn_indices) <= SHARED_SUMMARY_MESSAGES
+        or summary_coverage(callback_context.session)
+    ):
         return None
 
     # 3. Drop the oldest turns only in whole blocks, on the tool compaction turns.

@@ -257,3 +257,113 @@ def test_hub_route_marks_shared_chat_and_drops_the_digest_hook(monkeypatch):
     assert "SHARED_CHAT_KEY: True" in inspect.getsource(agent_chat._extract_state)
     assert "post_turn_hook" not in inspect.getsource(agent_chat)
     assert math.isclose(stm.SHARED_SUMMARY_TOKENS, 24_000)
+
+
+class _Row:
+    def __init__(self, data):
+        self.data = data
+
+
+class _SmallStore:
+    """One encrypted chat row with a small size limit, as the sandbox's store has."""
+
+    max_sealed_bytes = 256 * 1024
+
+    def __init__(self):
+        self.row = None
+
+    async def create(self, *, session, ciphertext, iv, tag, algorithm, **_):
+        return self._put(session, 1, ciphertext, iv, tag, algorithm)
+
+    async def get(self, **_):
+        return _Row([dict(self.row)] if self.row else [])
+
+    async def replace(self, *, session, revision, ciphertext, iv, tag, algorithm, **_):
+        if self.row["revision"] != revision:
+            return _Row([])
+        return self._put(session, revision + 1, ciphertext, iv, tag, algorithm)
+
+    def _put(self, session, revision, ciphertext, iv, tag, algorithm):
+        self.row = {
+            "session_id": session,
+            "revision": revision,
+            "payload_ciphertext": ciphertext,
+            "payload_iv": iv,
+            "payload_tag": tag,
+            "payload_algorithm": algorithm,
+        }
+        return _Row([{"revision": revision}])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool_chars", [200, 4_000])
+async def test_summary_survives_when_a_long_chat_outgrows_its_storage(tool_chars):
+    from hushh_mcp.one_adk.encrypted_session_service import EncryptedAdkSessionService
+    from hushh_mcp.services.chat_key import (
+        RequestChatKey,
+        bind_request_chat_key,
+        bind_request_chat_key_owner,
+    )
+
+    identity = {"app_name": "one", "user_id": "owner", "session_id": "chat"}
+    with bind_request_chat_key(RequestChatKey(b"k" * 32)):
+        bind_request_chat_key_owner("owner")
+        service = EncryptedAdkSessionService(repository=_SmallStore())
+        await service.create_session(**identity)
+        trimmed = folds = 0
+        for turn in range(160):
+            session = await service.get_session(**identity)
+            for event in (
+                _event(turn, "user", f"question {turn} " + "q" * 150),
+                *_tool_events(turn, tool_chars),
+                _event(turn, "one", f"answer {turn} " + "a" * 900),
+            ):
+                await service.append_event(session, event)
+            session = await service.get_session(**identity)
+            trimmed = session.state.get("hussh:compacted_prefix_events") or trimmed
+            if folds:
+                assert stm.summary_coverage(session), f"summary lost at turn {turn}"
+            boundary = stm.shared_summary_boundary(session)
+            if boundary is None:
+                continue
+            snapshot = stm.summary_snapshot(session, boundary=boundary)
+            # Every new summary builds on the last one, never from a blank start.
+            assert snapshot["previousSummary"] == ("" if not folds else f"fold {folds}")
+            folds += 1
+            checkpoint = {
+                key: snapshot[key] for key in ("version", "cutoff", "prefixDigest", "consentDigest")
+            }
+            assert await service.commit_chat_summary(
+                **identity,
+                expected_checkpoint=snapshot["expected"],
+                checkpoint={**checkpoint, "summary": f"fold {folds}"},
+            )
+        assert trimmed and folds >= 3
+
+
+def test_digest_returns_only_when_no_summary_could_be_made_for_a_long_time():
+    def sent(session):
+        request = _request(session)
+        rolling_horizon.compact_horizon_before_model(_context(session), request)
+        return len(request.contents)
+
+    waiting = _session(_history(30))
+    assert sent(waiting) == len(waiting.events)
+    stuck = _session(_history(60))
+    assert sent(stuck) < len(stuck.events)
+    boundary = stm.shared_summary_boundary(stuck)
+    snapshot = stm.summary_snapshot(stuck, boundary=boundary)
+    stuck.state[stm.CHECKPOINT_KEY] = {**snapshot, "summary": "what was said"}
+    assert sent(stuck) == len(stuck.events)
+
+
+@pytest.mark.asyncio
+async def test_a_long_summary_is_clipped_instead_of_thrown_away(monkeypatch):
+    commit = AsyncMock(return_value=True)
+    result = stm.SummaryResult(summary="s" * 30_000, cutoff="c")
+    monkeypatch.setattr(stm, "generate_summary", AsyncMock(return_value=result))
+    snapshot = dict.fromkeys(("version", "cutoff", "prefixDigest", "consentDigest", "expected"))
+    identity = {"app_name": "one", "user_id": "owner", "session_id": "chat"}
+    service = SimpleNamespace(commit_chat_summary=commit)
+    await stm._summarize(service, identity, object(), snapshot)
+    assert len(commit.await_args.kwargs["checkpoint"]["summary"]) == 16_000

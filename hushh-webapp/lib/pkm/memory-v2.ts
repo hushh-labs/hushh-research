@@ -339,8 +339,8 @@ function verifiedRequests(
   return verified;
 }
 
-/** Every line the owner wrote is still there, in order; new lines may sit between them. */
-function onlyAddsTo(before: string, after: string): boolean {
+/** Every line of the first text is still there, in order; new lines may sit between them. */
+export function onlyAddsTo(before: string, after: string): boolean {
   const kept = after.split("\n").map((line) => line.trim());
   let from = 0;
   return before.split("\n").map((line) => line.trim()).filter(Boolean).every((line) => {
@@ -351,12 +351,85 @@ function onlyAddsTo(before: string, after: string): boolean {
   });
 }
 
+type MemoryLine = { heading: string | null; text: string };
+const HEADING_RE = /^#{1,6}\s/;
+const tokensOf = (text: string) => [...new Set(words(text).split(" ").filter(Boolean))];
+
+/** The bullets of a page with the heading each sits under. */
+function bulletsOf(body: string): MemoryLine[] {
+  let heading: string | null = null;
+  const bullets: MemoryLine[] = [];
+  for (const line of body.split("\n")) {
+    if (HEADING_RE.test(line)) heading = line.trim();
+    else if (/^\s*[-*+]\s+\S/.test(line)) bullets.push({ heading, text: line.trim() });
+  }
+  return bullets;
+}
+
+/** The largest share of one line's words that a single other line still carries. */
+function coverage(line: string, others: readonly string[][]): number {
+  const own = tokensOf(line);
+  if (!own.length) return 1;
+  return Math.max(0, ...others.map((other) => own.filter((word) => other.includes(word)).length / own.length));
+}
+
+/** Add lines at the end of the section they came from, or at the end of the page. */
+function insertLines(body: string, additions: readonly MemoryLine[]): string {
+  const lines = body.split("\n");
+  for (const { heading, text } of additions) {
+    const at = heading === null ? -1 : lines.findIndex((line) => line.trim() === heading);
+    let end = lines.length;
+    if (at >= 0) {
+      const next = lines.findIndex((line, index) => index > at && HEADING_RE.test(line));
+      if (next >= 0) end = next;
+    }
+    while (end > 0 && !lines[end - 1]!.trim()) end -= 1;
+    lines.splice(end, 0, ...(end > 0 && HEADING_RE.test(lines[end - 1]!) ? ["", text] : [text]));
+  }
+  return cleanBody(lines.join("\n"));
+}
+
+/**
+ * New facts the model put on a hand-edited page whose own text it also changed
+ * without being asked. A reworded copy of the owner's line is not a new fact,
+ * unless it carries something the owner has just said.
+ */
+function newFactsFor(before: string, after: string, ownerText: readonly string[]): MemoryLine[] {
+  const kept = new Set(before.split("\n").map((line) => line.trim()));
+  const proposed = new Set(after.split("\n").map((line) => line.trim()));
+  const replaced = bulletsOf(before).filter(({ text }) => !proposed.has(text)).map(({ text }) => tokensOf(text));
+  const known = new Set(tokensOf(before));
+  const said = new Set(ownerText.flatMap(tokensOf));
+  return bulletsOf(after).filter(({ text }) => !kept.has(text) &&
+    (coverage(text, replaced) < 0.6 || tokensOf(text).some((word) => word.length > 2 && said.has(word) && !known.has(word))));
+}
+
+/** Up to this many facts may be tidied away in one save without a request. */
+const UNASKED_FACT_LOSS_LIMIT = 3;
+
+/** Facts that vanished from the whole document although the owner never spoke about them. */
+function lostFacts(before: readonly MemoryV2Page[], after: readonly MemoryV2Page[], ownerText: readonly string[],
+  asked: ReadonlyMap<string, unknown>): Map<string, MemoryLine[]> {
+  const remaining = after.flatMap((page) => page.body.split("\n")).map(tokensOf);
+  const said = new Set(ownerText.flatMap(tokensOf).filter((word) => word.length > 3));
+  const lost = new Map<string, MemoryLine[]>();
+  for (const page of before) {
+    if (asked.has(page.slug)) continue;
+    const lines = bulletsOf(page.body).filter(({ text }) =>
+      coverage(text, remaining) < 0.5 && !tokensOf(text).some((word) => said.has(word)));
+    if (lines.length) lost.set(page.slug, lines);
+  }
+  return lost;
+}
+
 /**
  * The safety check every rewrite must pass before it is saved.
  *
  * A vanished page, or lost owner text on a hand-edited page, is put back unless
- * the owner verifiably asked for it; the rest of the rewrite is kept. Rejects
- * unparseable markers, > 30 pages, > 96k chars and a collapsed document. Owner
+ * the owner verifiably asked for it; new facts offered beside that text are kept.
+ * Several facts dropped without a request are put back, and pages beyond the
+ * 30-page limit are folded into the memory page. Rejects unparseable markers,
+ * > 96k chars and a collapsed document. Owner
  * flags and `updated` stamps are always decided by the app, never by the model.
  */
 export function validateMemoryV2Rewrite(params: {
@@ -392,7 +465,10 @@ export function validateMemoryV2Rewrite(params: {
     if (before.body === page.body) return { ...page, owner: before.owner, updated: before.updated };
     if (before.owner && !asked.has(page.slug) && !onlyAddsTo(before.body, page.body)) {
       restoredPages.push(page.slug);
-      return before;
+      const added = newFactsFor(before.body, page.body, params.ownerText);
+      if (!added.length) return before;
+      changedPages.push(page.slug);
+      return { ...before, body: insertLines(before.body, added), updated: today };
     }
     changedPages.push(page.slug);
     return { ...page, owner: before.owner, updated: today };
@@ -410,7 +486,29 @@ export function validateMemoryV2Rewrite(params: {
     restoredPages.push(before.slug);
     pages.push(before);
   }
-  if (pages.length > MEMORY_V2_MAX_PAGES) return { ok: false, reason: "too_many_pages" };
+  const addTo = (slug: string, lines: readonly MemoryLine[]) => {
+    const index = pages.findIndex((page) => page.slug === slug);
+    const page = pages[index]!;
+    const body = insertLines(page.body, lines);
+    pages[index] = { ...page, body, updated: today };
+    if (!changedPages.includes(slug)) changedPages.push(slug);
+  };
+  // A full document keeps the new facts; only the extra page is dropped.
+  while (pages.length > MEMORY_V2_MAX_PAGES) {
+    const extra = pages.findLastIndex((page) => !prevBySlug.has(page.slug));
+    if (extra < 0) return { ok: false, reason: "too_many_pages" };
+    const [page] = pages.splice(extra, 1);
+    changedPages.splice(changedPages.indexOf(page!.slug), 1);
+    addTo("memory", page!.body.split("\n").filter((line) => line.trim() && !HEADING_RE.test(line))
+      .map((line) => ({ heading: "## Facts", text: /^\s*[-*+]\s/.test(line) ? line.trim() : `- ${line.trim()}` })));
+  }
+  // An explicit edit does what the owner wrote; chat and imports may not quietly lose facts.
+  if (params.mode !== "edit") {
+    const lost = lostFacts(prevPages, pages, params.ownerText, asked);
+    if ([...lost.values()].flat().length > UNASKED_FACT_LOSS_LIMIT) {
+      for (const [slug, lines] of lost) addTo(pages.some((page) => page.slug === slug) ? slug : "memory", lines);
+    }
+  }
 
   const markdown = serializeMemoryV2(pages);
   if (markdown.length > MEMORY_V2_MAX_CHARS) return { ok: false, reason: "too_large" };

@@ -670,6 +670,8 @@ async def run_one_live_session(
                 vertex_location=runtime_vertex_location,
                 data_door_grants=private.data_door_grants,
             )
+            from hushh_mcp.services.pod_memory_document import memory_excerpt
+
             memory_document = await private.memory_document()
         runner = build_one_live_runner(
             single_memory=memory_document is not None,
@@ -754,7 +756,7 @@ async def run_one_live_session(
             STATE_TIMEZONE: "",
             STATE_EXECUTION_SURFACE: "voice",
             **(
-                {STATE_PKM_CONTEXT: memory_document.markdown[:20_000]}
+                {STATE_PKM_CONTEXT: memory_excerpt(memory_document.markdown, 20_000)}
                 if memory_document is not None and memory_document.markdown
                 else {}
             ),

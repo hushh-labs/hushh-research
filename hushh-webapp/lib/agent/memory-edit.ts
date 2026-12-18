@@ -456,6 +456,9 @@ export async function saveMemoryEdit(
       return { wiki: !paged };
     }
     if (!result.conflict) {
+      if (result.message?.includes("too long")) {
+        throw new MemoryEditError("Your memory is full. Remove something you no longer need, then try again.");
+      }
       throw new MemoryEditError("Your latest memories are still saving. Try again in a moment.");
     }
   }

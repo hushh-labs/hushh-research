@@ -41,6 +41,8 @@ const RESOURCE = "one_chat_memory_pending.v1";
 const MAX_BATCH_CHARS = 192_000;
 const MAX_BATCH_MESSAGES = 2048;
 const MAX_PENDING_CHARS = 1_000_000;
+const MAX_REJECTED_RUNS = 3;
+const MAX_RETRY_MS = 60 * 60_000;
 const key = (message: Pick<ChatMemoryMessage, "conversationId" | "id">) => JSON.stringify([message.conversationId, message.id]);
 const emptyCheckpoint = (): ChatMemoryCheckpoint => ({ version: 1, editGeneration: 0, conversations: {}, requests: [] });
 const emptyPending = (): Pending => ({ version: 1, editGeneration: 0, messages: [], requests: [], withdrawn: [] });
@@ -97,9 +99,12 @@ export function createChatMemoryRuntime(deps: {
   onWithdrawn?: (input: { conversationId: string }) => Promise<void>;
   /**
    * v2 selects the single paged memory.md (Confidential Sandbox). Absent or v1
-   * keeps the classic document and every existing mirror unchanged.
+   * keeps the classic document and every existing mirror unchanged. Null means
+   * it could not be read: the messages wait, encrypted, until it can.
    */
-  memoryFormat?: () => Promise<ChatMemoryFormat>;
+  memoryFormat?: () => Promise<ChatMemoryFormat | null>;
+  /** v2: a batch was given up on after repeated unusable rewrites; the document is unchanged. */
+  onV2Dropped?: (reason: string) => void;
   /** After a validated v2 document is saved (style sync, cache refresh). */
   onV2Saved?: (input: { previousMarkdown: string; markdown: string; changedPages: readonly string[] }) => Promise<void>;
   tokenThreshold?: number; idleMs?: number; maxTokens?: number;
@@ -115,6 +120,11 @@ export function createChatMemoryRuntime(deps: {
   let rerun = false;
   let pendingReason: ChatMemoryTrigger = "idle";
   let disposed = false;
+  // A failed v2 rewrite resends the whole document, so each failure waits longer.
+  let failures = 0;
+  let retryAt = 0;
+  let rejectedRuns = 0;
+  let backsOff = false;
   let rewriteAbort: AbortController | null = null;
   let inFlightConversations = new Set<string>();
   const withdrawnConversations = new Set<string>();
@@ -216,12 +226,12 @@ export function createChatMemoryRuntime(deps: {
   const tokenCount = (format: ChatMemoryFormat) => format === "v2"
     ? pending.messages.reduce((sum, message) => sum + approximateTokens(message.content), 0)
     : pending.requests.reduce((sum, request) => sum + request.inputTokens, 0);
-  const scheduleIdle = () => {
+  const scheduleIdle = (delayMs = deps.idleMs ?? 60_000) => {
     if (disposed) return;
     if (timer) clearTimeout(timer);
     // Semantic post-turn cadence: 60s default idle (down from 5 min) so durable
     // facts land smoothly in encrypted wiki memory without waiting for long chats.
-    timer = setTimeout(() => { timer = undefined; void trigger("idle").catch(() => undefined); }, deps.idleMs ?? 60_000);
+    timer = setTimeout(() => { timer = undefined; void trigger("idle").catch(() => undefined); }, delayMs);
   };
 
   async function registerSnapshot(input: { conversationId: string; messages: readonly ChatMemoryMessage[] }): Promise<void> {
@@ -336,7 +346,7 @@ export function createChatMemoryRuntime(deps: {
   }
 
   const resolveFormat = async (): Promise<ChatMemoryFormat> =>
-    deps.memoryFormat ? await deps.memoryFormat().catch((): ChatMemoryFormat => "v1") : "v1";
+    (deps.memoryFormat ? await deps.memoryFormat().catch((): ChatMemoryFormat => "v1") : null) ?? "v1";
 
   /**
    * Edit memory / Import .md: the owner's instruction (or file) plus the whole
@@ -385,7 +395,9 @@ export function createChatMemoryRuntime(deps: {
   }
 
   async function consolidate(reason: ChatMemoryTrigger): Promise<boolean> {
-    const format = await resolveFormat();
+    const format = deps.memoryFormat ? await deps.memoryFormat().catch(() => null) : "v1";
+    backsOff = format !== "v1";
+    if (!format) throw new Error("Memory format is not known yet.");
     let v2Rejections = 0;
     // Each retry runs the model against the latest exact document. No stale append.
     for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -477,6 +489,7 @@ export function createChatMemoryRuntime(deps: {
         throw new Error("Memory preparation returned no document.");
       let nextMarkdown = proposed.markdown;
       let changedPages: readonly string[] = [];
+      let dropped: string | null = null;
       if (format === "v2") {
         const verdict = validateMemoryV2Rewrite({ previous: currentMarkdown, proposed: proposed.markdown, mode: "chat",
           ownerRequests: proposed.ownerRequests,
@@ -484,10 +497,13 @@ export function createChatMemoryRuntime(deps: {
         if (!verdict.ok) {
           console.warn(`[ChatMemory] v2_rewrite_rejected reason=${verdict.reason.split(":")[0]}`);
           v2Rejections += 1;
-          // One fresh attempt; then keep the current document and consume the
-          // batch so a bad batch cannot loop a full rewrite every idle minute.
+          // One fresh attempt now, then two later runs with growing waits. Only
+          // then is the batch given up, so it cannot hold back newer messages.
           if (v2Rejections < 2) continue;
+          rejectedRuns += 1;
+          if (rejectedRuns < MAX_REJECTED_RUNS) throw new Error("Memory rewrite was not usable.");
           nextMarkdown = currentMarkdown;
+          dropped = verdict.reason;
         } else {
           nextMarkdown = verdict.markdown;
           changedPages = verdict.changedPages;
@@ -511,6 +527,8 @@ export function createChatMemoryRuntime(deps: {
       await assertCurrent();
       if (result.conflict) continue;
       if (!result.success) return false;
+      rejectedRuns = 0;
+      if (dropped) deps.onV2Dropped?.(dropped);
       const markdownChanged = nextMarkdown.trim() !== snapshot.memory.markdown.trim();
       if (format === "v2") {
         if (markdownChanged && deps.onV2Saved) {
@@ -544,6 +562,8 @@ export function createChatMemoryRuntime(deps: {
   function trigger(reason: ChatMemoryTrigger): Promise<boolean> {
     if (timer) clearTimeout(timer);
     timer = undefined;
+    // "Remember this" always tries now; automatic saves wait out a failure.
+    if (!running && reason !== "remember" && Date.now() < retryAt) { scheduleIdle(retryAt - Date.now()); return Promise.resolve(false); }
     pendingReason = running ? mergeReason(pendingReason, reason) : reason;
     if (running) { rerun = true; return running; }
     running = (async () => {
@@ -562,14 +582,19 @@ export function createChatMemoryRuntime(deps: {
           throw error;
         }
       } while (rerun && current());
+      failures = 0; retryAt = 0;
       return wrote;
     })().catch((error: unknown) => {
+      if (backsOff) {
+        failures += 1;
+        retryAt = Date.now() + Math.min(MAX_RETRY_MS, (deps.idleMs ?? 60_000) * 2 ** (failures - 1));
+      }
       if (current()) console.warn("[ChatMemory] rewrite_not_committed");
       throw error;
     }).finally(() => {
       running = null;
       // A failed explicit/token run must not consume its one idle retry.
-      if (current() && pending.messages.length && !timer) scheduleIdle();
+      if (current() && pending.messages.length && !timer) scheduleIdle(Math.max(deps.idleMs ?? 60_000, retryAt - Date.now()));
     });
     return running;
   }
@@ -583,6 +608,6 @@ export function createChatMemoryRuntime(deps: {
     if (timer) clearTimeout(timer);
     timer = undefined; bound = null; loaded = false; pending = emptyPending(); rerun = false; pendingReason = "idle";
   }
-  return { registerSnapshot, withdrawConversation, peekPendingMessages, recordUsage, trigger, activity: scheduleIdle, clear,
+  return { registerSnapshot, withdrawConversation, peekPendingMessages, recordUsage, trigger, activity: () => scheduleIdle(), clear,
     applyOwnerInstruction };
 }

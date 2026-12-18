@@ -49,6 +49,13 @@ describe("the sandbox's copy of memory.md", () => {
     expect(sent().map(([, , body]) => body.markdown)).toEqual(["looks like a key", null]);
   });
 
+  it("does not count a text as stored when the sandbox kept a newer copy", async () => {
+    ownerPodRequest.mockImplementationOnce(async () => new Response('{"stored":false}'));
+    await save("one");
+    await save("one");
+    expect(ownerPodRequest).toHaveBeenCalledTimes(2);
+  });
+
   it.each([404, 503])("tries again at the next save or chat after a %i", async (status) => {
     ownerPodRequest.mockImplementationOnce(async () => reply(status));
     await save("one");

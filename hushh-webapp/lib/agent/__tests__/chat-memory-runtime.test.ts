@@ -7,6 +7,7 @@ vi.mock("@/lib/services/secure-durable-resource-service", () => ({
   subscribeDurableOwnerReset: () => () => undefined,
 }));
 vi.mock("@/lib/agent/agent-pkm-auto-save-policy", () => ({ AGENT_PKM_PRODUCT_DEFAULT_EFFECTIVE_AT: "2026-09-04T00:00:00.000Z" }));
+vi.mock("@/lib/pkm/memory-format", () => ({ resolveMemoryFormat: async () => "v1", resolveMemoryFormatForSaving: async () => "v1" }));
 vi.mock("@/lib/agent/chat-memory-rewrite", () => ({ rewriteChatMemory: mocks.rewrite }));
 import { ownerChatMemory } from "../chat-memory-owner";
 import { createChatMemoryRuntime, type ChatMemoryMessage, type ChatMemoryRewrite, type ChatMemoryRewriteInput } from "../chat-memory-runtime";
@@ -420,5 +421,45 @@ describe("paged memory (Confidential Sandbox)", () => {
     expect(memory.markdown).toContain("Plays chess");
     expect(memory.markdown).toContain("Lives in Mumbai");
     expect(rewrite.mock.calls[0]![0].mode).toBe("import");
+  });
+
+  it("keeps the messages and waits longer after each failed save, unless the owner says remember", async () => {
+    vi.useFakeTimers();
+    memory.markdown = emptyMemoryV2();
+    const rewrite: Rewrite = vi.fn(async () => { throw new Error("provider timed out"); });
+    const { runtime } = paged(rewrite);
+    await runtime.registerSnapshot({ conversationId: "chat", messages: [source("a")] });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(rewrite).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(rewrite).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(rewrite).toHaveBeenCalledTimes(2);
+    rewrite.mockImplementation(async input => ({ markdown: input.currentMarkdown.replace("## Facts", "## Facts\n\n- Owner detail a") }));
+    expect(await runtime.trigger("remember")).toBe(true);
+    expect(memory.markdown).toContain("- Owner detail a");
+  });
+
+  it("tells the owner when a chat could not be saved, and only then lets it go", async () => {
+    memory.markdown = emptyMemoryV2();
+    const onV2Dropped = vi.fn();
+    const { runtime } = paged(vi.fn(async () => ({ markdown: "no pages here" })), { onV2Dropped });
+    await runtime.registerSnapshot({ conversationId: "chat", messages: [source("a")] });
+    for (let run = 0; run < 2; run += 1) await expect(runtime.trigger("remember")).rejects.toThrow();
+    expect(onV2Dropped).not.toHaveBeenCalled();
+    expect(memory.chatMemoryCheckpoint.conversations).toEqual({});
+    await runtime.trigger("remember");
+    expect(onV2Dropped).toHaveBeenCalledOnce();
+    expect(memory.chatMemoryCheckpoint.conversations).toEqual({ chat: ["a"] });
+    expect(memory.markdown).toBe(emptyMemoryV2());
+  });
+
+  it("waits instead of writing to the old document while the hosting is unknown", async () => {
+    const memoryFormat = vi.fn(async (): Promise<"v2" | null> => null);
+    const { runtime, rewrite } = create(undefined, { memoryFormat });
+    await runtime.registerSnapshot({ conversationId: "chat", messages: [source("a")] });
+    await expect(runtime.trigger("remember")).rejects.toThrow("not known");
+    expect(rewrite).not.toHaveBeenCalled();
+    expect(mocks.replace).not.toHaveBeenCalled();
   });
 });

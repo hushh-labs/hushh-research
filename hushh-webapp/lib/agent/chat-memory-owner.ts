@@ -15,7 +15,7 @@ import {
   type ChatMemoryTrigger,
 } from "./chat-memory-runtime";
 import { rewriteChatMemory } from "./chat-memory-rewrite";
-import { resolveMemoryFormat } from "@/lib/pkm/memory-format";
+import { resolveMemoryFormat, resolveMemoryFormatForSaving } from "@/lib/pkm/memory-format";
 import type { SharedFilesAccess } from "@/lib/files/shared/store";
 import type { SynthesisBatchItemInput } from "@/lib/files/wiki/library";
 import type { WikiClaim } from "@/lib/files/wiki/contracts";
@@ -604,7 +604,12 @@ export function ownerChatMemory(input: {
 
   const runtime = createChatMemoryRuntime({
     getSession,
-    memoryFormat,
+    memoryFormat: () => resolveMemoryFormatForSaving(input.userId),
+    onV2Dropped: (reason) => {
+      void import("sonner").then(({ toast }) => toast.error(reason === "too_large"
+        ? "Your memory is full, so One couldn't save something from your chat. Remove what you no longer need in Memory."
+        : "One couldn't save something from your recent chat to memory. Say \"remember\" and the detail to try again."));
+    },
     onV2Saved: async ({ previousMarkdown, markdown, changedPages }) => {
       const session = getSession();
       if (!session) return;

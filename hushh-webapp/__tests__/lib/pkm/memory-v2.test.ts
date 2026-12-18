@@ -3,6 +3,7 @@ import {
   emptyMemoryV2, isMemoryV2Blank, isMemoryV2Markdown, parseMemoryV2, readMemoryV2Page, repairMemoryV2,
   spliceMemoryV2Page, validateMemoryV2Rewrite, type MemoryV2OwnerRequest,
 } from "@/lib/pkm/memory-v2";
+import { readLabelledSoulFacts } from "@/lib/pkm/soul-labelled-facts";
 
 const now = new Date("2026-12-18T10:00:00Z");
 const pages = (markdown: string) => {
@@ -112,15 +113,50 @@ describe("rewrite safety check", () => {
     expect(readMemoryV2Page(verdict.markdown, "health")).toMatchObject({ owner: false, updated: "2026-12-18" });
   });
 
-  it("rejects unreadable markers, too many pages and a collapsed document", () => {
+  it("rejects unreadable markers and a document that collapsed", () => {
     const reason = (previous: string, proposed: string) => {
       const verdict = validateMemoryV2Rewrite({ previous, proposed, mode: "chat", ownerText: ["hi"] });
       return verdict.ok ? "ok" : verdict.reason.split(":")[0];
     };
     expect(reason(base(), "just some text")).toBe("unparseable");
-    const many = base() + Array.from({ length: 30 }, (_, i) => `<!-- PAGE: p${i} | folder: notes -->\n- x`).join("\n");
-    expect(reason(base(), many)).toBe("too_many_pages");
-    const long = base().replace("- Runs daily", Array.from({ length: 300 }, (_, i) => `- Health detail number ${i}`).join("\n"));
-    expect(reason(long, base())).toBe("size_collapsed");
+    expect(reason(base().replace("- Runs daily", "Long prose without bullets. ".repeat(200)), base())).toBe("size_collapsed");
+  });
+
+  it("keeps the new facts when the model opens more pages than there is room for", () => {
+    const many = base() + Array.from({ length: 30 }, (_, i) => `<!-- PAGE: p${i} | folder: notes -->\n# P${i}\n\n- Topic fact ${i}`).join("\n");
+    const verdict = check(many, "hi");
+    const parsed = parseMemoryV2(verdict.markdown);
+    expect(parsed.ok && parsed.pages.length).toBe(30);
+    for (let i = 0; i < 30; i += 1) expect(verdict.markdown).toContain(`- Topic fact ${i}\n`);
+    expect(readMemoryV2Page(verdict.markdown, "memory")!.body).toContain("- Topic fact 29");
+  });
+
+  it("puts back several facts that vanished without a request, but not what the owner asked to forget", () => {
+    const facts = ["Allergic to peanuts", "Plays chess weekly", "Owns a red bicycle", "Studied at Delhi", "Prefers window seats"];
+    const full = base().replace("- Runs daily", ["- Runs daily", ...facts.map((fact) => `- ${fact}`)].join("\n"));
+    const run = (ownerText: string, ownerRequests: MemoryV2OwnerRequest[] = []) => {
+      const verdict = validateMemoryV2Rewrite({ previous: full, proposed: base(), mode: "chat", ownerText: [ownerText], ownerRequests });
+      if (!verdict.ok) throw new Error(verdict.reason);
+      return verdict.markdown;
+    };
+    for (const fact of facts) expect(run("hi")).toContain(`- ${fact}`);
+    expect(run("Forget my health notes", [{ page: "health", action: "remove", quote: "Forget my health notes" }])).not.toContain("peanuts");
+    // Even when the model did not declare the request, what the owner spoke about stays gone.
+    expect(run("please forget about the peanuts")).not.toContain("peanuts");
+  });
+
+  it("keeps a new fact beside hand-edited text the model was not asked to change", () => {
+    const owned = spliceMemoryV2Page(base(), "health", "# Health\n\n- Lives in Mumbai with two cats");
+    const proposed = owned.replace("- Lives in Mumbai with two cats", "- Lives in Mumbai with 2 cats\n- Allergic to peanuts");
+    const verdict = validateMemoryV2Rewrite({ previous: owned, proposed, mode: "chat", ownerText: ["I am allergic to peanuts"] });
+    expect(verdict).toMatchObject({ ok: true, restoredPages: ["health"], changedPages: ["health"] });
+    expect(readMemoryV2Page(verdict.ok ? verdict.markdown : "", "health")!.body)
+      .toBe("# Health\n\n- Lives in Mumbai with two cats\n- Allergic to peanuts");
+  });
+
+  it("reads profile details from the core pages, never from a page about somebody else", () => {
+    const doc = spliceMemoryV2Page(spliceMemoryV2Page(base(), "identity", "# identity.md\n\n- Date of birth: 1999-02-03"),
+      "family", "# Family\n\n- Date of birth: 2005-09-09", { folder: "relationships" });
+    expect(readLabelledSoulFacts(doc).get("date of birth")?.value).toBe("1999-02-03");
   });
 });

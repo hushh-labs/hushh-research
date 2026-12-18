@@ -34,7 +34,11 @@ async function drain(state: Sync): Promise<void> {
     state.wanted = null;
     if (copy.markdown === state.stored) continue;
     const response = await put(state, copy).catch(() => null);
-    if (response?.ok) state.stored = copy.markdown;
+    if (response?.ok) {
+      // A newer copy is already there: not this text, so a later save still sends it.
+      const answer = await response.json().catch(() => null) as { stored?: unknown } | null;
+      if (answer?.stored !== false) state.stored = copy.markdown;
+    }
     // The sandbox refused this text (it looks like it holds a secret). An older
     // copy could still name something the owner has removed, so clear it.
     else if (response?.status === 422 && state.current())

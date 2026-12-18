@@ -5,7 +5,7 @@ const vault = vi.hoisted(() => ({ epoch: 1 }));
 vi.mock("@/lib/services/api-service", () => ({ ApiService: { getPersonalAgentStatusForRouting: status } }));
 vi.mock("@/lib/vault/session-epoch", () => ({ snapshotVaultSessionEpoch: () => vault.epoch }));
 
-import { noteStoredMemoryV2, peekMemoryFormat, resolveMemoryFormat } from "@/lib/pkm/memory-format";
+import { noteStoredMemoryV2, peekMemoryFormat, resolveMemoryFormat, resolveMemoryFormatForSaving } from "@/lib/pkm/memory-format";
 
 const sandbox = { hostingMode: "hussh_pods", deploymentTarget: "ace" };
 
@@ -44,5 +44,14 @@ describe("which memory an owner uses", () => {
     expect(await resolveMemoryFormat("owner")).toBe("v2");
     vault.epoch += 1;
     expect(peekMemoryFormat("owner")).toBeNull();
+  });
+
+  it("tells chat saves to wait only when the lookup itself failed", async () => {
+    status.mockRejectedValueOnce(new Error("offline"));
+    expect(await resolveMemoryFormatForSaving("owner")).toBeNull();
+    status.mockResolvedValueOnce({ hostingMode: "pending", deploymentTarget: null });
+    expect(await resolveMemoryFormatForSaving("owner")).toBe("v1");
+    status.mockResolvedValueOnce({ hostingMode: "byoc", deploymentTarget: "gcp" });
+    expect(await resolveMemoryFormatForSaving("owner")).toBe("v1");
   });
 });

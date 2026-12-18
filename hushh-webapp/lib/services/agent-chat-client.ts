@@ -104,7 +104,7 @@ import {
 import { SharedWikiOwnerMigrator } from "@/lib/files/wiki/migration-and-maintenance";
 import type { SharedWikiLibrary } from "@/lib/files/wiki/library";
 import { invalidateFilesMutationCache } from "@/lib/files/files-cache";
-import { LIVE_MIRROR_PACKET_HEADER } from "@/lib/pkm/live-mirror-agent-facts";
+import { CONSENTED_MEMORY_MAX_CHARS, LIVE_MIRROR_PACKET_HEADER } from "@/lib/pkm/live-mirror-agent-facts";
 import { PENDING_CHAT_TURNS_HEADER } from "@/lib/pkm/live-activity/live-activity-agent-context";
 import { isMemoryV2Markdown } from "@/lib/pkm/memory-v2";
 import { peekMarkdownMemory } from "@/lib/pkm/markdown-memory";
@@ -2545,12 +2545,12 @@ async function streamAgentChatAttempt(input: {
             .filter(Boolean)
             .join("\n\n")
         : input.message;
-      const mergedNativePkmContext = [
-        input.pkmContext?.trim(),
-        input.emailMemoryProjection?.markdown?.trim()
-          ? `# email_memory.md\n${input.emailMemoryProjection.markdown.trim()}`
-          : "",
-      ].filter(Boolean).join("\n\n") || undefined;
+      const ownerMemory = input.pkmContext?.trim() ?? "";
+      const emailMemory = input.emailMemoryProjection?.markdown?.trim();
+      const emailSection = emailMemory ? `# email_memory.md\n${emailMemory}` : "";
+      // The agent refuses a longer field, which would fail the whole message.
+      const emailFits = ownerMemory.length + emailSection.length + 2 <= CONSENTED_MEMORY_MAX_CHARS;
+      const mergedNativePkmContext = [ownerMemory, emailFits ? emailSection : ""].filter(Boolean).join("\n\n") || undefined;
       const body = JSON.stringify({
         transport: NATIVE_CLOUD_CHAT_TRANSPORT,
         ...(visualMode ? { visualMode } : {}),

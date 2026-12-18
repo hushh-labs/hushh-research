@@ -22,7 +22,7 @@ import {
 
 import { readLabelledSoulFacts, soulFactKey } from "@/lib/pkm/soul-labelled-facts";
 import type { PwmClaim } from "@/lib/services/world-model-decision-service";
-import { emptyMemoryV2, isMemoryV2Blank, isMemoryV2Markdown, MEMORY_V2_SCHEMA, parseMemoryV2, pushMemoryV2Revision, readMemoryV2Revisions, repairMemoryV2, serializeMemoryV2, stampMemoryV2, type MemoryV2Revision } from "@/lib/pkm/memory-v2";
+import { emptyMemoryV2, isMemoryV2Blank, isMemoryV2Markdown, MEMORY_V2_SCHEMA, onlyAddsTo, parseMemoryV2, pushMemoryV2Revision, readMemoryV2Revisions, repairMemoryV2, serializeMemoryV2, stampMemoryV2, type MemoryV2Revision } from "@/lib/pkm/memory-v2";
 import { MEMORY_V2_SLOT } from "@/lib/pkm/memory-slot";
 import { noteStoredMemoryV2, resolveMemoryFormat } from "@/lib/pkm/memory-format";
 
@@ -254,11 +254,13 @@ function onboardingMemoryV2(stored: StoredDocument): string {
   const onlySetup = Boolean(stored.kycIntakeCompletedAt) && !Object.keys(stored.chatMemoryCheckpoint.conversations).length;
   const generated = new Set(Object.values(stored.sourceSummaries).flatMap(source => source.facts));
   const profile = new Map([stored.identityMarkdown, stored.markdown].flatMap(text => [...readLabelledSoulFacts(text)]));
+  const deleted = new Set(stored.deletedFactLabels.map(soulFactKey));
   const facts = [
-    ...[...profile].filter(([key, fact]) => IDENTITY_LABELS.has(key) && fact.value.toLowerCase() !== "not set")
+    ...[...profile].filter(([key, fact]) => IDENTITY_LABELS.has(key) && !deleted.has(key) && fact.value.toLowerCase() !== "not set")
       .map(([, fact]) => `${fact.label}: ${fact.value}`),
     ...(onlySetup ? scanSoulBullets(stored.markdown).map(bullet => bullet.target.slice(2)).filter(fact => !generated.has(fact)) : []),
-    ...Object.values(stored.pwmClaims).filter(claim => claim.decision === "accepted" || claim.decision === "edited")
+    ...Object.values(stored.pwmClaims).filter(claim => (claim.decision === "accepted" || claim.decision === "edited") &&
+        findMarkdownMemoryBullet(stored.markdown, claim.text) !== null)
       .sort((a, b) => a.key < b.key ? -1 : 1).map(claim => claim.text),
   ];
   let room = ONBOARDING_MAX_CHARS;
@@ -437,7 +439,9 @@ function insertFactsIntoPages(markdown: string, facts: readonly SoulFact[]): { m
     saved += 1;
     const label = /^([^:\n]{1,64}?)\s*:\s*\S/.exec(text)?.[1];
     if (label && IDENTITY_LABELS.has(soulFactKey(label))) {
-      const same = scanSoulBullets(base).filter(candidate =>
+      // Only on the core pages: a topic page may carry somebody else's "Location".
+      const topics = base.split("\n").findIndex(line => /^<!--\s*PAGE:(?!\s*(?:memory|identity|soul)\b)/.test(line));
+      const same = scanSoulBullets(base).filter(candidate => (topics < 0 || candidate.lineIndex < topics) &&
         readLabelledSoulFacts(candidate.target).has(soulFactKey(label))).at(-1);
       if (same) { replaceLine(same.lineIndex, text); continue; }
       additions.push({ page: "identity", section: "Owner Profile", text });
@@ -696,6 +700,9 @@ export function markdownFactsFromCards(cards: readonly AgentPkmPreviewCard[], ca
         mutation: { kind: mode === "delete_entity" ? "delete" as const : "correct" as const, target: target.target } };
     });
 }
+
+/** Page markers carry app-managed dates and flags, not the owner's text. */
+const withoutMarkers = (markdown: string) => markdown.split("\n").filter(line => !line.startsWith("<!-- PAGE:")).join("\n");
 
 /** Explicit deletions suppress older structured facts until the owner supplies them again. */
 function deletedLabelsAfter(before: string, after: string, previous: readonly string[] = []): string[] {
@@ -1227,8 +1234,11 @@ async function replaceMarkdownMemory(params: {
         throw new Error("Markdown memory changed during editing.");
       }
       deletedFactLabels = deletedLabelsAfter(currentMarkdown, markdown, deletedFactLabels);
+      // Chat facts still waiting are withdrawn so they cannot bring back what the
+      // owner removed. A paged edit that only adds lines removed nothing.
+      const removesNothing = isMemoryV2Markdown(currentMarkdown) && onlyAddsTo(withoutMarkers(currentMarkdown), withoutMarkers(markdown));
       chatMemoryCheckpoint = params.checkpoint ?? { ...chatMemoryCheckpoint,
-        editGeneration: chatMemoryCheckpoint.editGeneration + 1 };
+        editGeneration: chatMemoryCheckpoint.editGeneration + (removesNothing ? 0 : 1) };
       const updatedAt = new Date().toISOString();
       // v2: keep a bounded version history of the document being replaced.
       const priorRevisions = record(record(context.currentDomainData)[MEMORY_V2_SLOT])._revisions;

@@ -238,13 +238,19 @@ on this page.
   memories and Wiki pages are not copied in.
 - **Reading and saving:** the browser decrypts the document once after unlock and
   sends it whole with each message. Only the browser saves it, after checking the
-  proposed text and restoring pages that were lost without being asked for.
+  proposed text. Pages, hand-written text or several facts that disappeared without a
+  request are put back, and pages beyond the limit are folded into `memory`. A save
+  that fails keeps its messages and waits longer before each retry; the owner is told
+  if it is finally given up.
+- **Core files:** only `memory`, `identity` and `soul`. There is no `style.md`: how One
+  writes lives in `soul` and in Settings. One reads and edits these pages, never an
+  older copy kept in the sandbox.
 - **Sandbox copy:** each save refreshes an encrypted, read-only copy in the sandbox.
   Scheduled runs and voice read it while the vault is locked.
 - **Long chats:** older messages are covered by one rolling summary, refreshed in the
   background every 40 messages or 24,000 tokens, with the last 10 messages kept
   word for word. The summary never feeds `memory.md`, and deleting a chat does not
-  delete memories.
+  delete memories. It stays valid when the stored chat is trimmed at its size limit.
 
 ## Personal Wiki Memory and live ADK boundary (dev pilot)
 

@@ -106,15 +106,16 @@ describe("Confidential Sandbox paged memory store", () => {
     topic: "work", decided_at: "2026-12-01T00:00:00Z", basis: "owner_declaration" } });
 
   it("carries onboarding answers into the fresh memory, and nothing a chat wrote", async () => {
-    store.data = { markdown: "# memory.md\n\n## Facts\n\n- Legal name: Asha Rao\n- Citizenship: India / IN\n- Gym code: blue\n- Likes tea\n",
+    store.data = { markdown: "# memory.md\n\n## Facts\n\n- Legal name: Asha Rao\n- Citizenship: India / IN\n- Gym code: blue\n- Likes tea\n- Founded a design studio\n",
       _kyc_intake_completed_at: "2026-12-01T00:00:00Z",
       _chat_memory: { version: 1, editGeneration: 2, conversations: { chat: ["m1"] }, requests: [] },
-      _pwm_claims: { ...claim("a", "accepted", "Founded a design studio"), ...claim("b", "rejected", "Plays polo") } };
+      _pwm_claims: { ...claim("a", "accepted", "Founded a design studio"), ...claim("b", "rejected", "Plays polo"), ...claim("c", "accepted", "Owns a boat") } };
     const first = await reload();
     expect(first.markdown).toContain("- Legal name: Asha Rao");
     expect(first.markdown).toContain("- Citizenship: India / IN");
     expect(first.markdown).toContain("- Founded a design studio");
-    expect(first.markdown).not.toMatch(/Gym code|Likes tea|polo/);
+    // "Owns a boat" was accepted once and deleted by the owner since.
+    expect(first.markdown).not.toMatch(/Gym code|Likes tea|polo|Owns a boat/);
     expect((await reload()).markdown).toBe(first.markdown);
     // Chats already read stay read, so old chats are not poured into the new memory.
     expect(first.chatMemoryCheckpoint?.conversations).toEqual({ chat: ["m1"] });

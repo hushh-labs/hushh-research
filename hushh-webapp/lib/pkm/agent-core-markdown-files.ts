@@ -724,7 +724,8 @@ export async function saveCoreAgentMarkdownFile(params: {
 /**
  * v2: after the LLM saves a new memory.md, carry explicit "- Label: value"
  * bullets from the identity and soul pages into the closed style settings, so
- * "be shorter" said in chat changes how One replies. Only changed pages sync.
+ * "be shorter" said in chat changes how One replies. Only lines that are new or
+ * changed sync, so an unrelated edit never undoes a choice made in Settings.
  */
 export async function syncStyleFromMemoryV2(params: {
   userId: string;
@@ -738,12 +739,15 @@ export async function syncStyleFromMemoryV2(params: {
     if (!params.changedPages.includes(slug)) continue;
     const page = readMemoryV2Page(params.markdown, slug);
     if (!page?.body.trim()) continue;
+    const before = new Set((readMemoryV2Page(params.previousMarkdown, slug)?.body ?? "").split("\n").map((line) => line.trim()));
+    const changed = page.body.split("\n").filter((line) => !before.has(line.trim())).join("\n");
+    if (!changed.trim()) continue;
     await syncClosedStyleChannelFromMarkdown({
       userId: params.userId,
       vaultKey: params.vaultKey,
       vaultOwnerToken: params.vaultOwnerToken,
       docId: slug === "identity" ? "identity.md" : "soul.md",
-      markdown: page.body,
+      markdown: changed,
     }).catch(() => undefined);
   }
 }

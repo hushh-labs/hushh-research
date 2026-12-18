@@ -14,12 +14,15 @@ Rules:
 2. Reads and writes require the commit log to be open, so erasure closes them.
 3. Background reads return no text while ``session_only_lockdown`` is on or
    background work is off, as for Goals.
-4. An older save never replaces a newer one.
+4. An older save never replaces a newer one, and no save is dated in the future.
+5. Credentials and card numbers are masked, never stored and never a reason to
+   leave an outdated copy in place.
 """
 
 from __future__ import annotations
 
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -60,7 +63,7 @@ def _parse_time(value: object) -> datetime:
 
 
 def _admit_markdown(value: object) -> str:
-    from hushh_mcp.one_adk.core_files_tools import contains_secret_span
+    from hushh_mcp.consent.secret_patterns import find_secret_spans
 
     if (
         not isinstance(value, str)
@@ -69,9 +72,11 @@ def _admit_markdown(value: object) -> str:
         or not all(marker in value for marker in _CORE_MARKERS)
     ):
         raise MemoryDocumentRefused("MEMORY_DOCUMENT_INVALID")
-    if contains_secret_span(value):
-        raise MemoryDocumentRefused("MEMORY_DOCUMENT_SECRET_REFUSED")
-    return value
+    kept, cursor = [], 0
+    for span in find_secret_spans(value):
+        kept += [value[cursor : span.start], "[hidden]"]
+        cursor = span.end
+    return "".join([*kept, value[cursor:]])
 
 
 def _require_identity(log: Any, hushh_id: str, owner_user_id: str) -> None:
@@ -124,6 +129,28 @@ async def read_memory_document(
     return MemoryDocument(markdown=markdown, updated_at=record["updated_at"])
 
 
+def memory_excerpt(markdown: str, limit: int) -> str:
+    """Whole pages up to ``limit`` characters, then the start of the first that did not fit.
+
+    The pages left out are named, so the assistant does not claim nothing is saved.
+    """
+    if len(markdown) <= limit:
+        return markdown
+    kept: list[str] = []
+    missing: list[str] = []
+    room = limit
+    for page in re.split(r"(?m)^(?=<!-- PAGE: )", markdown):
+        if len(page) <= room:
+            kept.append(page)
+            room -= len(page)
+        else:
+            missing.append(page)
+    if missing and room > 500:
+        kept.append(missing[0][:room].rstrip() + "\n")
+    names = [m.group(1) for page in missing if (m := re.match(r"<!-- PAGE: ([\w-]+)", page))]
+    return "".join(kept) + f"\n(Pages not supplied in full here: {', '.join(names)})"
+
+
 async def write_memory_document(
     log: Any,
     *,
@@ -137,15 +164,17 @@ async def write_memory_document(
 
     _require_identity(log, hushh_id, owner_user_id)
     text = None if markdown is None else _admit_markdown(markdown)
-    saved_at = _parse_time(updated_at)
+    # A device clock running ahead must not block every later save.
+    saved_at = min(_parse_time(updated_at), datetime.now(UTC))
     for _ in range(_WRITE_ATTEMPTS):
         await log.require_open(force=True)
         raw, generation = await log.object_store.get_with_generation(MEMORY_DOCUMENT_KEY)
         current = None if raw is None else _open(log, raw, hushh_id, owner_user_id)
         if current is not None:
-            if current["markdown"] == text:
+            stored_at = _parse_time(current["updated_at"])
+            if current["markdown"] == text and stored_at >= saved_at:
                 return True
-            if _parse_time(current["updated_at"]) > saved_at:
+            if stored_at > saved_at:
                 return False
         sealed = log._seal(
             {
@@ -170,6 +199,7 @@ __all__ = [
     "MEMORY_DOCUMENT_KEY",
     "MemoryDocument",
     "MemoryDocumentRefused",
+    "memory_excerpt",
     "read_memory_document",
     "write_memory_document",
 ]

@@ -51,11 +51,15 @@ SHARED_RECENT_MESSAGES = 10
 _SHARED_MIN_FOLD_MESSAGES = 4
 # First summary of a very long old chat: the newest part that fits one call.
 _SHARED_SUMMARY_INPUT_CHARS = 400_000
+# The model is asked for 12,000 characters. A longer answer is clipped, not thrown
+# away: losing the summary would resend the whole chat and pay for another one.
+_SUMMARY_KEEP_CHARS = 16_000
+_SUMMARY_HARD_CHARS = 64_000
 
 
 class SummaryResult(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    summary: str = Field(min_length=1, max_length=12000)
+    summary: str = Field(min_length=1, max_length=_SUMMARY_HARD_CHARS)
     cutoff: str = Field(min_length=1, max_length=128)
 
 
@@ -215,6 +219,42 @@ def checkpoint_prefix(session: Any, checkpoint: Any) -> list[Any] | None:
             return prefix
         return None
     return None
+
+
+def _turn_key(event: Any) -> str:
+    return str(event.invocation_id or _event_identity(event))
+
+
+def summary_coverage(session: Any) -> frozenset[str]:
+    """The turns a still-valid rolling summary stands for."""
+    prefix = checkpoint_prefix(session, session.state.get(CHECKPOINT_KEY))
+    return frozenset(_turn_key(event) for event in prefix or [])
+
+
+def rebind_summary(session: Any, covered: frozenset[str]) -> Any:
+    """Keep the rolling summary after storage trimmed some of the turns it covers.
+
+    Its text already stands for those turns; only the fence around the stored
+    events has to follow. ``covered`` comes from the session before the trim.
+    """
+    checkpoint = session.state.get(CHECKPOINT_KEY)
+    if not covered or not isinstance(checkpoint, dict):
+        return session
+    prefix: list[Any] = []
+    for event in session.events:
+        if _turn_key(event) not in covered:
+            break
+        prefix.append(event)
+    if not prefix or not _event_identity(prefix[-1]):
+        return session
+    state = dict(session.state)
+    state[CHECKPOINT_KEY] = {
+        **checkpoint,
+        "cutoff": _event_identity(prefix[-1]),
+        "prefixDigest": prefix_digest(prefix),
+        "consentDigest": _consent_digest(state, prefix),
+    }
+    return session.model_copy(update={"state": state})
 
 
 def _text(event: Any) -> str:
@@ -504,7 +544,7 @@ async def generate_summary(*, model: Any, owner: str, snapshot: dict) -> Summary
         agent,
         user_id=owner,
         consent_token="chat-stm",  # noqa: S106 - tool-free invocation label, no authority
-        timeout_seconds=30,
+        timeout_seconds=60,
         prompt_parts=_json(
             {key: snapshot[key] for key in ("cutoff", "previousSummary", "messages")}
         ),
@@ -527,7 +567,7 @@ async def _summarize(
         checkpoint = {
             key: snapshot[key] for key in ("version", "cutoff", "prefixDigest", "consentDigest")
         }
-        checkpoint["summary"] = result.summary
+        checkpoint["summary"] = result.summary[:_SUMMARY_KEEP_CHARS]
         await service.commit_chat_summary(
             **identity,
             expected_checkpoint=snapshot["expected"],

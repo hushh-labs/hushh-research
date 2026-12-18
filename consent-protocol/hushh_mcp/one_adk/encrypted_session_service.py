@@ -511,8 +511,14 @@ class EncryptedAdkSessionService(BaseSessionService):
         return projected.model_copy(update={"events": compacted})
 
     @staticmethod
-    def _drop_oldest_invocation(projected: Session) -> tuple[Session, int]:
-        """Pass 2: silently drop the oldest completed invocation while keeping the latest intact."""
+    def _drop_oldest_invocation(
+        projected: Session, *, covered: frozenset[str] = frozenset()
+    ) -> tuple[Session, int]:
+        """Pass 2: silently drop the oldest completed invocation while keeping the latest intact.
+
+        The last turn a rolling summary covers is never dropped: it is where the
+        summary is anchored, and without it everything the summary holds is lost.
+        """
         events = list(projected.events or [])
         if len(events) <= 1:
             return projected, 0
@@ -536,8 +542,11 @@ class EncryptedAdkSessionService(BaseSessionService):
                 if fr is not None and getattr(fr, "id", None):
                     answered_ids.add(str(fr.id))
 
+        anchors = [idx for idx, (inv_id, _) in enumerate(inv_groups) if inv_id in covered]
         drop_idx: int | None = None
         for idx in range(len(inv_groups) - 1):
+            if anchors == [idx]:
+                continue
             _, group_events = inv_groups[idx]
             has_pending_call = False
             for ev in group_events:
@@ -577,10 +586,22 @@ class EncryptedAdkSessionService(BaseSessionService):
         if sealed_len <= max_bytes:
             return encoded
 
+        from hushh_mcp.one_adk.chat_memory import CHECKPOINT_KEY, rebind_summary, summary_coverage
+
+        # Trimming changes the events a rolling summary is bound to; keep it valid.
+        covered = summary_coverage(projected)
+
+        def keep(trimmed: Session) -> Session:
+            rebound = rebind_summary(trimmed, covered)
+            if rebound is not trimmed:
+                session.state[CHECKPOINT_KEY] = rebound.state[CHECKPOINT_KEY]
+            return rebound
+
         target_bytes = int(max_bytes * 0.82)
         # Pass 1: lossless trim of older reasoning thoughts and oversized tool responses.
         compacted = self._compact_historical_events(projected, keep_recent_invocations=4)
         if compacted is not projected:
+            compacted = keep(compacted)
             encoded = self._seal_session(compacted)
             sealed_len = len(json.dumps(encoded).encode())
             if sealed_len <= max_bytes:
@@ -596,10 +617,10 @@ class EncryptedAdkSessionService(BaseSessionService):
         # Pass 2: silently roll off oldest completed invocations in place (same session_id).
         dropped_total = 0
         while sealed_len > target_bytes:
-            next_projected, dropped = self._drop_oldest_invocation(projected)
+            next_projected, dropped = self._drop_oldest_invocation(projected, covered=covered)
             if dropped == 0:
                 break
-            projected = next_projected
+            projected = keep(next_projected)
             dropped_total += dropped
             encoded = self._seal_session(projected)
             sealed_len = len(json.dumps(encoded).encode())
@@ -620,6 +641,7 @@ class EncryptedAdkSessionService(BaseSessionService):
         # Pass 3: single-invocation extreme tool-response backstop.
         last_resort = self._compact_historical_events(projected, keep_recent_invocations=0)
         if last_resort is not projected:
+            last_resort = keep(last_resort)
             encoded = self._seal_session(last_resort)
             sealed_len = len(json.dumps(encoded).encode())
             session.events = list(last_resort.events)
