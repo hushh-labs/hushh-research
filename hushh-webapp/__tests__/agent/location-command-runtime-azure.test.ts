@@ -16,7 +16,7 @@ vi.mock("@/lib/services/api-service", () => ({
     ownerPodRequest: mocks.ownerPodRequest,
   },
 }));
-vi.mock("@/lib/kai/actions/kai-action-gateway", () => ({
+vi.mock("@/lib/finance/actions/finance-action-gateway", () => ({
   getKaiActionById: vi.fn(),
 }));
 vi.mock("@/lib/one-location/service", () => ({

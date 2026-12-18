@@ -25,7 +25,7 @@
   --sd-slate: #2c343e; --sd-slate-ink: #e2e8f0; --sd-slate-edge: #3d4854;
 }
 .card {
-  position: relative; min-width: 0; padding: 14px 16px; border: 1px solid var(--sd-line); border-radius: 18px;
+  position: relative; min-width: 0; padding: 16px; border: 1px solid var(--sd-line); border-radius: 18px;
   background: var(--sd-card); box-shadow: var(--sd-shadow);
 }
 .head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 12px; }
@@ -74,6 +74,9 @@
 .btnRose { border-color: var(--sd-rose-edge); background: var(--sd-rose-tint); color: var(--sd-rose-ink); }
 .btnRose:hover:not(:disabled) { background: color-mix(in srgb, var(--sd-rose-ink) 10%, var(--sd-rose-tint)); }
 .btnFull { width: 100%; }
+/* Compact action pills (12px): a 32px pill inside a 44px target, for rows that must stay on one line. */
+.btnSm { position: relative; min-height: 32px; padding: 0 12px; font-size: var(--one-type-caption-size, 12px); }
+.btnSm::after { content: ""; position: absolute; inset: -6px -2px; }
 .link { padding: 0; border: 0; background: transparent; color: var(--sd-blue); font: inherit; font-size: var(--one-type-caption-size, 12px); line-height: 1.4; font-weight: 600; cursor: pointer; }
 .link:hover { text-decoration: underline; text-underline-offset: 3px; }
 
@@ -81,40 +84,38 @@
 .windows { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15.5rem), 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
 .card[data-contextual="true"] .windows { grid-template-columns: minmax(0, 1fr); }
 .window {
-  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; min-width: 0; padding: 10px 12px;
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: nowrap; gap: 8px; min-width: 0; padding: 10px 12px;
   border: 1px solid var(--sd-line); border-radius: 12px; background: var(--sd-soft);
 }
+/* The time never wraps; the actions never shrink; the left column gives way first. */
 .windowTime { display: grid; gap: 1px; min-width: 0; }
-.windowTime strong { font-size: var(--one-type-label-size, 14px); line-height: 1.4; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.windowTime small { color: var(--sd-muted); font-size: var(--one-type-caption-size, 12px); line-height: 1.4; font-weight: 400; }
-.windowActions { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.windowTime strong { font-size: var(--one-type-caption-size, 12px); line-height: 1.4; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; text-transform: uppercase; overflow: hidden; text-overflow: ellipsis; }
+.windowTime small { color: var(--sd-em-ink); font-size: var(--one-type-caption-size, 12px); line-height: 1.4; font-weight: 400; white-space: nowrap; }
+.windowActions { display: inline-flex; flex: none; flex-wrap: nowrap; align-items: center; gap: 6px; }
 .foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .note { margin: 0; color: var(--sd-muted); font-size: var(--one-type-label-size, 14px); line-height: 1.4; font-weight: 400; }
 
 /* Meeting Inspector */
 .inspHead { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .inspTitle { display: grid; gap: 2px; min-width: 0; }
-.when { margin: 0; color: var(--sd-muted); font-size: var(--one-type-caption-size, 12px); line-height: 1.4; font-weight: 400; font-variant-numeric: tabular-nums; }
-/* A 44px target around a 32px circle: the circle is drawn behind the icon so the header keeps the reference's size. */
+.when { margin: 0; color: var(--sd-muted); font-size: var(--one-type-caption-size, 12px); line-height: 1.4; font-weight: 400; font-variant-numeric: tabular-nums; text-transform: uppercase; }
+/* A 44px target around a 28px circle: the circle is drawn behind the icon so the header stays compact. */
 .close {
-  position: relative; isolation: isolate; display: grid; place-items: center; flex: none; width: 44px; height: 44px; margin: -6px -6px -6px 0; padding: 0; border: 0;
+  position: relative; isolation: isolate; display: grid; place-items: center; flex: none; width: 44px; height: 44px; margin: -8px -8px -8px 0; padding: 0; border: 0;
   background: transparent; color: var(--sd-slate-ink); cursor: pointer;
 }
 .close::before {
-  content: ""; position: absolute; inset: 6px; z-index: -1; border-radius: 50%; background: var(--sd-slate);
+  content: ""; position: absolute; inset: 8px; z-index: -1; border-radius: 50%; background: var(--sd-slate);
   transition: background-color 140ms cubic-bezier(.22, 1, .36, 1);
 }
 .close:hover::before { background: color-mix(in srgb, var(--sd-slate-ink) 12%, var(--sd-slate)); }
 .stack { display: grid; gap: 12px; margin-top: 12px; }
 .chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .join { text-decoration: none; }
-.attendees { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--sd-muted); font-size: var(--one-type-caption-size, 12px); line-height: 1.4; }
-.faces { display: inline-flex; }
-.face {
-  display: inline-grid; place-items: center; width: 24px; height: 24px; margin-inline-start: -6px; border: 2px solid var(--sd-card); border-radius: 50%;
-  background: var(--sd-blue-tint); color: var(--sd-blue); font-size: var(--one-type-caption-size, 12px); line-height: 1; font-weight: 600;
-}
-.face:first-child { margin-inline-start: 0; }
+/* One hairline-bordered row: how many on the left, who on the right, each on one line. */
+.attendees { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; padding: 8px 0; border-block: 1px solid var(--sd-line); color: var(--sd-muted); font-size: var(--one-type-caption-size, 12px); line-height: 1.4; }
+.attendees > span:first-child { flex: none; white-space: nowrap; }
+.attendees > span:last-child { min-width: 0; overflow: hidden; color: var(--sd-ink); font-weight: 600; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
 .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 
 .form { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--sd-line); border-radius: 12px; background: var(--sd-soft); }
@@ -135,6 +136,8 @@
 .formActions .btn { flex: 1 1 auto; }
 
 .extra { display: grid; gap: 12px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--sd-line); }
+/* Nothing to add (no overlaps, notes or reply): no empty rule and no extra space under Move and Cancel. */
+.extra:empty { display: none; }
 .more > summary { display: flex; align-items: center; min-height: 44px; color: var(--sd-blue); font-size: var(--one-type-caption-size, 12px); line-height: 1.4; font-weight: 600; cursor: pointer; }
 .more[open] > summary { margin-bottom: 8px; }
 
@@ -143,7 +146,6 @@
 .sheetBody { display: grid; gap: 0; min-width: 0; }
 
 @media (max-width: 540px) {
-  .card { padding: 12px 14px; }
   .windows { grid-template-columns: minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) { .btn, .close { transition: none; } }

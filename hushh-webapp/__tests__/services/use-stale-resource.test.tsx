@@ -72,4 +72,79 @@ describe("useStaleResource", () => {
       expect(screen.getByTestId("value").textContent).toBe("hydrated-from-secure-cache");
     });
   });
+
+  it("keeps retained data visible with loading=false when enabled toggles on an unchanged requestKey after cache invalidation", async () => {
+    function RetainedHarness({
+      enabled,
+      requestScope = "session-1",
+      load,
+    }: {
+      enabled: boolean;
+      requestScope?: string;
+      load: () => Promise<string | null>;
+    }) {
+      const resource = useStaleResource<string | null>({
+        cacheKey: "retained-tab-resource",
+        enabled,
+        requestScope,
+        retainOnInvalidate: true,
+        load,
+      });
+      return (
+        <div>
+          <div data-testid="value">{resource.data ?? "empty"}</div>
+          <div data-testid="loading">{String(resource.loading)}</div>
+          <div data-testid="refreshing">{String(resource.refreshing)}</div>
+        </div>
+      );
+    }
+
+    let resolveSecond!: (value: string) => void;
+    const load = vi
+      .fn<() => Promise<string | null>>()
+      .mockImplementationOnce(async () => {
+        CacheService.getInstance().set("retained-tab-resource", "initial-feed-rows", 60_000);
+        return "initial-feed-rows";
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise<string>((resolve) => {
+            resolveSecond = resolve;
+          }),
+      );
+
+    const view = render(<RetainedHarness enabled={true} load={load} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("value").textContent).toBe("initial-feed-rows");
+      expect(screen.getByTestId("loading").textContent).toBe("false");
+    });
+
+    // Invalidate while mounted (for example markSeen on Feed), then switch tabs away & back.
+    act(() => {
+      CacheService.getInstance().invalidate("retained-tab-resource");
+    });
+    view.rerender(<RetainedHarness enabled={false} load={load} />);
+    view.rerender(<RetainedHarness enabled={true} load={load} />);
+
+    // Must keep previous safe rows on screen without flashing a cold skeleton.
+    expect(screen.getByTestId("value").textContent).toBe("initial-feed-rows");
+    expect(screen.getByTestId("loading").textContent).toBe("false");
+
+    await act(async () => {
+      CacheService.getInstance().set("retained-tab-resource", "updated-feed-rows", 60_000);
+      resolveSecond("updated-feed-rows");
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("value").textContent).toBe("updated-feed-rows");
+    });
+
+    // Negative control: switching session scope wipes data immediately.
+    view.rerender(<RetainedHarness enabled={true} requestScope="session-2" load={load} />);
+    expect(screen.getByTestId("value").textContent).toBe("updated-feed-rows");
+    act(() => {
+      CacheService.getInstance().clear();
+    });
+    view.rerender(<RetainedHarness enabled={false} requestScope="session-3" load={load} />);
+    expect(screen.getByTestId("value").textContent).toBe("empty");
+  });
 });

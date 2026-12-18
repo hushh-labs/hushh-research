@@ -7,7 +7,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from hushh_mcp.agents.kai.stock_committee_adk import _scrub_user_prose
+from hushh_mcp.agents.finance.stock_committee_adk import _scrub_user_prose
 from hushh_mcp.one_adk.finance_domain_toolset import (
     _compute_portfolio_optimizer_payload,
     _infer_observed_risk_profile,

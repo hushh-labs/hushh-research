@@ -1,7 +1,7 @@
 import { AgentTurnStreamPanel } from "@/components/agent/agent-turn-stream-panel";
 import { consumeNativeAdkFrames, createNativeAdkTurnOutput } from "@/lib/a2ui/native-adk-visual-stream";
 import { ONE_A2UI_CATALOG } from "@/lib/a2ui/surface-store";
-import { formatSavedPortfolioMoney } from "@/lib/kai/market-value-format";
+import { formatSavedPortfolioMoney } from "@/lib/finance/market-value-format";
 
 const surfaceId = "demo_holdings";
 const samplePositions = [

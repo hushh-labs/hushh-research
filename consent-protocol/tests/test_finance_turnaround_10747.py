@@ -17,13 +17,13 @@ if sys.platform == "win32" and "fcntl" not in sys.modules:
 import httpx
 import pytest
 
-import hushh_mcp.operons.kai.fetchers as fetchers
-from api.routes.kai import stream as kai_stream
-from hushh_mcp.agents.kai import tools as kai_tools
-from hushh_mcp.agents.kai.debate_engine import DebateEngine
-from hushh_mcp.agents.kai.fundamental_agent import FundamentalInsight
-from hushh_mcp.agents.kai.sentiment_agent import SentimentInsight
-from hushh_mcp.agents.kai.valuation_agent import ValuationInsight
+import hushh_mcp.operons.finance.fetchers as fetchers
+from api.routes.finance import stream as kai_stream
+from hushh_mcp.agents.finance import tools as kai_tools
+from hushh_mcp.agents.finance.debate_engine import DebateEngine
+from hushh_mcp.agents.finance.fundamental_agent import FundamentalInsight
+from hushh_mcp.agents.finance.sentiment_agent import SentimentInsight
+from hushh_mcp.agents.finance.valuation_agent import ValuationInsight
 from hushh_mcp.agents.portfolio_import.agent import (
     EnhancedHolding,
     EnhancedPortfolio,
@@ -33,8 +33,8 @@ from hushh_mcp.constants import ConsentScope
 from hushh_mcp.hushh_adk.context import HushhContext
 from hushh_mcp.one_adk import agent_tree
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
-from hushh_mcp.operons.kai.valuation_prompt import valuation_prompt
-from hushh_mcp.services.kai_chat_service import KaiChatService
+from hushh_mcp.operons.finance.valuation_prompt import valuation_prompt
+from hushh_mcp.services.finance_chat_service import KaiChatService
 
 
 def _make_insights(
@@ -1257,7 +1257,7 @@ async def test_pr3a_finance_domain_toolset_optimizer_brochure_wallet_and_a2ui(mo
     from google.adk.events import Event, EventActions
     from google.genai import types as genai_types
 
-    from hushh_mcp.agents.kai.stock_committee_adk import (
+    from hushh_mcp.agents.finance.stock_committee_adk import (
         TEMP_KEY_DECISION_CARD,
         TEMP_KEY_FUNDAMENTAL,
         TEMP_KEY_SENTIMENT,
@@ -1947,7 +1947,7 @@ def test_wave1_symbol_scoped_404_cooldown_and_retry_after_parsing():
     """Wave 1 (#10829): A single symbol's 404 never blacklists Finnhub/FMP globally, while 429 honors Retry-After."""
     import httpx
 
-    from hushh_mcp.operons.kai import fetchers
+    from hushh_mcp.operons.finance import fetchers
 
     with fetchers._PROVIDER_COOLDOWNS_LOCK:
         fetchers._PROVIDER_COOLDOWNS.clear()

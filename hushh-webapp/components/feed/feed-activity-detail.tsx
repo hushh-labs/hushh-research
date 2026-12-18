@@ -31,7 +31,8 @@ function resultDestination(item: FeedItem): { href: string; label: string } | nu
   if (!view.href) return null;
   if (!view.exactDestination) return null;
   return { href: view.href, label: view.exactDestination === "request" ? "View request"
-    : view.exactDestination === "report" ? "View report" : "View result" };
+    : view.exactDestination === "report" ? "View report"
+    : view.exactDestination === "share" ? "View sharing" : "View result" };
 }
 
 export function FeedActivityDetail({ item, getToken, isCurrent, onClose, routePath = "/one/feed" }: {

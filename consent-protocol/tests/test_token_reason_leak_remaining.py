@@ -42,7 +42,7 @@ def _assert_no_reason_leak(response_body: bytes) -> None:
 def _make_stream_app():
     from fastapi import FastAPI
 
-    from api.routes.kai import stream as stream_mod
+    from api.routes.finance import stream as stream_mod
 
     app = FastAPI()
     app.include_router(stream_mod.router, prefix="/api/kai")
@@ -56,7 +56,7 @@ def test_stream_token_reason_not_leaked(reason):
     client = TestClient(app, raise_server_exceptions=False)
 
     with patch(
-        "api.routes.kai.stream.validate_token_with_db",
+        "api.routes.finance.stream.validate_token_with_db",
         new=AsyncMock(return_value=(False, reason, None)),
     ):
         resp = client.get(

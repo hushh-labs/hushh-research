@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { applySnapshot, removeConnection } from "@/lib/kai/plaid-vault/projection";
-import { readFinancialNws } from "@/lib/kai/plaid-vault/nws-financial-report";
+import { applySnapshot, removeConnection } from "@/lib/finance/plaid-vault/projection";
+import { readFinancialNws } from "@/lib/finance/plaid-vault/nws-financial-report";
 import { FIRST_PLATYPUS, firstPlatypusSnapshot, NOW } from "./fixtures";
 import { link, linkedFirstPlatypus } from "./projection-fixture";
 
@@ -50,7 +50,7 @@ describe("owner net worth score projection", () => {
   });
 
   it("preserves verbatim nws_report and stale-date flags inside buildInPodPortfolioMirrorSummary without token leakage", async () => {
-    const { buildInPodPortfolioMirrorSummary } = await import("@/lib/kai/portfolio-chat-context");
+    const { buildInPodPortfolioMirrorSummary } = await import("@/lib/finance/portfolio-chat-context");
     const { financial } = linkedFirstPlatypus();
     const report = readFinancialNws(financial);
     expect(report).not.toBeNull();

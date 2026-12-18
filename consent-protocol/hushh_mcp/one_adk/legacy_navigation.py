@@ -15,7 +15,7 @@ CRM_PRODUCT_AVAILABLE = crm_product_available()
 APP_ROUTES: dict[str, str] = {
     "home": "/one",
     "setup": "/one/setup",
-    "finance": "/one/kai",
+    "finance": "/one/finance",
     "ria": "/ria",
     "email": "/one/email",
     "location": "/one/location",

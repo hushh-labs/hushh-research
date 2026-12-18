@@ -8,7 +8,7 @@ import {
   resolveLocalOnboardingHandler,
   type LocalOnboardingActionContext,
 } from "@/lib/agent/local-onboarding-actions";
-import { snapKaiBottomChromeVisible } from "@/lib/navigation/kai-bottom-chrome-visibility";
+import { snapKaiBottomChromeVisible } from "@/lib/navigation/finance-bottom-chrome-visibility";
 import {
   clearVoiceCard,
   consumeVoiceConfirmToken,
@@ -16,7 +16,7 @@ import {
   subscribeToVoiceCard,
   type VoiceCardRequest,
   type VoiceDisambiguationCandidate,
-} from "@/lib/kai/actions/voice-action-card";
+} from "@/lib/finance/actions/voice-action-card";
 import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
 
 /** The row treatment shared by both shapes: avatar, name, detail beneath. */

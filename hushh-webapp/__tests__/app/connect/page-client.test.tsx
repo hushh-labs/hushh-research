@@ -255,7 +255,7 @@ import {
 import {
   parseVoiceCard,
   parseVoiceConfirm,
-} from "@/lib/kai/actions/voice-action-card";
+} from "@/lib/finance/actions/voice-action-card";
 
 function person(userId: string, displayName: string) {
   return {

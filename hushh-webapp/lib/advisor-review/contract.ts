@@ -200,5 +200,5 @@ export const advisorSnapshotContext = (
 export const advisorReviewReference = (text: string) =>
   /^\[advisor-review:([a-f0-9-]{36})\]$/i.exec(text)?.[1] ?? null;
 export function advisorWorkspaceHref(id: string, advisor = false) {
-  return `${advisor ? "/ria/clients" : "/one/kai/portfolio/analysis"}?advisorReview=${encodeURIComponent(id)}`;
+  return `${advisor ? "/ria/clients" : "/one/finance/portfolio/analysis"}?advisorReview=${encodeURIComponent(id)}`;
 }

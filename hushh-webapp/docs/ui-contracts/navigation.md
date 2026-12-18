@@ -60,7 +60,7 @@ where that workspace owns it; the shell must not draw another copy.
 | --- | --- | --- |
 | Connect | Connections / Circles | `tab`; [Connect contract](./connect.md). |
 | Location | Now / People / Links | Existing `view` and Location route owner. |
-| Finance | Market / Portfolio / Analysis | `/one/kai?tab=…` and generated Finance builders. |
+| Finance | Market / Portfolio / Analysis | `/one/finance?tab=…` and generated Finance builders. |
 | Consent Center | Requests / Active / History / Connections | Existing consent route-tab registry. |
 | RIA | Profile / Clients / Picks | RIA route registry. |
 | Public knowledge | Research / Blog / Developers | Public route registry. |
@@ -91,7 +91,7 @@ Navbar/top bar, [Back dispatcher](../../lib/navigation/top-shell-back.ts),
 | Feed dot | Positive pending-consent count **OR** positive unread count | Dot, not summed count. Tapping tab does not mark read; Feed owns acknowledgement. |
 | Profile avatar | Effective current-owner cached identity photo, fallback Firebase photo | Local pane-open event source tap with opener/focus restoration; no save API. |
 | Unlock vault | Signed in, known hasVault true, locked; unknown hides CTA | Existing unlock Dialog; Cancel stays locked. `Unlock vault` / `Unlock your vault to use secure memory and background activity.` |
-| Role pill | Interactive center title only `/one/kai` family; active role | Local dropdown open/close no call. Eligible alternate role POST below; setup routes only. No role confirmation dialog. |
+| Role pill | Interactive center title only `/one/finance` family; active role | Local dropdown open/close no call. Eligible alternate role POST below; setup routes only. No role confirmation dialog. |
 | Back | Overlay→deepest/newest matching feature→authored route parent | Escape through overlay; refused dismissal still consumes Back. Feature cancel/reset callbacks next; no raw history fallback. |
 | Breadcrumb parent | Authored label/href; final item inert | Direct ancestor route/full transition/scrollfalse, distinct from Back unwind. No mutation. |
 | Contextual tab | Central registry active/labels/hrefs | Disabled/current no-op; controlled pager local onValueChange, routed default replace or owning push. Finance resets scroll/bottom chrome. |

@@ -4,7 +4,7 @@ import { forgetMailAttentionDismissals } from "@/lib/agent/mail-attention-dismis
 import { MessagesDraftService } from "@/lib/services/messages-draft-service";
 import { forgetFeedDeviceState } from "@/lib/feed/feed-clear-watermark";
 import { forgetLocationMemory } from "@/lib/one-location/location-grant-memory";
-import { KaiNavTourLocalService } from "@/lib/services/kai-nav-tour-local-service";
+import { KaiNavTourLocalService } from "@/lib/services/finance-nav-tour-local-service";
 import { CapabilityTourService } from "@/lib/services/capability-tour-service";
 import { DeviceResourceCacheService } from "@/lib/services/device-resource-cache-service";
 import { OneSetupCompletionHintService } from "@/lib/services/one-setup-completion-hint-service";
