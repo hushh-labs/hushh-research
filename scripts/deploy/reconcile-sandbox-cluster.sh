@@ -33,7 +33,7 @@ case "${PROJECT_ID}" in
   hushh-pda-dev)
     DEPLOY_ENV="dev"
     DEFAULT_SANDBOX_MEMORY="6Gi"
-    DEFAULT_SANDBOX_SPOT="true"
+    DEFAULT_SANDBOX_SPOT="false"
     DEFAULT_CLUSTER="hussh-one-sandbox-dev"
     DEFAULT_EDGE_SA="hussh-sandbox-edge-dev@${PROJECT_ID}.iam.gserviceaccount.com"
     DEFAULT_WARM_REPLICAS="1"
@@ -70,7 +70,8 @@ esac
 # Production stays 4Gi until its capacity check at the 23 Dec go or no-go.
 # Owner agents hold a live chat stream, so a reclaimed Spot machine drops the
 # answer mid-turn (UAT, 2026-12-18: two preemptions in three minutes, both
-# turns lost). UAT and production run on standard capacity; dev stays on Spot.
+# turns lost). Every environment runs on standard capacity; SANDBOX_SPOT=true
+# remains an explicit opt-in for throwaway clusters.
 SANDBOX_SPOT="${SANDBOX_SPOT:-${DEFAULT_SANDBOX_SPOT}}"
 case "${SANDBOX_SPOT}" in
   true)
@@ -767,6 +768,10 @@ spec:
         app: hussh-one-sandbox
         hussh.ai/pool: ${template_name}
         hussh.ai/egress-enforced: sentinel
+      annotations:
+        # An owner agent holds live chat turns; the cluster must not move it
+        # to downsize or upgrade nodes (Autopilot honours this for up to 7 days).
+        cluster-autoscaler.kubernetes.io/safe-to-evict: "false"
     spec:
       runtimeClassName: gvisor${SANDBOX_NODE_SELECTOR}
       terminationGracePeriodSeconds: 25
