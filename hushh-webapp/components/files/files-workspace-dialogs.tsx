@@ -140,6 +140,11 @@ export function FilesDetailsDialog({
             />
           ) : null}
         </TaskSurfaceBody>
+        <div className="flex justify-end border-t border-border/50 pt-3">
+          <Button type="button" variant="secondary" onClick={onClose}>
+            Done
+          </Button>
+        </div>
       </TaskDialogContent>
     </Dialog>
   );

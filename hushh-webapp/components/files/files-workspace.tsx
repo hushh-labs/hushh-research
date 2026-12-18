@@ -72,6 +72,7 @@ import {
   peekFilesSettingsCache,
   peekFilesTextCache,
   peekFilesWikiOverviewCache,
+  peekFilesWikiPageCache,
 } from "@/lib/files/files-cache";
 
 const PERSONAL_WIKI_FOLDER_ID = "__personal_wiki__";
@@ -84,6 +85,7 @@ const WIKI_FOLDERS = [
 
 const FILES_WAKE_RETRY_DELAYS_MS = [800, 1500, 2500, 3500, 4500, 5500, 6700, 0] as const;
 const FILES_OPEN_DEADLINE_MS = 30_000;
+const FILES_SLOW_LOAD_NOTICE_MS = 5_000;
 const FILES_FAST_RETRY_DELAYS_MS = [600, 1800, 0] as const;
 
 export function FilesWorkspace({
@@ -173,13 +175,31 @@ export function FilesWorkspace({
     const overview = peekFilesWikiOverviewCache(userId);
     if (!overview?.pages?.length) return [];
     return overview.pages
-      .filter((page) =>
-        `${page.title} ${page.tldr ?? ""}`
+      .filter((page) => {
+        const cachedDetail = peekFilesWikiPageCache(userId, page.pageId);
+        const cachedBody = cachedDetail
+          ? `${cachedDetail.body} ${cachedDetail.claims.map((c) => c.statement).join(" ")}`
+          : "";
+        return `${page.title} ${page.tldr ?? ""} ${cachedBody}`
           .toLocaleLowerCase()
-          .includes(trimmedQuery),
-      )
+          .includes(trimmedQuery);
+      })
       .slice(0, 5);
   }, [inWikiFolder, trash, trimmedQuery, userId]);
+  const [slowColdLoad, setSlowColdLoad] = useState(false);
+  const showColdSkeleton =
+    loading && !hydratingCache && entries.length === 0 && !inWikiFolder;
+  useEffect(() => {
+    if (!showColdSkeleton) {
+      setSlowColdLoad(false);
+      return;
+    }
+    const timer = window.setTimeout(
+      () => setSlowColdLoad(true),
+      FILES_SLOW_LOAD_NOTICE_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [showColdSkeleton]);
   const contentHits = useFilesContentSearch({
     query,
     hosting,
@@ -990,7 +1010,7 @@ export function FilesWorkspace({
                   ) : null}
                 </div>
               ) : null}
-              {loading && !hydratingCache && entries.length === 0 && !inWikiFolder ? (
+              {showColdSkeleton ? (
                 <div
                   role="status"
                   aria-label="Loading files"
@@ -998,6 +1018,22 @@ export function FilesWorkspace({
                   className="overflow-hidden rounded-xl border border-border/60"
                 >
                   <span className="sr-only">Opening Files…</span>
+                  {slowColdLoad ? (
+                    <div className="flex items-center justify-between gap-3 border-b border-border/50 px-3.5 py-2.5 text-xs text-muted-foreground">
+                      <span>Still loading your files...</span>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setSlowColdLoad(false);
+                          void load();
+                        }}
+                      >
+                        Retry
+                      </Button>
+                    </div>
+                  ) : null}
                   <div className="divide-y divide-border/50">
                     {[0, 1, 2].map((row) => (
                       <div
