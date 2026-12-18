@@ -1,7 +1,7 @@
 /* Circles V11. Uses the app's self-hosted Plus Jakarta Sans faces. */
 .oc-host{max-width:none!important;min-height:100dvh!important;padding:0!important;display:block!important}
 .oc-root {
-  --oc-bg:#ffffff; --oc-ink:#1D1D1F; --oc-muted:#71717A; --oc-muted2:#85858E;
+  --oc-bg:var(--app-grouped-background); --oc-ink:#1D1D1F; --oc-muted:#71717A; --oc-muted2:#85858E;
   --oc-stroke:#E7E7EB; --oc-surface:#FFFFFF; --oc-surface-secondary:#F7F7FA;
   --oc-row-hover:#F8F9FC; --oc-blue:var(--app-accent); --oc-blue-soft:#E8F1FF;
   --oc-pink-soft:#FCE7F1; --oc-orange-soft:#FFF1CE; --oc-success:#218568;
@@ -24,10 +24,10 @@
 .oc-root button:disabled{cursor:not-allowed;opacity:.55}
 .oc-root button:focus-visible{outline:3px solid var(--oc-blue);outline-offset:3px}
 .oc-root h1,.oc-root h2,.oc-root p{margin:0}
-.oc-stage{width:100%;max-width:1210px;min-height:100%;margin:0 auto;display:grid;
-  grid-template-columns:minmax(0,1.06fr) minmax(0,.94fr);align-items:center;
-  gap:clamp(25px,5vw,84px);padding:46px clamp(30px,4vw,65px)}
-.oc-art{width:100%;min-width:0;max-width:548px;align-self:center;justify-self:center}
+.oc-stage{width:100%;max-width:var(--app-shell-agent);min-height:100%;margin:0 auto;display:grid;
+  grid-template-columns:minmax(0,1fr);align-content:center;
+  gap:18px;padding:28px var(--page-inline-gutter-standard)}
+.oc-art{width:100%;min-width:0;max-width:320px;align-self:center;justify-self:center}
 .oc-artboard{position:relative;width:100%;aspect-ratio:560/520}
 .oc-backdrop{position:absolute;inset:0;width:100%;height:100%;display:block;overflow:visible}
 .oc-art-person{position:absolute;width:13%;aspect-ratio:1;border-radius:50%;border:4px solid #FFF;
@@ -44,7 +44,7 @@
 .oc-art-sticker-check{width:22px;height:22px;border-radius:50%;background:#DCF5E8;color:#237B56;display:grid;place-items:center}
 .oc-content{width:100%;max-width:500px;min-width:0;justify-self:center}
 .oc-head{padding-bottom:23px}
-.oc-head h1{font-family:var(--font-app-heading,"Plus Jakarta Sans",sans-serif);font-size:clamp(29px,3vw,42px);
+.oc-head h1{font-family:var(--font-app-heading,"Plus Jakarta Sans",sans-serif);font-size:28px;
   font-weight:600;letter-spacing:-.052em;line-height:1.09;overflow-wrap:anywhere;text-wrap:balance}
 .oc-dot{color:var(--oc-blue)}
 .oc-head p{font-size:16px;line-height:1.48;color:var(--oc-muted);font-weight:400;letter-spacing:-.012em;margin-top:12px;max-width:440px}

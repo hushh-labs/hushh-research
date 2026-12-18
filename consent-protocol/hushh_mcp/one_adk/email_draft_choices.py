@@ -19,9 +19,19 @@ CHOICES_TAIL = (
 )
 
 
-def choice_ref(owner: str, row: dict[str, Any]) -> str:
-    """The owner-bound ref for one connection row."""
-    key = f"{owner}\x1f{row.get('connectionId') or ''}".encode()
+def choice_ref(owner: str, row: dict[str, Any]) -> str | None:
+    """The owner-bound ref for one connection row, or None when it has no identity.
+
+    Rows read inside a private agent carry a public person reference and no
+    connection id. A row with neither gets no ref: a shared one would let a
+    choice reach someone the owner did not pick.
+    """
+    identity = str(row.get("connectionId") or "")
+    if not identity and (person := str(row.get("publicPersonRef") or "")):
+        identity = f"person\x1f{person}"
+    if not identity:
+        return None
+    key = f"{owner}\x1f{identity}".encode()
     return "rc_" + hashlib.sha256(key).hexdigest()[:16]
 
 

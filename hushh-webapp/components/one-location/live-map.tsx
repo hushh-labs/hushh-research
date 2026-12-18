@@ -35,9 +35,12 @@ const IFRAME_RECENTER_METERS = 50;
 
 const AVATAR_MARKER_SIZE_PX = 40;
 
-/** Two-letter initials for the fallback avatar marker. */
+/** Initials (or short single-word label like "You") for the fallback avatar marker. */
 function initialsOfLabel(name: string | null | undefined): string {
-  const parts = (name ?? "")
+  const trimmed = (name ?? "").trim();
+  if (!trimmed) return "";
+  if (trimmed.length <= 3 && !/\s/.test(trimmed)) return trimmed;
+  const parts = trimmed
     .split(/\s+/)
     .map((part) => part.trim())
     .filter(Boolean);
@@ -78,9 +81,10 @@ function buildAvatarFallbackIcon(
   const center = size / 2;
   const accentColor = escapeSvgAttribute(readAccentColor());
   const initials = escapeSvgAttribute(initialsOfLabel(displayName));
+  const fontSize = initials.length >= 3 ? 11 : 14;
   const body =
     initials.length > 0
-      ? `<text x="${center}" y="${center}" text-anchor="middle" dominant-baseline="central" font-family="system-ui, -apple-system, sans-serif" font-size="14" font-weight="700" fill="#ffffff">${initials}</text>`
+      ? `<text x="${center}" y="${center}" text-anchor="middle" dominant-baseline="central" font-family="system-ui, -apple-system, sans-serif" font-size="${fontSize}" font-weight="700" fill="#ffffff">${initials}</text>`
       : `<circle cx="${center}" cy="${center - 4}" r="5" fill="#ffffff" />` +
         `<path d="M ${center - 9} ${center + 11} a 9 9 0 0 1 18 0 Z" fill="#ffffff" />`;
   const svg =

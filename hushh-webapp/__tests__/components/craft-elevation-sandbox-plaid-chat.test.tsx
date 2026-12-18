@@ -29,6 +29,15 @@ describe("Craft elevation: typed connector continuations, brokerage tables, and 
       hidden: true,
       prompt: expect.stringContaining("Charles Schwab"),
     });
+    // Status/setup connect flows must never scold the user that there was no pending request
+    // or ask the model to re-emit a duplicate status card.
+    for (const provider of ["calendar", "gmail", "drive", "contacts", "custom"] as const) {
+      const prompt = getConnectorAdapter(provider).buildContinuation().prompt.toLowerCase();
+      expect(prompt).toContain("without saying there is no pending request");
+    }
+    expect(getConnectorAdapter("calendar").buildContinuation().prompt.toLowerCase()).toContain(
+      "without emitting another connection status card",
+    );
     // Negative control: plain user text without typed hiddenContinuation metadata is never hidden,
     // even if a user types words resembling a continuation prompt.
     expect(isHiddenContinuationMessage({ role: "user" })).toBe(false);

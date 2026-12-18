@@ -33,10 +33,16 @@ import {
   type InvitationCheck, type InvitationClash, type InvitationHold, type InvitationOpening, type InvitationStatus,
 } from "@/lib/calendar/calendar-invitation-model";
 import { dayBounds, shiftDate, todayIn } from "@/lib/calendar/calendar-schedule-model";
+import { availabilityFor, type Availability } from "@/lib/calendar/calendar-invitation-availability";
+import type { InvitationDayView } from "@/lib/calendar/calendar-invitation-day";
 
 type Props = {
   userId: string; accountId?: string; accountEmail?: string | null; zone: string; now: number; getIdToken: () => Promise<string>;
   busy?: boolean; connectionRevision?: number; sharedDate?: string;
+  /** The colour this account carries across Calendar (its dot in the switcher and on the timeline). */
+  accountDot?: string;
+  /** The page already shows "Needs your reply" with its Booking control, so the first list is not titled again. */
+  hideNeedsTitle?: boolean;
   onConnect: (access: "read" | "manage", includeCalendarList?: boolean) => void;
   /** Sign one of the owner's accounts in again, by its account id. Without it only this account can be offered. */
   onReconnectAccount?: (accountId: string) => void;
@@ -67,7 +73,7 @@ const RESPONDED_PAGE = 10;
 const FINAL = ["accepted", "declined", "tentative"];
 
 export function CalendarInvitationsBoard(props: Props) {
-  const { userId, accountId = "default", accountEmail, zone, now, getIdToken, busy, onConnect, onReconnectAccount, onSchedule, onBusyChange, onReviewFollowupMeeting } = props;
+  const { userId, accountId = "default", accountEmail, zone, now, getIdToken, busy, accountDot, hideNeedsTitle, onConnect, onReconnectAccount, onSchedule, onBusyChange, onReviewFollowupMeeting } = props;
   const nativeEnabled = useNativeCalendarEnabled();
   const today = todayIn(now, zone);
   // The day on screen. It starts on today and is kept through replies, refreshes and every sheet.
@@ -98,6 +104,8 @@ export function CalendarInvitationsBoard(props: Props) {
   useEffect(() => { setNotice(null); }, [sheet?.kind]);
   const [working, setWorking] = useState(false);
   const [shown, setShown] = useState(RESPONDED_PAGE);
+  // Who is free for each suggested time: one read of that day per invitation, run after the check that found the opening.
+  const [dayViews, setDayViews] = useState<Record<string, InvitationDayView | "failed">>({});
   const flight = useRef(false), request = useRef(0), controller = useRef<AbortController | null>(null);
   const tokenGetter = useRef(getIdToken); tokenGetter.current = getIdToken;
   const nowRef = useRef(now); nowRef.current = now;
@@ -167,6 +175,34 @@ export function CalendarInvitationsBoard(props: Props) {
     // `checks` is read only to skip finished invitations; a result must not restart the queue.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, date, zone, accountId, emailOf, checkRun]);
+
+  // Read the day of the first suggested time for each clashing invitation on screen, a few at a time. A person who
+  // cannot be read stays Unknown; nothing is called free until it was read.
+  useEffect(() => {
+    if (!data) return;
+    const wanted: { id: string; event: CalendarInvitation; day: string }[] = [];
+    for (const event of data.events) {
+      const entry = checks[invitationKey(event.calendar_id, event.id!)];
+      const opening = entry && entry !== "failed" && entry.state === "busy" ? entry.openings[0] : undefined;
+      if (!opening || !occursOnDay(event, date, zone)) continue;
+      const day = civilDate(Date.parse(opening.start_at), zone);
+      const id = `${invitationKey(event.calendar_id, event.id!)}:${day}`;
+      if (!dayViews[id]) wanted.push({ id, event, day });
+    }
+    if (!wanted.length) return;
+    let cancelled = false;
+    const queue = wanted.slice(0, CHECKS_AT_ONCE);
+    void Promise.all(queue.map(async ({ id, event, day }) => {
+      let value: InvitationDayView | "failed";
+      try {
+        value = await readInvitationDayView({ firebaseIdToken: await tokenGetter.current(), ...data.window, event, timeZone: zone, custody: data.custody, accountId, expectedAccountEmail: emailOf, date: day });
+      } catch { value = "failed"; }
+      if (!cancelled) setDayViews(previous => ({ ...previous, [id]: value }));
+    }));
+    return () => { cancelled = true; };
+    // `dayViews` is read only to skip finished days; a result must not restart the queue.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, checks, date, zone, accountId, emailOf]);
 
   const rows = useMemo(() => (data?.events ?? []).map(event => {
     const key = invitationKey(event.calendar_id, event.id!);
@@ -275,10 +311,24 @@ export function CalendarInvitationsBoard(props: Props) {
   // An account that needs signing in again: any of the owner's accounts where the page can do that, else this one.
   const reconnect = onReconnectAccount ?? ((id: string) => { if (id === accountId || id === "default") onConnect("manage"); });
 
-  const card = (row: typeof rows[number]) => <li key={row.key}><InvitationCard event={row.event} zone={zone} accountEmail={emailOf} status={row.status as InvitationStatus | null} check={row.check} checkFailed={row.failed} hold={row.hold} canOffer={canOffer} busy={working || Boolean(busy)}
+  /** Who is free for the card's first suggested time, from the day read for it; null when there is no suggestion. */
+  const availabilityOf = (row: typeof rows[number]): Availability | "loading" | "failed" | null => {
+    const opening = row.check?.state === "busy" ? row.check.openings[0] : undefined;
+    if (!opening) return null;
+    const view = dayViews[`${row.key}:${civilDate(Date.parse(opening.start_at), zone)}`];
+    if (!view) return "loading";
+    if (view === "failed") return "failed";
+    return availabilityFor(view, { start: Date.parse(opening.start_at), end: Date.parse(opening.end_at) });
+  };
+  const card = (row: typeof rows[number]) => <li key={row.key}><InvitationCard event={row.event} zone={zone} accountEmail={emailOf} status={row.status as InvitationStatus | null} check={row.check} checkFailed={row.failed} hold={row.hold} canOffer={canOffer} busy={working || Boolean(busy)} dot={accountDot} availability={availabilityOf(row)}
     onSchedule={onSchedule} onOriginal={() => setSheet({ kind: "original", event: row.event })} onOverlaps={() => setSheet({ kind: "overlaps", event: row.event })} onRetry={() => retryCheck(row.key)}
-    onOffer={() => setSheet({ kind: "suggest", event: row.event })} onDecline={() => setSheet({ kind: "decline", event: row.event, reason: "" })} onAccept={() => void accept(row.event)} onWithdraw={() => setSheet({ kind: "withdraw", event: row.event })} /></li>;
-  const group = (title: string, items: typeof rows, extra?: React.ReactNode) => items.length ? <section className={styles.group} aria-label={title}><h2 className={styles.groupTitle}>{title}</h2><ul className={styles.list}>{items.map(card)}</ul>{extra}</section> : null;
+    onOffer={() => setSheet({ kind: "suggest", event: row.event })} onPropose={opening => void draft(row.event, offerReason(row.event.title), opening)}
+    onDeclineSend={reason => void decline(row.event, reason)} onDeclineByEmail={reason => setSheet({ kind: "decline", event: row.event, reason })} onAccept={() => void accept(row.event)} onWithdraw={() => setSheet({ kind: "withdraw", event: row.event })} /></li>;
+  const dividerText = `${date === today ? "Today, " : `${new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "short" }).format(Date.parse(`${date}T12:00:00Z`))}, `}${new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "short" }).format(Date.parse(`${date}T12:00:00Z`))}`;
+  const group = (title: string, items: typeof rows, extra?: React.ReactNode) => items.length ? <section className={styles.group} aria-label={title}>
+    {title === "Needs your reply" && hideNeedsTitle ? null : <h2 className={styles.groupTitle}>{title}</h2>}
+    {title === "Needs your reply" ? <h3 className={styles.dayDivider}>{dividerText}</h3> : null}
+    <ul className={styles.list}>{items.map(card)}</ul>{extra}</section> : null;
 
   const sheetEvent = sheet && "event" in sheet ? sheet.event : null;
   const active = sheetEvent ? rows.find(row => row.event === sheetEvent) ?? rows.find(row => invitationKey(row.event.calendar_id, row.event.id!) === invitationKey(sheetEvent.calendar_id, sheetEvent.id!)) : undefined;

@@ -20,7 +20,8 @@ export type ConnectorContinuationProvider =
   | "plaid"
   | "stripe"
   | "location"
-  | "custom";
+  | "custom"
+  | "browser";
 
 export type ConnectorContinuationWirePayload = {
   provider: ConnectorContinuationProvider;
@@ -56,7 +57,7 @@ const CONNECTOR_ADAPTERS: Readonly<Record<ConnectorContinuationProvider, Connect
       provider: "gmail",
       hidden: true,
       prompt:
-        "Gmail access is now connected. Continue my pending Mail request in this conversation using the connected mailbox. If a write or send is needed, stage the draft or review card for my confirmation; do not send yet.",
+        "Gmail access is now connected. If I had a pending Mail request in this conversation, continue it now using the connected mailbox. If a write or send is needed, stage the draft or review card for my confirmation; do not send yet. If I was only checking Gmail status or setting it up with no pending task, briefly confirm Gmail is connected without saying there is no pending request and without emitting another connection status card.",
     }),
   },
   calendar: {
@@ -68,7 +69,7 @@ const CONNECTOR_ADAPTERS: Readonly<Record<ConnectorContinuationProvider, Connect
       provider: "calendar",
       hidden: true,
       prompt:
-        "Continue my pending Calendar request in this conversation. Check the connected account and permissions required for that request. If access is missing, show the inline authorization action. If the request changes Calendar, show its proposal for my review; do not execute it yet.",
+        "Google Calendar access was just updated. If I had a pending Calendar request in this conversation, continue it now using the connected account and permissions. If required permissions are still missing, show the inline authorization action. If the request changes Calendar, show its proposal for my review; do not execute it yet. If I was only checking Calendar status or setting it up with no pending task, briefly confirm Google Calendar is connected and offer what I can do next without saying there is no pending request and without emitting another connection status card.",
     }),
   },
   drive: {
@@ -80,7 +81,7 @@ const CONNECTOR_ADAPTERS: Readonly<Record<ConnectorContinuationProvider, Connect
       provider: "drive",
       hidden: true,
       prompt:
-        "Google Drive access is now updated. Continue my pending Drive request in this conversation using the connected account.",
+        "Google Drive access is now updated. If I had a pending Drive request in this conversation, continue it now using the connected account. If I was only checking Drive status or setting it up with no pending task, briefly confirm Google Drive is connected without saying there is no pending request and without emitting another connection status card.",
     }),
   },
   contacts: {
@@ -92,7 +93,7 @@ const CONNECTOR_ADAPTERS: Readonly<Record<ConnectorContinuationProvider, Connect
       provider: "contacts",
       hidden: true,
       prompt:
-        "Google Contacts access is now connected. Continue my pending Contacts or scheduling request in this conversation.",
+        "Google Contacts access is now connected. If I had a pending Contacts or scheduling request in this conversation, continue it now. If I was only checking Contacts status or setting it up with no pending task, briefly confirm Google Contacts is connected without saying there is no pending request and without emitting another connection status card.",
     }),
   },
   plaid: {
@@ -143,6 +144,18 @@ const CONNECTOR_ADAPTERS: Readonly<Record<ConnectorContinuationProvider, Connect
         "Location access is now allowed. Answer my previous question using my current location.",
     }),
   },
+  browser: {
+    provider: "browser",
+    label: "Browser",
+    profileConnectorId: null,
+    supportsInlineDirectiveConnect: false,
+    buildContinuation: () => ({
+      provider: "browser",
+      hidden: true,
+      prompt:
+        "My browser task in this conversation has finished. Tell me what it found, with the source links.",
+    }),
+  },
   custom: {
     provider: "custom",
     label: "Connectors",
@@ -152,7 +165,7 @@ const CONNECTOR_ADAPTERS: Readonly<Record<ConnectorContinuationProvider, Connect
       provider: "custom",
       hidden: true,
       prompt:
-        "Connector setup was updated. Continue my pending request in this conversation.",
+        "Connector setup was updated. If I had a pending request in this conversation, continue it now. If I was only checking or setting up connectors with no pending task, briefly confirm the update without saying there is no pending request.",
     }),
   },
 };

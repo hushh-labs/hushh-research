@@ -287,6 +287,68 @@ class PodGmailMailboxActions(GmailMailboxActions):
             "expires_at": datetime.fromtimestamp(issued["expires_at_ms"] / 1000, UTC).isoformat(),
         }
 
+    async def _trash_target(
+        self, selection: Any, require_access: RequireAccess
+    ) -> tuple[str, PodGmailConnection, credentials.ConnectorCredential]:
+        from hushh_mcp.services.pod_mail_followups import run_mail
+
+        return await run_mail(
+            "trash-target",
+            selection,
+            owner=self._owner,
+            check=require_access,
+            consent_token=None,
+            model_factory=None,
+        )
+
+    async def propose_message_trash(
+        self, *, selection: Any, require_access: RequireAccess
+    ) -> dict[str, Any]:
+        _, _, held = await self._trash_target(selection, require_access)
+        if not credentials.connector_permissions(held)["capabilities"]["manage"]:
+            raise _error(
+                "GMAIL_MODIFY_PERMISSION_REQUIRED",
+                "Reconnect this mailbox with manage access.",
+                403,
+            )
+        reviewed = selection.model_dump()
+        await require_access()
+        issued = await self._proposals().issue(
+            kind=KIND,
+            owner_id=self._owner,
+            payload={"action": "trash", "reviewed_message": reviewed},
+        )
+        return {
+            "status": "confirmation_required",
+            "proposal_id": issued["proposal_id"],
+            "expires_at": datetime.fromtimestamp(issued["expires_at_ms"] / 1000, UTC).isoformat(),
+            "action": "trash",
+            "preview": reviewed,
+        }
+
+    async def _trash_reviewed_message(
+        self, proposal: dict[str, Any], require_access: RequireAccess | None
+    ) -> dict[str, Any]:
+        from hushh_mcp.services.pod_mail_followups import Source
+
+        if require_access is None:
+            raise _error("GMAIL_DELIVERY_INVALID", "Open Mail and review this message again.", 403)
+        selection = Source.model_validate(proposal["reviewed_message"])
+        message_id, connection, held = await self._trash_target(selection, require_access)
+        token = await connection.get_modify_access_token(
+            user_id=self._owner, expected_google_sub=held.account_subject
+        )
+        # Re-open the sealed source against the current grant immediately before the write.
+        current_message_id, _, current = await self._trash_target(selection, require_access)
+        if (
+            current_message_id != message_id
+            or current.gmail_mailbox_id != held.gmail_mailbox_id
+            or current.account_subject != held.account_subject
+        ):
+            raise _error("GMAIL_MAILBOX_CONNECTION_CHANGED", "Review this message again.")
+        result = await self._apply(token, "trash", [message_id], None)
+        return {"action": "trash", "total": 1, **result}
+
     def _reviewed_files(self, refs: Sequence[dict[str, Any]]) -> list[StagedAttachment]:
         if not refs:
             return []
@@ -379,16 +441,23 @@ class PodGmailMailboxActions(GmailMailboxActions):
                 "GMAIL_MAILBOX_PROPOSAL_UNAVAILABLE",
                 "That mailbox change is no longer available. Check Gmail before preparing another change.",
             )
-        if "reply_fingerprint" in proposal:
+        if "reply_fingerprint" in proposal or "reviewed_message" in proposal:
+            is_trash = proposal["action"] == "trash" and "reviewed_message" in proposal
             try:
-                result = await self._send_scoped_reply(proposal, require_access)
+                if is_trash:
+                    result = await self._trash_reviewed_message(proposal, require_access)
+                else:
+                    result = await self._send_scoped_reply(proposal, require_access)
             except httpx.TransportError:
                 await self._proposals().settle(proposal_id=proposal_id, status="failed")
                 raise _unknown_outcome() from None
             except Exception:
                 await self._proposals().settle(proposal_id=proposal_id, status="failed")
                 raise
-            await self._proposals().settle(proposal_id=proposal_id, status="executed")
+            await self._proposals().settle(
+                proposal_id=proposal_id,
+                status="failed" if is_trash and result["status"] != "executed" else "executed",
+            )
             return result
         message_ids = [str(item) for item in proposal.get("message_ids") or []]
         try:

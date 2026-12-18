@@ -15,6 +15,7 @@ from google.adk.runners import Runner
 from google.genai import types
 
 from hushh_mcp.one_adk import queued_input
+from hushh_mcp.one_adk.agui_turn_timing import TurnTiming, native_turn_timing
 from hushh_mcp.one_adk.location_chat_proposal import STATE_LOCATION_CHAT_REVIEW
 from hushh_mcp.one_adk.mcp_call_approval import STATE_MCP_APPROVAL, supersede_unanswered_reviews
 from hushh_mcp.one_adk.mcp_pending_call import current_pending_handle, pending_resume_scope
@@ -78,6 +79,12 @@ async def run_native_pod_chat(
     memory: BaseMemoryService | None = None
 
     async def open_source() -> AsyncGenerator[Event, None]:
+        with native_turn_timing(turn.run_id) as timing:
+            async with aclosing(open_turn(timing)) as events:
+                async for event in events:
+                    yield event
+
+    async def open_turn(timing: TurnTiming) -> AsyncGenerator[Event, None]:
         nonlocal memory
         has_attachments = bool(turn.state.get(STATE_CHAT_ATTACHMENTS))
         has_user_input = bool((turn.text or "").strip()) or has_attachments
@@ -92,11 +99,12 @@ async def run_native_pod_chat(
         approval = turn.state.get(STATE_MCP_APPROVAL)
         if bool(approval) != (turn.decision is not None and turn.decision.confirmed):
             raise ActionDirectiveAuthorityError("Connector approval does not match this turn.")
-        app, memory, prepare_memory = await prepare()
-        turn.state[STATE_NATIVE_VISUAL_CHAT] = True
+        # Taken before any storage read: a slow load must not expire them.
         configurations = consume_turn_configurations(
             turn.state, owner_id=owner.owner, conversation_id=turn.thread_id
         )
+        app, memory, prepare_memory = await prepare()
+        turn.state[STATE_NATIVE_VISUAL_CHAT] = True
         invocation_id = None
         expected_handle = None
         with owner.runtime_scope():
@@ -168,6 +176,7 @@ async def run_native_pod_chat(
                                 )
                             ) as events:
                                 async for event in events:
+                                    timing.observe_native(event)
                                     yield event
                                 # Duration of normal iterator and runner scope teardown.
                                 closing = time.monotonic()

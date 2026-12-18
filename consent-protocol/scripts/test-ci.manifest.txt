@@ -114,6 +114,7 @@ tests/services/test_oauth_redirect_policy.py
 tests/agents/test_calendar_changes_tool.py
 tests/agents/test_calendar_evidence_tools.py
 tests/agents/test_calendar_agent_tools.py
+tests/agents/test_calendar_attendee_follow_up.py
 tests/agents/test_calendar_insights_tool.py
 # Calendar current-turn authority and existing Follow-ups producer/read contracts.
 tests/test_calendar_routes.py
@@ -219,6 +220,7 @@ tests/services/test_connector_feature_admission.py
 tests/test_external_connector_oauth_routes.py
 tests/services/test_gmail_metadata_reader.py
 tests/services/test_gmail_chat_tools.py
+tests/test_gmail_skill_follow_up.py
 tests/services/test_email_delegated_read.py
 tests/services/test_receipt_memory_read.py
 tests/test_email_agent_a2a.py
@@ -669,6 +671,7 @@ tests/test_location_audience_authority.py
 tests/services/test_location_public_link_command_postgres.py
 tests/services/test_location_circle_command_postgres.py
 tests/services/test_location_nearby_visit_command_postgres.py
+tests/services/test_location_chat_plans_postgres.py
 
 # Agent Chat measurement instruments: AG-UI turn timing, the first-tool harness
 # and latency driver (offline math only), ADK EvalSet shape, conformance replay.
@@ -760,6 +763,8 @@ tests/test_agent_runtime_declarations.py
 tests/test_one_manifest_subagent_prompts.py
 tests/test_nav_a2a_agent.py
 tests/test_one_adk_agent_tree.py
+# One runs owner-requested navigation and chat changes; outside text keeps the card.
+tests/test_one_acts_when_asked.py
 # Finance market tools: providers receive the ticker only, never owner identity.
 tests/test_one_finance_market_tools.py
 
@@ -841,6 +846,7 @@ tests/test_pod_browser_delivery.py
 tests/test_pod_browser_downloads.py
 tests/test_pod_browser_capability.py
 tests/test_pod_browser_update_offer.py
+tests/test_pod_browser_findings.py
 tests/test_pod_browser_routes.py
 tests/test_pod_browser_connected_transport.py
 tests/test_pod_browser_inpod_launcher.py
@@ -858,6 +864,10 @@ tests/test_pod_session_authority.py
 tests/test_pod_turn_route.py
 tests/test_pod_turn_memory_authority.py
 tests/test_pod_files_library.py
+tests/test_pod_files_purge.py
+tests/test_pod_files_edit_text.py
+tests/test_pod_files_owner_search.py
+tests/test_floci_files_purge_wire.py
 tests/test_pod_files_routes.py
 tests/test_pod_files_jobs.py
 # Managed Files updates must stay owner-fenced and never infer cleanup from a cancelled task.
@@ -880,6 +890,8 @@ tests/test_puppy_activation.py
 tests/test_pod_command_routes.py
 tests/test_personal_agent_renewal_authority.py
 tests/test_pod_session_routes.py
+tests/test_private_chat_always_starts.py
+tests/test_private_chat_turn_timing.py
 tests/test_pod_puppy_relay_route.py
 tests/test_puppy_envelope.py
 tests/test_puppy_broker.py
@@ -1128,6 +1140,7 @@ tests/test_pod_recovery_projection.py
 tests/test_pod_capability_wiring_is_closed_loop.py
 tests/test_pod_cold_resume_state.py
 tests/test_pod_commit_log.py
+tests/test_pod_history_checkpoint.py
 tests/test_pod_completion_judge.py
 tests/test_pod_config.py
 tests/test_pod_connector_keypair_service.py
@@ -1630,6 +1643,7 @@ tests/test_world_model_lifecycle.py
 tests/test_workos_enterprise_sso_flow.py
 
 tests/services/test_calendar_schedule_service.py
+tests/services/test_calendar_past_openings.py
 tests/services/test_calendar_schedule_boundaries.py
 tests/services/test_calendar_attendance_service.py
 tests/services/test_calendar_holds.py
@@ -1870,3 +1884,16 @@ tests/services/test_one_email_collection_templates.py
 tests/services/test_subagent_discovery_email_service.py
 tests/services/test_one_lifecycle_reminder_service.py
 tests/services/test_one_lifecycle_reminder_postgres.py
+tests/test_consent_revoke_targets_one_person.py
+
+# One reports a Feed dismissal truthfully and never asks to dismiss twice.
+tests/test_feed_dismiss_tool_outcomes.py
+
+# At the chat limit One names it and offers the way on.
+tests/test_chat_limit_reached.py
+
+# An empty first model step is asked once more; nothing that ran repeats.
+tests/test_empty_reply_retry.py
+
+# Booking link tools describe links in plain words.
+tests/test_booking_tool_plain_words.py

@@ -16,8 +16,14 @@ import type { LocationConversationProps } from "./use-location-conversation-turn
 type Mode = "circles" | "saved_places" | "ratings" | "contacts" | "settings";
 const TITLES: Record<Mode, string> = { circles: "Circles", saved_places: "Saved places", ratings: "Place ratings", contacts: "Find contacts", settings: "Location settings" };
 
+export type LocationChatPlaceDraft = {
+  label?: string;
+  latitude?: number;
+  longitude?: number;
+};
+
 export function LocationChatWorkspace({
-  mode, token, ownerId, vaultKey, suggestedCircleName, suggestedPersonName, autoApprovalIntent, autoApprovalHours, suggestedAutoApprovalCircles, onBack, onChanged, onFinished,
+  mode, token, ownerId, vaultKey, suggestedCircleName, suggestedPersonName, initialPlaceDraft, autoApprovalIntent, autoApprovalHours, suggestedAutoApprovalCircles, onBack, onChanged, onFinished,
   onConversationReply, onConversationText,
 }: {
   mode: Mode;
@@ -26,6 +32,7 @@ export function LocationChatWorkspace({
   vaultKey: string;
   suggestedCircleName?: string;
   suggestedPersonName?: string;
+  initialPlaceDraft?: LocationChatPlaceDraft;
   autoApprovalIntent?: "enable" | "disable";
   autoApprovalHours?: number;
   suggestedAutoApprovalCircles?: readonly string[];
@@ -57,7 +64,7 @@ export function LocationChatWorkspace({
         {mode === "circles" ? (
           <LocationChatCircles token={token} ownerId={ownerId} suggestedCircleName={suggestedCircleName} suggestedPersonName={suggestedPersonName} onChanged={onChanged} />
         ) : mode === "saved_places" ? (
-          vaultKey ? <SavedLocationsSection /> : <p className="text-sm">Unlock your vault to see saved places.</p>
+          vaultKey ? <SavedLocationsSection initialPlaceDraft={initialPlaceDraft} /> : <p className="text-sm">Unlock your vault to see saved places.</p>
         ) : mode === "ratings" ? (
           <PlaceRatings embeddedInChat />
         ) : (

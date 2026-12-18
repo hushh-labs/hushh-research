@@ -255,6 +255,8 @@ RiskSnapshot.load(str(manifest))
     _check("uat-verification-plan", "python3", "scripts/ci/test_resolve_uat_verification_plan.py"),
     _check("change-aware-verification-wiring", "python3", "scripts/ci/test_change_aware_verification_wiring.py"),
     _check("main-sync", "python3", "scripts/ci/test_check_main_sync.py"),
+    _check("sync-base-regenerate", "python3", "scripts/ci/test_sync_base_regenerate.py"),
+    _check("database-lane-selection", "python3", "scripts/ci/test_database_lane_selection.py"),
     _check("ui-contract-gate", "python3", "scripts/ci/test_ui_contract_gate.py"),
     _check("web-lane-partition", "python3", "scripts/ci/test_web_ci_lane_partition.py"),
     _check("local-dependency-reuse", "node", "--test", "scripts/ci/test_reuse_local_node_modules.mjs", groups=("controller",)),
@@ -508,6 +510,10 @@ def _path_groups(path: str) -> tuple[frozenset[str], str | None]:
             "scripts/ci/test_pr_inbox.py",
             "scripts/ci/watch_ci_window.py",
             "scripts/ci/test_watch_ci_window.py",
+            "scripts/git/sync_base_regenerate.py",
+            "scripts/ci/test_sync_base_regenerate.py",
+            "scripts/ci/database_lane_selection.py",
+            "scripts/ci/test_database_lane_selection.py",
         }:
             return frozenset({"controller"}), None
         if path in {

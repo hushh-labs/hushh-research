@@ -1,5 +1,5 @@
 .pane { composes: conversationMetrics from "../../direct-messages/direct-messages-page.module.css"; display: grid; grid-template-columns: var(--app-messages-sidebar-width) minmax(0,1fr); min-height: 0; height: 100%; width: 100%; color: var(--chat-text); }
-.list { min-width: 0; min-height: 0; height: 100%; display: flex; flex-direction: column; overflow: hidden; border-right: 1px solid var(--chat-line); background: var(--chat-surface); }
+.list { min-width: 0; min-height: 0; height: 100%; display: flex; flex-direction: column; overflow: hidden; border-right: 1px solid var(--chat-line); }
 .listHeader { flex-shrink: 0; }
 /* Keep the local heading in the same layer as the global h1 foundation. */
 @layer base {
@@ -25,7 +25,7 @@
 .row[data-selected] .rowText strong { color: var(--chat-accent); font-weight: 600; }
 .groupAvatar { position: relative; width: var(--messages-list-avatar-size); height: var(--messages-list-avatar-size); flex: none; display: grid; place-items: center; }
 .headerAvatar { width: var(--messages-header-avatar-size); height: var(--messages-header-avatar-size); }
-.groupAvatarFront { width: 100%; height: 100%; display: grid; place-items: center; overflow: hidden; border: 0; border-radius: 50%; color: var(--chat-accent); background: color-mix(in srgb, var(--chat-accent) 8%, var(--chat-surface)); }
+.groupAvatarFront { width: 100%; height: 100%; display: grid; place-items: center; overflow: hidden; border: 0; border-radius: 10px; color: var(--chat-accent); background: color-mix(in srgb, var(--chat-accent) 8%, var(--chat-surface)); }
 .groupAvatarFront img { width: 100%; height: 100%; object-fit: cover; }
 .rowText { min-width: 0; display: flex; flex: 1; flex-direction: column; gap: 2px; }
 .rowText strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 21px; font-weight: 550; }
@@ -35,13 +35,15 @@
 
 .thread > :global([data-one-chat-surface]) { min-height: 0; flex: 1; }
 .back { display: grid; }
-.placeholder, .empty { display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 8px; color: var(--chat-muted); font-size: 13px; text-align: center; }
-.placeholder { height: 100%; }
-.empty { padding: 40px 20px; }
+.empty { display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 8px; padding: 40px 20px; color: var(--chat-muted); text-align: center; }
+.listEmptyCard, .threadEmptyCard { padding: 18px; }
+.listEmptyCard { margin-inline: var(--messages-pane-inset); }
+.threadEmptyCard { width: min(100% - 2 * var(--messages-pane-inset), 24rem); margin: auto; }
 .emptyActions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; margin-top: 4px; }
 .empty a { color: var(--chat-accent); }
 .notice { padding: 20px; font-size: 13px; color: var(--chat-muted); }
 @media (min-width: 768px) and (min-height: 500px), (min-width: 1024px) {
+  .emptyActions .singlePaneCreate { display: none; }
   .list,
   .thread {
     align-self: start;
@@ -62,5 +64,5 @@
 
 .searchInput { font-weight: 400; }
 
-.pane :is(.notice, .placeholder, .empty) { font-size: 13px; line-height: 18px; font-weight: 400; }
+.pane :is(.notice, .empty) { font-size: 13px; line-height: 18px; font-weight: 400; }
 .pane .listHeader { font-size: 17px; line-height: 22px; }

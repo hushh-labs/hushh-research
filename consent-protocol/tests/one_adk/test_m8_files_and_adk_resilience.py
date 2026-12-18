@@ -1018,3 +1018,64 @@ async def test_files_tools_exact_extension_disambiguates_same_stem_and_stem_only
     assert stem_nested_path["status"] == "ambiguous"
     assert stem_nested_path["code"] == "FILES_MULTIPLE_MATCHES"
     assert {m["id"] for m in stem_nested_path["matches"]} == {pdf_nested["id"], txt_nested["id"]}
+
+
+async def test_search_files_finds_words_inside_text_files_and_shows_the_line(
+    files_lib: FilesLibrary,
+) -> None:
+    folder = await files_lib.create(
+        name="Health", parent="root", size=0, request_id="folder-health-01", folder=True
+    )
+    hidden = await files_lib.create(
+        name="Closed", parent="root", size=0, request_id="folder-closed-01", folder=True
+    )
+    note = await _upload(
+        files_lib,
+        "memory.md",
+        b"# Visits\nDentist in March\nCity Polyclinic on Main Street\n",
+        parent=folder["id"],
+        request_id="upload-note-01",
+    )
+    await _upload(
+        files_lib,
+        "other.md",
+        b"Polyclinic appointment notes\n",
+        parent=hidden["id"],
+        request_id="upload-hidden-01",
+    )
+    await _upload(
+        files_lib,
+        "photo.png",
+        b"\x89PNG polyclinic",
+        parent=folder["id"],
+        request_id="upload-binary-01",
+    )
+    await files_lib.configure(revision=0, analysis=False, automatic=False, excluded=[hidden["id"]])
+
+    found = await files_tools.search_files("POLYCLINIC", include_drive=False)
+
+    assert found["status"] == "ok"
+    assert [match["id"] for match in found["matches"]] == [note["id"]]
+    hit = found["matches"][0]
+    assert hit["match"] == "content"
+    assert hit["matched_line"] == "City Polyclinic on Main Street"
+    assert hit["preview_card"]["matchedLine"] == "City Polyclinic on Main Street"
+    assert found["missing_file_upload_cta"] is False
+
+    # Negative control: a word in no file still offers Upload.
+    missing = await files_tools.search_files("orthodontist", include_drive=False)
+    assert missing["matches"] == []
+    assert missing["upload_cta"]["href"] == "/one/files?action=upload"
+
+    # Background jobs never scan content without analysis consent.
+    with files_tools.job_target(note["id"]):
+        blocked = await files_tools.search_files("polyclinic", include_drive=False)
+    assert blocked == {"status": "blocked", "code": "FILES_ANALYSIS_CONSENT_REQUIRED"}
+
+
+def test_matched_line_clips_long_lines_around_the_match() -> None:
+    long_line = "x" * 300 + " polyclinic " + "y" * 300
+    line = files_tools._matched_line(long_line, "Polyclinic")
+    assert line is not None and "polyclinic" in line
+    assert line.startswith("…") and line.endswith("…")
+    assert files_tools._matched_line("nothing here", "polyclinic") is None

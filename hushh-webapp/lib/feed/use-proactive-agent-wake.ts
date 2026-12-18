@@ -63,6 +63,19 @@ type WakeResult = {
 };
 type WakeTrigger = "mount" | "foreground" | "interaction";
 let wakeInFlight: Promise<WakeResult> | null = null;
+/** When the pod last answered a wake with "awake" for the current owner. */
+let lastAwakeVerdictAtMs = 0;
+/** A pod that just answered stays up for minutes of idle (Azure Container Apps waits 300 s). */
+const AWAKE_VERDICT_WINDOW_MS = 300_000;
+
+/**
+ * Whether the owner's pod itself said it was awake a moment ago. That is proof
+ * no start is under way, so a slow reply is shown as ordinary thinking.
+ */
+export function hasRecentAwakeVerdict(now = Date.now()): boolean {
+  if (!lastAwakeVerdictAtMs || !wakeOwner || !isValidatedAuthSessionOwnerCurrent(wakeOwner)) return false;
+  return now - lastAwakeVerdictAtMs <= AWAKE_VERDICT_WINDOW_MS;
+}
 
 /**
  * Issue at most one wake per cooldown, coalescing concurrent callers onto the same
@@ -76,6 +89,7 @@ function issueWakeDeduped(userId: string, trigger: WakeTrigger): Promise<WakeRes
   if (!wakeOwner || !isValidatedAuthSessionOwnerCurrent(wakeOwner)) {
     wakeOwner = owner;
     lastWakeAtMs = 0;
+    lastAwakeVerdictAtMs = 0;
     wakeInFlight = null;
   }
   if (wakeInFlight) return wakeInFlight;
@@ -85,6 +99,9 @@ function issueWakeDeduped(userId: string, trigger: WakeTrigger): Promise<WakeRes
   const pending = ApiService.wakePod({
     isEffectCurrent: () => isValidatedAuthSessionOwnerCurrent(owner),
   }).then(result => {
+    if (isValidatedAuthSessionOwnerCurrent(owner)) {
+      lastAwakeVerdictAtMs = result.state === "awake" ? Date.now() : 0;
+    }
     // One browser-local measure per physical probe. A verdict is not chat readiness.
     if (start !== undefined && isValidatedAuthSessionOwnerCurrent(owner)) {
       try {
@@ -105,6 +122,7 @@ function issueWakeDeduped(userId: string, trigger: WakeTrigger): Promise<WakeRes
 export function __resetProactiveWakeForTests(): void {
   wakeOwner = null;
   lastWakeAtMs = 0;
+  lastAwakeVerdictAtMs = 0;
   wakeInFlight = null;
 }
 

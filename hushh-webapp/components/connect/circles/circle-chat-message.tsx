@@ -203,7 +203,7 @@ export const CircleChatMessage = memo(function CircleChatMessage({ message, prev
             <DropdownMenuTrigger asChild><ShellActionSurface ref={optionsRef} wrapperClassName={styles.messageOptions} className="size-11" aria-label="Message options" disabled={!visible || layoutBlocked}>
               <ChevronDown className="size-4" aria-hidden="true" />
             </ShellActionSurface></DropdownMenuTrigger>
-            <DropdownMenuContent side="top" align={own ? "end" : "start"} collisionPadding={12} className={`${styles.messageMenu} motion-reduce:animate-none`} data-messages-type-scale={messagesLane || undefined}
+            <DropdownMenuContent side="top" align={own ? "end" : "start"} collisionPadding={12} className={`${styles.messageMenu} motion-reduce:animate-none`} data-one-type-scale="16-14-12" data-messages-type-scale={messagesLane || undefined}
               onCloseAutoFocus={(event) => { if (selecting.current) { event.preventDefault(); selecting.current = false; } }}>
               {!deleted ? <MessageReactionMenu disabled={busy} onSelect={(emoji) => { void react(emoji); }}
                 onMore={() => { selecting.current = true; setPickerOpen(true); }} /> : null}

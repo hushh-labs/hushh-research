@@ -387,6 +387,67 @@ describe("SaveLocationModal", () => {
     expect(baseProps.onSave).toHaveBeenCalledWith("other", "Gym");
   });
 
+  it("keeps Name it visible for all categories and preserves a custom label when switching to Work", () => {
+    render(
+      <SaveLocationModal
+        {...baseProps}
+        address="Kartavya Path, New Delhi, Delhi 110001, India"
+        collectAddressDetails
+      />,
+    );
+
+    // Visible on Home by default.
+    const nameInput = screen.getByLabelText(/Name it/i);
+    expect(nameInput).toBeInTheDocument();
+
+    // Switching category while empty pre-fills "Work" and then "Home".
+    fireEvent.click(screen.getByRole("button", { name: "Work" }));
+    expect(nameInput).toHaveValue("Work");
+    fireEvent.click(screen.getByRole("button", { name: "Home" }));
+    expect(nameInput).toHaveValue("Home");
+
+    // Typing a custom name and switching to Work keeps the custom name and saves it.
+    fireEvent.change(nameInput, { target: { value: "Hushh HQ" } });
+    fireEvent.click(screen.getByRole("button", { name: "Work" }));
+    expect(nameInput).toHaveValue("Hushh HQ");
+
+    fireEvent.click(screen.getByRole("button", { name: "Save location" }));
+    expect(baseProps.onSave).toHaveBeenCalledWith(
+      "work",
+      "Hushh HQ",
+      expect.any(Object),
+      "Kartavya Path, New Delhi, Delhi 110001, India",
+    );
+  });
+
+  it.each([false, true])(
+    "renders inline saveError above Save button and clears it on input change or close (details: %s)",
+    (collectAddressDetails) => {
+      const onClearSaveError = vi.fn();
+      render(
+        <SaveLocationModal
+          {...baseProps}
+          address="Kartavya Path, New Delhi, Delhi 110001, India"
+          collectAddressDetails={collectAddressDetails}
+          saveError="This place is already saved as Home."
+          onClearSaveError={onClearSaveError}
+        />,
+      );
+
+      const alert = screen.getByTestId("save-location-error");
+      expect(alert).toHaveAttribute("role", "alert");
+      expect(alert).toHaveTextContent("This place is already saved as Home.");
+
+      fireEvent.change(screen.getByLabelText(/Name it/i), {
+        target: { value: "My Office" },
+      });
+      expect(onClearSaveError).toHaveBeenCalledTimes(1);
+
+      fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
+      expect(onClearSaveError).toHaveBeenCalledTimes(2);
+    },
+  );
+
   it("atomically changes the captured place through authenticated suggestions", async () => {
     const onSearchPlaces = vi.fn().mockResolvedValue([
       {
@@ -1725,12 +1786,26 @@ describe("SaveLocationModal", () => {
       );
       expect(screen.getByLabelText("House or flat")).toBeInTheDocument();
       expect(screen.getByLabelText("Landmark")).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Home" })).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Work" })).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Other" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Home" })).toHaveAttribute(
+        "aria-pressed",
+        "false",
+      );
+      expect(screen.getByRole("button", { name: "Work" })).toHaveAttribute(
+        "aria-pressed",
+        "false",
+      );
+      expect(screen.getByRole("button", { name: "Other" })).toHaveAttribute(
+        "aria-pressed",
+        "false",
+      );
       expect(
         screen.queryByText("Private to you. Nothing is shared until you choose."),
       ).not.toBeInTheDocument();
+      // Do not silently pre-select Home in onboarding until the owner chooses.
+      expect(
+        screen.getByRole("button", { name: "Save & continue" }),
+      ).toBeDisabled();
+      fireEvent.click(screen.getByRole("button", { name: "Home" }));
       expect(
         screen.getByRole("button", { name: "Save & continue" }),
       ).toBeEnabled();
@@ -1780,10 +1855,11 @@ describe("SaveLocationModal", () => {
         .mockResolvedValueOnce(true);
       render(<SaveLocationModal {...unifiedProps({ onSave, compactOnboarding: compact, onboardingRouteId: "/one/location" })} />);
 
+      if (compact) fireEvent.click(screen.getByRole("button", { name: "Other", exact: true }));
+      if (!compact) fireEvent.click(screen.getByRole("button", { name: "Other" }));
       await waitFor(() =>
         expect(screen.getByRole("button", { name: "Save & continue" })).toBeEnabled(),
       );
-      if (compact) fireEvent.click(screen.getByRole("button", { name: "Other", exact: true }));
       if (compact) fireEvent.click(screen.getByRole("button", { name: "Edit address details" }));
       fireEvent.change(screen.getByLabelText("Address"), {
         target: { value: "12 Custom Road, Bengaluru 560001" },
@@ -1794,7 +1870,6 @@ describe("SaveLocationModal", () => {
       fireEvent.change(screen.getByLabelText("Landmark"), {
         target: { value: "Near the main gate" },
       });
-      if (!compact) fireEvent.click(screen.getByRole("button", { name: "Other" }));
       fireEvent.change(screen.getByLabelText("Name it"), {
         target: { value: " Parents' home " },
       });
@@ -1847,18 +1922,49 @@ describe("SaveLocationModal", () => {
         onComplete={() => {}}
         place={unifiedProps({ onSave })}
       />);
+      expect(screen.getByRole("button", { name: "Home" })).toHaveAttribute("aria-pressed", "false");
+      fireEvent.click(screen.getByRole("button", { name: "Home" }));
       await waitFor(() => expect(screen.getByRole("button", { name: "Save & continue" })).toBeEnabled());
       expect(screen.getByRole("button", { name: "Edit address details" })).toHaveAccessibleDescription(mapPickerMockState.picked.address);
       fireEvent.click(screen.getByRole("button", { name: "Save & continue" }));
       await screen.findByRole("button", { name: "Try saving again" });
-      expect(screen.queryByRole("heading", { name: "Find your circle" })).toBeNull();
+      expect(screen.queryByRole("heading", { name: "Build your circle" })).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: "Try saving again" }));
-      await screen.findByRole("heading", { name: "Find your circle" });
+      await screen.findByRole("heading", { name: "Build your circle" });
       fireEvent.click(screen.getByRole("button", { name: "Go back" }));
       await screen.findByRole("heading", { level: 1, name: "Save your first place" });
       fireEvent.click(screen.getByRole("button", { name: "Continue", exact: true }));
-      await screen.findByRole("heading", { name: "Find your circle" });
+      await screen.findByRole("heading", { name: "Build your circle" });
       expect(onSave).toHaveBeenCalledTimes(2);
+    });
+
+    it("renders the updated onboarding subtitle, left-aligned error, and 3-step recovery card when blocked", () => {
+      render(
+        <SaveLocationModal
+          {...unifiedProps({
+            compactOnboarding: true,
+            mapInitial: null,
+            address: null,
+            locationError: "Couldn't find your location.",
+            locationAccessBlocked: true,
+            onRequestLocation: vi.fn(),
+          })}
+        />,
+      );
+
+      expect(
+        screen.getByText(
+          "Save places like home and work. Then you can share your location and check in with one tap.",
+        ),
+      ).toBeInTheDocument();
+      // Do not show or pre-select Home before a location fix is captured.
+      expect(screen.queryByRole("button", { name: "Home" })).not.toBeInTheDocument();
+      const errorText = screen.getByText("Couldn't find your location.");
+      expect(errorText.className).toContain("text-left");
+      expect(screen.getByTestId("location-permission-recovery")).toBeInTheDocument();
+      expect(
+        screen.getByTestId("location-permission-recovery-steps").querySelectorAll("li"),
+      ).toHaveLength(3);
     });
   });
 });

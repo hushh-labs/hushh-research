@@ -117,6 +117,7 @@ export function IllustratedRequestContent({
       {...props}
       aria-describedby={props["aria-describedby"] ?? descriptionId}
       data-request-dialog={intent}
+      size={intent === "files" || intent === "card" ? "form" : props.size}
       data-request-success={success || undefined}
       className={cn(
         styles.frame,
