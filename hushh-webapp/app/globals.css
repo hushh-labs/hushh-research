@@ -12509,7 +12509,11 @@ html[data-workspace-fullscreen="true"] [data-slot="sheet-content"]:has([data-wor
 .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-header-region="identity"] p {
   justify-content: center;
 }
-.agent-chat-header[data-one-centered-header="true"] [data-agent-chat-header-region="identity"] > div:last-child {
+/* One pill for both headers: the centered web portrait and the native compact
+   row (which omits data-one-centered-header). 3px + 1px insets keep the 31px
+   label inside the 44px row; the agent edge inherits the 999px radius. */
+.agent-chat-header[data-one-centered-header="true"] [data-agent-chat-header-region="identity"] > div:last-child,
+.agent-chat-header[data-agent-header-layout="compact"] [data-agent-chat-header-region="identity"] > [data-agent-chat-identity-pill] {
   max-width: 100%;
   border-radius: 999px;
   padding: 3px 13px;
@@ -12524,7 +12528,8 @@ html[data-workspace-fullscreen="true"] [data-slot="sheet-content"]:has([data-wor
   backdrop-filter: blur(20px) saturate(125%);
 }
 
-.dark .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-header-region="identity"] > div:last-child {
+.dark .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-header-region="identity"] > div:last-child,
+.dark .agent-chat-header[data-agent-header-layout="compact"] [data-agent-chat-header-region="identity"] > [data-agent-chat-identity-pill] {
   background: color-mix(
     in srgb,
     var(--one-chat-canvas, var(--app-grouped-background, #0e0e10)) 88%,
