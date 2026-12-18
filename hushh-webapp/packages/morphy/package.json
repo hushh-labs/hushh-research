@@ -4,7 +4,6 @@
   "private": true,
   "description": "Morphy design system: design tokens, the physics library and primitive components for Hussh surfaces.",
   "license": "Apache-2.0",
-  "type": "module",
   "exports": {
     ".": "./src/index.ts",
     "./tokens": "./src/tokens/index.ts",
