@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { EditMemorySheet } from "@/components/files/edit-memory-sheet";
 import { FilesMarkdownDocumentSheet, type FilesMarkdownDocumentTarget } from "@/components/files/files-markdown-document-sheet";
 import {
   ChevronDown, ChevronRight, Download, FileText, FolderLock, History, Loader2, Pencil, Upload,
@@ -11,7 +12,6 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { morphyToast } from "@/lib/morphy-ux/morphy";
 import { CORE_AGENT_MARKDOWN_META, isCoreAgentMarkdownId, saveMemoryPage } from "@/lib/pkm/agent-core-markdown-files";
 import { loadMemoryV2Revisions, peekMarkdownMemory } from "@/lib/pkm/markdown-memory";
@@ -55,7 +55,7 @@ function MatchedLine({ line }: { line: MemorySearchLine }) {
   return <>{parts}{line.text.slice(at)}</>;
 }
 
-/** Hussh Shared memory: every page of the single memory.md, in the Personal wiki layout. */
+/** Confidential Sandbox memory: every page of the single memory.md, in the Personal wiki layout. */
 export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsumed }: {
   ownerId: string | undefined;
   /** A core file id (`memory.md`) or a page slug. */
@@ -70,8 +70,8 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
   const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [focusedFolder, setFocusedFolder] = useState<string | null>(null);
-  const [open, setOpen] = useState<"edit" | "history" | null>(null);
-  const [instruction, setInstruction] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [working, setWorking] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ ok: boolean; message: string } | null>(null);
   const [revisions, setRevisions] = useState<MemoryV2Revision[] | null>(null);
@@ -84,7 +84,7 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
   useEffect(() => {
     if (unlocked) return;
     job.current?.abort();
-    setTarget(null); setRevisions(null); setConfirmRestore(null); setOpen(null); setInstruction("");
+    setTarget(null); setRevisions(null); setConfirmRestore(null); setHistoryOpen(false); setEditing(false);
   }, [unlocked]);
 
   const { core, folders } = useMemo(() => groupMemoryPages(pages), [pages]);
@@ -140,13 +140,6 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
     return outcome.ok;
   }, []);
 
-  const askOne = useCallback((mode: "edit" | "import", text: string) => {
-    if (!ownerId || !vaultKey || !vaultOwnerToken) return Promise.resolve(false);
-    return run(mode === "edit" ? "One is updating your memory…" : "One is merging your file…", (signal) =>
-      updateMemoryWithOne({ userId: ownerId, vaultKey, vaultOwnerToken, mode, text, signal,
-        readToken: () => tokenRef.current() }));
-  }, [ownerId, vaultKey, vaultOwnerToken, run]);
-
   const importFile = useCallback(async (file: File) => {
     if (!/\.md$/i.test(file.name)) {
       setNotice({ ok: false, message: "Choose a single .md file." });
@@ -162,31 +155,34 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
       setNotice({ ok: false, message: "That file is empty." });
       return;
     }
-    await askOne("import", text);
-  }, [askOne]);
+    if (!ownerId || !vaultKey || !vaultOwnerToken) return;
+    await run("One is merging your file…", (signal) =>
+      updateMemoryWithOne({ userId: ownerId, vaultKey, vaultOwnerToken, mode: "import", text, signal,
+        readToken: () => tokenRef.current() }));
+  }, [ownerId, vaultKey, vaultOwnerToken, run]);
 
   const openHistory = useCallback(async () => {
-    if (open === "history") { setOpen(null); return; }
+    if (historyOpen) { setHistoryOpen(false); return; }
     if (!ownerId || !vaultKey || !vaultOwnerToken) return;
     const epoch = snapshotVaultSessionEpoch();
-    setOpen("history");
+    setHistoryOpen(true);
     setRevisions(null);
     try {
       const next = await loadMemoryV2Revisions({ userId: ownerId, vaultKey, vaultOwnerToken });
       if (isVaultSessionEpochCurrent(epoch)) setRevisions(next);
     } catch {
       if (!isVaultSessionEpochCurrent(epoch)) return;
-      setOpen(null);
+      setHistoryOpen(false);
       setNotice({ ok: false, message: "Could not open version history. Try again." });
     }
-  }, [open, ownerId, vaultKey, vaultOwnerToken]);
+  }, [historyOpen, ownerId, vaultKey, vaultOwnerToken]);
 
   const restore = (revision: MemoryV2Revision) => {
     setConfirmRestore(null);
     if (!ownerId || !vaultKey || !vaultOwnerToken) return;
     void run("Restoring…", async () => {
       const result = await restoreMemoryRevision({ userId: ownerId, vaultKey, vaultOwnerToken, revision });
-      if (result.success) setOpen(null);
+      if (result.success) setHistoryOpen(false);
       return { ok: result.success, message: result.success
         ? `Restored the version from ${formatSavedAt(revision.saved_at)}.`
         : result.message ?? "Could not restore that version." };
@@ -269,8 +265,8 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
               if (chosen && !disabled) void importFile(chosen);
             }}
           />
-          <Button type="button" variant="outline" size="compact" disabled={disabled} aria-expanded={open === "edit"}
-            onClick={() => setOpen((value) => (value === "edit" ? null : "edit"))}>
+          <Button type="button" variant="outline" size="compact" disabled={disabled} aria-haspopup="dialog"
+            onClick={() => { setTarget(null); setEditing(true); }}>
             <Pencil className="mr-1.5 size-3.5" aria-hidden="true" />
             Edit memory
           </Button>
@@ -278,7 +274,7 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
             <Upload className="mr-1.5 size-3.5" aria-hidden="true" />
             Import .md
           </Button>
-          <Button type="button" variant="outline" size="compact" disabled={disabled} aria-expanded={open === "history"}
+          <Button type="button" variant="outline" size="compact" disabled={disabled} aria-expanded={historyOpen}
             onClick={() => void openHistory()}>
             <History className="mr-1.5 size-3.5" aria-hidden="true" />
             History
@@ -290,37 +286,7 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
         </div>
       </div>
 
-      {open === "edit" ? (
-        <form
-          aria-label="Edit memory"
-          className="space-y-2 rounded-xl border p-3"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!instruction.trim() || disabled) return;
-            void askOne("edit", instruction).then((ok) => {
-              if (ok) { setInstruction(""); setOpen(null); }
-            });
-          }}
-        >
-          <label htmlFor="memory-edit-instruction" data-one-type-role="label" className="text-xs font-medium">
-            Tell One what to add, change or forget
-          </label>
-          <Textarea
-            id="memory-edit-instruction"
-            value={instruction}
-            rows={4}
-            disabled={Boolean(working)}
-            placeholder="For example: I moved to Pune. Forget my old gym schedule."
-            onChange={(event) => setInstruction(event.target.value)}
-          />
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="ghost" size="compact" disabled={Boolean(working)} onClick={() => setOpen(null)}>Close</Button>
-            <Button type="submit" size="compact" disabled={disabled || !instruction.trim()}>Update memory</Button>
-          </div>
-        </form>
-      ) : null}
-
-      {open === "history" ? (
+      {historyOpen ? (
         <section aria-label="Version history" className="divide-y overflow-hidden rounded-xl border">
           <p className="bg-muted/20 px-3 py-1.5 text-xs font-medium text-muted-foreground">Version history · last 20</p>
           {revisions === null ? (
@@ -456,6 +422,11 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
           return true;
         }}
       />
+
+      {ownerId && vaultKey ? (
+        <EditMemorySheet key={ownerId} open={editing} onOpenChange={setEditing} ownerId={ownerId}
+          vaultKey={vaultKey} getToken={getVaultOwnerToken} />
+      ) : null}
 
       <AlertDialog open={confirmRestore !== null} onOpenChange={(next) => { if (!next) setConfirmRestore(null); }}>
         <AlertDialogContent data-one-type-scale="16-14-12">

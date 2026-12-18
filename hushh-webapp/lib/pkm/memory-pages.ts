@@ -1,6 +1,6 @@
 /**
- * The owner's memory screen over the single paged memory.md (Hussh Shared).
- * Pure page helpers plus the few owner actions: ask One to edit, import,
+ * The owner's memory screen over the single paged memory.md (Confidential Sandbox owners).
+ * Pure page helpers plus the few owner actions: import,
  * restore a version and download.
  */
 import { ownerChatMemory } from "@/lib/agent/chat-memory-owner";
@@ -11,6 +11,7 @@ import {
   isMemoryV2CorePage, isMemoryV2Markdown, parseMemoryV2, repairMemoryV2, todayIso,
   type MemoryV2Page, type MemoryV2Revision,
 } from "@/lib/pkm/memory-v2";
+import { containsEveryWord, highlightWords, searchWords } from "@/lib/files/wiki/word-search";
 import { downloadFileBlob } from "@/lib/utils/native-download";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
@@ -42,19 +43,22 @@ export function memoryPagePreview(page: Pick<MemoryV2Page, "body">): string {
 export type MemorySearchLine = { number: number; text: string; ranges: Array<[number, number]> };
 export type MemorySearchResult = { page: MemoryV2Page; lines: MemorySearchLine[]; matches: number };
 
-/** Literal, case-insensitive search: exactly what was typed, line by line. */
+/** Whole-word search: "car" finds "my car", never "career". Every word must be somewhere on the page. */
 export function searchMemoryPages(pages: readonly MemoryV2Page[], query: string): MemorySearchResult[] {
-  const needle = query.trim();
-  if (!needle) return [];
-  const pattern = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu");
+  const words = searchWords(query);
+  if (!words.length) return [];
   return pages.flatMap((page) => {
-    const lines = page.body.split("\n").flatMap((text, index) => {
-      const ranges = [...text.matchAll(pattern)].map((hit): [number, number] => [hit.index, hit.index + hit[0].length]);
-      return ranges.length ? [{ number: index + 1, text, ranges }] : [];
+    if (!containsEveryWord(`${memoryPageFilename(page)}\n${page.body}`, words)) return [];
+    const lines = page.body.split("\n").flatMap((raw, index) => {
+      const ranges: Array<[number, number]> = [];
+      let at = 0;
+      for (const { text, hit } of highlightWords(raw, words)) {
+        if (hit) ranges.push([at, at + text.length]);
+        at += text.length;
+      }
+      return ranges.length ? [{ number: index + 1, text: raw.normalize("NFC"), ranges }] : [];
     });
-    const matches = lines.reduce((total, line) => total + line.ranges.length, 0);
-    const named = [...memoryPageFilename(page).matchAll(pattern)].length > 0;
-    return matches || named ? [{ page, lines, matches }] : [];
+    return [{ page, lines, matches: lines.reduce((total, line) => total + line.ranges.length, 0) }];
   });
 }
 
@@ -92,7 +96,7 @@ const FAILURES: Record<string, string> = {
 const pageNames = (slugs: readonly string[]) => slugs.map((slug) => `${slug}.md`).join(", ");
 
 /**
- * Edit memory box and .md import: the same LLM update, safety check and
+ * .md import: the same LLM update, safety check and
  * encrypted save as chat, with no chat reply. Returns the line to show.
  */
 export async function updateMemoryWithOne(params: MemoryAccess & {

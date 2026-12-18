@@ -96,7 +96,7 @@ export function createChatMemoryRuntime(deps: {
   }) => Promise<void>;
   onWithdrawn?: (input: { conversationId: string }) => Promise<void>;
   /**
-   * v2 selects the single paged memory.md (Hussh-managed hub). Absent or v1
+   * v2 selects the single paged memory.md (Confidential Sandbox). Absent or v1
    * keeps the classic document and every existing mirror unchanged.
    */
   memoryFormat?: () => Promise<ChatMemoryFormat>;

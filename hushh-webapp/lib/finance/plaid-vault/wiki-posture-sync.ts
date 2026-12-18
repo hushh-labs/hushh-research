@@ -12,6 +12,7 @@ import { sha256Hex, type WikiClaim, type WikiSourceRef } from "@/lib/files/wiki/
 import { SharedWikiKnowledgeWriter } from "@/lib/files/wiki/writer";
 import { ownerContentIsPrivate } from "@/lib/services/private-agent-specialist-chat";
 import { ApiService } from "@/lib/services/api-service";
+import { resolveMemoryFormat } from "@/lib/pkm/memory-format";
 import { CacheService, CACHE_KEYS } from "@/lib/services/cache-service";
 import { summarizePlaidVaultProjection, formatPlaidUsd } from "./projection-summary";
 import type { AccountRecord, FinancialDomain } from "./types";
@@ -319,6 +320,8 @@ export async function syncPlaidPostureToPersonalWiki(input: {
   vaultOwnerToken: string;
   financial?: FinancialDomain | Record<string, unknown> | null;
 }): Promise<boolean> {
+  // Sandbox owners have one memory.md and no Wiki; chat reads balances live.
+  if (await resolveMemoryFormat(input.userId) === "v2") return false;
   const cachedFinancial = CacheService.getInstance().get<Record<string, unknown>>(
     CACHE_KEYS.DOMAIN_DATA(input.userId, "financial"),
   );

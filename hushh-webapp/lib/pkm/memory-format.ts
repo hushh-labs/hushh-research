@@ -1,6 +1,7 @@
 /**
- * Which long-term memory format an owner uses. Hussh Shared owners use the one
- * paged memory.md (v2); Private Pod owners keep the classic document (v1).
+ * Which long-term memory format an owner uses. Confidential Sandbox owners use
+ * the one paged memory.md (v2); own-cloud owners keep the classic document (v1).
+ * An owner who already has a stored v2 document keeps it wherever they run.
  * Resolved once per unlocked vault session.
  */
 import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
@@ -14,22 +15,34 @@ export function peekMemoryFormat(userId: string | null | undefined): MemoryForma
   return userId && known?.userId === userId && known.epoch === snapshotVaultSessionEpoch() ? known.format : null;
 }
 
+/** A stored v2 document settles the question, even when hosting cannot be read. */
+export function noteStoredMemoryV2(userId: string): void {
+  if (peekMemoryFormat(userId) === "v2") return;
+  const epoch = snapshotVaultSessionEpoch();
+  known = { userId, epoch, format: "v2" };
+  resolved = { userId, epoch, format: Promise.resolve("v2") };
+}
+
 export function resolveMemoryFormat(userId: string): Promise<MemoryFormat> {
   const epoch = snapshotVaultSessionEpoch();
   if (resolved?.userId === userId && resolved.epoch === epoch) return resolved.format;
   const entry = {
     userId, epoch,
-    format: import("@/lib/services/private-agent-specialist-chat")
-      .then(({ ownerContentIsPrivate }) => ownerContentIsPrivate())
-      .then((isPrivate): MemoryFormat => {
-        const format = isPrivate ? "v1" : "v2";
-        if (resolved === entry) known = { userId, epoch, format };
+    format: import("@/lib/services/api-service")
+      .then(({ ApiService }) => ApiService.getPersonalAgentStatusForRouting())
+      .then((status): MemoryFormat => {
+        const settled = status.hostingMode === "hussh_pods" || status.hostingMode === "byoc";
+        const format = status.hostingMode === "hussh_pods" && status.deploymentTarget === "ace" ? "v2" : "v1";
+        if (resolved !== entry) return peekMemoryFormat(userId) ?? format;
+        // An agent that is still being set up has no final answer yet; ask again next time.
+        if (settled && status.deploymentTarget) known = { userId, epoch, format };
+        else resolved = null;
         return format;
       })
       .catch((): MemoryFormat => {
         // Unknown hosting never replaces a stored document; ask again next time.
         if (resolved === entry) resolved = null;
-        return "v1";
+        return peekMemoryFormat(userId) ?? "v1";
       }),
   };
   resolved = entry;

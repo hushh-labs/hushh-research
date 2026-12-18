@@ -58,13 +58,15 @@ beforeEach(() => {
 });
 
 describe("memory page helpers", () => {
-  it("finds exactly what was typed, with its line and page", () => {
+  it("finds whole words, with their line and page", () => {
     const pages = memoryPages(sample());
     const hits = searchMemoryPages(pages, "pune");
     expect(hits.map((hit) => [hit.page.slug, hit.matches, hit.lines[0]!.text])).toEqual([
       ["career-goals", 1, "- Interviewing in Pune"], ["health", 1, "- Runs daily in Pune"]]);
-    expect(searchMemoryPages(pages, "build tools")).toEqual([]);
-    expect(searchMemoryPages(pages, "a.c*(")).toEqual([]);
+    expect(searchMemoryPages(pages, "pun")).toEqual([]);
+    expect(searchMemoryPages(pages, "pune tools").map((hit) => hit.page.slug)).toEqual(["career-goals"]);
+    expect(searchMemoryPages(pages, "health").map((hit) => hit.page.slug)).toEqual(["health"]);
+    expect(searchMemoryPages(pages, "*(")).toEqual([]);
     expect(searchMemoryPages(pages, "  ")).toEqual([]);
   });
 
@@ -93,34 +95,18 @@ describe("MemoryPagesPanel", () => {
     const results = screen.getByTestId("memory-search-results");
     expect(results).toHaveTextContent("health.md");
     expect(results).not.toHaveTextContent("career-goals.md");
-    const mark = within(results).getByText("Runs daily");
+    const mark = within(results).getByText("daily");
     expect(mark.tagName).toBe("MARK");
     fireEvent.click(mark.closest("button")!);
     const sheet = await screen.findByTestId("files-markdown-document-sheet");
     expect(sheet.querySelector("[data-focus-line]")).toHaveTextContent("Runs daily in Pune");
   });
 
-  it("sends the Edit memory box to One and reports what changed", async () => {
+  it("opens the Edit memory chat", async () => {
     panel();
     await screen.findByTestId("memory-page-health");
     fireEvent.click(screen.getByRole("button", { name: "Edit memory" }));
-    fireEvent.change(screen.getByLabelText("Tell One what to add, change or forget"), { target: { value: "I swim now" } });
-    fireEvent.click(screen.getByRole("button", { name: "Update memory" }));
-    expect(await screen.findByTestId("memory-notice")).toHaveTextContent("Memory updated: health.md.");
-    expect(apply).toHaveBeenCalledWith({ mode: "edit", text: "I swim now", signal: expect.any(AbortSignal) });
-    expect(screen.queryByLabelText("Tell One what to add, change or forget")).toBeNull();
-  });
-
-  it("keeps the request and says so when nothing was changed", async () => {
-    apply.mockResolvedValue({ ok: true, changedPages: [], restoredPages: ["career-goals"] });
-    panel();
-    await screen.findByTestId("memory-page-health");
-    fireEvent.click(screen.getByRole("button", { name: "Edit memory" }));
-    const box = screen.getByLabelText("Tell One what to add, change or forget");
-    fireEvent.change(box, { target: { value: "tidy up" } });
-    fireEvent.click(screen.getByRole("button", { name: "Update memory" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Nothing was changed. career-goals.md was left as written.");
-    expect(box).toHaveValue("tidy up");
+    expect(await screen.findByTestId("edit-memory-sheet")).toHaveTextContent("What should I change?");
   });
 
   it("imports one .md file and refuses anything else", async () => {

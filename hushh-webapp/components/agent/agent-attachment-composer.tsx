@@ -188,7 +188,7 @@ export function AgentAttachmentLeadingControls({
     userId: ownerId, vaultKey: vaultKey ?? null, vaultOwnerToken: vaultOwnerToken ?? null,
     enabled: memoryFormat === "v2",
   });
-  // Hussh Shared: pages of the one memory.md. The core files are listed above them.
+  // Confidential Sandbox: pages of the one memory.md. The core files are listed above them.
   const shownWikiPages: WikiSummaryPage[] = memoryFormat === "v2"
     ? memoryPageList.filter((page) => !isMemoryV2CorePage(page.slug)).map((page) => ({
         pageId: page.slug, title: page.title, folder: page.folder ?? "notes",

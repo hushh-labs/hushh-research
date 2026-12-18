@@ -37,6 +37,7 @@ export async function admitsNativeCloudChat(
   locationChatConversation = false,
   visualMode?: typeof DEV_FINANCE_VISUAL_MODE,
   onWaking?: () => void,
+  onCapabilities?: (capabilities: { singleMemory: boolean }) => void,
 ): Promise<boolean> {
   const active = () => !signal?.aborted && isCurrent();
   const response = await sendWhileAgentWakes(
@@ -57,7 +58,9 @@ export async function admitsNativeCloudChat(
   const payload = await response.json().catch(() => null) as {
     nativeAdkChatVersion?: unknown; nativeFinanceVisualVersion?: unknown;
     nativeLocationChatReview?: unknown; nativeLocationChatConversation?: unknown;
+    singleMemoryVersion?: unknown;
   } | null;
+  onCapabilities?.({ singleMemory: payload?.singleMemoryVersion === 1 });
   const version = visualMode === DEV_FINANCE_VISUAL_MODE
     ? payload?.nativeFinanceVisualVersion : payload?.nativeAdkChatVersion;
   return isCurrent() && version === (visualMode === DEV_FINANCE_VISUAL_MODE ? 2 : 1) &&

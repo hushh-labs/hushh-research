@@ -73,7 +73,7 @@ export function ownerChatMemory(input: {
         }
       : null;
   };
-  // Hussh Shared owners use the single paged memory.md (v2); Private Pod owners keep v1.
+  // Confidential Sandbox owners use the single paged memory.md (v2); own-cloud owners keep v1.
   const memoryFormat = () => resolveMemoryFormat(input.userId);
 
   const resolveSharedWiki = async (options?: { initializeIfNeeded?: boolean }) => {
@@ -84,7 +84,7 @@ export function ownerChatMemory(input: {
     } catch {
       return null;
     }
-    // v2 (hub) owners keep memory in the single memory.md; the Wiki store is retired.
+    // v2 owners keep memory in the single memory.md; the Wiki store is retired.
     if ((await memoryFormat()) === "v2") return null;
     const { ensureActiveSharedWiki, peekActiveSharedWiki } = await import(
       "@/lib/files/wiki/active-shared-wiki"

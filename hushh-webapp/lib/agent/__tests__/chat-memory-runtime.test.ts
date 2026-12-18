@@ -373,7 +373,7 @@ it("retains a pending wiki batch until a verified retry without using classic me
   expect(mocks.replace).not.toHaveBeenCalled();
 });
 
-describe("paged memory (Hussh Shared)", () => {
+describe("paged memory (Confidential Sandbox)", () => {
   const paged = (rewrite: Rewrite, options = {}) => create(rewrite, { memoryFormat: async () => "v2" as const, ...options });
   const doc = (career: string) => spliceMemoryV2Page(emptyMemoryV2(), "career", `# Career\n\n${career}`);
 

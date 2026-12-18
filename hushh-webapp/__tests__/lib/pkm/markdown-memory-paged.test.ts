@@ -2,7 +2,10 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 
 const store = vi.hoisted(() => ({ data: null as Record<string, unknown> | null, format: "v2" as "v1" | "v2" }));
-vi.mock("@/lib/pkm/memory-format", () => ({ resolveMemoryFormat: async () => store.format }));
+const noted = vi.hoisted(() => vi.fn());
+const copy = vi.hoisted(() => vi.fn(async (_input: { userId: string; markdown: string; updatedAt: string | null }) => undefined));
+vi.mock("@/lib/pkm/memory-format", () => ({ resolveMemoryFormat: async () => store.format, noteStoredMemoryV2: noted }));
+vi.mock("@/lib/services/pod-memory-document-sync", () => ({ syncMemoryDocumentToPod: copy }));
 vi.mock("@/lib/services/personal-knowledge-model-service", () => ({ PersonalKnowledgeModelService: {
   lookupMutationCommits: vi.fn().mockResolvedValue([{ exists: false, dataVersion: null }]) } }));
 vi.mock("@/lib/services/secure-resource-cache-service", () => ({ SecureResourceCacheService: {
@@ -33,12 +36,15 @@ const confirmation = { confirmedByUser: true as const, surface: "chat" as const,
 const append = (facts: Parameters<typeof appendMarkdownMemoryFacts>[0]["facts"]) =>
   appendMarkdownMemoryFacts({ ...session, facts, confirmation });
 const reload = async () => { clearMarkdownMemory(); return (await loadMarkdownMemory(session))!; };
-const page = (slug: string) => readMemoryV2Page(String(store.data?.markdown), slug)?.body ?? "";
+type Slot = { markdown: string; _revisions?: unknown[]; _chat_memory?: unknown; _source_summaries?: unknown };
+const slot = () => store.data?._memory_v2 as Slot;
+const paged = (markdown: string) => ({ markdown: "", _memory_v2: { markdown } });
+const page = (slug_: string) => readMemoryV2Page(slot()?.markdown ?? "", slug_)?.body ?? "";
 
-beforeEach(() => { store.data = null; store.format = "v2"; publishValidatedAuthSessionOwner("owner"); });
+beforeEach(() => { vi.clearAllMocks(); store.data = null; store.format = "v2"; publishValidatedAuthSessionOwner("owner"); });
 afterEach(() => { clearMarkdownMemory(); publishValidatedAuthSessionOwner(null); });
 
-describe("Hussh Shared paged memory store", () => {
+describe("Confidential Sandbox paged memory store", () => {
   it("puts each kind of fact on the right page and never past a page marker", async () => {
     await append(["Likes tea", { text: "Prefers short replies", section: "Preferences" },
       { text: "Call the bank on Monday", section: "Commitments" }, "Legal name: Asha Rao"]);
@@ -49,7 +55,7 @@ describe("Hussh Shared paged memory store", () => {
   });
 
   it("uses the memory page even when its Facts heading is gone", async () => {
-    store.data = { markdown: spliceMemoryV2Page(spliceMemoryV2Page(emptyMemoryV2(), "memory", "# memory.md\n\n- Old"), "career", "# Career") };
+    store.data = paged(spliceMemoryV2Page(spliceMemoryV2Page(emptyMemoryV2(), "memory", "# memory.md\n\n- Old"), "career", "# Career"));
     await append(["Likes tea"]);
     expect(page("memory")).toContain("- Likes tea");
     expect(page("career")).toBe("# Career");
@@ -58,12 +64,12 @@ describe("Hussh Shared paged memory store", () => {
   it("updates a profile detail in place instead of leaving two values", async () => {
     await append(["Legal name: Asha"]);
     await append(["Legal name: Asha Rao"]);
-    expect(String(store.data?.markdown).match(/Legal name/g)).toHaveLength(1);
+    expect(slot().markdown.match(/Legal name/g)).toHaveLength(1);
     expect(page("identity")).toContain("- Legal name: Asha Rao");
   });
 
   it("corrects a fact on the page it already lives on", async () => {
-    store.data = { markdown: spliceMemoryV2Page(emptyMemoryV2(), "career", "# Career\n\n- Works at Acme\n- Likes design") };
+    store.data = paged(spliceMemoryV2Page(emptyMemoryV2(), "career", "# Career\n\n- Works at Acme\n- Likes design"));
     await append([{ text: "Works at Hussh", section: "Facts", mutation: { kind: "correct", target: "- Works at Acme" } }]);
     expect(page("career")).toBe("# Career\n\n- Works at Hussh\n- Likes design");
   });
@@ -87,17 +93,71 @@ describe("Hussh Shared paged memory store", () => {
     const memory = await reload();
     expect(markdownMemoryToAgentContext(memory).text).toBe("");
     expect(memory.sourceSummaries).toEqual({});
+    const old = structuredClone(store.data);
     await append(["New fact"]);
-    expect(String(store.data.markdown)).toContain("New fact");
-    expect(JSON.stringify([store.data.markdown, store.data._source_summaries])).not.toContain("Old");
+    expect(slot().markdown).toContain("New fact");
+    expect(JSON.stringify(slot())).not.toContain("Old");
+    // The classic document stays exactly as it was, so going back loses nothing.
+    expect(store.data).toMatchObject(old);
     expect((await reload()).markdown).toContain("New fact");
+  });
+
+  const claim = (key: string, decision: string, text: string) => ({ [key.repeat(64)]: { key: key.repeat(64), decision, text,
+    topic: "work", decided_at: "2026-12-01T00:00:00Z", basis: "owner_declaration" } });
+
+  it("carries onboarding answers into the fresh memory, and nothing a chat wrote", async () => {
+    store.data = { markdown: "# memory.md\n\n## Facts\n\n- Legal name: Asha Rao\n- Citizenship: India / IN\n- Gym code: blue\n- Likes tea\n",
+      _kyc_intake_completed_at: "2026-12-01T00:00:00Z",
+      _chat_memory: { version: 1, editGeneration: 2, conversations: { chat: ["m1"] }, requests: [] },
+      _pwm_claims: { ...claim("a", "accepted", "Founded a design studio"), ...claim("b", "rejected", "Plays polo") } };
+    const first = await reload();
+    expect(first.markdown).toContain("- Legal name: Asha Rao");
+    expect(first.markdown).toContain("- Citizenship: India / IN");
+    expect(first.markdown).toContain("- Founded a design studio");
+    expect(first.markdown).not.toMatch(/Gym code|Likes tea|polo/);
+    expect((await reload()).markdown).toBe(first.markdown);
+    // Chats already read stay read, so old chats are not poured into the new memory.
+    expect(first.chatMemoryCheckpoint?.conversations).toEqual({ chat: ["m1"] });
+    await append(["Moved to Pune"]);
+    expect(slot()._chat_memory).toMatchObject({ conversations: { chat: ["m1"] } });
+    expect(slot().markdown).toContain("- Legal name: Asha Rao");
+  });
+
+  it("keeps a whole pasted profile when nothing but setup has written memory", async () => {
+    store.data = { markdown: "# memory.md\n\n## Facts\n\n- Date of birth: 1999-02-03\n- Studies design\n- Old receipt\n",
+      _kyc_intake_completed_at: "2026-12-01T00:00:00Z",
+      _source_summaries: { [`gmail_receipt_radar:${"a".repeat(64)}`]: { observedAt: "2026-01-01T00:00:00Z", facts: ["Old receipt"] } } };
+    const { markdown } = await reload();
+    expect(markdown).toContain("- Studies design");
+    expect(markdown.match(/Date of birth/g)).toHaveLength(1);
+    expect(markdown).not.toContain("Old receipt");
+  });
+
+  it("uses the stored paged memory even when hosting says otherwise", async () => {
+    store.format = "v1";
+    store.data = { ...paged(spliceMemoryV2Page(emptyMemoryV2(), "career", "# Career\n\n- Likes design")), markdown: "# memory.md\n\n- Old fact\n" };
+    const memory = await reload();
+    expect(memory.markdown).toContain("Likes design");
+    expect(memory.markdown).not.toContain("Old fact");
+    expect(noted).toHaveBeenCalledWith("owner");
+  });
+
+  it("gives the sandbox the saved text after every save, and never on a plain read", async () => {
+    await reload();
+    expect(copy).not.toHaveBeenCalled();
+    await append(["Likes tea"]);
+    await vi.waitFor(() => expect(copy).toHaveBeenCalledWith({ userId: "owner", markdown: slot().markdown, updatedAt: "2026-12-18T00:00:00Z" }));
+    const before = (await reload()).markdown;
+    await replaceMarkdownMemoryDocument({ ...session, markdown: before.replace("Likes tea", "Likes coffee"),
+      expectedMarkdown: before, expectedPersisted: true, beforeEffect: async () => {} });
+    await vi.waitFor(() => expect(copy.mock.lastCall![0].markdown).toContain("Likes coffee"));
   });
 
   it("repairs a lost marker, or all of them, instead of resetting memory", async () => {
     await append(["Likes tea"]);
-    store.data!.markdown = String(store.data!.markdown).replace(/<!-- PAGE: memory.*-->\n/, "");
+    slot().markdown = slot().markdown.replace(/<!-- PAGE: memory.*-->\n/, "");
     expect((await reload()).markdown).toContain("- Likes tea");
-    store.data!.markdown = "# memory.md\n\n- Likes tea\n";
+    slot().markdown = "# memory.md\n\n- Likes tea\n";
     const repaired = (await reload()).markdown;
     expect(parseMemoryV2(repaired)).toMatchObject({ ok: true });
     expect(repaired).toContain("- Likes tea");
@@ -113,11 +173,12 @@ describe("Hussh Shared paged memory store", () => {
     expect(await loadMemoryV2Revisions(session)).toMatchObject([{ markdown: before, reason: "owner_edit" }]);
   });
 
-  it("leaves a Private Pod owner's classic document alone", async () => {
+  it("leaves an own-cloud owner's classic document alone", async () => {
     store.format = "v1";
     store.data = { markdown: "# memory.md\n\n## Facts\n\n- Old fact\n" };
     await append(["New fact"]);
     expect(store.data.markdown).toBe("# memory.md\n\n## Facts\n\n- Old fact\n\n- New fact\n");
-    expect(store.data._memory_format).toBeUndefined();
+    expect(store.data._memory_v2).toBeUndefined();
+    expect(copy).not.toHaveBeenCalled();
   });
 });

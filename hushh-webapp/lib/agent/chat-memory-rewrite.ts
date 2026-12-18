@@ -16,7 +16,7 @@ export async function rewriteChatMemory(
   session: ChatMemorySession,
   input: {
     currentMarkdown: string; messages: ChatMemoryMessage[]; maxTokens: number; signal?: AbortSignal;
-    /** v2: the paged one.memory.md.v2 document (Hussh-managed hub only). */
+    /** v2: the paged one.memory.md.v2 document (Confidential Sandbox owners). */
     format?: "v1" | "v2";
     mode?: "chat" | "edit" | "import";
   },
