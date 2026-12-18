@@ -14319,17 +14319,17 @@ class OneLocationAgentService:
             logger.warning("one_location.sos.test_audit_failed")
         if ordered_names:
             summary = (
-                f"Save My Soul test done: no location sent, contacts not alerted. "
+                f"SMS alert test done: no location sent, contacts not alerted. "
                 f"{len(ordered_names)} emergency contact{'s' if len(ordered_names) != 1 else ''} ready."
             )
         elif sms_ids:
             summary = (
-                "Save My Soul test done: no location sent, contacts not alerted. "
+                "SMS alert test done: no location sent, contacts not alerted. "
                 "Your emergency contacts are not yet ready to receive encrypted Location alerts."
             )
         else:
             summary = (
-                "Save My Soul test done: no location sent, contacts not alerted. "
+                "SMS alert test done: no location sent, contacts not alerted. "
                 "No emergency contacts configured yet — add at least one emergency contact before sending an alert."
             )
         return {
