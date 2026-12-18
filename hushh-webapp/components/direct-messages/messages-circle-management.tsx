@@ -242,6 +242,7 @@ function ManagementSession({ scope, circle, principal, isScopeCurrent, ...callba
         <DialogTitle>{circle ? "Circle members" : "Create circle"}</DialogTitle>
         <DialogDescription className="sr-only">{circle ? "Manage members without leaving this conversation." : "Create a circle and choose its members."}</DialogDescription>
       </DialogHeader>
+      <div className={circle ? "flex flex-col gap-3 px-5 py-4 sm:px-6 sm:py-5" : "flex flex-col gap-3 px-5 pb-5 sm:px-6 sm:pb-6"}>
       {circle ? <Button type="button" variant="plain" className="min-h-11 w-fit gap-1.5" disabled={busy} onClick={close}>
         <ArrowLeft className="size-4" aria-hidden="true" /> Back to chat
       </Button> : null}
@@ -261,6 +262,7 @@ function ManagementSession({ scope, circle, principal, isScopeCurrent, ...callba
         <Button type="button" variant="plain" className="min-h-11" disabled={busy || finishing}
           onClick={() => { if (creation.savedCircle) void complete(creation.savedCircle.id); }}>Open circle</Button>
       </div> : null}
+      </div>
     </TaskDialogContent>
   </Dialog>;
 }
