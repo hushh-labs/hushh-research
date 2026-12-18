@@ -7547,17 +7547,11 @@ html.native-android .ambient-chrome-mask.ambient-chrome-mask--bottom {
 }
 
 /* Keep Calendar content from showing through the account and tab controls: the header and tab bar are one
- * solid canvas-coloured strip with a 1px hairline under it, so nothing scrolls through a translucent mask. */
-html:not(.dark) [data-app-shell-root="true"]:has([data-calendar-account-board]) {
-  --calendar-chrome-surface: #f6f8fb;
-  --calendar-chrome-hairline: #e6eaf0;
-}
-html.dark [data-app-shell-root="true"]:has([data-calendar-account-board]) {
-  --calendar-chrome-hairline: rgb(255 255 255 / 0.1);
-}
+ * solid strip in exactly the page canvas colour, in Light and Dark, with no hairline or second tone under it,
+ * so nothing scrolls through a translucent mask and no seam shows where the header meets the page. */
 [data-app-shell-root="true"]:has([data-calendar-account-board]) [data-app-top-bar] {
-  background-color: var(--calendar-chrome-surface, var(--app-layout-surface, var(--background)));
-  box-shadow: 0 1px 0 var(--calendar-chrome-hairline, transparent);
+  background-color: var(--app-layout-surface, var(--background));
+  box-shadow: none;
 }
 /* The strip above is the whole header. The dim veil that fades in under the top mask once cards scroll past it would
  * draw a translucent grey band beneath that crisp edge, so Calendar does not draw it. */
