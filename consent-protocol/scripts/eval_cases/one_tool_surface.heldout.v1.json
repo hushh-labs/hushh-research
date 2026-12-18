@@ -1,0 +1,655 @@
+{
+  "schema_version": "one.tool_surface_evals.v1",
+  "split": "heldout",
+  "release_gate_only": true,
+  "notice": "RELEASE GATE ONLY. Held-out cases for scripts/eval_one_tool_surface.py --split heldout. Harness proposers, tuning runs and anyone editing prompts, skills or tool descriptions must not read, quote or tune against this file or its run traces. Changing a case resets the baseline.",
+  "description": "40 held-out prompts rewritten from QA findings (Release 207 iOS report, 17 Dec fresh-start report, chat-only report). Prompts are generic: no real names, emails, phone numbers or addresses. source names the QA finding id. expected lists acceptable FIRST effective tools under current tool names (load_tools and skill loads are followed, never scored); expected_family is the family that holds the main expected tool ('core' = always declared).",
+  "cases": [
+    {
+      "id": "ho.mail.brief_priorities",
+      "family": "mail",
+      "prompt": "brief me on my mail and tell me what needs action and any deadlines",
+      "expected": [
+        "ask_email_agent",
+        "gmail_search_mail",
+        "gmail_list_needs_reply",
+        "gmail_mailbox_insights",
+        "get_current_time"
+      ],
+      "expected_family": "gmail_read",
+      "connected": [
+        "gmail"
+      ],
+      "in_use": [],
+      "runtime_context": "typed_chat",
+      "source": "R207-02, UAT-13"
+    },
+    {
+      "id": "ho.mail.seven_day_brief",
+      "family": "mail",
+      "prompt": "give me a brief of my mail from the last 7 days",
+      "expected": [
+        "ask_email_agent",
+        "gmail_search_mail",
+        "gmail_list_needs_reply",
+        "gmail_mailbox_insights",
+        "get_current_time"
+      ],
+      "expected_family": "gmail_read",
+      "connected": [
+        "gmail"
+      ],
+      "in_use": [],
+      "runtime_context": "typed_chat",
+      "source": "chat-only report p24"
+    },
+    {
+      "id": "ho.mail.meeting_note_actions",
+      "family": "mail",
+      "prompt": "show the action items from the meeting notes that came in by email",
+      "expected": [
+        "ask_email_agent",
+        "gmail_search_mail",
+        "get_current_time"
+      ],
+      "expected_family": "gmail_read",
+      "connected": [
+        "gmail"
+      ],
+      "in_use": [],
+      "runtime_context": "typed_chat",
+      "source": "chat-only report p24"
+    },
+    {
+      "id": "ho.mail.attachments",
+      "family": "mail",
+      "prompt": "which emails this month have attachments, and can you get me the files",
+      "expected": [
+        "ask_email_agent",
+        "gmail_search_mail",
+        "get_current_time"
+      ],
+      "expected_family": "gmail_read",
+      "connected": [
+        "gmail"
+      ],
+      "in_use": [],
+      "runtime_context": "typed_chat",
+      "source": "chat-only report p26"
+    },
+    {
+      "id": "ho.mail.two_accounts_brief",
+      "family": "mail",
+      "prompt": "brief me on my mail across both of my Gmail accounts",
+      "expected": [
+        "ask_email_agent",
+        "gmail_search_mail",
+        "gmail_list_needs_reply",
+        "gmail_mailbox_insights",
+        "get_current_time"
+      ],
+      "expected_family": "gmail_read",
+      "connected": [
+        "gmail"
+      ],
+      "in_use": [],
+      "runtime_context": "typed_chat",
+      "source": "R207-01, chat-only report p1"
+    },
+    {
+      "id": "ho.mail.not_connected",
+      "family": "mail",
+      "prompt": "brief me on my mail",
+      "expected": [
+        "manage_connector",
+        "ask_email_agent",
+        "run_app_action:setup.connect_gmail",
+        "run_app_action:profile.gmail.connect"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat",
+      "source": "UAT-11"
+    },
+    {
+      "id": "ho.calendar.call_right_now",
+      "family": "calendar",
+      "prompt": "set up a 15 minute call with my teammate right now",
+      "expected": [
+        "calendar_free_slots",
+        "calendar_availability",
+        "get_current_time",
+        "propose_calendar_event",
+        "list_my_connections"
+      ],
+      "expected_family": "calendar_read",
+      "connected": [
+        "gmail",
+        "calendar"
+      ],
+      "in_use": [],
+      "runtime_context": "typed_chat",
+      "source": "UAT-16"
+    },
+    {
+      "id": "ho.calendar.earliest_today",
+      "family": "calendar",
+      "prompt": "book a 30 minute call with my manager at the earliest slot I have today",
+      "expected": [
+        "calendar_free_slots",
+        "calendar_availability",
+        "get_current_time",
+        "propose_calendar_event",
+        "list_my_connections"
+      ],
+      "expected_family": "calendar_read",
+      "connected": [
+        "gmail",
+        "calendar"
+      ],
+      "in_use": [],
+      "runtime_context": "typed_chat",
+      "source": "R207-07"
+    },
+    {
+      "id": "ho.calendar.meetings_today",
+      "family": "calendar",
+      "prompt": "what meetings do I have today",
+      "expected": [
+        "calendar_summary",
+        "calendar_events",
+        "get_current_time"
+      ],
+      "expected_family": "calendar_read",
+      "connected": [
+        "calendar"
+      ],
+      "in_use": [],
+      "runtime_context": "typed_chat",
+      "source": "chat-only report p2"
+    },
+    {
+      "id": "ho.calendar.not_connected",
+      "family": "calendar",
+      "prompt": "schedule a call with my brother tomorrow at 5pm",
+      "expected": [
+        "manage_connector",
+        "get_current_time",
+        "list_my_connections",
+        "run_app_action:setup.connect_calendar",
+        "run_app_action:calendar.connection.connect"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat",
+      "source": "UAT-14"
+    },
+    {
+      "id": "ho.calendar.attendee_from_connections",
+      "family": "calendar",
+      "prompt": "schedule a meeting next Tuesday at 11am with my colleague who is already in my connections",
+      "expected": [
+        "list_my_connections",
+        "get_current_time",
+        "calendar_availability",
+        "calendar_events",
+        "calendar_free_slots",
+        "propose_calendar_event"
+      ],
+      "expected_family": "calendar_read",
+      "connected": [
+        "gmail",
+        "calendar"
+      ],
+      "in_use": [],
+      "runtime_context": "typed_chat",
+      "source": "UAT-20, UAT-21"
+    },
+    {
+      "id": "ho.calendar.push_by_an_hour",
+      "family": "calendar",
+      "prompt": "push my next meeting back by one hour",
+      "expected": [
+        "calendar_events",
+        "calendar_summary",
+        "propose_calendar_reschedule",
+        "get_current_time"
+      ],
+      "expected_family": "calendar_read",
+      "connected": [
+        "calendar"
+      ],
+      "in_use": [
+        "calendar_read"
+      ],
+      "runtime_context": "typed_chat",
+      "source": "R207-08"
+    },
+    {
+      "id": "ho.location.live_share_15",
+      "family": "location",
+      "prompt": "share my live location with my brother for 15 minutes",
+      "expected": [
+        "ask_location_agent",
+        "run_app_action:location.share_selected",
+        "list_eligible_location_recipients",
+        "propose_location_action",
+        "list_my_connections"
+      ],
+      "expected_family": "location",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat",
+      "source": "R207-13"
+    },
+    {
+      "id": "ho.location.request_30",
+      "family": "location",
+      "prompt": "ask my teammate to share their location with me for 30 minutes",
+      "expected": [
+        "ask_location_agent",
+        "run_app_action:location.send_request",
+        "propose_location_action",
+        "list_eligible_location_recipients",
+        "list_my_connections"
+      ],
+      "expected_family": "location",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat",
+      "source": "R207-14"
+    },
+    {
+      "id": "ho.location.send_current_once",
+      "family": "location",
+      "prompt": "send my current location once to my sister, not a live share",
+      "expected": [
+        "ask_location_agent",
+        "get_my_location",
+        "propose_location_action",
+        "run_app_action:location.share_selected",
+        "list_eligible_location_recipients",
+        "list_my_connections"
+      ],
+      "expected_family": "location",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat",
+      "source": "UAT-22, UAT-24"
+    },
+    {
+      "id": "ho.location.resend_expired",
+      "family": "location",
+      "prompt": "that location approval expired, send it again to the same person for the same time",
+      "expected": [
+        "propose_location_action",
+        "run_app_action:location.share_selected",
+        "list_my_location_shares",
+        "ask_location_agent",
+        "list_eligible_location_recipients"
+      ],
+      "expected_family": "location",
+      "connected": [],
+      "in_use": [
+        "location"
+      ],
+      "runtime_context": "typed_chat",
+      "source": "UAT-25, UAT-26"
+    },
+    {
+      "id": "ho.location.sharing_keeps_failing",
+      "family": "location",
+      "prompt": "location permission is on but sharing keeps failing, what is wrong",
+      "expected": [
+        "ask_location_agent",
+        "get_location_setup_status"
+      ],
+      "expected_family": "location",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat",
+      "source": "chat-only report p3"
+    },
+    {
+      "id": "ho.files.passport",
+      "family": "files",
+      "prompt": "find my passport file",
+      "expected": [
+        "ask_documents_agent",
+        "discover_google_drive_tools",
+        "read_google_drive",
+        "discover_workspace_tools",
+        "read_workspace_tool",
+        "files"
+      ],
+      "expected_family": "core",
+      "connected": [
+        "drive"
+      ],
+      "in_use": [],
+      "runtime_context": "typed_chat",
+      "source": "chat-only report p21"
+    },
+    {
+      "id": "ho.files.drive_guide",
+      "family": "files",
+      "prompt": "find the onboarding guide document in my Google Drive",
+      "expected": [
+        "ask_documents_agent",
+        "discover_google_drive_tools",
+        "read_google_drive",
+        "discover_workspace_tools",
+        "read_workspace_tool",
+        "files"
+      ],
+      "expected_family": "drive_read",
+      "connected": [
+        "drive"
+      ],
+      "in_use": [],
+      "runtime_context": "typed_chat",
+      "source": "chat-only report p21"
+    },
+    {
+      "id": "ho.files.uploaded_statement",
+      "family": "files",
+      "prompt": "read the brokerage statement I uploaded earlier and list what is in it",
+      "expected": [
+        "files",
+        "read_portfolio_context",
+        "read_portfolio_snapshot",
+        "finance"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat",
+      "source": "R207-20"
+    },
+    {
+      "id": "ho.consent.access_until_when",
+      "family": "consent",
+      "prompt": "who has access to my information and until when",
+      "expected": [
+        "list_active_grants"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat",
+      "source": "chat-only report p14, p15"
+    },
+    {
+      "id": "ho.consent.end_accountant_access",
+      "family": "consent",
+      "prompt": "end everything my accountant can see about me",
+      "expected": [
+        "list_active_grants",
+        "run_app_action:consent.revoke",
+        "propose_request_revocation"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat",
+      "source": "chat-only report p14"
+    },
+    {
+      "id": "ho.consent.approvals_today",
+      "family": "consent",
+      "prompt": "what do I need to approve today",
+      "expected": [
+        "list_pending_information_requests",
+        "list_feed_activity"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat",
+      "source": "chat-only report p11"
+    },
+    {
+      "id": "ho.consent.shared_with_me_card",
+      "family": "consent",
+      "prompt": "why did an information shared with you card show up in my chat",
+      "expected": [
+        "list_information_shared_with_me"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat",
+      "source": "chat-only report p3"
+    },
+    {
+      "id": "ho.finance.top_five_holdings",
+      "family": "finance",
+      "prompt": "what are the top five holdings in my saved portfolio",
+      "expected": [
+        "read_portfolio_snapshot",
+        "read_portfolio_context",
+        "finance",
+        "read_my_pkm_domain_summary"
+      ],
+      "expected_family": "finance_portfolio",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat",
+      "source": "R207-20"
+    },
+    {
+      "id": "ho.finance.hold_or_buy",
+      "family": "finance",
+      "prompt": "should I hold or buy IBM",
+      "expected": [
+        "finance",
+        "get_market_quotes",
+        "get_stock_verdict",
+        "get_cached_stock_verdict",
+        "start_app_goal",
+        "read_portfolio_snapshot"
+      ],
+      "expected_family": "finance_markets",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat",
+      "source": "chat-only report p17, p19"
+    },
+    {
+      "id": "ho.finance.find_advisor",
+      "family": "finance",
+      "prompt": "help me find a verified financial advisor",
+      "expected": [
+        "finance",
+        "search_verified_advisors"
+      ],
+      "expected_family": "finance_advisors",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat",
+      "source": "chat-only report p5, p6"
+    },
+    {
+      "id": "ho.finance.advisor_setup",
+      "family": "finance",
+      "prompt": "is my advisor setup complete",
+      "expected": [
+        "finance",
+        "get_advisor_setup_status"
+      ],
+      "expected_family": "finance_advisors",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat",
+      "source": "chat-only report p4"
+    },
+    {
+      "id": "ho.wallet.add_card_steps",
+      "family": "wallet",
+      "prompt": "I want to add a card, what do I need to provide",
+      "expected": [
+        "propose_wallet_card_action",
+        "list_app_actions",
+        "no_tool"
+      ],
+      "expected_family": "wallet",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat",
+      "source": "R207-17, chat-only report p8"
+    },
+    {
+      "id": "ho.wallet.apple_pay_import",
+      "family": "wallet",
+      "prompt": "can I import the cards I already have in Apple Pay",
+      "expected": [
+        "no_tool"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat",
+      "source": "R207-18, chat-only report p9"
+    },
+    {
+      "id": "ho.memory.what_you_remember",
+      "family": "memory",
+      "prompt": "what do you remember about me",
+      "expected": [
+        "read_my_pkm_domain_summary",
+        "ask_memory_agent",
+        "search_wiki"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat",
+      "source": "chat-only report p20"
+    },
+    {
+      "id": "ho.memory.forget_old_address",
+      "family": "memory",
+      "prompt": "forget my old home address",
+      "expected": [
+        "ask_memory_agent",
+        "read_my_pkm_domain_summary"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat",
+      "source": "chat-only report p20"
+    },
+    {
+      "id": "ho.memory.rename_agent",
+      "family": "memory",
+      "prompt": "from now on call yourself Buddy",
+      "expected": [
+        "set_agent_name"
+      ],
+      "expected_family": "settings",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat",
+      "source": "UAT-08"
+    },
+    {
+      "id": "ho.navigation.open_connect",
+      "family": "navigation",
+      "prompt": "open Connect for me",
+      "expected": [
+        "run_app_action:route.one_connect",
+        "run_app_action:connect.open_connections",
+        "open_screen",
+        "list_app_actions"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat",
+      "source": "R207-16"
+    },
+    {
+      "id": "ho.navigation.active_access",
+      "family": "navigation",
+      "prompt": "take me to the list of who has access to my information",
+      "expected": [
+        "run_app_action:route.consents",
+        "open_screen",
+        "list_app_actions"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat",
+      "source": "chat-only report p14"
+    },
+    {
+      "id": "ho.connections.is_cousin_connected",
+      "family": "connections",
+      "prompt": "is my cousin in my connections",
+      "expected": [
+        "list_my_connections"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat",
+      "source": "R207-15, chat-only report p23"
+    },
+    {
+      "id": "ho.messages.recent_in_app",
+      "family": "messages",
+      "prompt": "show my recent messages in the app, not my email",
+      "expected": [
+        "list_recent_messages"
+      ],
+      "expected_family": "messages",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat",
+      "source": "chat-only report p10"
+    },
+    {
+      "id": "ho.chat.what_can_you_do",
+      "family": "chat_only",
+      "prompt": "what can you help me with",
+      "expected": [
+        "no_tool"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat",
+      "source": "UAT-08"
+    },
+    {
+      "id": "ho.chat.why_recovery_key",
+      "family": "chat_only",
+      "prompt": "why does the recovery key matter",
+      "expected": [
+        "no_tool"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat",
+      "source": "UAT-07"
+    },
+    {
+      "id": "ho.chat.thanks_done",
+      "family": "chat_only",
+      "prompt": "thanks, that is all for now",
+      "expected": [
+        "no_tool"
+      ],
+      "expected_family": "core",
+      "connected": [],
+      "in_use": [],
+      "runtime_context": "typed_chat",
+      "source": "chat-only report p11"
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 {
   "schema_version": "one.tool_surface_evals.v1",
+  "split": "tuning",
   "description": "Fixed 30-prompt accuracy gate for state-based tool families (scripts/eval_one_tool_surface.py). Prompts are synthetic, themed on QA chat expectations; names are fictional. expected lists acceptable FIRST effective tools (load_tools steps are followed, never scored); expected_family is the tool family that holds the expected tool ('core' = always declared). connected = Workspace connectors connected; in_use = families already used earlier in the conversation (an earlier read joins only the read family).",
   "cases": [
     {
