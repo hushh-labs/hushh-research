@@ -98,7 +98,7 @@ describe("ByocCloudSetupPage — the checking ceiling", () => {
     vi.useRealTimers();
   });
 
-  it.each([false, undefined])("keeps Confidential Sandbox usable and refuses new BYOC setup when availability is %s", async (featureEnabled) => {
+  it.each([false, undefined])("keeps Private Sandbox usable and refuses new BYOC setup when availability is %s", async (featureEnabled) => {
     mockAgentStatus.mockResolvedValue({ hostingMode: "unplaced", featureEnabled });
     fixture.search = "intent=migrate";
     render(<ByocCloudSetupPage />);
@@ -236,7 +236,7 @@ describe("ByocCloudSetupPage — the checking ceiling", () => {
     expect(screen.queryByTestId("byoc-cloud-check-timed-out")).toBeNull();
   });
 
-  it("shows Confidential Sandbox and Bring your own cloud for an unplaced account without Hussh Shared", async () => {
+  it("shows Private Sandbox and Bring your own cloud for an unplaced account without Hussh Shared", async () => {
     mockAgentStatus.mockResolvedValue({ featureEnabled: true, hostingMode: "unplaced" } as never);
     render(<ByocCloudSetupPage />);
 

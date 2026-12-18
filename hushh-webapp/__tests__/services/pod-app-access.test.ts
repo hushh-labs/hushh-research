@@ -436,7 +436,7 @@ it("seals an AI selection to the hub-signed key of the addressed pod, and refuse
     .rejects.toThrow('POD_CONNECTOR_REQUEST_REFUSED');
 });
 
-it("enforces unified ACE Confidential Sandbox custody across iOS, Android, and Web and auto-refreshes stale bindings", async () => {
+it("enforces unified ACE Private Sandbox custody across iOS, Android, and Web and auto-refreshes stale bindings", async () => {
   const issuer = generateKeyPairSync("ed25519");
   const issuerRaw = issuer.publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("base64");
   const x25519 = { name: "X25519" } as unknown as AlgorithmIdentifier;
@@ -510,7 +510,7 @@ it("enforces unified ACE Confidential Sandbox custody across iOS, Android, and W
     scopes: ["openid", "email", scope],
   });
 
-  // 1. Stale GET binding auto-refreshes via POST and allows iOS Gmail on ACE Confidential Sandbox.
+  // 1. Stale GET binding auto-refreshes via POST and allows iOS Gmail on ACE Private Sandbox.
   await ownerPodRequest(
     "connectors/gmail",
     { method: "PUT", body: JSON.stringify(baseLogin("hussh_ios", "https://www.googleapis.com/auth/gmail.modify")) },
@@ -519,7 +519,7 @@ it("enforces unified ACE Confidential Sandbox custody across iOS, Android, and W
   expect(postCount).toBe(1);
   expect(fetch).toHaveBeenCalledOnce();
 
-  // 2. Fresh GET binding allows Android Calendar and Web Drive on ACE Confidential Sandbox with no POST refresh.
+  // 2. Fresh GET binding allows Android Calendar and Web Drive on ACE Private Sandbox with no POST refresh.
   getPodKeyId = "podk_fresh";
   fetch.mockClear();
   await ownerPodRequest(
