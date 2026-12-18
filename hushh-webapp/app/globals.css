@@ -998,6 +998,12 @@ html.native-keyboard-inset.kb-open
   --app-shell-standard: 90rem;
   --app-shell-expanded: 96rem;
   --top-systembar-row-gap: 4px;
+  /* One top veil for every scrolled surface, matched to a native feel: a soft
+   * tint plus a light progressive blur that ends just below the floating bar. */
+  --top-veil-dim: 0.12;
+  --top-veil-dim-dark: 0.32;
+  --top-veil-blur: 8px;
+  --top-veil-skirt: 12px;
   --top-shell-row-gap: var(--top-systembar-row-gap);
   --top-shell-reserved-height: calc(
     var(--top-inset) + var(--top-systembar-row-gap) + var(--top-bar-h) +
@@ -7280,27 +7286,33 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
 
 /* Seamless edge-to-edge top dimming veil unified with Agent Chat (.agent-chat-header::before):
  * 0% dim at rest (scrollTop = 0), transitioning smoothly into a noticeably darker
- * color-neutral scrim (0.38 neutral dim in Light, 0.92 deep obsidian dim in Dark)
- * so scrolled cards recede and floating navbar controls maintain crisp contrast. */
+ * subtle color-neutral dim with a light progressive blur (--top-veil-*), held
+ * under the status bar and controls and gone 12px below the bar, so scrolled
+ * content recedes without a heavy band. Controls carry their own contrast. */
 .ambient-chrome-mask--top::after {
   content: "";
   position: absolute;
-  inset: 0;
+  inset: 0 0 auto 0;
+  height: min(100%, calc(var(--top-shell-reserved-height, 100%) + var(--top-veil-skirt, 12px)));
   pointer-events: none;
   opacity: var(--infinity-shell-top-edge, 0);
   transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
-  --top-chrome-dim: 0.38;
+  --top-chrome-dim: var(--top-veil-dim, 0.12);
   background: linear-gradient(
     to bottom,
     rgb(0 0 0 / var(--top-chrome-dim)) 0%,
-    rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.82)) 42%,
-    rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.42)) 76%,
+    rgb(0 0 0 / var(--top-chrome-dim)) 34%,
+    rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.45)) 68%,
     rgb(0 0 0 / 0) 100%
   );
+  -webkit-backdrop-filter: blur(var(--top-veil-blur, 8px));
+  backdrop-filter: blur(var(--top-veil-blur, 8px));
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 45%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 45%, transparent 100%);
 }
 
 .dark .ambient-chrome-mask--top::after {
-  --top-chrome-dim: 0.92;
+  --top-chrome-dim: var(--top-veil-dim-dark, 0.32);
 }
 
 .ambient-chrome-mask--top-with-tabs {
@@ -7483,7 +7495,7 @@ html.dark [data-app-shell-root="true"]:has([data-calendar-account-board]) {
     --top-shell-mask-solid-height,
     var(--top-shell-reserved-height, 60px)
   );
-  --infinity-top-feather: calc(var(--top-fade-active, 22px) + 20px);
+  --infinity-top-feather: var(--top-veil-skirt, 12px);
   --infinity-top-span: calc(
     var(--infinity-top-chrome) + var(--infinity-top-feather)
   );
@@ -7501,8 +7513,10 @@ html.dark [data-app-shell-root="true"]:has([data-calendar-account-board]) {
  * At the bottom, canonical root Chat portals its composer into AppBottomShell,
  * so --app-bottom-shell-height already equals the exact top of the composer. */
 [data-one-transcript-viewport="true"] {
-  --infinity-top-chrome: calc(var(--agent-chat-header-safe-top, 0px) + 28px);
-  --infinity-top-feather: 64px;
+  --infinity-top-chrome: calc(
+    var(--agent-chat-header-safe-top, 0px) + var(--one-chat-top-bar-height, 56px)
+  );
+  --infinity-top-feather: var(--top-veil-skirt, 12px);
   --infinity-top-span: calc(
     var(--infinity-top-chrome) + var(--infinity-top-feather)
   );
@@ -7539,6 +7553,13 @@ html.dark [data-app-shell-root="true"]:has([data-calendar-account-board]) {
   --infinity-cut-2: 1;
   --infinity-cut-3: 0.92;
   --infinity-cut-4: 0.45;
+  /* Top edge only: content stays faintly visible under the floating bar and
+   * the top veil (tint plus blur) does the receding, as on native. */
+  --infinity-top-cut-0: 0.72;
+  --infinity-top-cut-1: 0.6;
+  --infinity-top-cut-2: 0.42;
+  --infinity-top-cut-3: 0.22;
+  --infinity-top-cut-4: 0.08;
 }
 
 .dark {
@@ -7555,14 +7576,14 @@ html.dark [data-app-shell-root="true"]:has([data-calendar-account-board]) {
   mask-mode: alpha;
   -webkit-mask-image: linear-gradient(
     to bottom,
-    rgba(0, 0, 0, calc(1 - var(--infinity-mask-top-edge))) 0px,
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-1, 0.96) * var(--infinity-mask-top-edge)))
+    rgba(0, 0, 0, calc(1 - var(--infinity-top-cut-0, 1) * var(--infinity-mask-top-edge))) 0px,
+    rgba(0, 0, 0, calc(1 - var(--infinity-top-cut-1, 0.96) * var(--infinity-mask-top-edge)))
       calc(var(--infinity-top-span, 40px) * 0.24),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-2, 0.84) * var(--infinity-mask-top-edge)))
+    rgba(0, 0, 0, calc(1 - var(--infinity-top-cut-2, 0.84) * var(--infinity-mask-top-edge)))
       calc(var(--infinity-top-span, 40px) * 0.48),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-3, 0.54) * var(--infinity-mask-top-edge)))
+    rgba(0, 0, 0, calc(1 - var(--infinity-top-cut-3, 0.54) * var(--infinity-mask-top-edge)))
       calc(var(--infinity-top-span, 40px) * 0.72),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-4, 0.20) * var(--infinity-mask-top-edge)))
+    rgba(0, 0, 0, calc(1 - var(--infinity-top-cut-4, 0.20) * var(--infinity-mask-top-edge)))
       calc(var(--infinity-top-span, 40px) * 0.88),
     #000
       var(--infinity-top-span, 40px),
@@ -7580,14 +7601,14 @@ html.dark [data-app-shell-root="true"]:has([data-calendar-account-board]) {
   );
   mask-image: linear-gradient(
     to bottom,
-    rgba(0, 0, 0, calc(1 - var(--infinity-mask-top-edge))) 0px,
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-1, 0.96) * var(--infinity-mask-top-edge)))
+    rgba(0, 0, 0, calc(1 - var(--infinity-top-cut-0, 1) * var(--infinity-mask-top-edge))) 0px,
+    rgba(0, 0, 0, calc(1 - var(--infinity-top-cut-1, 0.96) * var(--infinity-mask-top-edge)))
       calc(var(--infinity-top-span, 40px) * 0.24),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-2, 0.84) * var(--infinity-mask-top-edge)))
+    rgba(0, 0, 0, calc(1 - var(--infinity-top-cut-2, 0.84) * var(--infinity-mask-top-edge)))
       calc(var(--infinity-top-span, 40px) * 0.48),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-3, 0.54) * var(--infinity-mask-top-edge)))
+    rgba(0, 0, 0, calc(1 - var(--infinity-top-cut-3, 0.54) * var(--infinity-mask-top-edge)))
       calc(var(--infinity-top-span, 40px) * 0.72),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-4, 0.20) * var(--infinity-mask-top-edge)))
+    rgba(0, 0, 0, calc(1 - var(--infinity-top-cut-4, 0.20) * var(--infinity-mask-top-edge)))
       calc(var(--infinity-top-span, 40px) * 0.88),
     #000
       var(--infinity-top-span, 40px),
@@ -12530,7 +12551,7 @@ html.native-android [data-agent-settled-row="true"] {
 
 [data-one-chat-split-section="true"] {
   --one-chat-top-bar-height: 56px;
-  --one-chat-top-fade-skirt: 22px;
+  --one-chat-top-fade-skirt: var(--top-veil-skirt, 12px);
   --one-chat-top-fade-span: 44px;
 }
 
@@ -12544,7 +12565,7 @@ html.native-android [data-agent-settled-row="true"] {
   position: absolute;
   inset: 0 0 auto 0;
   z-index: 540;
-  --one-chat-top-fade-skirt: 22px;
+  --one-chat-top-fade-skirt: var(--top-veil-skirt, 12px);
   --one-chat-top-fade-span: 44px;
   height: calc(var(--one-chat-top-bar-height, 56px) + var(--agent-chat-header-safe-top, 0px));
   grid-template-rows: 44px;
@@ -12561,14 +12582,18 @@ html.native-android [data-agent-settled-row="true"] {
   pointer-events: none;
   opacity: var(--infinity-shell-top-edge, 0);
   transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
-  --chat-header-dim: 0.38;
+  --chat-header-dim: var(--top-veil-dim, 0.12);
   background: linear-gradient(
     to bottom,
     rgb(0 0 0 / var(--chat-header-dim)) 0%,
-    rgb(0 0 0 / calc(var(--chat-header-dim) * 0.82)) 42%,
-    rgb(0 0 0 / calc(var(--chat-header-dim) * 0.42)) 76%,
+    rgb(0 0 0 / var(--chat-header-dim)) 34%,
+    rgb(0 0 0 / calc(var(--chat-header-dim) * 0.45)) 68%,
     rgb(0 0 0 / 0) 100%
   );
+  -webkit-backdrop-filter: blur(var(--top-veil-blur, 8px));
+  backdrop-filter: blur(var(--top-veil-blur, 8px));
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 45%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 45%, transparent 100%);
 }
 
 [data-one-chat-split-section="true"][data-agent-surface-mode="puppy"] > .agent-chat-header::before {
@@ -12576,7 +12601,7 @@ html.native-android [data-agent-settled-row="true"] {
 }
 
 .dark [data-one-chat-split-section="true"] > .agent-chat-header::before {
-  --chat-header-dim: 0.92;
+  --chat-header-dim: var(--top-veil-dim-dark, 0.32);
 }
 
 [data-one-chat-split-section="true"] > .agent-chat-header > :first-child,
@@ -12668,7 +12693,7 @@ html.native-android.dark [data-app-top-bar] .shell-action-surface:not([data-agen
 
 [data-one-chat-split-section="true"]:has(> .agent-chat-header[data-one-centered-header="true"]) [data-one-transcript-viewport="true"] {
   --infinity-top-chrome: calc(var(--agent-chat-header-safe-top, 0px) + 84px);
-  --infinity-top-feather: 48px;
+  --infinity-top-feather: var(--top-veil-skirt, 12px);
   --infinity-top-span: calc(
     var(--infinity-top-chrome) + var(--infinity-top-feather)
   );
@@ -14233,4 +14258,76 @@ input[type="password"]::-ms-clear,
   height: 40px !important;
   border: none !important;
   background: transparent !important;
+}
+
+/* Agent start edge on the One identity pill. A warm trail circles the border
+ * only while a real start is in progress; once the agent is up the edge settles
+ * to a faint, still green. The trail turns with `transform` inside a static
+ * border mask, so it stays on the compositor. */
+[data-agent-chat-identity-pill] {
+  position: relative;
+}
+[data-agent-edge] {
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1px;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+[data-agent-edge-trail] {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: max(300%, 480px);
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%) rotate(0turn);
+  background: conic-gradient(
+    from 0turn,
+    transparent 0 62%,
+    rgb(245 179 1 / 0.25) 78%,
+    rgb(245 179 1 / 0.95) 96%,
+    transparent 100%
+  );
+  opacity: 0;
+  will-change: transform;
+}
+[data-agent-state="starting"] > [data-agent-edge] {
+  opacity: 1;
+}
+[data-agent-state="starting"] > [data-agent-edge] > [data-agent-edge-trail] {
+  opacity: 1;
+  animation: agent-edge-trail 2.4s linear infinite;
+}
+[data-agent-state="online"] > [data-agent-edge] {
+  opacity: 1;
+  background-color: rgb(52 199 89 / 0.34);
+}
+.dark [data-agent-state="online"] > [data-agent-edge] {
+  background-color: rgb(48 209 88 / 0.3);
+}
+@keyframes agent-edge-trail {
+  to {
+    transform: translate(-50%, -50%) rotate(1turn);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-agent-state="starting"] > [data-agent-edge] > [data-agent-edge-trail] {
+    animation: none;
+  }
+  [data-agent-state="starting"] > [data-agent-edge] {
+    background-color: rgb(245 179 1 / 0.5);
+  }
+}
+
+/* Android WebViews pay for backdrop blur on the main thread: keep the tint only. */
+html.native-android .ambient-chrome-mask--top::after,
+html.native-android [data-one-chat-split-section="true"] > .agent-chat-header::before {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }

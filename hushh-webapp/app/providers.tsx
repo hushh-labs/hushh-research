@@ -44,6 +44,7 @@ import { customNativePresentationEnabled } from "@/lib/capacitor/native-presenta
 import { stripTransientOverlaySearchString } from "@/lib/navigation/route-query-without-overlays";
 import {
   RetainedPrimaryTabDeck,
+  resolveRetainedDeckAdmission,
   resolveRetainedPrimaryTabSlot,
 } from "@/components/app-ui/retained-primary-tab-deck";
 import { StepProgressProvider } from "@/lib/progress/step-progress-context";
@@ -482,13 +483,19 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     rootInviteMarkers.length === 1 &&
     rootInviteMarkers[0] === "one" &&
     !rootRedirectTarget;
-  const retainedDeckEnabled =
-    enableRetainedPrimaryTabs &&
-    isAuthenticated &&
-    !authLoading &&
-    !sessionVerificationRequired &&
-    isVaultUnlocked &&
-    !customNativePresentationEnabled();
+  const retainedDeckAdmittedOwnerRef = useRef<string | null>(null);
+  const retainedDeckAdmission = resolveRetainedDeckAdmission({
+    featureEnabled: enableRetainedPrimaryTabs,
+    nativePresentation: customNativePresentationEnabled(),
+    isVaultUnlocked,
+    userId: userId ?? null,
+    isAuthenticated,
+    authLoading,
+    sessionVerificationRequired,
+    admittedOwner: retainedDeckAdmittedOwnerRef.current,
+  });
+  retainedDeckAdmittedOwnerRef.current = retainedDeckAdmission.admittedOwner;
+  const retainedDeckEnabled = retainedDeckAdmission.enabled;
   const activeRetainedSlot = resolveRetainedPrimaryTabSlot(
     normalizedShellPathname,
     {

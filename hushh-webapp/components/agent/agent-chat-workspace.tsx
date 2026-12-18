@@ -256,7 +256,8 @@ import {
   type EmailDeliveryHistoryItem,
 } from "@/components/agent/email-delivery-history-card";
 import { bucketEmailDeliveryTimelineItems } from "@/lib/agent/agent-chat-email-delivery-timeline";
-import { bucketOpenEndedTimelineItems } from "@/lib/agent/open-ended-timeline";
+import { bucketOpenEndedTimelineItems, resolveEffectiveTimelineMs } from "@/lib/agent/open-ended-timeline";
+import { useRotatingWakeLine } from "@/lib/agent/use-rotating-wake-line";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import {
   SIDE_PANE_CLOSE_EVENT,
@@ -3260,9 +3261,11 @@ export function AgentChatWorkspace({
       chatWake.isWaking ||
       chatWake.isWarmingUp ||
       chatWake.livePresence === "waking");
+  const isConfirmedStart = isAgentWaking && !(chatWake.isChecking && !isTurnWaking && !chatWake.isWaking);
+  const wakeLine = useRotatingWakeLine(isConfirmedStart);
   const wakeStatus = chatWake.isChecking && !isTurnWaking && !chatWake.isWaking
     ? "Checking connection…"
-    : "Starting your agent…";
+    : wakeLine;
 
   const liveReply = isStreaming
     ? messages.findLast(message => message.role === "assistant" && message.status === "streaming")
@@ -13033,11 +13036,42 @@ export function AgentChatWorkspace({
     atMs: chatOnboarding.shownTurnTimes.get(turn.id) ?? null,
     label: chatOnboarding.shownTurns.get(turn.id) ?? null,
   });
+  const openEndedTimelineEnabled = Boolean(
+    isOneStreamActive &&
+      !isPuppySurface &&
+      !voiceActive &&
+      !chatOnboarding.turns.length &&
+      hasChatAccess &&
+      isVaultUnlocked &&
+      !(hasChatAccess && isVaultUnlocked && !historyReadyForSlot && !slotHistoryFailed),
+  );
+  const {
+    requests: openEndedTimelineRequests,
+    markEngaged: markOpenEndedEngaged,
+    markCompleted: markOpenEndedCompleted,
+  } = useOpenEndedTimelineRequests(openEndedTimelineEnabled);
+  const openEndedTimeline = useMemo(
+    () =>
+      bucketOpenEndedTimelineItems(
+        openEndedTimelineEnabled ? openEndedTimelineRequests : [],
+        visibleMessages,
+      ),
+    [openEndedTimelineEnabled, openEndedTimelineRequests, visibleMessages],
+  );
+  // Each owner request takes its own place in time, with its own separator, so
+  // nothing gathers above the first loaded message as a pinned stack.
+  const openEndedTimelineItem = (
+    item: (typeof openEndedTimelineRequests)[number],
+  ): ChatTimelineItem => ({
+    id: `open-ended:${item.requestId}`,
+    atMs: resolveEffectiveTimelineMs(item),
+  });
   const timelineItems: ChatTimelineItem[] = [
     ...turnsForSlot(chatOnboarding.turns, { kind: "top" }).map(onboardingTimelineItem),
   ];
   for (const message of visibleMessages) {
     timelineItems.push(
+      ...(openEndedTimeline.itemsBeforeMessage.get(message.id) ?? []).map(openEndedTimelineItem),
       ...turnsForSlot(chatOnboarding.turns, {
         kind: "before",
         messageId: message.id,
@@ -13056,31 +13090,9 @@ export function AgentChatWorkspace({
       id: message.id,
       atMs: message.sentAtMs ?? null,
     })),
+    ...openEndedTimeline.trailingItems.map(openEndedTimelineItem),
   );
   const timeSeparators = computeChatTimeSeparators(timelineItems);
-  const openEndedTimelineEnabled = Boolean(
-    isOneStreamActive &&
-      !isPuppySurface &&
-      !voiceActive &&
-      !chatOnboarding.turns.length &&
-      hasChatAccess &&
-      isVaultUnlocked &&
-      !(hasChatAccess && isVaultUnlocked && !historyReadyForSlot && !slotHistoryFailed),
-  );
-  const {
-    requests: openEndedTimelineRequests,
-    markEngaged: markOpenEndedEngaged,
-    markCompleted: markOpenEndedCompleted,
-  } = useOpenEndedTimelineRequests(openEndedTimelineEnabled);
-  const [showAllClosedOpenEnded, setShowAllClosedOpenEnded] = useState(false);
-  const openEndedTimeline = useMemo(
-    () =>
-      bucketOpenEndedTimelineItems(
-        openEndedTimelineEnabled ? openEndedTimelineRequests : [],
-        visibleMessages,
-      ),
-    [openEndedTimelineEnabled, openEndedTimelineRequests, visibleMessages],
-  );
   const emailDeliveryTimeline = useMemo(
     () =>
       bucketEmailDeliveryTimelineItems(
@@ -13512,62 +13524,39 @@ export function AgentChatWorkspace({
       const s = String(status || "").toLowerCase();
       return s === "declined" || s === "not_found" || s === "cancelled" || s === "revoked";
     };
-    const closedItems = items.filter((req) => isClosedStatus(req.status));
-    const activeItems = items.filter((req) => !isClosedStatus(req.status));
-    const hiddenCount =
-      !showAllClosedOpenEnded && closedItems.length > 3 ? closedItems.length - 3 : 0;
-    const visibleClosed = hiddenCount > 0 ? closedItems.slice(-3) : closedItems;
     return (
       <div className="my-2 space-y-2.5" data-testid={containerTestId}>
-        {visibleClosed.length > 0 ? (
-          <div
-            className="one-card-swap-enter overflow-hidden rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-separator)]/50 bg-card/75 divide-y divide-[color:var(--app-separator)]/35 dark:bg-white/[0.03]"
-            data-testid="open-ended-closed-group"
-          >
-            {visibleClosed.map((req) => (
-              <div key={req.requestId} data-testid="open-ended-timeline-item">
-                <OpenEndedOwnerFulfillmentCard
-                  request={req}
-                  grouped
-                  onEngaged={markOpenEndedEngaged}
-                  onCompleted={markOpenEndedCompleted}
-                  onLaunchBrowserPrompt={(prompt) => {
-                    markOpenEndedEngaged(req.requestId);
-                    handleWelcomePromptSelect(prompt);
-                  }}
-                  onAddMonthlyTaskPrompt={handleWelcomePromptSelect}
-                />
-              </div>
-            ))}
-            {closedItems.length > 3 ? (
-              <button
-                type="button"
-                onClick={() => setShowAllClosedOpenEnded((prev) => !prev)}
-                className="flex min-h-[36px] w-full items-center justify-center px-4 py-1.5 text-[12px] font-medium text-muted-foreground transition-colors [@media(hover:hover)]:hover:bg-foreground/[0.025] [@media(hover:hover)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+        {items.map((req) => {
+          const closed = isClosedStatus(req.status);
+          const separator = timeSeparators.get(`open-ended:${req.requestId}`);
+          const card = (
+            <OpenEndedOwnerFulfillmentCard
+              request={req}
+              grouped={closed}
+              onEngaged={markOpenEndedEngaged}
+              onCompleted={markOpenEndedCompleted}
+              onLaunchBrowserPrompt={(prompt) => {
+                markOpenEndedEngaged(req.requestId);
+                handleWelcomePromptSelect(prompt);
+              }}
+              onAddMonthlyTaskPrompt={handleWelcomePromptSelect}
+            />
+          );
+          return (
+            <Fragment key={req.requestId}>
+              {separator ? <ChatTimeSeparatorRow separator={separator} /> : null}
+              <div
+                data-testid="open-ended-timeline-item"
+                data-open-ended-closed={closed ? "true" : undefined}
+                className={closed
+                  ? "overflow-hidden rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-separator)]/50 bg-card/75 dark:bg-white/[0.03]"
+                  : undefined}
               >
-                {showAllClosedOpenEnded ? "Show fewer" : `Show ${hiddenCount} earlier`}
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-        {activeItems.length > 0 ? (
-          <div className="space-y-3">
-            {activeItems.map((req) => (
-              <div key={req.requestId} data-testid="open-ended-timeline-item">
-                <OpenEndedOwnerFulfillmentCard
-                  request={req}
-                  onEngaged={markOpenEndedEngaged}
-                  onCompleted={markOpenEndedCompleted}
-                  onLaunchBrowserPrompt={(prompt) => {
-                    markOpenEndedEngaged(req.requestId);
-                    handleWelcomePromptSelect(prompt);
-                  }}
-                  onAddMonthlyTaskPrompt={handleWelcomePromptSelect}
-                />
+                {card}
               </div>
-            ))}
-          </div>
-        ) : null}
+            </Fragment>
+          );
+        })}
       </div>
     );
   };
@@ -15266,6 +15255,10 @@ export function AgentChatWorkspace({
                   screen rather than the workspace. */}
               <div
                 data-agent-chat-identity-pill="true"
+                data-agent-state={isPuppySurface ? undefined
+                  : isConfirmedStart ? "starting"
+                  : headerPresenceDot === "idle" || headerPresenceDot === "active" ? "online"
+                  : undefined}
                 role="button"
                 tabIndex={0}
                 aria-label={isPuppySurface ? "Open Puppy One status and switch agent" : `Open ${oneDisplayName} status and profile`}
@@ -15294,6 +15287,7 @@ export function AgentChatWorkspace({
                 })} working={Boolean(headerTool) || isVisiblePkmMemoryWorking || (isChatLoading && !finishingResponse && !isTurnWaking && !chatWake.isWaking)} brand={headerTool?.brand}
                   icon={headerTool?.icon ?? (isVisiblePkmMemoryWorking ? "memory" : undefined)}
                   presenceDot={headerPresenceDot} />
+                <span aria-hidden="true" data-agent-edge="true"><span data-agent-edge-trail="true" /></span>
               </div>
             </div>
 

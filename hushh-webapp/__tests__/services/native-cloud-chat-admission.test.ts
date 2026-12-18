@@ -1,0 +1,51 @@
+// @vitest-environment jsdom
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const ownerPodRequest = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/services/api-service", () => ({ ApiService: { ownerPodRequest } }));
+
+import { admitsNativeCloudChat } from "@/lib/services/native-cloud-chat";
+import { forgetAgentAnswers, markAgentAnswered } from "@/lib/services/pod-chat-turn-transport";
+
+const capabilities = () => new Response(JSON.stringify({ nativeAdkChatVersion: 1 }), {
+  status: 200, headers: { "content-type": "application/json" },
+});
+const headers = { Authorization: "Bearer session-a" };
+
+/** A reply that arrives after the 3 s wake hint has fired. */
+function slowCapabilities(ms = 4_000) {
+  ownerPodRequest.mockImplementation(() => new Promise<Response>((resolve) => {
+    setTimeout(() => resolve(capabilities()), ms);
+  }));
+}
+
+async function admit(onWaking: () => void, auth = headers) {
+  const pending = admitsNativeCloudChat(auth, () => true, undefined, false, false, undefined, onWaking);
+  await vi.advanceTimersByTimeAsync(5_000);
+  return pending;
+}
+
+describe("native chat admission", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    ownerPodRequest.mockReset();
+    forgetAgentAnswers();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("does not call a slow reply from an agent that just answered a start", async () => {
+    markAgentAnswered("https://agent.example/one");
+    slowCapabilities();
+    const onWaking = vi.fn();
+    await expect(admit(onWaking)).resolves.toBe(true);
+    expect(onWaking).not.toHaveBeenCalled();
+  });
+
+  it("still reports a start when no agent has answered recently", async () => {
+    slowCapabilities();
+    const onWaking = vi.fn();
+    await expect(admit(onWaking)).resolves.toBe(true);
+    expect(onWaking).toHaveBeenCalledTimes(1);
+  });
+});
