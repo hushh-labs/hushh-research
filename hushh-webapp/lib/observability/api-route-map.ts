@@ -98,6 +98,30 @@ const API_TEMPLATE_RULES: Array<{ regex: RegExp; template: string }> = [
     template: "/api/one/agent-chat/runs/{conversation_id}/stop",
   },
   {
+    regex: /^\/api\/finance\/market\/insights\/baseline\/[^/?]+(?:\?.*)?$/i,
+    template: "/api/finance/market/insights/baseline/{user_id}",
+  },
+  {
+    regex: /^\/api\/finance\/market\/insights\/[^/?]+(?:\?.*)?$/i,
+    template: "/api/finance/market/insights/{user_id}",
+  },
+  {
+    regex: /^\/api\/finance\/market\/news\/baseline\/[^/?]+(?:\?.*)?$/i,
+    template: "/api/finance/market/news/baseline/{user_id}",
+  },
+  {
+    regex: /^\/api\/finance\/market\/news\/[^/?]+(?:\?.*)?$/i,
+    template: "/api/finance/market/news/{user_id}",
+  },
+  {
+    regex: /^\/api\/finance\/dashboard\/profile-picks\/[^/?]+(?:\?.*)?$/i,
+    template: "/api/finance/dashboard/profile-picks/{user_id}",
+  },
+  {
+    regex: /^\/api\/finance\/portfolio\/summary\/[^/?]+(?:\?.*)?$/i,
+    template: "/api/finance/portfolio/summary/{user_id}",
+  },
+  {
     regex: /^\/api\/kai\/market\/insights\/baseline\/[^/?]+(?:\?.*)?$/i,
     template: "/api/kai/market/insights/baseline/{user_id}",
   },
@@ -176,6 +200,38 @@ const API_TEMPLATE_RULES: Array<{ regex: RegExp; template: string }> = [
   {
     regex: /^\/api\/kai\/gmail\/receipts-memory\/artifacts\/[^/?]+(?:\?.*)?$/i,
     template: "/api/kai/gmail/receipts-memory/artifacts/{artifact_id}",
+  },
+  {
+    regex: /^\/api\/finance\/analyze\/run\/start(?:\?.*)?$/i,
+    template: "/api/finance/analyze/run/start",
+  },
+  {
+    regex: /^\/api\/finance\/analyze\/run\/active(?:\?.*)?$/i,
+    template: "/api/finance/analyze/run/active",
+  },
+  {
+    regex: /^\/api\/finance\/analyze\/run\/[^/?]+\/stream(?:\?.*)?$/i,
+    template: "/api/finance/analyze/run/{run_id}/stream",
+  },
+  {
+    regex: /^\/api\/finance\/analyze\/run\/[^/?]+\/cancel(?:\?.*)?$/i,
+    template: "/api/finance/analyze/run/{run_id}/cancel",
+  },
+  {
+    regex: /^\/api\/finance\/portfolio\/import\/run\/start(?:\?.*)?$/i,
+    template: "/api/finance/portfolio/import/run/start",
+  },
+  {
+    regex: /^\/api\/finance\/portfolio\/import\/run\/active(?:\?.*)?$/i,
+    template: "/api/finance/portfolio/import/run/active",
+  },
+  {
+    regex: /^\/api\/finance\/portfolio\/import\/run\/[^/?]+\/stream(?:\?.*)?$/i,
+    template: "/api/finance/portfolio/import/run/{run_id}/stream",
+  },
+  {
+    regex: /^\/api\/finance\/portfolio\/import\/run\/[^/?]+\/cancel(?:\?.*)?$/i,
+    template: "/api/finance/portfolio/import/run/{run_id}/cancel",
   },
   {
     regex: /^\/api\/kai\/analyze\/run\/start(?:\?.*)?$/i,

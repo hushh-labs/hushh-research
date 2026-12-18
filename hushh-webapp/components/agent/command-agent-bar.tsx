@@ -16,7 +16,7 @@ import {
   useLocationCommand,
   useLocationCommandLive,
 } from "./location-command-provider";
-import { getKaiChromeState } from "@/lib/navigation/kai-chrome-state";
+import { getKaiChromeState } from "@/lib/navigation/finance-chrome-state";
 import {
   isFoundationPublicRoute,
   ROUTES,

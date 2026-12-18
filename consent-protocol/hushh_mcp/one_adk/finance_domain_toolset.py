@@ -26,7 +26,7 @@ from google.adk.agents.readonly_context import ReadonlyContext
 from google.adk.tools import BaseTool, FunctionTool, ToolContext
 from google.adk.tools.base_toolset import BaseToolset, ToolPredicate
 
-from hushh_mcp.agents.kai.stock_committee_adk import (
+from hushh_mcp.agents.finance.stock_committee_adk import (
     enrich_quote_with_shared_company_facts,
     fetch_shared_news,
     fetch_shared_peer_quotes,

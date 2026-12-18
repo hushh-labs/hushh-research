@@ -1,6 +1,6 @@
 "use client";
 
-import { KaiControlSurface } from "@/components/app-ui/kai-control-surface";
+import { KaiControlSurface } from "@/components/app-ui/finance-control-surface";
 import type { ClientAction, ClientPrompt } from "@/lib/one-location/types";
 import { ActionConfirmCard } from "./action-confirm-card";
 import { ClarificationCard } from "./clarification-card";

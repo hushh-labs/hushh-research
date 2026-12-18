@@ -9,14 +9,14 @@ vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ userId: "owner" }) }));
 vi.mock("@/lib/vault/vault-context", () => ({
   useVault: () => ({ isVaultUnlocked: state.unlocked, vaultKey: "key", vaultOwnerToken: "token" }),
 }));
-vi.mock("@/lib/kai/kai-financial-resource", () => ({ KaiFinancialResourceService: { readForAnswer: state.resource } }));
-vi.mock("@/lib/kai/portfolio-chat-context", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/lib/kai/portfolio-chat-context")>(),
+vi.mock("@/lib/finance/finance-financial-resource", () => ({ KaiFinancialResourceService: { readForAnswer: state.resource } }));
+vi.mock("@/lib/finance/portfolio-chat-context", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/finance/portfolio-chat-context")>(),
   rememberPortfolioCard: state.remember,
 }));
-vi.mock("@/components/kai/charts/portfolio-allocation-bar", () => ({ PortfolioAllocationBar: () => null }));
-vi.mock("@/components/kai/charts/portfolio-history-chart", () => ({ PortfolioHistoryChart: () => null }));
-vi.mock("@/components/kai/performance/performance-strip", () => ({ PerformanceStrip: () => null }));
+vi.mock("@/components/finance/charts/portfolio-allocation-bar", () => ({ PortfolioAllocationBar: () => null }));
+vi.mock("@/components/finance/charts/portfolio-history-chart", () => ({ PortfolioHistoryChart: () => null }));
+vi.mock("@/components/finance/performance/performance-strip", () => ({ PerformanceStrip: () => null }));
 
 function mockPortfolio(data: object) {
   state.resource.mockResolvedValue({

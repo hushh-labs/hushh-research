@@ -18,7 +18,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.middleware import require_firebase_auth, require_vault_owner_token
-from api.routes.kai import gmail
+from api.routes.finance import gmail
 from hushh_mcp.services import gmail_receipt_notice_service as notice_module
 from hushh_mcp.services.gmail_live_receipts_service import (
     GmailLiveReceiptsService,

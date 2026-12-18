@@ -20,7 +20,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from api.routes.kai.stream import (
+from api.routes.finance.stream import (
     _DEBATE_SESSION_ID_MAX_LEN,
     _RISK_PROFILE_MAX_LEN,
     _RUN_ID_MAX_LEN,
