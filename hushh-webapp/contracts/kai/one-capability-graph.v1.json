@@ -59599,7 +59599,7 @@
         }
       ],
       "platform": "ios",
-      "projection_digest": "3b39951cb3f7b5ed44f9cf51cf2e9e23561265eff9836fb930476f0e761ec7e8",
+      "projection_digest": "3f545f0ccece43737fa51ed7bd52f15901a88eb446e4196e0e36daab1b740fdc",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -59618,7 +59618,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
       },
-      "source_revision": "54dbbada616047bd",
+      "source_revision": "0a5047ab9a0ead4a",
       "supported_entrypoints": [
         "typed",
         "voice",
@@ -61136,7 +61136,7 @@
       ]
     },
     "schema_version": "one.capability_platform_projection.v1",
-    "source_revision": "54dbbada616047bd",
+    "source_revision": "0a5047ab9a0ead4a",
     "web": {
       "actions": [
         {
@@ -61179,7 +61179,7 @@
         }
       ],
       "platform": "web",
-      "projection_digest": "630f5627ade5f6082799af5fbba3033961ddf67697da4d3c669d75ea60b56029",
+      "projection_digest": "57243ae2642f387e7a87332af7d17d969458fad08694cf38b69255d35478ab29",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -61198,7 +61198,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
       },
-      "source_revision": "54dbbada616047bd",
+      "source_revision": "0a5047ab9a0ead4a",
       "supported_entrypoints": [
         "typed",
         "voice"
@@ -62755,7 +62755,7 @@
       "renderer_key": "one_location_workflow_card"
     }
   ],
-  "revision": "54dbbada616047bd",
+  "revision": "0a5047ab9a0ead4a",
   "schema_version": "one.capability_graph.v1",
   "screens": [
     {
@@ -64991,101 +64991,14 @@
     }
   ],
   "semantic_diff": {
-    "added": [
-      "screens:screen:/one/finance",
-      "screens:screen:/one/finance/analysis",
-      "screens:screen:/one/finance/import",
-      "screens:screen:/one/finance/news",
-      "screens:screen:/one/finance/plaid/oauth/return",
-      "screens:screen:/one/finance/portfolio",
-      "screens:screen:/one/finance/portfolio/allocation",
-      "screens:screen:/one/finance/portfolio/analysis",
-      "screens:screen:/one/finance/portfolio/holdings",
-      "screens:screen:/one/finance/portfolio/performance",
-      "screens:screen:/one/finance/portfolio/sources",
-      "screens:screen:/one/finance?tab=analysis",
-      "screens:screen:/one/finance?tab=analysis&focus=active",
-      "screens:screen:/one/finance?tab=analysis&view=history",
-      "screens:screen:/one/finance?tab=portfolio",
-      "screens:screen:/one/profile/preferences/finance"
-    ],
+    "added": [],
     "breaking": [],
-    "changed": [
-      "actions:analysis.back_to_history",
-      "actions:analysis.cancel_active",
-      "actions:analysis.confirm_preview",
-      "actions:analysis.open_debate_tab",
-      "actions:analysis.open_detailed_tab",
-      "actions:analysis.open_summary_tab",
-      "actions:analysis.resume_active",
-      "actions:analysis.start",
-      "actions:finance.advisor.recommend",
-      "actions:market.sectors.show_all",
-      "actions:market.sectors.show_day",
-      "actions:market.sectors.show_highlights",
-      "actions:market.sectors.show_week",
-      "actions:market.stock.quote.retry",
-      "actions:market.stocks.retry",
-      "actions:route.analysis_history",
-      "actions:route.back",
-      "actions:route.kai_analysis",
-      "actions:route.kai_dashboard",
-      "actions:route.kai_home",
-      "actions:route.kai_import",
-      "actions:route.kai_news",
-      "actions:route.kai_portfolio_allocation",
-      "actions:route.kai_portfolio_analysis",
-      "actions:route.kai_portfolio_holdings",
-      "actions:route.kai_portfolio_performance",
-      "actions:route.kai_portfolio_sources",
-      "screens:screen:/one/kai",
-      "screens:screen:/one/kai/analysis",
-      "screens:screen:/one/kai/import",
-      "screens:screen:/one/kai/news",
-      "screens:screen:/one/kai/portfolio/allocation",
-      "screens:screen:/one/kai/portfolio/analysis",
-      "screens:screen:/one/kai/portfolio/holdings",
-      "screens:screen:/one/kai/portfolio/performance",
-      "screens:screen:/one/kai/portfolio/sources"
-    ],
+    "changed": [],
     "compatible": [],
-    "deprecated": [
-      "actions:analysis.back_to_history",
-      "actions:analysis.cancel_active",
-      "actions:analysis.confirm_preview",
-      "actions:analysis.open_debate_tab",
-      "actions:analysis.open_detailed_tab",
-      "actions:analysis.open_summary_tab",
-      "actions:analysis.resume_active",
-      "actions:analysis.start",
-      "actions:finance.advisor.recommend",
-      "actions:market.sectors.show_all",
-      "actions:market.sectors.show_day",
-      "actions:market.sectors.show_highlights",
-      "actions:market.sectors.show_week",
-      "actions:market.stock.quote.retry",
-      "actions:market.stocks.retry",
-      "actions:route.analysis_history",
-      "actions:route.back",
-      "actions:route.kai_analysis",
-      "actions:route.kai_dashboard",
-      "actions:route.kai_home",
-      "actions:route.kai_import",
-      "actions:route.kai_news",
-      "actions:route.kai_portfolio_allocation",
-      "actions:route.kai_portfolio_analysis",
-      "actions:route.kai_portfolio_holdings",
-      "actions:route.kai_portfolio_performance",
-      "actions:route.kai_portfolio_sources"
-    ],
-    "from_revision": "da5bbff3cb5b5b94",
+    "deprecated": [],
+    "from_revision": null,
     "migrated": [],
-    "removed": [
-      "screens:screen:/one/kai?tab=analysis",
-      "screens:screen:/one/kai?tab=analysis&focus=active",
-      "screens:screen:/one/kai?tab=analysis&view=history",
-      "screens:screen:/one/kai?tab=portfolio"
-    ]
+    "removed": []
   },
   "services": [
     {
@@ -67462,13 +67375,13 @@
     "location_knowledge_package": "e031532858d6191e2a579ba08fcb098fc94b6afafe6da7c76d2b19ec8eaf34a4",
     "location_onboarding_runtime": "cd911f5e2e0f09352aeb89a74180a66fab79553423b126583f181d858459ae62",
     "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
-    "product_agent_registry": "b9b68c849e9f39bdfddbb39586058ff2bf7cfe94e7e315c0f2ec5bbdbfa6c075",
+    "product_agent_registry": "b21273844146a527823bd24095c3d75c64016fe7dbf70d6c3f7743f599b08d33",
     "route_orchestration_index": "554baea374b55c5cce8270b99c1d53c91a9011843f594276310afbff73c165f5",
     "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
   },
-  "source_revision": "54dbbada616047bd",
+  "source_revision": "0a5047ab9a0ead4a",
   "workflow_revision_compatibility": {
-    "current_graph_revision": "54dbbada616047bd",
+    "current_graph_revision": "0a5047ab9a0ead4a",
     "schema_version": "one.workflow_revision_compatibility.v1",
     "workflows": [
       {
@@ -67696,6 +67609,7 @@
           "54398a17799f1d6f",
           "54ad44da9d67fca0",
           "54cd69857dcaae96",
+          "54dbbada616047bd",
           "55a233b9b6e923ea",
           "55b716a16f80dacd",
           "55d2d86173269356",
@@ -67821,6 +67735,7 @@
           "807f7c1adc601995",
           "80cfa3eecb259f1e",
           "813e267f202ae1f6",
+          "814d164d28318e26",
           "81a213ceb7f54de5",
           "81c8262cee905c88",
           "81c8e85c85e36f6f",
@@ -68369,6 +68284,7 @@
           "54398a17799f1d6f",
           "54ad44da9d67fca0",
           "54cd69857dcaae96",
+          "54dbbada616047bd",
           "55b716a16f80dacd",
           "55d2d86173269356",
           "55fdc71527d92200",
@@ -68453,6 +68369,7 @@
           "807d7933b99baece",
           "80cfa3eecb259f1e",
           "813e267f202ae1f6",
+          "814d164d28318e26",
           "81c8262cee905c88",
           "81c8e85c85e36f6f",
           "8258d1f315a04ea0",
@@ -68804,6 +68721,7 @@
           "54398a17799f1d6f",
           "54ad44da9d67fca0",
           "54cd69857dcaae96",
+          "54dbbada616047bd",
           "55d2d86173269356",
           "55fdc71527d92200",
           "5696225305b4cf68",
@@ -68862,6 +68780,7 @@
           "807d7933b99baece",
           "80cfa3eecb259f1e",
           "813e267f202ae1f6",
+          "814d164d28318e26",
           "81c8262cee905c88",
           "81c8e85c85e36f6f",
           "829f3232fe71d8e6",
@@ -69603,6 +69522,7 @@
           "54398a17799f1d6f",
           "54ad44da9d67fca0",
           "54cd69857dcaae96",
+          "54dbbada616047bd",
           "55b716a16f80dacd",
           "55d2d86173269356",
           "55fdc71527d92200",
@@ -69716,6 +69636,7 @@
           "807f7c1adc601995",
           "80cfa3eecb259f1e",
           "813e267f202ae1f6",
+          "814d164d28318e26",
           "81a213ceb7f54de5",
           "81c8262cee905c88",
           "81c8e85c85e36f6f",
@@ -70233,6 +70154,7 @@
           "54398a17799f1d6f",
           "54ad44da9d67fca0",
           "54cd69857dcaae96",
+          "54dbbada616047bd",
           "55d2d86173269356",
           "55fdc71527d92200",
           "5696225305b4cf68",
@@ -70283,6 +70205,7 @@
           "7ff1992abef8e4a7",
           "807d7933b99baece",
           "813e267f202ae1f6",
+          "814d164d28318e26",
           "81c8262cee905c88",
           "81c8e85c85e36f6f",
           "8258d1f315a04ea0",
@@ -71096,6 +71019,7 @@
           "54398a17799f1d6f",
           "54ad44da9d67fca0",
           "54cd69857dcaae96",
+          "54dbbada616047bd",
           "55a233b9b6e923ea",
           "55b716a16f80dacd",
           "55d2d86173269356",
@@ -71221,6 +71145,7 @@
           "807f7c1adc601995",
           "80cfa3eecb259f1e",
           "813e267f202ae1f6",
+          "814d164d28318e26",
           "81a213ceb7f54de5",
           "81c8262cee905c88",
           "81c8e85c85e36f6f",
@@ -71836,6 +71761,7 @@
           "54398a17799f1d6f",
           "54ad44da9d67fca0",
           "54cd69857dcaae96",
+          "54dbbada616047bd",
           "55a233b9b6e923ea",
           "55b716a16f80dacd",
           "55d2d86173269356",
@@ -71961,6 +71887,7 @@
           "807f7c1adc601995",
           "80cfa3eecb259f1e",
           "813e267f202ae1f6",
+          "814d164d28318e26",
           "81a213ceb7f54de5",
           "81c8262cee905c88",
           "81c8e85c85e36f6f",
@@ -72574,6 +72501,7 @@
           "54398a17799f1d6f",
           "54ad44da9d67fca0",
           "54cd69857dcaae96",
+          "54dbbada616047bd",
           "55a233b9b6e923ea",
           "55b716a16f80dacd",
           "55d2d86173269356",
@@ -72699,6 +72627,7 @@
           "807f7c1adc601995",
           "80cfa3eecb259f1e",
           "813e267f202ae1f6",
+          "814d164d28318e26",
           "81a213ceb7f54de5",
           "81c8262cee905c88",
           "81c8e85c85e36f6f",
