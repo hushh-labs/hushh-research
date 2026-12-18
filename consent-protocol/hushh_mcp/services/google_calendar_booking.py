@@ -37,6 +37,20 @@ if TYPE_CHECKING:
     from hushh_mcp.services.google_calendar_service import GoogleCalendarService
 
 
+# A board review reads every connected calendar. Confirming within this window of that read does not repeat it:
+# the write is still bound to the account binding and to Google's event etag (`If-Match`), and an older review
+# is read again in full. Older reviews, and plans without a stamp, always re-verify.
+BOARD_REVIEW_FRESH_SECONDS = 45.0
+
+
+def board_review_is_fresh(plan: dict[str, Any], *, now: float | None = None) -> bool:
+    stamp = plan.get("board_checked_at")
+    if isinstance(stamp, bool) or not isinstance(stamp, int | float):
+        return False
+    age = (time.time() if now is None else now) - float(stamp)
+    return 0 <= age <= BOARD_REVIEW_FRESH_SECONDS
+
+
 def _account_status_error(message: str) -> GoogleConnectionError:
     return GoogleConnectionError(message, status_code=409, reason_code="calendar_accounts_changed")
 
@@ -286,8 +300,11 @@ async def _verify_board_snapshot(
         (item.get("account_id"), item.get("google_email"), item.get("status")) for item in accounts
     ]:
         raise _account_status_error("Calendar accounts changed. Review the time again.")
-    for item in snapshots:
-        current = await account_schedule(item["account_id"], owner)._read_binding(user_id)
+    # Every account's binding is read at once; the first mismatch still refuses the booking.
+    bindings = await asyncio.gather(
+        *(account_schedule(item["account_id"], owner)._read_binding(user_id) for item in snapshots)
+    )
+    for item, current in zip(snapshots, bindings, strict=True):
         if tuple(item["binding"]) != current:
             raise _account_status_error("Calendar account changed. Review the time again.")
     if reviewed is not None and snapshots != reviewed:
@@ -687,6 +704,7 @@ async def prepare_proposal_account(
     plan["connection_binding"] = list(binding)
     if plan.get("booking_source") == "board":
         plan["board_conflicts"] = await calendar._board_booking_state(user_id=user_id, plan=plan)
+        plan["board_checked_at"] = time.time()
 
 
 async def prepare_included_conflicts(
@@ -719,10 +737,50 @@ async def verify_board_execution(
         )
     if not plan.get("board_accounts"):
         raise GoogleConnectionError("Calendar account review is incomplete", status_code=409)
+    # Only a review that came back clear is trusted; one that listed any overlap is read again in full.
+    if board_review_is_fresh(plan) and not plan.get("board_conflicts"):
+        await _verify_reviewed_accounts(calendar, user_id=user_id, plan=plan)
+        return
     calendar._reject_board_conflicts(
         planned=plan.get("board_conflicts"),
         current=await calendar._board_booking_state(user_id=user_id, plan=plan),
     )
+
+
+async def _verify_reviewed_accounts(
+    calendar: GoogleCalendarService, *, user_id: str, plan: dict[str, Any]
+) -> None:
+    """The local half of the board re-check: the same connected accounts on the same grants.
+
+    No Google read happens here. It runs when the review's calendar read is still fresh, and refuses
+    when an account was added, removed, disconnected or re-authorized since the review.
+    """
+    from hushh_mcp.services.calendar_account_board_service import account_schedule
+
+    owner = getattr(calendar.connections, "owner", calendar.connections)
+    status_reader = getattr(owner, "calendar_accounts_status", None)
+    if not callable(status_reader):
+        raise GoogleConnectionError("Calendar account review is unavailable", status_code=503)
+    reviewed = plan["board_accounts"]
+    latest, bindings = await asyncio.gather(
+        status_reader(user_id=user_id, include_pictures=False),
+        asyncio.gather(
+            *(
+                account_schedule(item["account_id"], owner)._read_binding(user_id)
+                for item in reviewed
+            )
+        ),
+    )
+    current = latest.get("accounts") if isinstance(latest, dict) else None
+    if not isinstance(current, list) or sorted(
+        (item.get("account_id"), item.get("google_email"))
+        for item in current
+        if isinstance(item, dict) and item.get("connected")
+    ) != sorted((item["account_id"], item["account_email"]) for item in reviewed):
+        raise _account_status_error("Calendar accounts changed. Review the time again.")
+    for item, binding in zip(reviewed, bindings, strict=True):
+        if tuple(item["binding"]) != binding:
+            raise _account_status_error("Calendar account changed. Review the time again.")
 
 
 def booking_event_id(user_id: str, plan: dict[str, Any]) -> str:

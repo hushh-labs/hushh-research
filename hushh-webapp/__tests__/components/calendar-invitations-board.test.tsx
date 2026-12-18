@@ -96,12 +96,76 @@ describe("Invitations for a private agent's own login", () => {
     expect(screen.queryByText(/me@example\.test|maya@example\.test/)).not.toBeInTheDocument();
     for (const gone of [/This time works for you/, /free for all 30 minutes/, /Compare times/, /Google Meet/]) expect(screen.queryByText(gone)).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "From One" })).not.toBeInTheDocument();
-    // Accept first, Decline second, with nothing else among the answers (Offer another time appears only where offers are on; Join is a link).
+    // Decline on the left, Accept on the right (so Accept is last in reading and Tab order), with nothing else among the answers (Offer another time appears only where offers are on; Join is a link).
     const [accept, decline] = [screen.getByRole("button", { name: "Accept" }), screen.getByRole("button", { name: "Decline Design review" })];
-    expect(accept.compareDocumentPosition(decline) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(screen.getByRole("group", { name: "Invitation response" })).getAllByRole("button").map(button => button.textContent)).toEqual(["Accept", "Decline"]);
+    expect(decline.compareDocumentPosition(accept) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(accept.compareDocumentPosition(decline) & Node.DOCUMENT_POSITION_FOLLOWING).toBeFalsy();
+    expect(within(screen.getByRole("group", { name: "Invitation response" })).getAllByRole("button").map(button => button.textContent)).toEqual(["Decline", "Accept"]);
     // The window and the invitation are asked for exactly as the pod requires; no calendar id exists to send.
     expect(mock.readInvitationCheck.mock.calls[0]![0]).toMatchObject({ custody: "private", event: { id: "a".repeat(64) }, timeZone: "UTC" });
+  });
+
+  it("draws a cartoon for each organizer, the same one on every card for the same person, with the name still beside it", async () => {
+    load("private", [
+      invite({ id: "a".repeat(64), title: "Design review" }),
+      invite({ id: "b".repeat(64), title: "Budget check-in", organizer: { email: "MAYA@example.test", displayName: "Maya D." } }),
+      invite({ id: "c".repeat(64), title: "Roadmap sync", organizer: { email: "jordan@example.test", displayName: "Jordan Lee" } }),
+      invite({ id: "d".repeat(64), title: "Hiring loop", organizer: { email: "priya@example.test", displayName: "Priya Mehta" } }),
+    ]);
+    board();
+    await screen.findByRole("heading", { name: "Design review" });
+    const face = (title: string) => {
+      const heading = screen.getByRole("heading", { name: title });
+      const avatar = heading.closest("header")!.querySelector('[data-slot="avatar"]')!;
+      return { avatar, art: avatar.innerHTML };
+    };
+    const [maya, mayaAgain, jordan, priya] = ["Design review", "Budget check-in", "Roadmap sync", "Hiring loop"].map(face);
+    // A cartoon, named after the person, and not the letter it used to be.
+    expect(maya!.avatar.getAttribute("role")).toBe("img");
+    expect(maya!.avatar.getAttribute("aria-label")).toBe("Maya Desai");
+    expect(maya!.avatar.querySelector("svg")).not.toBeNull();
+    expect(maya!.avatar.textContent).toBe("");
+    // The same address is the same face whatever the display name or case, and other people look different.
+    expect(mayaAgain!.art).toBe(maya!.art);
+    expect(jordan!.art).not.toBe(maya!.art);
+    expect(priya!.art).not.toBe(maya!.art);
+    expect(priya!.art).not.toBe(jordan!.art);
+    // The organizer's name is still shown beside the time, exactly as before.
+    expect(screen.getByRole("button", { name: "Original invitation from Maya Desai" })).toHaveTextContent("Maya Desai");
+    expect(screen.getByRole("button", { name: "Original invitation from Jordan Lee" })).toHaveTextContent("Jordan Lee");
+  });
+
+  it("shows an organizer's verified profile photo when the read returned one, and a cartoon for everyone else", async () => {
+    class LoadedImage {
+      onload: (() => void) | null = null; onerror: (() => void) | null = null; referrerPolicy = "";
+      private listeners: Array<() => void> = [];
+      addEventListener(type: string, listener: () => void) { if (type === "load") this.listeners.push(listener); }
+      removeEventListener() {}
+      set src(_value: string) { queueMicrotask(() => { this.onload?.(); this.listeners.forEach(listener => listener()); }); }
+    }
+    vi.stubGlobal("Image", LoadedImage);
+    const photo = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAen63NgAAAAASUVORK5CYII=";
+    load("private", [
+      invite({ id: "a".repeat(64), title: "Design review" }),
+      invite({ id: "b".repeat(64), title: "Roadmap sync", organizer: { email: "jordan@example.test", displayName: "Jordan Lee" } }),
+    ]);
+    mock.readInvitations.mockResolvedValue({
+      events: [
+        invite({ id: "a".repeat(64), title: "Design review" }),
+        invite({ id: "b".repeat(64), title: "Roadmap sync", organizer: { email: "jordan@example.test", displayName: "Jordan Lee" } }),
+      ],
+      custody: "private", account_email: "me@example.test", pending_count: 2, unreadable_calendars: [], complete: true, time_zone: "UTC",
+      start_at: at("00:00"), end_at: at("00:00", "20"),
+      people: { "maya@example.test": { userId: "maya-user", displayName: "Maya Desai", photoUrl: photo } },
+    });
+    board();
+    await screen.findByRole("heading", { name: "Design review" });
+    const avatarOf = (title: string) => screen.getByRole("heading", { name: title }).closest("header")!.querySelector('[data-slot="avatar"]')!;
+    await waitFor(() => expect(avatarOf("Design review").querySelector("img")?.getAttribute("src")).toBe(photo));
+    expect(avatarOf("Design review").querySelector("[data-person-avatar]")).toBeNull();
+    expect(avatarOf("Roadmap sync").querySelector("img")).toBeNull();
+    expect(avatarOf("Roadmap sync").querySelector('[data-person-avatar="cartoon"] svg')).not.toBeNull();
+    vi.unstubAllGlobals();
   });
 
   it("offers the soonest opening to a private agent too, and not at all while holds are switched off", async () => {
