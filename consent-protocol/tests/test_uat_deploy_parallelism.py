@@ -141,6 +141,8 @@ kctl() {
             "EDGE_SA": "edge@example.invalid",
             "IMAGE_REF": UAT_BACKEND_IMAGE,
             "SANDBOX_OAUTH_ENV": "",
+            "SANDBOX_MEMORY_LIMIT": "6Gi",
+            "SANDBOX_NODE_SELECTOR": "",
             "SENTINEL_CLUSTER_IP": "192.0.2.1",
             "UAT_MAIL_SIDECAR": "",
             "WARM_REPLICAS": "1",
@@ -152,6 +154,8 @@ kctl() {
     kinds = [item["kind"] for item in applied]
     assert kinds == ["SandboxTemplate", "SandboxWarmPool"]
     containers = applied[0]["spec"]["podTemplate"]["spec"]["containers"]
+    sandbox_container = next(c for c in containers if c["name"] == "sandbox")
+    assert sandbox_container["resources"]["limits"]["memory"] == "6Gi"
     notice_settings = [
         (container["name"], setting["value"])
         for container in containers

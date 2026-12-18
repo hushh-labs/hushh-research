@@ -311,6 +311,51 @@ export function LocationPublisherBridge({ pathname }: { pathname?: string | null
         : sharing.effective === "sharing" && !serverTimedPaused)
     );
   });
+  const syncedOsPermissionRef = useRef<string | null>(null);
+  const serverConsentAcceptedAt = settings.settings?.sharing_consent_accepted_at;
+  const serverOsPermission = settings.settings?.os_permission_reported;
+  // Keep server-side `os_permission_reported` synchronized with observed device
+  // permission so Chat diagnostics (`get_location_setup_status`) accurately know
+  // when device Location is already turned on instead of reporting "unknown".
+  useEffect(() => {
+    if (
+      !uid ||
+      !vaultOwnerToken ||
+      !serverConsentAcceptedAt ||
+      !serverOsPermission
+    ) {
+      return;
+    }
+    const reported =
+      sharing.os === "granted" || sharing.os === "denied" ? sharing.os : null;
+    if (!reported) return;
+    if (serverOsPermission === reported) return;
+    const key = `${uid}:${reported}`;
+    if (syncedOsPermissionRef.current === key) return;
+    syncedOsPermissionRef.current = key;
+    let active = true;
+    void settingsRef.current
+      .update({ osPermissionReported: reported })
+      .then((updated) => {
+        if (active && updated?.settings) {
+          LocationAccountSettingsResource.write(uid, updated.settings);
+        }
+      })
+      .catch(() => {
+        if (syncedOsPermissionRef.current === key) {
+          syncedOsPermissionRef.current = null;
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [
+    uid,
+    vaultOwnerToken,
+    sharing.os,
+    serverConsentAcceptedAt,
+    serverOsPermission,
+  ]);
   // Auto-refresh settings when a server-side timed pause expires (US-030).
   useEffect(() => {
     const pausedUntil = settings.settings?.paused_until;

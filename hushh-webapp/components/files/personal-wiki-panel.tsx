@@ -1,7 +1,7 @@
 "use client";
 
-import { TaskAlertDialogContent } from "@hushh/morphy/ui/task-surfaces";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { EditMemorySheet } from "@/components/files/edit-memory-sheet";
 import {
   FilesMarkdownDocumentSheet,
   type FilesMarkdownDocumentTarget,
@@ -18,13 +18,12 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
 import {
   ChevronDown,
   ChevronRight,
   FileText,
   FolderLock,
-  RefreshCw,
+  Pencil,
   Upload,
 } from "@/components/icons";
 import {
@@ -36,10 +35,17 @@ import {
 import {
   FilesService,
   type FileEntry,
-  type WikiOptimizationResult,
   type WikiOverview,
+  type WikiPageDetail,
   type WikiSummaryPage,
 } from "@/lib/files/service";
+import { loadWikiPages } from "@/lib/files/wiki/load-pages";
+import {
+  bestMatchingLine,
+  containsEveryWord,
+  highlightWords,
+  searchWords,
+} from "@/lib/files/wiki/word-search";
 import {
   resolveWikiPageFolder,
   wikiPageSlugFilename,
@@ -103,6 +109,26 @@ type EnrichedWikiFile = WikiSummaryPage & {
   modifiedDate: string;
 };
 
+/** The line that matched a search, with the searched words marked. */
+function MatchedLine({ line, words }: { line: string; words: readonly string[] }) {
+  return (
+    <p data-testid="wiki-matched-line" className="line-clamp-2 break-words text-one-caption text-muted-foreground/85">
+      {highlightWords(line, words).map((segment, index) =>
+        segment.hit ? (
+          <mark
+            key={index}
+            className="rounded-sm bg-[color:var(--app-accent-tint)] px-0.5 font-medium text-foreground"
+          >
+            {segment.text}
+          </mark>
+        ) : (
+          segment.text
+        ),
+      )}
+    </p>
+  );
+}
+
 export function PersonalWikiPanel({
   ownerId,
   busy,
@@ -120,7 +146,7 @@ export function PersonalWikiPanel({
   initialPageId?: string | null;
   onInitialSelectionConsumed?: () => void;
 }) {
-  const { vaultKey, vaultOwnerToken } = useVault();
+  const { vaultKey, vaultOwnerToken, getVaultOwnerToken } = useVault();
   const [overview, setOverview] = useState<WikiOverview | null>(() =>
     ownerId ? peekFilesWikiOverviewCache(ownerId) : null,
   );
@@ -135,15 +161,17 @@ export function PersonalWikiPanel({
   );
   const [loadError, setLoadError] = useState("");
   const [confirmRollback, setConfirmRollback] = useState(false);
-  const [confirmOptimize, setConfirmOptimize] = useState(false);
+  const [editingMemory, setEditingMemory] = useState(false);
   const [filterQuery, setFilterQuery] = useState("");
   const [collapsedFolders, setCollapsedFolders] = useState<
     Record<string, boolean>
   >({});
   const [focusedFolder, setFocusedFolder] = useState<string | null>(null);
-  const [optimizationReceipt, setOptimizationReceipt] =
-    useState<WikiOptimizationResult | null>(null);
-  const [optimizing, setOptimizing] = useState(false);
+  const searched = useMemo(() => searchWords(filterQuery), [filterQuery]);
+  const searching = searched.length > 0;
+  const [searchPages, setSearchPages] = useState<ReadonlyMap<string, WikiPageDetail>>(new Map());
+  const [searchDocs, setSearchDocs] = useState<Partial<Record<CoreAgentMarkdownId, string>>>({});
+  const [searchLoad, setSearchLoad] = useState<{ busy: boolean; failed: number }>({ busy: false, failed: 0 });
   const localAbort = useRef<AbortController | null>(null);
   const getActiveSignal = useCallback(
     () => (localAbort.current ?? (localAbort.current = new AbortController())).signal,
@@ -164,6 +192,9 @@ export function PersonalWikiPanel({
   const loadOverview = useCallback(async (activeSignal: AbortSignal) => {
     const next = await FilesService.wikiOverview(activeSignal);
     activeSignal.throwIfAborted();
+    // Saving from conversations is always on. An owner who switched it off
+    // before the setting was removed is moved back on here.
+    if (!next.captureOptIn) void FilesService.wikiSetOptIn(true).catch(() => undefined);
     setOverview(next);
     setLoadError("");
     setLoading(false);
@@ -196,13 +227,14 @@ export function PersonalWikiPanel({
       initialHandledRef.current = null;
       setFocusedFolder(null);
       setCollapsedFolders({});
+      setFilterQuery("");
+      setSearchPages(new Map());
+      setSearchDocs({});
       hasRenderedOverviewRef.current = false;
     } else if (unavailable && !hasRenderedOverviewRef.current) {
       setDocTarget((prev) => (prev?.kind === "core" ? prev : null));
     }
     setConfirmRollback(false);
-    setConfirmOptimize(false);
-    setOptimizing(false);
     if (!ownerId) {
       setOverview(null);
       hasRenderedOverviewRef.current = false;
@@ -406,6 +438,63 @@ export function PersonalWikiPanel({
     onInitialSelectionConsumed,
   ]);
 
+  // Search reads the full text of every file, so open them once a search starts.
+  useEffect(() => {
+    if (!searching || !ownerId || !vaultKey) return;
+    const controller = new AbortController();
+    setSearchLoad({ busy: true, failed: 0 });
+    const docs = vaultOwnerToken
+      ? CORE_AGENT_MARKDOWN_IDS.map(async (docId) => {
+          const loaded = await loadCoreAgentMarkdownFile({ userId: ownerId, vaultKey, vaultOwnerToken, docId });
+          if (!controller.signal.aborted)
+            setSearchDocs((current) => ({ ...current, [docId]: loaded.markdown }));
+        })
+      : [];
+    void Promise.all([
+      loadWikiPages({
+        ownerId,
+        vaultKey,
+        pages: overview?.pages ?? [],
+        cachedOnly: unavailable,
+        signal: controller.signal,
+        onPage: (page) => setSearchPages((current) => new Map(current).set(page.pageId, page)),
+      }),
+      Promise.allSettled(docs),
+    ])
+      .then(([wiki, core]) => {
+        if (controller.signal.aborted) return;
+        setSearchLoad({
+          busy: false,
+          failed: wiki.failed + core.filter((result) => result.status === "rejected").length,
+        });
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [searching, ownerId, vaultKey, vaultOwnerToken, overview?.pages, unavailable]);
+
+  const matchedLines = useMemo(() => {
+    const lines = new Map<string, string | null>();
+    if (!searched.length) return lines;
+    for (const page of overview?.pages ?? []) {
+      const detail = searchPages.get(page.pageId);
+      const content = [
+        page.tldr,
+        detail?.body ?? "",
+        ...(detail?.claims ?? []).filter((claim) => claim.status === "active").map((claim) => claim.statement),
+      ].join("\n");
+      const name = `${page.title} ${wikiPageSlugFilename(page.title, page.pageId)} ${resolveWikiPageFolder(page)}`;
+      if (containsEveryWord(`${name}\n${content}`, searched))
+        lines.set(page.pageId, bestMatchingLine(content, searched));
+    }
+    for (const docId of CORE_AGENT_MARKDOWN_IDS) {
+      const meta = CORE_AGENT_MARKDOWN_META[docId];
+      const content = searchDocs[docId] ?? "";
+      if (containsEveryWord(`${meta.title} ${meta.subtitle}\n${content}`, searched))
+        lines.set(docId, bestMatchingLine(content, searched));
+    }
+    return lines;
+  }, [overview?.pages, searchDocs, searchPages, searched]);
+
   const groupedFolders = useMemo(() => {
     const pages = overview?.pages ?? [];
     const seenSlugInFolder = new Map<string, number>();
@@ -425,24 +514,11 @@ export function PersonalWikiPanel({
       };
     });
 
-    const normalizedQuery = filterQuery.trim().toLowerCase();
-    const filtered = enriched.filter((file) => {
-      if (focusedFolder && file.resolvedFolder !== focusedFolder) return false;
-      if (!normalizedQuery) return true;
-      const cachedDetail = ownerId
-        ? peekFilesWikiPageCache(ownerId, file.pageId)
-        : null;
-      const cachedBody = cachedDetail
-        ? `${cachedDetail.body} ${cachedDetail.claims.map((c) => c.statement).join(" ")}`
-        : "";
-      return (
-        file.filename.toLowerCase().includes(normalizedQuery) ||
-        file.title.toLowerCase().includes(normalizedQuery) ||
-        file.resolvedFolder.toLowerCase().includes(normalizedQuery) ||
-        file.tldr.toLowerCase().includes(normalizedQuery) ||
-        cachedBody.toLowerCase().includes(normalizedQuery)
-      );
-    });
+    const filtered = enriched.filter(
+      (file) =>
+        (!focusedFolder || file.resolvedFolder === focusedFolder) &&
+        (!searching || matchedLines.has(file.pageId)),
+    );
 
     const map = new Map<string, EnrichedWikiFile[]>();
     for (const item of filtered) {
@@ -465,20 +541,12 @@ export function PersonalWikiPanel({
             .at(-1) ?? "—";
         return { folder, files: sortedFiles, latestModified };
       });
-  }, [overview?.pages, filterQuery, focusedFolder, ownerId]);
+  }, [overview?.pages, focusedFolder, matchedLines, searching]);
 
   const visibleCoreDocs = useMemo(() => {
     if (focusedFolder) return [];
-    const normalizedQuery = filterQuery.trim().toLowerCase();
-    return CORE_AGENT_MARKDOWN_IDS.filter((docId) => {
-      if (!normalizedQuery) return true;
-      const meta = CORE_AGENT_MARKDOWN_META[docId];
-      return (
-        meta.title.toLowerCase().includes(normalizedQuery) ||
-        meta.subtitle.toLowerCase().includes(normalizedQuery)
-      );
-    });
-  }, [filterQuery, focusedFolder]);
+    return CORE_AGENT_MARKDOWN_IDS.filter((docId) => !searching || matchedLines.has(docId));
+  }, [focusedFolder, matchedLines, searching]);
 
   return (
     <div className="space-y-3">
@@ -503,8 +571,9 @@ export function PersonalWikiPanel({
             ) : null}
           </div>
           <Input
-            aria-label="Filter wiki files"
-            placeholder="Quick open or filter .md files…"
+            type="search"
+            aria-label="Search words in all files"
+            placeholder="Search words in all files…"
             value={filterQuery}
             onChange={(e) => setFilterQuery(e.target.value)}
             className="h-8 min-w-[10rem] flex-1 bg-background text-xs sm:max-w-xs"
@@ -543,45 +612,21 @@ export function PersonalWikiPanel({
               );
             }}
           />
-          {overview ? (
-            <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
-              <span>Auto-save</span>
-              <Switch
-                size="ios"
-                aria-label="Remember from conversations"
-                checked={Boolean(overview.captureOptIn)}
-                disabled={disabled}
-                onCheckedChange={(enabled) => {
-                  const activeSignal = getActiveSignal();
-                  void act(
-                    async () => {
-                      await FilesService.wikiSetOptIn(enabled, activeSignal);
-                      await loadOverview(activeSignal);
-                    },
-                    enabled
-                      ? "Conversation memory on"
-                      : "Conversation memory off",
-                    false,
-                  );
-                }}
-              />
-            </label>
-          ) : null}
           {!unavailable && !loadError ? (
             <>
               <Button
                 type="button"
                 variant="outline"
                 size="compact"
-                data-testid="wiki-optimize-memory-button"
-                disabled={disabled || optimizing}
-                onClick={() => setConfirmOptimize(true)}
+                data-testid="wiki-edit-memory-button"
+                disabled={disabled || !ownerId || !vaultKey || !vaultOwnerToken}
+                onClick={() => {
+                  setDocTarget(null);
+                  setEditingMemory(true);
+                }}
               >
-                <RefreshCw
-                  className={`mr-1.5 size-3.5 ${optimizing ? "animate-spin" : ""}`}
-                  aria-hidden="true"
-                />
-                {optimizing ? "Optimizing…" : "Optimize memory"}
+                <Pencil className="mr-1.5 size-3.5" aria-hidden="true" />
+                Edit memory
               </Button>
               <Button
                 type="button"
@@ -598,42 +643,12 @@ export function PersonalWikiPanel({
         </div>
       </div>
 
-      {optimizationReceipt ? (
-        <div
-          role="status"
-          data-testid="wiki-optimize-memory-receipt"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-muted/25 px-3.5 py-2 text-xs text-muted-foreground"
-        >
-          <span>
-            Optimized {optimizationReceipt.inspectedPageCount}{" "}
-            {optimizationReceipt.inspectedPageCount === 1 ? "page" : "pages"} ·{" "}
-            {optimizationReceipt.deduplicatedClaimCount} duplicates merged ·{" "}
-            {optimizationReceipt.staleRetiredCount} stale retired ·{" "}
-            {optimizationReceipt.structureRepairsCount} structure{" "}
-            {optimizationReceipt.structureRepairsCount === 1 ? "fix" : "fixes"}
-            {optimizationReceipt.protectedGrantScopes.length > 0
-              ? ` · ${optimizationReceipt.protectedGrantScopes.length} shared/paid ${
-                  optimizationReceipt.protectedGrantScopes.length === 1
-                    ? "scope"
-                    : "scopes"
-                } protected`
-              : ""}
-            {optimizationReceipt.contradictions.length > 0
-              ? ` · ${optimizationReceipt.contradictions.length} ${
-                  optimizationReceipt.contradictions.length === 1
-                    ? "conflict needs"
-                    : "conflicts need"
-                } review`
-              : ""}
-          </span>
-          <button
-            type="button"
-            className="text-xs font-medium text-foreground/75 hover:text-foreground"
-            onClick={() => setOptimizationReceipt(null)}
-          >
-            Dismiss
-          </button>
-        </div>
+      {searching && (searchLoad.busy || searchLoad.failed > 0) ? (
+        <p role="status" className="px-1 text-xs text-muted-foreground">
+          {searchLoad.busy
+            ? "Searching inside your files…"
+            : `${searchLoad.failed} ${searchLoad.failed === 1 ? "file" : "files"} couldn't be searched.`}
+        </p>
       ) : null}
 
       {/* Unified Nested Wiki File-System Explorer Table */}
@@ -655,7 +670,7 @@ export function PersonalWikiPanel({
         {groupedFolders.map(({ folder, files, latestModified }) => {
           const isCollapsed =
             Boolean(collapsedFolders[folder]) &&
-            !filterQuery.trim() &&
+            !searching &&
             !focusedFolder;
           return (
             <div key={folder} className="divide-y">
@@ -724,7 +739,9 @@ export function PersonalWikiPanel({
                             {page.title || page.filename}
                           </span>
                         </div>
-                        {page.tldr ? (
+                        {matchedLines.get(page.pageId) ? (
+                          <MatchedLine line={matchedLines.get(page.pageId)!} words={searched} />
+                        ) : page.tldr ? (
                           <p className="truncate text-one-caption text-muted-foreground/85">
                             {stripMarkdownPreviewSyntax(page.tldr)}
                           </p>
@@ -780,6 +797,9 @@ export function PersonalWikiPanel({
                     {meta.subtitle}
                   </span>
                 </div>
+                {matchedLines.get(docId) ? (
+                  <MatchedLine line={matchedLines.get(docId)!} words={searched} />
+                ) : null}
               </div>
               <span className="hidden sm:inline-block w-24 shrink-0 text-xs text-muted-foreground">
                 Markdown
@@ -798,11 +818,12 @@ export function PersonalWikiPanel({
         !hydratingWiki &&
         !unavailable &&
         !loadError &&
+        !(searching && searchLoad.busy) &&
         groupedFolders.length === 0 &&
         visibleCoreDocs.length === 0 ? (
           <p className="p-5 text-sm text-muted-foreground">
-            {filterQuery.trim()
-              ? "No matching markdown files in your personal wiki."
+            {searching
+              ? "No file contains that. Search looks for whole words."
               : "No saved notes in this folder yet."}
           </p>
         ) : null}
@@ -1234,33 +1255,17 @@ export function PersonalWikiPanel({
         }}
       />
 
-      <AlertDialog open={confirmOptimize} onOpenChange={setConfirmOptimize}>
-        <TaskAlertDialogContent taskSize="confirm">
-          <AlertDialogHeader>
-            <AlertDialogTitle>Optimize memory?</AlertDialogTitle>
-            <AlertDialogDescription>
-              One will review your wiki, merge duplicate facts, and retire outdated details.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel size="action">Cancel</AlertDialogCancel>
-            <AlertDialogAction size="flow" disabled={disabled || optimizing} onClick={() => {
-              const activeSignal = getActiveSignal();
-              setOptimizing(true);
-              void act(async () => {
-                try {
-                  const result = await FilesService.wikiOptimize(activeSignal);
-                  activeSignal.throwIfAborted();
-                  setOptimizationReceipt(result);
-                  await loadOverview(activeSignal);
-                } finally {
-                  if (!activeSignal.aborted) setOptimizing(false);
-                }
-              }, "Memory optimized", false);
-            }}>Optimize</AlertDialogAction>
-          </AlertDialogFooter>
-        </TaskAlertDialogContent>
-      </AlertDialog>
+      {ownerId && vaultKey ? (
+        <EditMemorySheet
+          key={ownerId}
+          open={editingMemory}
+          onOpenChange={setEditingMemory}
+          ownerId={ownerId}
+          vaultKey={vaultKey}
+          getToken={getVaultOwnerToken}
+          onSaved={() => loadOverview(getActiveSignal())}
+        />
+      ) : null}
 
       <AlertDialog
         open={confirmRollback}
