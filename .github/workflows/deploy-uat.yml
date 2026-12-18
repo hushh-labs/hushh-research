@@ -146,3 +146,13 @@ jobs:
       pwm_owner_confirmed_profile: ${{ inputs.pwm_owner_confirmed_profile }}
       preserve_paused_drive_worker: ${{ inputs.preserve_paused_drive_worker }}
       skip_managed_vertex_probe_once: ${{ inputs.skip_managed_vertex_probe_once }}
+
+  release-control-center:
+    name: Sync Release Control Center
+    needs: release
+    if: always() && inputs.operation == 'deploy'
+    permissions:
+      contents: read
+      id-token: write
+      issues: write
+    uses: ./.github/workflows/release-control-center-sync.yml

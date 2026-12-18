@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { SurfaceCard } from "@/components/app-ui/surfaces";
-import { copyWhenReady, isFreshOneUseLink, isOneUse, linkAddress } from "@/lib/calendar/calendar-booking-link-model";
+import { copyWhenReady, isFreshOneUseLink, isOneUse, linkAddress, linkSummary } from "@/lib/calendar/calendar-booking-link-model";
 import { MorphyCombobox, type MorphyComboboxOption } from "@/lib/morphy-ux/ui/searchable-combobox";
 import { ownerRequest, type Account, type Link, type Review, type Schedule, type Settings, type Shift } from "@/lib/services/calendar-booking-links";
 
@@ -21,19 +21,24 @@ function shifts(value: Shift[] = []) {
   return value.map((shift) => shift.start + "–" + shift.end).join(", ") || "Off";
 }
 
-/** Hours One proposed, shown for the owner to confirm. They are changed by asking One, not edited here. */
-function ScheduleSummary({ schedule }: { schedule: Schedule }) {
+/**
+ * Hours One proposed, shown for the owner to confirm. They are changed by asking One, not edited here.
+ * Behind a booking link the weekly list is never printed: only dates the owner named are shown.
+ */
+function ScheduleSummary({ schedule, weekly = true }: { schedule: Schedule; weekly?: boolean }) {
+  const dates = Object.keys(schedule.overrides).sort();
+  if (!weekly && !dates.length) return null;
   return (
     <div className="space-y-2">
       <strong>{schedule.name} · {schedule.time_zone}</strong>
-      {DAYS.map((name, index) => (
+      {weekly && DAYS.map((name, index) => (
         <div key={name} className="flex flex-wrap items-center gap-2 py-1">
           <span className="min-w-12 font-medium">{name}</span>
           {shifts(schedule.weekly[String(index)])}
         </div>
       ))}
       <h4 className="font-medium">Date overrides</h4>
-      {Object.keys(schedule.overrides).sort().map((date) => (
+      {dates.map((date) => (
         <div key={date} className="flex flex-wrap items-center gap-2 py-1">
           <span className="min-w-12 font-medium">{date}</span>
           {shifts(schedule.overrides[date])}
@@ -111,7 +116,7 @@ export function BookingReview({ getIdToken, reviewId, close }: {
         <div role="status">
           {saved ? (
             <>
-              {saved.event.title} ·{" "}
+              {saved.event.title} · {linkSummary(saved)} ·{" "}
               <button className={button} onClick={() => void copyWhenReady(Promise.resolve(linkAddress(saved))).then((ok) => setCopied(ok))}>
                 {copied ? "Copied!" : "Copy Link"}
               </button>
@@ -152,24 +157,6 @@ export function BookingReview({ getIdToken, reviewId, close }: {
                   <label>Location details<input className={control} readOnly value={event.location_config.value} /></label>
                 )}
               </div>
-              <div className="flex flex-wrap gap-2">
-                Check conflicts on{" "}
-                {accounts.map((account) => (
-                  <label key={account.id}>
-                    <input
-                      disabled={account.id === event.destination_account_id}
-                      type="checkbox"
-                      checked={event.conflict_account_ids.includes(account.id)}
-                      onChange={(change) => patch({
-                        conflict_account_ids: change.target.checked
-                          ? [...event.conflict_account_ids, account.id]
-                          : event.conflict_account_ids.filter((id) => id !== account.id),
-                      })}
-                    />{" "}
-                    {account.label}
-                  </label>
-                ))}
-              </div>
               {!event.destination_account_id && <p>Connect a writable Google Calendar account.</p>}
               <div className="space-y-1">
                 <p>{event.description}</p>
@@ -186,7 +173,7 @@ export function BookingReview({ getIdToken, reviewId, close }: {
               </div>
             </>
           )}
-          {schedule && <ScheduleSummary schedule={schedule} />}
+          {schedule && <ScheduleSummary schedule={schedule} weekly={Boolean(review?.schedule)} />}
           {review && (
             <button className={primary} disabled={!!event && !event.destination_account_id} onClick={() => void confirm()}>Confirm</button>
           )}

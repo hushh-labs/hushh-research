@@ -1,9 +1,12 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, render, renderHook } from "@testing-library/react";
+import { createElement, Fragment, useLayoutEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  getKaiBottomChromeProgress,
   onScroll,
   resetKaiBottomChromeVisibility,
+  useRevealBottomChromeOnNavigation,
   snapKaiBottomChromeVisible,
   syncKaiBottomChromeVisibilityToScroll,
   useKaiBottomChromeProgressCssVar,
@@ -279,5 +282,99 @@ describe("kai bottom chrome visibility singleton", () => {
     flushAnimation();
     expect(result.current.progress).toBeLessThan(0.1);
     unmount();
+  });
+});
+
+describe("bottom chrome on navigation", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    resetKaiBottomChromeVisibility();
+  });
+  afterEach(() => {
+    resetKaiBottomChromeVisibility();
+    document.querySelectorAll("[data-test-scroll-pane]").forEach((root) => root.remove());
+    vi.useRealTimers();
+  });
+
+  function pane(): HTMLDivElement {
+    const root = document.createElement("div");
+    root.dataset.testScrollPane = "true";
+    Object.defineProperty(root, "scrollTop", { configurable: true, writable: true, value: 0 });
+    document.body.append(root);
+    return root;
+  }
+
+  function scrollAsPerson(root: HTMLElement, top: number) {
+    window.dispatchEvent(new Event("touchmove"));
+    root.scrollTop = top;
+    root.dispatchEvent(new Event("scroll"));
+  }
+
+  // The first frame after a tab change, or after Profile closes back onto a
+  // tab, must already show the tab bar. A passive effect would reveal it a
+  // frame late; a layout effect runs before the browser paints, so a sibling
+  // layout effect committed in the same pass already reads it as shown.
+  it("shows the tab bar in the first committed frame of a tab change and after an overlay closes", () => {
+    const feed = pane();
+    feed.dataset.appScrollRoot = "true";
+    const { result } = renderHook(() => useKaiBottomChromeVisibility(true));
+    act(() => {
+      scrollAsPerson(feed, 0);
+      scrollAsPerson(feed, 200);
+    });
+    flushAnimation();
+    expect(result.current.progress).toBeGreaterThan(0.9);
+
+    const seenInLayout: number[] = [];
+    function Probe() {
+      useLayoutEffect(() => {
+        seenInLayout.push(getKaiBottomChromeProgress());
+      });
+      return null;
+    }
+    function Shell({ routeKey, overlayOpen }: { routeKey: string; overlayOpen: boolean }) {
+      useRevealBottomChromeOnNavigation(routeKey, overlayOpen);
+      return null;
+    }
+    function Harness(props: { routeKey: string; overlayOpen: boolean }) {
+      return createElement(Fragment, null, createElement(Shell, props), createElement(Probe));
+    }
+    const view = render(createElement(Harness, { routeKey: "/one/feed", overlayOpen: false }));
+
+    // Hide again, open Profile over the tab, then close it.
+    act(() => {
+      scrollAsPerson(feed, 400);
+      scrollAsPerson(feed, 600);
+    });
+    flushAnimation();
+    expect(getKaiBottomChromeProgress()).toBeGreaterThan(0.9);
+    view.rerender(createElement(Harness, { routeKey: "/one/feed", overlayOpen: true }));
+    seenInLayout.length = 0;
+    view.rerender(createElement(Harness, { routeKey: "/one/feed", overlayOpen: false }));
+    expect(seenInLayout[0]).toBe(0);
+
+    // Hide again, then change tab: the retained deck moves the scroll-root
+    // marker to the next pane without replacing any node.
+    act(() => {
+      scrollAsPerson(feed, 800);
+      scrollAsPerson(feed, 1000);
+    });
+    flushAnimation();
+    expect(getKaiBottomChromeProgress()).toBeGreaterThan(0.9);
+    const connect = pane();
+    delete feed.dataset.appScrollRoot;
+    connect.dataset.appScrollRoot = "true";
+    seenInLayout.length = 0;
+    view.rerender(createElement(Harness, { routeKey: "/one/connect", overlayOpen: false }));
+    expect(seenInLayout[0]).toBe(0);
+
+    // The next tab's own scroll drives the chrome, not the hidden pane's.
+    act(() => {
+      scrollAsPerson(connect, 0);
+      scrollAsPerson(connect, 200);
+    });
+    flushAnimation();
+    expect(getKaiBottomChromeProgress()).toBeGreaterThan(0.9);
+    view.unmount();
   });
 });

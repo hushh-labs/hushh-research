@@ -152,28 +152,87 @@ export function runClosedFormSpring(params: {
 }
 
 /**
- * Drives a closed-form damped harmonic spring directly on the browser's GPU
- * compositor thread via the Web Animations API (`element.animate` on
- * `transform` only), eliminating per-frame main-thread rAF callbacks while
- * preserving exact C1 position + velocity continuity when interrupted.
+ * Named physical springs. Every surface that moves reads one of these, so a
+ * tap, a gesture release and the CSS transition generated from the same preset
+ * feel identical. `visualDuration` is Apple's perceptual duration
+ * (response = 1.2 x visualDuration); `bounce` 0 is critically damped.
  */
-export function runCompositorTransformSpring(params: {
-  element: HTMLElement | null;
+export const SPRING_PRESETS = {
+  /** Side drawers and panes: critically damped, 0.38 s response, visually settled in ~0.45 s like UIKit drawers, no bounce. */
+  drawer: { visualDuration: 0.32, bounce: 0, restDelta: 0.5, restSpeed: 10 },
+  /** Small controls such as the segmented thumb: quick response with a trace of overshoot. */
+  snappy: { visualDuration: 0.24, bounce: 0.06 },
+} as const satisfies Record<string, ClosedFormSpringOptions>;
+
+export type SpringPresetName = keyof typeof SPRING_PRESETS;
+
+/** Seconds a zero-velocity unit move takes to come within `residual` of rest. */
+export function springSettleSeconds(options: ClosedFormSpringOptions, residual = 0.005): number {
+  const unit = { ...options, initialVelocity: 0, restDelta: 0, restSpeed: 0 };
+  const T = Math.max(0.06, options.visualDuration ?? 0.28);
+  const limit = T * 3.2;
+  for (let t = 0.001; t < limit; t += 0.001) {
+    // Settled once the remaining travel stays inside `residual` from here on.
+    if (Math.abs(1 - sampleClosedFormSpring(0, 1, t, unit).value) <= residual &&
+        Math.abs(1 - sampleClosedFormSpring(0, 1, t + 0.05, unit).value) <= residual) return t;
+  }
+  return limit;
+}
+
+/**
+ * The same spring as a CSS `linear()` easing for zero-velocity transitions
+ * (tap open and close). Compositor-only, no script per frame.
+ */
+export function springLinearEasing(
+  options: ClosedFormSpringOptions,
+  { residual = 0.005, points = 48 }: { residual?: number; points?: number } = {},
+): { durationMs: number; easing: string } {
+  const seconds = springSettleSeconds(options, residual);
+  const unit = { ...options, initialVelocity: 0, restDelta: 0, restSpeed: 0 };
+  const stops: string[] = ["0"];
+  for (let i = 1; i < points; i += 1) {
+    const value = sampleClosedFormSpring(0, 1, (seconds * i) / points, unit).value;
+    stops.push(String(Number(value.toFixed(4))));
+  }
+  stops.push("1");
+  return { durationMs: Math.round(seconds * 1000), easing: `linear(${stops.join(", ")})` };
+}
+
+export type CompositorSpringTrack = {
+  element: HTMLElement;
+  property: "transform" | "opacity";
+  format: (value: number, velocity: number) => string;
+};
+
+function prefersReducedMotion(): boolean {
+  return typeof window === "undefined" ||
+    (typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+}
+
+/**
+ * Drives one closed-form spring on several compositor properties at once via
+ * the Web Animations API (`transform` / `opacity` only), so a panel and its
+ * scrim share a single timeline. The inline style holds the endpoint before
+ * the animation starts: when it finishes there is no frame that shows the
+ * start value, and `cancel()` commits the exact mid-flight sample so a re-grab
+ * continues from where the surface is drawn, with its velocity.
+ */
+export function runCompositorSpring(params: {
+  tracks: CompositorSpringTrack[];
   from: number;
   to: number;
   options?: ClosedFormSpringOptions;
-  formatTransform: (value: number, velocity: number) => string;
   onUpdate?: (value: number, velocity: number) => void;
   onComplete?: () => void;
 }): SpringDriverHandle {
-  const { element, from, to, options, formatTransform, onUpdate, onComplete } = params;
-  const reduced =
-    typeof window === "undefined" ||
-    (typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const { tracks, from, to, options, onUpdate, onComplete } = params;
+  const writeAll = (value: number, velocity: number) => {
+    for (const track of tracks) track.element.style.setProperty(track.property, track.format(value, velocity));
+  };
 
-  if (!element || reduced) {
-    if (element) element.style.transform = formatTransform(to, 0);
+  if (tracks.length === 0 || prefersReducedMotion()) {
+    writeAll(to, 0);
     onUpdate?.(to, 0);
     onComplete?.();
     return {
@@ -182,92 +241,79 @@ export function runCompositorTransformSpring(params: {
     };
   }
 
-  if (typeof element.animate !== "function") {
+  if (tracks.some((track) => typeof track.element.animate !== "function")) {
     return runClosedFormSpring({
       from,
       to,
       options,
-      onUpdate: (val, vel) => {
-        element.style.transform = formatTransform(val, vel);
-        onUpdate?.(val, vel);
+      onUpdate: (value, velocity) => {
+        writeAll(value, velocity);
+        onUpdate?.(value, velocity);
       },
       onComplete,
     });
   }
 
   const T = Math.max(0.06, options?.visualDuration ?? 0.28);
-  const maxDurationSec = T * 2.6;
-  const sampleSteps = 48;
+  const maxDurationSec = T * 3.2;
+  // One keyframe per 120 Hz frame keeps linear interpolation sub-pixel even
+  // where a velocity-seeded curve bends hardest.
   let settleSec = maxDurationSec;
-  for (let i = 1; i <= sampleSteps; i += 1) {
-    const t = (maxDurationSec * i) / sampleSteps;
+  for (let t = 1 / 120; t < maxDurationSec; t += 1 / 120) {
     if (sampleClosedFormSpring(from, to, t, options).done) {
       settleSec = t;
       break;
     }
   }
-
-  const keyframes: Keyframe[] = [];
-  for (let i = 0; i <= sampleSteps; i += 1) {
-    const t = (settleSec * i) / sampleSteps;
-    const sample =
-      i === sampleSteps
-        ? { value: to, velocity: 0, done: true }
-        : sampleClosedFormSpring(from, to, t, options);
-    keyframes.push({
-      transform: formatTransform(sample.value, sample.velocity),
-    });
+  const steps = Math.max(24, Math.ceil(settleSec * 120));
+  const samples: SpringSample[] = [];
+  for (let i = 0; i <= steps; i += 1) {
+    samples.push(i === steps
+      ? { value: to, velocity: 0, done: true }
+      : sampleClosedFormSpring(from, to, (settleSec * i) / steps, options));
   }
 
-  const startedAt = performance.now();
   let running = true;
-  let settledValue = from;
-  let settledVelocity = options?.initialVelocity ?? 0;
-
-  element.style.transform = keyframes[0]!.transform as string;
-  let animation: Animation | null = null;
+  let settledValue = to;
+  let settledVelocity = 0;
+  const startedAt = performance.now();
+  const animations: Animation[] = [];
+  writeAll(to, 0);
   try {
-    animation = element.animate(keyframes, {
-      duration: Math.max(16, Math.round(settleSec * 1000)),
-      easing: "linear",
-      fill: "none",
-    });
+    for (const track of tracks) {
+      animations.push(track.element.animate(
+        samples.map((sample) => ({ [track.property]: track.format(sample.value, sample.velocity) })),
+        { duration: Math.max(16, Math.round(settleSec * 1000)), easing: "linear", fill: "none" },
+      ));
+    }
   } catch {
+    for (const animation of animations) animation.cancel();
     return runClosedFormSpring({
       from,
       to,
       options,
-      onUpdate: (val, vel) => {
-        element.style.transform = formatTransform(val, vel);
-        onUpdate?.(val, vel);
+      onUpdate: (value, velocity) => {
+        writeAll(value, velocity);
+        onUpdate?.(value, velocity);
       },
       onComplete,
     });
   }
 
   const readCurrentSample = () => {
-    if (!running) {
-      return { value: settledValue, velocity: settledVelocity };
-    }
-    const currentMs =
-      animation && typeof animation.currentTime === "number"
-        ? animation.currentTime
-        : performance.now() - startedAt;
-    const sample = sampleClosedFormSpring(
-      from,
-      to,
-      Math.max(0, currentMs / 1000),
-      options,
-    );
+    if (!running) return { value: settledValue, velocity: settledVelocity };
+    const lead = animations[0];
+    const currentMs = lead && typeof lead.currentTime === "number"
+      ? lead.currentTime
+      : performance.now() - startedAt;
+    const sample = sampleClosedFormSpring(from, to, Math.max(0, currentMs / 1000), options);
     return { value: sample.value, velocity: sample.velocity };
   };
 
-  animation.onfinish = () => {
+  const lead = animations[0]!;
+  lead.onfinish = () => {
     if (!running) return;
     running = false;
-    settledValue = to;
-    settledVelocity = 0;
-    element.style.transform = formatTransform(to, 0);
     onUpdate?.(to, 0);
     onComplete?.();
   };
@@ -279,11 +325,13 @@ export function runCompositorTransformSpring(params: {
       running = false;
       settledValue = snap.value;
       settledVelocity = snap.velocity;
-      element.style.transform = formatTransform(snap.value, snap.velocity);
-      try {
-        animation?.cancel();
-      } catch {
-        // Ignore already cancelled animations.
+      writeAll(snap.value, snap.velocity);
+      for (const animation of animations) {
+        try {
+          animation.cancel();
+        } catch {
+          // Already cancelled.
+        }
       }
       onUpdate?.(snap.value, snap.velocity);
     },
@@ -292,6 +340,23 @@ export function runCompositorTransformSpring(params: {
       return { value: snap.value, velocity: snap.velocity, running };
     },
   };
+}
+
+/** Single-element transform spring; see `runCompositorSpring`. */
+export function runCompositorTransformSpring(params: {
+  element: HTMLElement | null;
+  from: number;
+  to: number;
+  options?: ClosedFormSpringOptions;
+  formatTransform: (value: number, velocity: number) => string;
+  onUpdate?: (value: number, velocity: number) => void;
+  onComplete?: () => void;
+}): SpringDriverHandle {
+  const { element, formatTransform, ...rest } = params;
+  return runCompositorSpring({
+    ...rest,
+    tracks: element ? [{ element, property: "transform", format: formatTransform }] : [],
+  });
 }
 
 /** Rolling 80ms pointer velocity estimator (returns px/second). */
