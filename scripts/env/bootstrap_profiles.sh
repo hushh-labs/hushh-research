@@ -900,6 +900,24 @@ hydrate_backend_cloud_reference() {
     OPENAI_VOICE_TTS_MODEL OPENAI_VOICE_TTS_MODELS OPENAI_VOICE_TTS_DEFAULT_VOICE OPENAI_VOICE_TTS_FORMAT OPENAI_VOICE_TTS_PREFER_QUALITY
 }
 
+# Localhost-only custody broker seal key. Generated on this machine, never pulled
+# from a cloud lane (a hosted seal key opens that lane's owner keys). Idempotent:
+# an existing value, including one captured before a template refresh, is kept.
+ensure_local_custody_seal_key() {
+  local file="$1"
+  local current="${EXISTING_LOCAL_CUSTODY_SEAL_KEY:-}"
+  if [ -z "$current" ]; then
+    current="$(read_env_value "$file" "HUSSH_CUSTODY_BROKER_SEAL_KEY")"
+  fi
+  if [ -n "$current" ] && ! is_placeholder_value "$current"; then
+    upsert_env_value "$file" "HUSSH_CUSTODY_BROKER_SEAL_KEY" "$current"
+    return 0
+  fi
+  upsert_env_value "$file" "HUSSH_CUSTODY_BROKER_SEAL_KEY" \
+    "$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')"
+  SUMMARY+=("generated local HUSSH_CUSTODY_BROKER_SEAL_KEY")
+}
+
 hydrate_backend_local_uatdb() {
   local file="$1"
   local profile="local"
@@ -928,6 +946,7 @@ hydrate_backend_local_uatdb() {
   fi
   upsert_env_value "$file" "PORT" "8000"
   upsert_env_value "$file" "PLAID_WEBHOOK_URL" "$existing_local_plaid_webhook"
+  ensure_local_custody_seal_key "$file"
   upsert_env_value "$file" "CLOUDSQL_PROXY_CREDENTIALS_FILE" "$existing_local_proxy_creds"
 
   # Founder decision 2026-09-26: Drive runs on the Hussh PDA Google projects, not
@@ -1163,8 +1182,10 @@ sync_active_frontend_profile_if_present() {
 
 EXISTING_LOCAL_PLAID_WEBHOOK=""
 EXISTING_LOCAL_PROXY_CREDS=""
+EXISTING_LOCAL_CUSTODY_SEAL_KEY=""
 if [ -f "$BACKEND_DIR/.env" ]; then
   EXISTING_LOCAL_PLAID_WEBHOOK="$(read_env_value "$BACKEND_DIR/.env" "PLAID_WEBHOOK_URL")"
+  EXISTING_LOCAL_CUSTODY_SEAL_KEY="$(read_env_value "$BACKEND_DIR/.env" "HUSSH_CUSTODY_BROKER_SEAL_KEY")"
   EXISTING_LOCAL_PROXY_CREDS="$(read_env_value "$BACKEND_DIR/.env" "CLOUDSQL_PROXY_CREDENTIALS_FILE")"
   if [ -z "$LOCAL_PROJECT_ID" ]; then
     existing_backend_project="$(read_env_value "$BACKEND_DIR/.env" "GOOGLE_CLOUD_PROJECT")"
