@@ -206,6 +206,12 @@ def test_loading_a_domain_skill_joins_its_families_on_the_next_step() -> None:
     assert set(_declared(unknown)) <= tool_scoping.CORE_TOOLS
 
 
+def test_finance_playbook_never_declares_bank_account_tools() -> None:
+    families = tool_scoping.SKILL_TOOL_FAMILIES["finance-and-wallet"]
+    assert "wallet" not in families
+    assert "read_plaid_financial_posture" in TOOL_FAMILIES["wallet"][1]
+
+
 def test_skill_family_map_names_real_skills_and_reaches_every_family() -> None:
     from hushh_mcp.one_adk.skill_toolset import load_one_domain_skills
 

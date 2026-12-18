@@ -481,7 +481,8 @@ SKILL_TOOL_FAMILIES: dict[str, tuple[str, ...]] = {
     "contacts-and-people": ("contacts",),
     "custom-mcp-connectors": ("apps",),
     "drive-and-files": ("drive_read",),
-    "finance-and-wallet": ("finance_portfolio", "finance_markets", "wallet", "receipts"),
+    # Wallet (Plaid) joins like any connector: by use, load_tools or continuation.
+    "finance-and-wallet": ("finance_portfolio", "finance_markets", "receipts"),
     "gmail-correspondence": ("gmail_read",),
     "goals-and-schedules": ("planning_goals", "planning_schedules"),
     "location-and-safety": ("location",),
