@@ -759,7 +759,10 @@ class EncryptedAdkSessionService(BaseSessionService):
             events=[],
             last_update_time=time.time(),
         )
-        from hushh_mcp.one_adk.pod_adk_session_repository import PodAdkSessionRepository
+        from hushh_mcp.one_adk.pod_adk_session_repository import (
+            PodAdkMainChatExists,
+            PodAdkSessionRepository,
+        )
 
         repository = self._repository
         pod_chat = (
@@ -778,9 +781,18 @@ class EncryptedAdkSessionService(BaseSessionService):
             params = {"app": app_name, "user": user_id, "session": session.id, **encoded}
             result: SessionRecordResult
             if pod_chat is not None and main_chat_role(session) is True:
-                result = await pod_chat.create(
-                    **params, main_exists=lambda row: self._main_row(row, app_name, user_id)
-                )
+                try:
+                    result = await pod_chat.create(
+                        **params, main_exists=lambda row: self._main_row(row, app_name, user_id)
+                    )
+                except (PodAdkMainChatExists, ChatKeyMismatchError) as exc:
+                    # The app asks for Main when it has not seen one yet. Another Main, or
+                    # an older chat this key cannot open, must not lose the message: keep
+                    # it as an ordinary chat and never claim a second Main.
+                    logger.warning("adk_session.main_chat_not_claimed kind=%s", type(exc).__name__)
+                    session.state[MAIN_CHAT] = False
+                    session.state.pop("hussh:thread_title", None)
+                    result = await self._repository.create(**{**params, **self._encode(session)})
             else:
                 result = await self._repository.create(**params)
         finally:

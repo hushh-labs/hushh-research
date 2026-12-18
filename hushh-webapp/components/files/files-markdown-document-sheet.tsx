@@ -39,6 +39,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import { formatFileDetails } from "@/lib/files/file-details";
 import { Textarea } from "@/components/ui/textarea";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
@@ -52,6 +53,7 @@ import { copyToClipboard } from "@/lib/utils/clipboard";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { isEditableTextFilename } from "@/lib/files/use-file-text-save";
 
 export type MarkdownSheetMode = "preview" | "source" | "edit";
 
@@ -124,6 +126,7 @@ export function FilesMarkdownDocumentSheet({
   onSaveCore,
   onSaveWiki,
   onForgetWikiClaim,
+  onSaveFile,
 }: {
   open: boolean;
   target: FilesMarkdownDocumentTarget | null;
@@ -144,13 +147,18 @@ export function FilesMarkdownDocumentSheet({
     body: string;
   }) => Promise<boolean>;
   onForgetWikiClaim?: (params: { pageId: string; claimId: string; statement: string }) => Promise<void>;
+  /** Present only where the library can save text (owner's own agent). */
+  onSaveFile?: (params: { entry: FileEntry; text: string }) => Promise<boolean>;
 }) {
   useInterfaceRevision();
   const isMobile = useIsMobile();
   const nativePage = customNativePresentationEnabled();
   const owner = snapshotValidatedAuthSessionOwner();
 
-  const editable = target?.kind === "core" || target?.kind === "wiki";
+  const editable =
+    target?.kind === "core" ||
+    target?.kind === "wiki" ||
+    (target?.kind === "file" && Boolean(onSaveFile) && isEditableTextFilename(target.entry.name));
   const targetKey = target
     ? target.kind === "core"
       ? `core:${target.docId}:${target.updatedAt ?? ""}`
@@ -214,7 +222,7 @@ export function FilesMarkdownDocumentSheet({
         draftBody !== target.page.body
       );
     }
-    return false;
+    return draftBody !== target.text;
   }, [target, draftTitle, draftSummary, draftBody]);
 
   const requestClose = useCallback(() => {
@@ -288,6 +296,8 @@ export function FilesMarkdownDocumentSheet({
           tldr: draftSummary,
           body: draftBody,
         });
+      } else if (target.kind === "file" && onSaveFile) {
+        ok = await onSaveFile({ entry: target.entry, text: draftBody });
       }
       if (ok) {
         setMode("preview");
@@ -295,7 +305,7 @@ export function FilesMarkdownDocumentSheet({
     } finally {
       setSaving(false);
     }
-  }, [target, saving, busy, editable, onSaveCore, onSaveWiki, draftBody, draftTitle, draftSummary]);
+  }, [target, saving, busy, editable, onSaveCore, onSaveWiki, onSaveFile, draftBody, draftTitle, draftSummary]);
 
   const handleCopy = useCallback(async () => {
     const content = target?.kind === "wiki" ? fullMarkdownForPreview : draftBody;
@@ -360,7 +370,13 @@ export function FilesMarkdownDocumentSheet({
         ? target.page.statusAsOf
           ? `Personal wiki · Updated ${target.page.statusAsOf}`
           : "Personal wiki note"
-        : formatLineAndWordSummary(draftBody);
+        : target
+          ? formatFileDetails({
+              type: isMarkdownLikeFilename(target.entry.name) ? "Markdown" : "Text",
+              size: target.entry.size,
+              updatedAt: target.entry.updatedAt,
+            })
+          : "";
 
   const activeClaims =
     target?.kind === "wiki"
@@ -389,7 +405,7 @@ export function FilesMarkdownDocumentSheet({
                 />
               ) : null}
               <span
-                className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-xl bg-foreground/[0.05] text-muted-foreground"
+                className="mt-0.5 flex size-11 shrink-0 items-center justify-center rounded-[10px] bg-foreground/[0.05] text-muted-foreground"
                 aria-hidden="true"
               >
                 <FileText className="size-4" />
@@ -397,7 +413,7 @@ export function FilesMarkdownDocumentSheet({
               <div className="min-w-0 flex-1">
                 <p
                   data-one-type-role="title"
-                  className="line-clamp-2 text-one-title font-semibold leading-[22px] tracking-[-0.015em] text-foreground"
+                  className="line-clamp-2 text-xl font-semibold leading-7 tracking-[-0.015em] text-foreground [--one-type-title-size:20px] [--one-type-title-line:28px]"
                 >
                   {headerTitle}
                 </p>
@@ -417,7 +433,7 @@ export function FilesMarkdownDocumentSheet({
                 size="icon-touch"
                 aria-label="Close document"
                 onClick={requestClose}
-                className="-mr-1.5 -mt-1 size-9 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+                className="-mr-1.5 -mt-1 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
               >
                 <X className="size-4" />
               </Button>
@@ -429,6 +445,7 @@ export function FilesMarkdownDocumentSheet({
             <SegmentedTabs
               value={mode}
               onValueChange={(next) => setMode(next as typeof mode)}
+              variant="subordinate"
               ariaLabel="Document view mode"
               className="w-auto min-w-[180px]"
               options={[
@@ -445,7 +462,7 @@ export function FilesMarkdownDocumentSheet({
                 size="icon-touch"
                 aria-label={copied ? "Copied" : "Copy markdown"}
                 onClick={() => void handleCopy()}
-                className="size-8 rounded-full text-muted-foreground hover:text-foreground"
+                className="rounded-full text-muted-foreground hover:text-foreground"
               >
                 {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
               </Button>
@@ -455,7 +472,7 @@ export function FilesMarkdownDocumentSheet({
                 size="icon-touch"
                 aria-label={`Download ${filenameForDownload}`}
                 onClick={handleDownload}
-                className="size-8 rounded-full text-muted-foreground hover:text-foreground"
+                className="rounded-full text-muted-foreground hover:text-foreground"
               >
                 <Download className="size-4" />
               </Button>
@@ -749,7 +766,8 @@ export function FilesMarkdownDocumentSheet({
               <div className="flex items-center justify-between gap-2 border-t pt-3">
                 <Button
                   type="button"
-                  variant="ghost"
+                  variant="secondary"
+                  size="action"
                   disabled={saving || busy}
                   onClick={() => {
                     if (dirty) setConfirmDiscardOpen(true);
@@ -760,6 +778,7 @@ export function FilesMarkdownDocumentSheet({
                 </Button>
                 <Button
                   type="submit"
+                  size="flow"
                   disabled={
                     saving ||
                     busy ||
@@ -873,7 +892,7 @@ export function FilesMarkdownDocumentSheet({
           "gap-0 overflow-hidden p-0 motion-reduce:animate-none motion-reduce:transition-none",
           isMobile
             ? "h-[calc(100dvh-var(--app-safe-area-top-effective,0px)-2.5rem-var(--kb-height,0px))] max-h-[calc(100dvh-var(--app-safe-area-top-effective,0px)-2.5rem-var(--kb-height,0px))]"
-            : "inset-y-3 right-3 h-auto w-[min(44rem,56vw)] rounded-[var(--app-card-radius-feature)] border sm:max-w-none",
+            : "inset-y-3 right-3 h-auto w-[min(720px,calc(100vw-24px))] rounded-[var(--app-card-radius-standard)] border sm:max-w-none",
         )}
       >
         <SheetTitle className="sr-only">{headerTitle}</SheetTitle>

@@ -19,6 +19,7 @@ import {
   type DiscoveredBrowserTask,
 } from "@/lib/services/computer-use-client";
 import { ComputerUseTaskCard } from "./computer-use-task-card";
+import { useBrowserFindingsContinuation } from "./use-browser-findings-continuation";
 import { extractVerifiedDomain } from "./workspace-split-pane";
 import { sameComputerUseBinding, type ComputerUseSnapshot } from "@/lib/computer-use/contracts";
 import { recordAgentActionRun, type AgentActionSubstepInput } from "@/lib/agent/agent-action-log-store";
@@ -137,6 +138,18 @@ export function BrowserTasksFallbackSlot() {
   );
 }
 
+const NO_TASKS: readonly DiscoveredBrowserTask[] = [];
+
+function isDiscoveryUnavailable(error: unknown): boolean {
+  return error instanceof Error && error.message === "BROWSER_TASK_DISCOVERY_UNAVAILABLE";
+}
+
+function failureCopy(discoveryBroken: boolean): string {
+  return discoveryBroken
+    ? "Couldn’t load your browser tasks. Your task hasn’t been restarted."
+    : "Couldn’t reconnect to Browser. Your task hasn’t been restarted.";
+}
+
 export function ComputerUseActiveTasks(props: Omit<ActiveTasksProps, "timeline" | "children">) {
   const generation = snapshotValidatedAuthSessionOwner()?.generation;
   return <OwnerBrowserTasks key={`${props.ownerId}:${generation}`} {...props} />;
@@ -165,7 +178,16 @@ function OwnerBrowserTasks({
   const tasksRef = useRef(tasks);
   useLayoutEffect(() => { tasksRef.current = tasks; }, [tasks]);
   const [failed, setFailed] = useState(false);
+  // Browser is available but its task list could not be read (for example a
+  // 503). Show that instead of an empty list that looks like "no tasks".
+  const [discoveryBroken, setDiscoveryBroken] = useState(false);
   const [retry, setRetry] = useState(0);
+  const refreshTasks = useCallback(() => setRetry((value) => value + 1), []);
+  useBrowserFindingsContinuation(
+    tasks.owner === ownerId ? tasks.rows : NO_TASKS,
+    timeline?.conversationKey,
+    refreshTasks,
+  );
   const [launching, setLaunching] = useState(false);
   const [autoOpenState, setAutoOpenState] = useState<{
     taskId: string;
@@ -247,7 +269,14 @@ function OwnerBrowserTasks({
     const operation = (async () => {
       // Discover any server-active task belonging to THIS conversation first
       // without ever stealing an unrelated conversation's active browser session.
-      const discovered = await client.tasks(controller.signal).catch(() => []);
+      const discovered = await client.tasks(controller.signal).catch((error: unknown) => {
+        if (isDiscoveryUnavailable(error)) {
+          setFailed(true);
+          setDiscoveryBroken(true);
+          throw error;
+        }
+        return [];
+      });
       if (!isValidatedAuthSessionOwnerCurrent(currentOwner)) return null;
       for (const item of discovered) {
         if (item.conversationId) {
@@ -454,6 +483,7 @@ function OwnerBrowserTasks({
       .tasks(request.signal)
       .then((rows) => {
         if (!current()) return;
+        setDiscoveryBroken(false);
         // Background-first by default: chat-initiated browser tasks run quietly behind
         // an inline status chip until the owner explicitly clicks Open browser or Launch browser.
         discoveryInitializedRef.current = true;
@@ -467,8 +497,10 @@ function OwnerBrowserTasks({
         }
         setTasks({ owner: ownerId, rows });
       })
-      .catch(() => {
-        if (current()) setFailed(true);
+      .catch((error: unknown) => {
+        if (!current()) return;
+        setFailed(true);
+        setDiscoveryBroken(isDiscoveryUnavailable(error));
       });
     return () => request.abort();
   }, [client, ownerId, refreshKey, retry]);
@@ -633,11 +665,12 @@ function OwnerBrowserTasks({
     const byMessageLists = new Map<string, ReactNode[]>();
     const unanchoredNodes: ReactNode[] = [];
     if (ownerMatches) {
-      const showTimelineFailure = failed && (refreshKey > 0 || timelineTasks.length > 0);
+      const showTimelineFailure =
+        failed && (discoveryBroken || refreshKey > 0 || timelineTasks.length > 0);
       if (showTimelineFailure) {
         unanchoredNodes.push(
           <div key="browser-reconnect-error" className="flex flex-wrap items-center gap-2 text-sm">
-            <p role="status">Couldn’t reconnect to Browser. Your task hasn’t been restarted.</p>
+            <p role="status">{failureCopy(discoveryBroken)}</p>
             <Button variant="ghost" onClick={() => setRetry((value) => value + 1)}>
               Try again
             </Button>
@@ -732,12 +765,12 @@ function OwnerBrowserTasks({
   if (!ownerMatches) return null;
   // An unavailable pilot stays quiet on ordinary chat entry. Once a task was
   // requested or observed, failed discovery must be recoverable, not disappear.
-  const showFailure = failed && (refreshKey > 0 || visible.length > 0);
+  const showFailure = failed && (discoveryBroken || refreshKey > 0 || visible.length > 0);
   if (!visible.length && !showFailure) return null;
   return (
     <div className="w-full min-w-0 space-y-3" aria-label="Browser tasks">
       {showFailure && <div className="flex flex-wrap items-center gap-2 text-sm">
-        <p role="status">Couldn’t reconnect to Browser. Your task hasn’t been restarted.</p>
+        <p role="status">{failureCopy(discoveryBroken)}</p>
         <Button variant="ghost" onClick={() => setRetry(value => value + 1)}>Try again</Button>
       </div>}
       {visible.map((task, index) => renderTaskRow(task, index === 0))}

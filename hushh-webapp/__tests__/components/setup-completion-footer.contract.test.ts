@@ -21,7 +21,8 @@ describe("setup completion footer contract", () => {
     expect(source).toContain(
       "var(--app-scroll-bottom-pad,var(--onboarding-agent-bar-clearance,4rem))",
     );
-    expect(source).toContain('size="prominent"');
+    expect(source).toContain('size = "prominent"');
+    expect(source).toContain('size={size}');
     expect(source).toContain("bg-transparent");
     expect(source).not.toContain("SurfaceInset");
   });

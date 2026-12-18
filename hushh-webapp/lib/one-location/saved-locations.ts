@@ -269,14 +269,21 @@ async function mutateSavedLocations(params: {
   let previousLocations: SavedLocation[] = [];
   let persistedLocations: SavedLocation[] = [];
 
+  // Bound the optional sharing-impact probe so a slow GET never stalls Save Place
+  // for 45+ seconds before the actual vault write even starts.
   const sharingImpact =
     typeof PersonalKnowledgeModelService.getMutationSharingImpact === "function"
-      ? await PersonalKnowledgeModelService.getMutationSharingImpact({
-          userId: params.context.userId,
-          domain: LOCATION_PKM_DOMAIN,
-          scopePath: SAVED_PLACES_KEY,
-          vaultOwnerToken: params.context.vaultOwnerToken,
-        }).catch(() => undefined)
+      ? await Promise.race([
+          PersonalKnowledgeModelService.getMutationSharingImpact({
+            userId: params.context.userId,
+            domain: LOCATION_PKM_DOMAIN,
+            scopePath: SAVED_PLACES_KEY,
+            vaultOwnerToken: params.context.vaultOwnerToken,
+          }).catch(() => undefined),
+          new Promise<undefined>((resolve) => {
+            setTimeout(() => resolve(undefined), 8_000);
+          }),
+        ])
       : undefined;
 
   const result = await PkmWriteCoordinator.saveMergedDomain({

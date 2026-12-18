@@ -2348,6 +2348,10 @@ export default function ConnectPageClient() {
     });
   }, [connectionSearch.active, connectionSearch.items, connections]);
   const pendingRemoveConnection = pendingRemoveTarget?.ownerId === userId && pendingRemoveTarget?.generation === batchDraftGenerationRef.current ? pendingRemoveTarget.connection : null;
+  // Loaded, nothing to show, nothing failed: a new person with no network yet.
+  const connectionsEmptyForNewPerson = connectionsLoaded && !connectionsRefreshError && !connectionsRefreshingFirstPage &&
+    !connectionSearch.active && !connectionSearch.loading && !isAdvisorTab &&
+    connectionsTotalCount === 0 && sortedConnections.length === 0;
   const circleIdeas = useCircleDiscoveryCardModel(useLivingConnections({
     currentUserId: userId, circlesState, ownerName: connectPersonName({ displayName: user?.displayName }), ownerPhotoUrl: user?.photoURL,
     connections: sortedConnections, totalCount: connectionsTotalCount,
@@ -3288,7 +3292,7 @@ export default function ConnectPageClient() {
         )}
         onClick={(event) => openPersonProfilePreview({ networkList: "discovery" }, event.currentTarget)}
       >
-        Explore your network
+        Explore the network
         <ChevronRight aria-hidden="true" className="ml-1 size-4 shrink-0" />
       </Button>
     </div>
@@ -3333,7 +3337,7 @@ export default function ConnectPageClient() {
       // Connect owns its role scale; Profile typography stays scoped to Profile.
       data-connect-type-scale="page"
       fitContent
-      width="reading"
+      width="agent"
       className={cn("relative isolate", styles.workspace)}
       nativeTest={{
         routeId: "/one/connect",
@@ -3541,8 +3545,8 @@ export default function ConnectPageClient() {
                     >
                       <SettingsGroup
                         className="bg-transparent"
-                        titleControl={<span className={styles.listMeta}>{connectionsLoaded ? `${connectionsTotalCount} ${isAdvisorTab ? connectionsTotalCount === 1 ? "RIA" : "RIAs" : connectionsTotalCount === 1 ? "connection" : "connections"}` : "Connections"}</span>}
-                        titleAction={
+                        titleControl={<span className={styles.listMeta}>{connectionsLoaded && !connectionsEmptyForNewPerson ? `${connectionsTotalCount} ${isAdvisorTab ? connectionsTotalCount === 1 ? "RIA" : "RIAs" : connectionsTotalCount === 1 ? "connection" : "connections"}` : "Connections"}</span>}
+                        titleAction={connectionsEmptyForNewPerson ? undefined :
                           <Button type="button" variant="plain" size="compact"
                             aria-label="Refresh contacts" aria-busy={connectionsRefreshingFirstPage}
                             disabled={connectionsRefreshingFirstPage} onClick={handleRefreshConnections}
@@ -3580,6 +3584,30 @@ export default function ConnectPageClient() {
                               disabled
                             />
                           ))
+                        ) : connectionsEmptyForNewPerson ? (
+                          // A new person has no network yet: offer the two ways to build one
+                          // here, instead of a disabled row and a Refresh that cannot help.
+                          <div data-testid="connect-connections-empty" className="flex flex-col gap-2 py-2">
+                            <p className="text-sm font-medium text-foreground">No connections yet</p>
+                            <p className="text-sm text-muted-foreground">
+                              Find people you know on One.
+                            </p>
+                            <div className="flex flex-wrap gap-2">
+                              {contactSync.available ? (
+                                <Button type="button" size="compact" disabled={contactSync.syncing}
+                                  aria-busy={contactSync.syncing}
+                                  onClick={() => void contactSync.sync()}>
+                                  <ContactsBookIcon aria-hidden="true" className="mr-1.5 h-3.5 w-3.5" />
+                                  {contactSync.syncing ? "Syncing\u2026" : "Sync contacts"}
+                                </Button>
+                              ) : null}
+                              <Button type="button" size="compact" variant={contactSync.available ? "muted" : undefined}
+                                data-voice-control-id="connect-empty-find-people"
+                                onClick={() => { setConnectionView("discover"); setTab("people"); commitSurface("all"); }}>
+                                Find people
+                              </Button>
+                            </div>
+                          </div>
                         ) : sortedConnections.length === 0 ? (
                           <SettingsRow
                             title={
@@ -3630,29 +3658,31 @@ export default function ConnectPageClient() {
                                     : undefined
                                 }
                                 trailing={
-                                  <span className="flex shrink-0 items-center justify-end gap-0 whitespace-nowrap">
+                                  <span className="flex shrink-0 items-center justify-end gap-0 whitespace-nowrap [&_button>.morphy-ripple-host]:inset-1.5">
                                     {connection.publicPersonRef ? (
                                       <Button
                                         type="button"
                                         variant="plain"
                                         size="icon-touch"
+                                      className="size-11"
                                         aria-label={`Message ${connectionName}`}
                                         onClick={() => {
                                           void navigateDirectMessage(router, { personRef: connection.publicPersonRef });
                                         }}
                                       >
-                                        <ProfilePaneMessageIcon size={22} strokeWidth={1.65} className="translate-x-1.5" />
+                                        <ProfilePaneMessageIcon size={22} strokeWidth={1.65} />
                                       </Button>
                                     ) : <span className="size-11 shrink-0" aria-hidden="true" />}
                                     <Button
                                       type="button"
                                       variant="plain"
                                       size="icon-touch"
+                                      className="size-11"
                                       aria-label={`Options for ${connectionName}`}
                                       aria-haspopup="dialog"
                                       onClick={() => setPendingRemoveTarget(userId ? { ownerId: userId, generation: batchDraftGenerationRef.current, connection } : null)}
                                     >
-                                      <MoreHorizontal aria-hidden="true" className="size-5 -translate-x-1.5" />
+                                      <MoreHorizontal aria-hidden="true" className="size-5" />
                                     </Button>
                                   </span>
                                 }

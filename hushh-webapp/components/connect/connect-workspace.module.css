@@ -26,7 +26,6 @@
   font-family: var(--font-app-body), system-ui, sans-serif;
 }
 .workspace {
-  max-width: var(--app-shell-reading, 47.5rem);
   padding-bottom: calc(var(--app-bottom-content-clearance, 132px) + 32px);
 }
 .circleCreateDescription {
@@ -95,7 +94,7 @@
   min-height: 44px;
   height: 44px;
   border: 1px solid color-mix(in srgb, var(--foreground) 12%, transparent);
-  border-radius: 9999px;
+  border-radius: 14px;
   background: var(--app-card-surface-default-solid);
   font-size: 14px;
   font-weight: 400;

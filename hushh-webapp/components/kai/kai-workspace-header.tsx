@@ -19,6 +19,7 @@ export function KaiWorkspaceHeader({
   description,
   actions,
   actionsInlineMobile = false,
+  titleVisuallyHidden = true,
   className,
 }: {
   workspace: KaiWorkspace;
@@ -26,6 +27,7 @@ export function KaiWorkspaceHeader({
   description?: ReactNode;
   actions?: ReactNode;
   actionsInlineMobile?: boolean;
+  titleVisuallyHidden?: boolean;
   className?: string;
 }) {
   return (
@@ -39,7 +41,7 @@ export function KaiWorkspaceHeader({
         actions={actions}
         actionsInlineMobile={actionsInlineMobile}
         accent="neutral"
-        titleVisuallyHidden
+        titleVisuallyHidden={titleVisuallyHidden}
         className={className}
       />
     </AppPageHeaderRegion>

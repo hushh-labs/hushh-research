@@ -227,46 +227,46 @@ describe("OneAppNotificationBanner", () => {
       rerender(<OneAppNotificationBanner pathname={pathname} />);
       return (await screen.findByTestId("one-app-notification-banner")).className;
     };
-    // Agent-column pages: Mail, Calendar, Wallet, Files, Location.
-    for (const pathname of ["/one/gmail", "/one/calendar", "/one/wallet", "/one/files", "/one/location"]) {
+    // Agent-column pages: Mail, Calendar, Wallet, Files and Feed (Location suppresses the banner).
+    for (const pathname of ["/one/gmail", "/one/calendar", "/one/wallet", "/one/files", "/one/feed"]) {
       const className = await column(pathname);
       expect(className, pathname).toContain("max-w-[var(--app-shell-agent)]");
       expect(className, pathname).not.toContain("max-w-[var(--app-shell-reading)]");
     }
-    // Everything else keeps the reading column.
-    expect(await column("/one/feed")).toContain("max-w-[var(--app-shell-reading)]");
   });
 
-  it("renders compactly on eligible One routes, exposes Location voice recovery on /one/location, and syncs session dismissal", async () => {
+  it("renders compactly on eligible One routes, stays suppressed on /one/location, and persists dismissal", async () => {
     setPermission("default");
     const { rerender } = render(<OneAppNotificationBanner pathname="/one/feed" />);
     expect(await screen.findByTestId("one-app-notification-banner")).toBeTruthy();
     expect(screen.getByText("Notifications are off.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Turn on" }).getAttribute("data-voice-control-id")).toBeNull();
 
+    // Location suppresses the global banner from its main card flow (Fix 7 / I1).
     rerender(<OneAppNotificationBanner pathname="/one/location" />);
-    expect(screen.getByRole("button", { name: "Turn on" }).getAttribute("data-voice-control-id")).toBe(
-      "one-location-notification-recovery",
-    );
+    expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
 
+    rerender(<OneAppNotificationBanner pathname="/one/feed" />);
     const dismissButton = screen.getByRole("button", { name: "Dismiss notification prompt" });
     fireEvent.click(dismissButton);
     expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
 
+    // Dismissal persists across route navigation and even if permission state shifts to denied.
+    setPermission("denied");
     rerender(<OneAppNotificationBanner pathname="/one/messages" />);
     expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
   });
 
-  it("stays hidden on Chat, /one home, and Connect routes", () => {
+  it("stays hidden on Chat, /one home, Location, and Connect routes", () => {
     setPermission("default");
-    for (const suppressedPath of ["/", "/agent", "/one", "/one/connect", "/one/connect/settings", "/connect"]) {
+    for (const suppressedPath of ["/", "/agent", "/one", "/one/location", "/one/location/map", "/one/connect", "/one/connect/settings", "/connect"]) {
       expect(isOneNotificationBannerSuppressedRoute(suppressedPath)).toBe(true);
       const { unmount } = render(<OneAppNotificationBanner pathname={suppressedPath} />);
       expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
       unmount();
     }
 
-    for (const allowedPath of ["/one/feed", "/one/location", "/one/messages", "/one/calendar"]) {
+    for (const allowedPath of ["/one/feed", "/one/messages", "/one/calendar"]) {
       expect(isOneNotificationBannerSuppressedRoute(allowedPath)).toBe(false);
     }
   });

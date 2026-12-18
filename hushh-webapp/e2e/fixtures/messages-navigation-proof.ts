@@ -48,7 +48,7 @@ export function readCircleInboxGeometry(heading: Locator) {
     const headerElement = el.closest("header")!;
     const header = headerElement.getBoundingClientRect();
     const title = el.getBoundingClientRect();
-    const action = headerElement.querySelector("a")!.getBoundingClientRect();
+    const action = headerElement.querySelector('[aria-label="Refresh circles"]')!.getBoundingClientRect();
     const aside = el.closest("aside")!;
     const pane = el.closest("[data-circle-messages-pane]")!;
     return {

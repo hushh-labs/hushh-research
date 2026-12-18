@@ -1,7 +1,6 @@
 "use client";
 
 import { useAgentDeploymentFollow } from "@/lib/feed/use-agent-deployment-follow";
-import { isAgentAsleep } from "@/lib/feed/agent-presence-policy";
 import { useProactiveAgentWake, type WakeState } from "@/lib/feed/use-proactive-agent-wake";
 import { isOwnerCloudTarget } from "@/lib/one/owner-cloud";
 import { hasRecentAgentAnswer } from "@/lib/services/pod-chat-turn-transport";
@@ -59,16 +58,17 @@ export function useChatAgentWake(
     };
   }
   const state = (deployment.state as string | null) ?? null;
+  // Only a start that is really under way: the agent is being set up, or the
+  // pod itself answered "waking". A cached "asleep" health is not that: the
+  // status poll freezes once the row is terminal, and the next turn reports its
+  // own wake if one is needed.
   const isWarmingUp =
     deployment.update.presentationState !== "blocked" &&
     (state === "reserved" ||
       state === "provisioning" ||
       state === "connecting" ||
       wake.isWaking ||
-      wake.livePresence === "waking" ||
-      (state === "active" &&
-        isAgentAsleep(deployment.health) &&
-        wake.livePresence !== "awake"));
+      wake.livePresence === "waking");
   return {
     isChecking: wake.isChecking,
     isWaking: wake.isWaking,

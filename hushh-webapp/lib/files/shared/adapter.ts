@@ -64,6 +64,9 @@ export class SharedFilesAdapter {
       case "/mutate":
         result = await this.library.mutate(body, signal);
         break;
+      case "/purge":
+        result = await this.library.purge(body, signal);
+        break;
       case "/complete":
         result = await this.library.complete(body.file_id, signal);
         break;
