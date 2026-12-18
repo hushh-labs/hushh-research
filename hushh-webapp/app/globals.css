@@ -7468,6 +7468,11 @@ html.dark [data-app-shell-root="true"]:has([data-calendar-account-board]) {
   background-color: var(--calendar-chrome-surface, var(--app-layout-surface, var(--background)));
   box-shadow: 0 1px 0 var(--calendar-chrome-hairline, transparent);
 }
+/* The strip above is the whole header. The dim veil that fades in under the top mask once cards scroll past it would
+ * draw a translucent grey band beneath that crisp edge, so Calendar does not draw it. */
+[data-app-shell-root="true"]:has([data-calendar-account-board]) .ambient-chrome-mask--top::after {
+  display: none;
+}
 
 /* Unified Symmetric Infinity Display Scroll-Viewport Alpha Masks:
  *   1. Route stages (`[data-infinity-scroll-stage="route"]`) span `top: 0` to

@@ -5,18 +5,13 @@ import { openFixture, qaNow, registerCalendarConnectedFixture, screenshotDirecto
 
 registerCalendarConnectedFixture();
 
-/** Free time is a view of the Schedule; a slot is one opening to review a booking from. */
+/** Free time is a card on the Schedule; a Book button is one opening to review a booking from. */
 async function chooseAccount(page: Page, email: string) {
   await page.getByRole("button", { name: /^Show schedule for/ }).click();
   await page.getByRole("menuitemradio", { name: new RegExp(email) }).click();
 }
-async function chooseCalendarView(page: Page, label: "Day" | "Free time") {
-  await page.getByRole("combobox", { name: "Calendar view", exact: true }).click();
-  await page.getByRole("option", { name: label, exact: true }).click();
-}
 async function openFirstSlot(page: Page) {
-  await chooseCalendarView(page, "Free time");
-  await page.getByRole("region", { name: "Available times" }).locator("button[data-opening]").first().click();
+  await page.getByRole("region", { name: "Free time" }).locator("button[data-opening]").first().click();
 }
 
 async function chooseBookingOption(page: Page, dialog: Locator, label: string, option: string | RegExp) {
@@ -156,8 +151,7 @@ test("Schedule books account B in one click and refreshes its event and free tim
   await expect.poll(() => execution).toMatchObject({ proposal_id: "gcal_browser_review", account_id: "work" });
   await expect(dialog).toHaveCount(0);
   // Google confirmed the event, so the day reads again: the booked time is no longer an opening.
-  await expect(page.getByRole("region", { name: "Available times" }).locator("button[data-opening]")).toHaveCount(0);
-  await chooseCalendarView(page, "Day");
+  await expect(page.getByRole("region", { name: "Free time" }).locator("button[data-opening]")).toHaveCount(0);
   await expect(page.getByRole("button", { name: /^Bug Bash/ })).toBeVisible();
   expect(created).toMatchObject({ account_id: "work", checked_account_ids: ["default", "work", "projects"], title: "Bug Bash", meeting_type: "google_meet", attendees: ["guest@example.com"], send_updates: true });
   expect(unexpectedRequests).toEqual([]);

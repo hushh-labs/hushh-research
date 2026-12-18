@@ -7,6 +7,7 @@ import { calendarDate, calendarResponse, meetingProvider } from "./calendar-sche
 import { CalendarJoinLink } from "./calendar-join-link";
 import { bookingInstant, bookingLocalFields } from "@/lib/calendar/calendar-booking-time";
 import { isCalendarEventEnded } from "@/lib/calendar/calendar-event-status";
+import { friendlyName } from "@/lib/calendar/calendar-invitation-model";
 import { eventInterval, isCivilDate, meetingPhase, occurrenceKey, rangeLabel, type ScheduleInterval } from "@/lib/calendar/calendar-schedule-model";
 import { ACCOUNT_DOTS, accountSlot, clashesFor, dayLabel } from "@/lib/calendar/calendar-timeline-model";
 import type { CalendarBoardAccount, CalendarBoardDay, CalendarEventSummary } from "@/lib/services/google-calendar-service";
@@ -129,8 +130,8 @@ export function CalendarMeetingInspector({ event, account, accountIds, zone, now
       {!resolving && event.conference_url && !ended ? <CalendarJoinLink url={event.conference_url} accountEmail={email} label={provider ? `Join ${provider}` : "Join meeting"}
         className={`${styles.btn} ${styles.btnBlue} ${styles.btnFull} ${styles.join}`}><VideoGlyph />{provider ? `Join ${provider}` : "Join meeting"}</CalendarJoinLink> : null}
       {!resolving && guestCount > 0 ? <div className={styles.attendees} title={guests.map(guest => guest.display_name || guest.email).filter(Boolean).join(", ") || undefined}>
-        <span className={styles.faces} aria-hidden="true">{guests.slice(0, 3).map((guest, index) => <span className={styles.face} key={index}>{(guest.display_name || guest.email || "?").slice(0, 1).toUpperCase()}</span>)}</span>
-        <span>{guestCount} {guestCount === 1 ? "attendee" : "attendees"}</span>
+        <span>Attendees ({guestCount})</span>
+        {guests.length ? <span>{guests.map(guest => friendlyName(guest.email, guest.display_name, true)).filter(Boolean).join(", ")}</span> : null}
       </div> : null}
 
       {canChange && mode === "view" ? <div className={styles.pair}>
