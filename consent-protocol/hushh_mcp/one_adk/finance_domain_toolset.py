@@ -5,8 +5,7 @@ Plaid/NWS mirrors, Portfolio Optimizer (with 1-tap losing-holding-to-Advisor
 brief), stock research previews, verified Advisor search + Form ADV Part 2A
 brochure fees, statement artifact import (with ADK ``ToolConfirmation``),
 inline Wallet directives (zero PAN/CVV in LLM), and Earnings summary into
-one flat ADK ``BaseToolset`` mounted on Root One behind
-``one_finance_chat_semantic_brain``.
+one flat ADK ``BaseToolset`` mounted on Root One.
 
 Every owner-scoped tool strictly asserts ``tool_context.user_id == pod_owner_id``
 (fail-closed on mismatch) and never mixes currencies or fabricates missing values.
@@ -50,6 +49,7 @@ from hushh_mcp.one_adk.finance_market_tools import (
 )
 from hushh_mcp.one_adk.native_portfolio_context import (
     STATE_IN_POD_PORTFOLIO_MIRROR,
+    STATE_PORTFOLIO_OPTIMIZER_REQUESTED,
     STATE_PORTFOLIO_THREAD_ID,
     cache_ephemeral_portfolio_mirror,
     get_ephemeral_portfolio_mirror,
@@ -63,10 +63,7 @@ from hushh_mcp.one_adk.statement_artifact_staging import (
     load_staged_statement_manifest,
     stage_statement_import_artifact,
 )
-from hushh_mcp.runtime_settings import (
-    one_finance_chat_semantic_brain_enabled,
-    pod_mode,
-)
+from hushh_mcp.runtime_settings import pod_mode
 
 logger = logging.getLogger(__name__)
 
@@ -333,13 +330,6 @@ async def _load_in_pod_financial_mirror(
         ephemeral = get_ephemeral_portfolio_mirror(owner_id, thread_id)
         if isinstance(ephemeral, dict):
             return _normalize_financial_mirror(ephemeral)
-
-    from hushh_mcp.one_adk.finance_accelerator_plugin import consume_active_finance_prefetch
-
-    for prefetch_key in ("pod_pkm_portfolio", "pod_pkm_plaid_nws"):
-        prefetched = await consume_active_finance_prefetch(prefetch_key, expected_owner_id=owner_id)
-        if isinstance(prefetched, dict):
-            return _normalize_financial_mirror(prefetched)
 
     try:
         from hushh_mcp.services.pod_pkm_resolver import resolve_pod_pkm_store
@@ -1020,6 +1010,8 @@ async def run_portfolio_optimizer(
     mirror = await _load_in_pod_financial_mirror(tool_context, owner_id=user_id)
     if not isinstance(mirror, dict):
         if _portfolio_device_bridge_available(tool_context):
+            # The follow-up read renders the optimizer card in this turn.
+            tool_context.state[STATE_PORTFOLIO_OPTIMIZER_REQUESTED] = True
             return {
                 "status": "needs_portfolio_context",
                 "next_tool": "read_portfolio_context",
@@ -1684,8 +1676,6 @@ class FinanceDomainToolset(BaseToolset):
         self,
         readonly_context: ReadonlyContext | None = None,
     ) -> list[BaseTool]:
-        if not one_finance_chat_semantic_brain_enabled():
-            return []
         if readonly_context is not None:
             state = getattr(readonly_context, "state", None)
             getter = getattr(state, "get", None)
