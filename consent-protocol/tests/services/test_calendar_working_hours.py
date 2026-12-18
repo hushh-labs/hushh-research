@@ -49,9 +49,18 @@ def _stored(monkeypatch, schedule):
     return SimpleNamespace(connections=object.__new__(GoogleConnectionService))
 
 
-async def test_wide_guest_hours_are_not_the_owners_working_hours(monkeypatch):
-    """Booking links store Mon to Sun 08:00 to 22:00. Insights must not suggest focus time there."""
-    calendar = _stored(monkeypatch, AvailabilitySchedule.booking_default("UTC"))
+_GUEST_DEFAULTS = pytest.mark.parametrize(
+    "guest_default",
+    [AvailabilitySchedule.booking_default, AvailabilitySchedule.legacy_booking_default],
+    ids=["whole_day", "legacy_08_to_22"],
+)
+
+
+@_GUEST_DEFAULTS
+async def test_wide_guest_hours_are_not_the_owners_working_hours(monkeypatch, guest_default):
+    """Booking links store wide daily guest hours (today the whole day, before 08:00 to 22:00).
+    Insights must not suggest focus time there."""
+    calendar = _stored(monkeypatch, guest_default("UTC"))
     service = CalendarInsightsService(SimpleNamespace(calendar=calendar))
     service.events = AsyncMock(return_value=([], True))
     result = await service.overview(user_id="owner", date="2030-03-10", time_zone="UTC")
@@ -85,13 +94,24 @@ async def test_a_weekday_default_and_no_stored_hours_read_the_same(monkeypatch):
     assert await internal_schedule(_stored(monkeypatch, None), "owner") is None
 
 
-async def test_without_the_guard_the_wide_hours_would_reach_insights(monkeypatch):
-    """Negative control: this is what the weekend suggestions looked like before."""
+@pytest.mark.parametrize(
+    ("guest_default", "opens", "last_end"),
+    [
+        # 23:59 is stored as the end of the civil day, so the last block runs to midnight.
+        (AvailabilitySchedule.booking_default, "00:00", "2030-03-10T00:00"),
+        (AvailabilitySchedule.legacy_booking_default, "08:00", "2030-03-09T22:00"),
+    ],
+    ids=["whole_day", "legacy_08_to_22"],
+)
+async def test_without_the_guard_the_wide_hours_would_reach_insights(
+    monkeypatch, guest_default, opens, last_end
+):
+    """Negative control: with the guard off, the guest hours (weekends included) reach insights."""
     monkeypatch.setattr(AvailabilitySchedule, "is_booking_default", lambda self: False)
-    calendar = _stored(monkeypatch, AvailabilitySchedule.booking_default("UTC"))
+    calendar = _stored(monkeypatch, guest_default("UTC"))
     service = CalendarInsightsService(SimpleNamespace(calendar=calendar))
     service.events = AsyncMock(return_value=([], True))
     result = await service.overview(user_id="owner", date="2030-03-10", time_zone="UTC")
-    assert result["focus"][0]["start_at"].startswith("2030-03-04T08:00")
-    assert result["focus"][-1]["start_at"].startswith("2030-03-09T08:00")
-    assert result["focus"][-1]["end_at"].startswith("2030-03-09T22:00")
+    assert result["focus"][0]["start_at"].startswith(f"2030-03-04T{opens}")
+    assert result["focus"][-1]["start_at"].startswith(f"2030-03-09T{opens}")
+    assert result["focus"][-1]["end_at"].startswith(last_end)
