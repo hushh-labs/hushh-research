@@ -77,6 +77,20 @@ def _shared_memory() -> SharedMemorySnapshot | None:
     return None
 
 
+def current_memory_mb() -> int | None:
+    """This container's charged memory (cgroup v2 ``memory.current``) in MiB, else None.
+
+    Logged as ``container_mem_mb``. It is the whole container's charge, including
+    page cache and every process, not one process's RSS; compare it with the
+    container limit. One small file read, numbers only, cheap enough for every
+    request and turn log. None when not on Linux or the cgroup file is unreadable.
+    """
+    if sys.platform != "linux":
+        return None
+    current = _integer(_read("memory.current"))
+    return None if current is None else current // (1024 * 1024)
+
+
 def resource_snapshot() -> ResourceSnapshot:
     """Cumulative cgroup-v2 counters and whole /dev/shm usage, sampled non-atomically."""
     result: ResourceSnapshot = {
