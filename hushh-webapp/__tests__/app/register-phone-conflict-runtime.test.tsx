@@ -7,7 +7,7 @@ import { AuthProvider } from "@/lib/firebase/auth-context";
 import { prepareRecaptchaVerifier } from "@/lib/firebase/config";
 import { AgentRuntimeStateProvider, useAgentRuntimeState } from "@/lib/agent/agent-runtime-context";
 import { ApiService } from "@/lib/services/api-service";
-import { useVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { useVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 import { Navbar } from "@/components/navbar";
 import { NativeShellBack } from "@/components/app-ui/native-shell-back";
 import { AppEdgeBackGesture } from "@/components/app-ui/app-edge-back-gesture";

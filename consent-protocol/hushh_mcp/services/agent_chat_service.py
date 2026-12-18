@@ -50,7 +50,7 @@ from hussh_sdk import (
 logger = logging.getLogger(__name__)
 
 GEMINI_BYOK_CREDENTIAL_REF = "pkm:runtime_secrets.llm.gemini_api_key"
-KAI_AGENT_MANIFEST_PATH = Path(__file__).resolve().parents[1] / "agents" / "kai" / "agent.yaml"
+KAI_AGENT_MANIFEST_PATH = Path(__file__).resolve().parents[1] / "agents" / "finance" / "agent.yaml"
 ONE_AGENT_MANIFEST_PATH = Path(__file__).resolve().parents[1] / "agents" / "one" / "agent.yaml"
 AGENT_SYSTEM_PROMPT = """You are One, the top private agent inside Hussh.
 

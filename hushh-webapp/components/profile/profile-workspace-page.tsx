@@ -95,7 +95,7 @@ import {
   ProfileStackNavigator,
   type ProfileStackEntry,
 } from "@/components/profile/profile-stack-navigator";
-import { ProfileKaiPreferencesPanel } from "@/components/profile/profile-kai-preferences-panel";
+import { ProfileKaiPreferencesPanel } from "@/components/profile/profile-finance-preferences-panel";
 import { CommunicationPreferencesSection } from "@/components/profile/communication-preferences-section";
 import { AccountCloudCleanup } from "@/components/profile/account-cloud-cleanup";
 import { accountCleanupProvider } from "@/lib/services/account-cloud-cleanup";
@@ -150,8 +150,8 @@ import { PhoneVerificationFlow } from "@/components/auth/phone-verification-flow
 import { phoneRecoveryHandoff } from "@/components/auth/use-phone-recovery-handoff";
 import { useAuth } from "@/hooks/use-auth";
 import { useLocalOnboardingActionHandler } from "@/lib/agent/local-onboarding-actions";
-import { VOICE_CONFIRM_DATA_KEY } from "@/lib/kai/actions/voice-action-card";
-import { getKaiActionById } from "@/lib/kai/actions/kai-action-gateway";
+import { VOICE_CONFIRM_DATA_KEY } from "@/lib/finance/actions/voice-action-card";
+import { getKaiActionById } from "@/lib/finance/actions/finance-action-gateway";
 import { useStepProgress } from "@/lib/progress/step-progress-context";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { currentPkmInvalidationEpoch } from "@/lib/cache/pkm-invalidation-epoch";
@@ -277,7 +277,7 @@ import type { VaultMethod } from "@/lib/services/vault-method-service";
 import {
   usePublishVoiceSurfaceMetadata,
   useVoiceSurfaceControlTracking,
-} from "@/lib/kai/actions/voice-surface-metadata";
+} from "@/lib/finance/actions/voice-surface-metadata";
 import {
   PersonalKnowledgeModelService,
   type PersonalKnowledgeModelMetadata,

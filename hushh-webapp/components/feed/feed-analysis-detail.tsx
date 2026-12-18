@@ -3,9 +3,9 @@
 import { useEffect, useState } from "react";
 import { AppPageContentRegion, AppPageShell } from "@/components/app-ui/app-page-shell";
 import { Button } from "@/components/ui/button";
-import { HistoryDetailView } from "@/components/kai/views/history-detail-view";
+import { HistoryDetailView } from "@/components/finance/views/history-detail-view";
 import { useFinanceShareContext } from "@/lib/finance-sharing/use-finance-share-context";
-import { KaiHistoryService, findAnalysisHistoryEntryByRouteId, type AnalysisHistoryEntry } from "@/lib/services/kai-history-service";
+import { KaiHistoryService, findAnalysisHistoryEntryByRouteId, type AnalysisHistoryEntry } from "@/lib/services/finance-history-service";
 
 /** Exact existing report; background Finance tasks cannot substitute another run. */
 export function FeedAnalysisDetail({ id }: { id: string }) {

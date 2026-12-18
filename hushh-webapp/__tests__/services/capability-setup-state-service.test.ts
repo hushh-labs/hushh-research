@@ -8,7 +8,7 @@ import {
   shouldSkipCapabilityStep,
   type CapabilitySetupInputs,
 } from "@/lib/services/capability-setup-state-service";
-import type { KaiProfileV2 } from "@/lib/services/kai-profile-service";
+import type { KaiProfileV2 } from "@/lib/services/finance-profile-service";
 import type { PreVaultUserState } from "@/lib/services/pre-vault-user-state-service";
 import { ONE_CAPABILITIES } from "@/lib/onboarding/one-capabilities";
 

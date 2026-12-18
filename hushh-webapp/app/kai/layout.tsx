@@ -7,7 +7,7 @@
  */
 
 import { VaultLockGuard } from "@/components/vault/vault-lock-guard";
-import { KaiNavTour } from "@/components/kai/onboarding/kai-nav-tour";
+import { KaiNavTour } from "@/components/finance/onboarding/finance-nav-tour";
 import { RouteErrorBoundary } from "@/components/app-ui/route-error-boundary";
 import { PhoneMandateGuard } from "@/components/auth/phone-mandate-guard";
 import { usePathname, useSearchParams } from "next/navigation";
@@ -16,7 +16,7 @@ import { useAuth } from "@/lib/firebase/auth-context";
 import { useVault } from "@/lib/vault/vault-context";
 import { UnlockWarmOrchestrator } from "@/lib/services/unlock-warm-orchestrator";
 import { ROUTES } from "@/lib/navigation/routes";
-import { isLocalKaiPreviewRequest } from "@/components/kai/shared/local-market-preview";
+import { isLocalKaiPreviewRequest } from "@/components/finance/shared/local-market-preview";
 
 export default function KaiLayout({
   children,
@@ -29,7 +29,9 @@ export default function KaiLayout({
   const { vaultKey, vaultOwnerToken } = useVault();
   const onOnboardingRoute = pathname.startsWith("/kai/onboarding");
   const onImportRoute = pathname.startsWith("/kai/import");
-  const onOauthReturnRoute = pathname === ROUTES.KAI_PLAID_OAUTH_RETURN;
+  const onOauthReturnRoute =
+    pathname === ROUTES.KAI_PLAID_OAUTH_RETURN ||
+    pathname === ROUTES.LEGACY_ONE_KAI_PLAID_OAUTH_RETURN;
   const localKaiPreview = isLocalKaiPreviewRequest({
     pathname,
     searchParams,

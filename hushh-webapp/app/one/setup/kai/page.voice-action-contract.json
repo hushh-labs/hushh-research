@@ -58,7 +58,7 @@
         "selected investment preferences"
       ],
       "docs_references": [
-        "hushh-webapp/components/kai/onboarding/KaiPreferencesWizard.tsx"
+        "hushh-webapp/components/finance/onboarding/FinancePreferencesWizard.tsx"
       ],
       "goal": {
         "required_inputs": [
@@ -116,7 +116,7 @@
         "selected investment preferences"
       ],
       "docs_references": [
-        "hushh-webapp/components/kai/onboarding/KaiPreferencesWizard.tsx"
+        "hushh-webapp/components/finance/onboarding/FinancePreferencesWizard.tsx"
       ],
       "goal": {
         "required_inputs": [
@@ -174,7 +174,7 @@
         "selected investment preferences"
       ],
       "docs_references": [
-        "hushh-webapp/components/kai/onboarding/KaiPreferencesWizard.tsx"
+        "hushh-webapp/components/finance/onboarding/FinancePreferencesWizard.tsx"
       ],
       "goal": {
         "required_inputs": [

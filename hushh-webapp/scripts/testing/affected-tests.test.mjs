@@ -438,7 +438,7 @@ test("AST import graph ignores comments and E2E-only dynamic fixtures", () => {
   const changed = "app/register-phone/page.tsx";
   const plan = buildImportGraphFixture({
     "hushh-webapp/app/register-phone/page.tsx": "export const page = true;\n",
-    "hushh-webapp/components/kai/kai-flow.tsx": "// Handle re-import (upload new statement)\nexport {};\n",
+    "hushh-webapp/components/finance/finance-flow.tsx": "// Handle re-import (upload new statement)\nexport {};\n",
     "hushh-webapp/e2e/layout.spec.ts": "export const load = () => import(path.join(root, 'tailwindcss'));\n",
   }, [changed]);
   assert.equal(plan.effectiveLevel, "focused");

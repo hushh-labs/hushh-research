@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { mergePlaidCallbackQuery } from "@/lib/kai/brokerage/plaid-redirect-uri";
+import { mergePlaidCallbackQuery } from "@/lib/finance/brokerage/plaid-redirect-uri";
 
 describe("mergePlaidCallbackQuery", () => {
   it("keeps Plaid on the minted HTTPS URI while merging native callback parameters", () => {

@@ -2,12 +2,12 @@
 
 from collections import Counter
 
-from api.routes.kai.portfolio import (
+from api.routes.finance.portfolio import (
     _aggregate_holdings_by_symbol,
     _normalize_raw_holding_row,
     _validate_holding_row,
 )
-from hushh_mcp.kai_import.quality_v2 import build_holdings_quality_report_v2
+from hushh_mcp.finance_import.quality_v2 import build_holdings_quality_report_v2
 
 
 def _validate_many(rows):

@@ -2,7 +2,7 @@ import { compactActivityReceipts } from "@/lib/agent/compact-activity-receipt";
 import { OWNER_REQUESTED_CHAT_ACTIONS } from "@/lib/agent/chat-navigation";
 import { parseConsentAccess, type AgentChatConsentAccess } from "@/lib/agent/chat-consent-access";
 export { parseConsentAccess, type AgentChatConsentAccess } from "@/lib/agent/chat-consent-access";
-import { loadAgentTurnFinancialProjection } from "@/lib/kai/plaid-vault/agent-turn-nws";
+import { loadAgentTurnFinancialProjection } from "@/lib/finance/plaid-vault/agent-turn-nws";
 import {
   PLAID_TOOL_DECLARATIONS,
   PLAID_TOOL_NAMES,
@@ -10,7 +10,7 @@ import {
   normalizePlaidToolRequest,
   type PlaidConnectorEnvelope,
   type PlaidToolName,
-} from "@/lib/kai/plaid-vault/plaid-chat-client-tools";
+} from "@/lib/finance/plaid-vault/plaid-chat-client-tools";
 import { ACCOUNT_CONTEXT_TOOL, ACCOUNT_CONTEXT_CONTRACT, parseAccountContextRequest, readAccountContext, type AccountContextRequest } from "./account-chat-context";
 import { browserTimeZone, chatTurnTimeZone } from "@/lib/agent/chat-turn-time-zone";
 import { browserTaskProgress, privateToolProgressArgs } from "@/lib/computer-use/chat-progress";
@@ -36,7 +36,7 @@ import {
 import { HttpAgent, type AgentSubscriber, type InputContent, type Tool, type UserMessage } from "@ag-ui/client";
 import { Capacitor } from "@capacitor/core";
 import { applyPatch, type Operation } from "fast-json-patch";
-import { getKaiActionById } from "@/lib/kai/actions/kai-action-gateway";
+import { getKaiActionById } from "@/lib/finance/actions/finance-action-gateway";
 import { describeDirectiveForOwner } from "@/lib/agent/action-directive-summary";
 import { parseMcpCallReview, type McpCallApproval, type McpCallReviewReference } from "@/lib/agent/mcp-call-review";
 import { REACTION_TOOL_NAME, parseMessageReaction, type MessageReactionResult } from "@/lib/agent/agent-message-reaction";
@@ -121,7 +121,7 @@ import {
   PORTFOLIO_CONTEXT_TOOL,
   readPortfolioContext,
   type PortfolioContextRequest,
-} from "@/lib/kai/portfolio-chat-context";
+} from "@/lib/finance/portfolio-chat-context";
 import { PORTFOLIO_SWITCH_CONTRACT } from "@/lib/agent/finance-chat-experiences";
 import type { ReceiptCanonicalIndex } from "@/lib/profile/gmail-receipt-memory-index";
 import { RECEIPT_FUNCTIONS, RECEIPT_TOOL_DECLARATIONS, type ReceiptAnalysisRequest, type ReceiptFunction } from "@/lib/mail/receipt-analysis";

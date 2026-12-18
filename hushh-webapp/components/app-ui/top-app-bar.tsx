@@ -62,7 +62,7 @@ import { useSessionChromeSuppressed } from "@/lib/auth/use-session-chrome-suppre
 import { useVault } from "@/lib/vault/vault-context";
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 import { VaultService } from "@/lib/services/vault-service";
-import { getKaiChromeState } from "@/lib/navigation/kai-chrome-state";
+import { getKaiChromeState } from "@/lib/navigation/finance-chrome-state";
 import {
   isOneSetupSurfaceRoute,
   KAI_MARKET_PATH,
@@ -75,7 +75,7 @@ import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
 import { AmbientChromeMask } from "@/components/app-ui/ambient-chrome-mask";
 import { NativeShellBack } from "@/components/app-ui/native-shell-back";
 import { usePersonaState } from "@/lib/persona/persona-context";
-import { useKaiSession } from "@/lib/stores/kai-session-store";
+import { useKaiSession } from "@/lib/stores/finance-session-store";
 import type { Persona } from "@/lib/services/ria-service";
 import {
   resolveTopShellBreadcrumb,

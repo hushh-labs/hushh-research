@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentSectionDropdown } from "@/components/app-ui/agent-section-dropdown";
 import { getAgentSections } from "@/lib/navigation/agent-sections";
 import { ROUTES } from "@/lib/navigation/routes";
-import { useKaiSession } from "@/lib/stores/kai-session-store";
+import { useKaiSession } from "@/lib/stores/finance-session-store";
 
 const navigationMock = vi.hoisted(() => ({
   push: vi.fn(),
