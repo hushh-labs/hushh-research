@@ -16,7 +16,6 @@
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FlowActionGroup } from "@/components/app-ui/flow-actions";
-import { HelperText } from "@/components/app-ui/typography";
 import { MessageWalletCardSetup } from "./message-wallet-card-setup";
 import {
   IllustratedRequestContent,

@@ -5,9 +5,13 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { m, REQUEST, OTHER_REQUEST, FULL_COVERAGE, PARTIAL_COVERAGE, deferred } from "./fixtures/answer-request-card";
-import { AnswerRequestCard } from "@/components/consent/answer-request-card";
+import { AnswerRequestCard, clearAnswerRequestCardCache } from "@/components/consent/answer-request-card";
+
+beforeEach(() => {
+  clearAnswerRequestCardCache();
+});
 
 it.each(["owner", "requester"])("shows pending and unchanged Messages refresh feedback for the %s", async role => {
   const state = { role, requestStatus: "answered", question: "Fixture question" };

@@ -94,6 +94,10 @@ type CachedAnswerCardSnapshot = {
 const ANSWER_CARD_MEMORY_CACHE = new Map<string, CachedAnswerCardSnapshot>();
 const MAX_ANSWER_CARD_CACHE = 60;
 
+export function clearAnswerRequestCardCache(): void {
+  ANSWER_CARD_MEMORY_CACHE.clear();
+}
+
 function readCachedAnswerCard(key: string): CachedAnswerCardSnapshot | null {
   return ANSWER_CARD_MEMORY_CACHE.get(key) ?? null;
 }
@@ -162,7 +166,7 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
   const { user, userId } = useAuth();
   const { isVaultUnlocked, vaultKey, vaultOwnerToken } = useVault();
   const identity = `${userId ?? ""}:${requestId}`;
-  const initialCached = userId ? readCachedAnswerCard(identity) : null;
+  const initialCached = messagesLane && userId ? readCachedAnswerCard(identity) : null;
   const [escrowQuote, setEscrowQuote] = useState<AnswerEscrowQuote | null>(initialCached?.escrowQuote ?? null);
   const [reqCounterDollars, setReqCounterDollars] = useState<string>("");
   const [reqCounterNote, setReqCounterNote] = useState<string>("");
@@ -298,7 +302,7 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
       setPayment(paid);
       const nextPayments: "unknown" | "on" | "off" = gates === null ? "unknown" : gates.payments ? "on" : "off";
       setPayments(nextPayments);
-      if (owner) {
+      if (messagesLane && owner) {
         const cacheKey = `${owner}:${requestId}`;
         const prevCached = readCachedAnswerCard(cacheKey);
         const nextCancelledAt =
@@ -390,7 +394,7 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
     refreshLease.current = null;
     projection.current = null;
     setManualRefresh(null);
-    const cached = userId ? readCachedAnswerCard(identity) : null;
+    const cached = messagesLane && userId ? readCachedAnswerCard(identity) : null;
     if (cached) {
       setLoading(false);
       setState(cached.state);
@@ -418,7 +422,7 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
     setPrepareOutcome(null);
     setShowReqCounter(false);
     setReqCounterNote("");
-  }, [identity, userId]);
+  }, [identity, messagesLane, userId]);
 
   useEffect(() => {
     const activeStatus = payment?.requestStatus ?? state?.requestStatus;
@@ -937,8 +941,12 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex flex-wrap items-center gap-1.5 text-muted-foreground">
             <span className="font-medium text-foreground">{requestTypeLabel}</span>
-            <span aria-hidden="true">·</span>
-            <span>{priceLabel}</span>
+            {!owed ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>{priceLabel}</span>
+              </>
+            ) : null}
           </div>
           <Badge variant={statusBadge.variant} data-testid="answer-request-status-badge">
             {statusBadge.label}

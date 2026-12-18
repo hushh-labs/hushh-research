@@ -1613,9 +1613,9 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const messageSearchMatches = normalizedMessageSearch
     ? admittedMessages.filter(message => !message.deletedForEveryoneAt &&
       [
-        directMessagePlainText(message.content) ?? walletMessagePreview(message.content),
+        directMessagePlainText(message.content) ?? (isWalletCardShare(message.content) ? null : walletMessagePreview(message.content)),
         message.replyTo && !message.replyTo.deletedForEveryoneAt
-          ? (directMessagePlainText(message.replyTo.content) ?? walletMessagePreview(message.replyTo.content))
+          ? (directMessagePlainText(message.replyTo.content) ?? (isWalletCardShare(message.replyTo.content) ? null : walletMessagePreview(message.replyTo.content)))
           : null,
       ].some(text => text !== null && messageSearchHasMatch(text, normalizedMessageSearch)))
     : [];
@@ -3355,7 +3355,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                         Reply
                                       </DropdownMenuItem>
                                     ) : null}
-                                    {openMessageMenu === message.id && !message.deletedForEveryoneAt && (directMessagePlainText(message.content)?.trim() || walletMessagePreview(message.content)?.trim()) ? (
+                                    {openMessageMenu === message.id && !message.deletedForEveryoneAt && !isWalletCardShare(message.content) && (directMessagePlainText(message.content)?.trim() || walletMessagePreview(message.content)?.trim()) ? (
                                       <DropdownMenuItem className="min-h-11" data-voice-control-id="messages-people-copy-text" onSelect={() => {
                                         const textToCopy = directMessagePlainText(message.content)?.trim() || walletMessagePreview(message.content)?.trim() || "";
                                         if (directMessagePlainText(message.content)?.trim()) {
