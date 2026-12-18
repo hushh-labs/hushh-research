@@ -265,7 +265,7 @@ describe("three-account Calendar board", () => {
     it("reads Insights for the selected private account", async () => {
       render(page());
       fireEvent.click(screen.getByRole("tab", { name: "Insights" }));
-      await screen.findByRole("heading", { name: "This week at a glance" });
+      await screen.findByRole("heading", { name: "After meetings" });
       openMenu(/Show schedule for All calendars/);
       fireEvent.click(await screen.findByRole("menuitemradio", { name: /second@example\.com/ }));
       await waitFor(() => expect(mocks.readActivity).toHaveBeenCalledWith(expect.objectContaining({ accountId: "second" })));
@@ -386,13 +386,13 @@ describe("three-account Calendar board", () => {
     const insights = screen.getByRole("region", { name: "Calendar insights" });
     expect(within(insights).queryByRole("button", { name: /^Calendar account:/ })).toBeNull();
     expect(within(insights).getAllByRole("heading", { level: 2 }).map(heading => heading.textContent)).toEqual([
-      "This week at a glance", "Schedule health & recent changes", "Past & cancelled meetings",
+      "After meetings", "Follow-ups", "Past meetings",
     ]);
     for (const account of status.accounts) {
       openMenu(/Show schedule for/);
       fireEvent.click(await screen.findByRole("menuitemradio", { name: new RegExp(account.google_email) }));
       expect(await screen.findByRole("button", { name: `Show schedule for ${account.google_email}` })).toBeVisible();
-      expect(within(insights).getAllByRole("heading", { name: "This week at a glance" })).toHaveLength(1);
+      expect(within(insights).getAllByRole("heading", { name: "After meetings" })).toHaveLength(1);
       await waitFor(() => expect(screen.queryByRole("menuitemradio")).toBeNull());
     }
   });
@@ -409,7 +409,7 @@ describe("three-account Calendar board", () => {
     expect(screen.getByTestId("calendar-account-chip")).toHaveTextContent("third@example.com");
     view.rerender(page({ ...status, accounts: status.accounts.filter(account => account.account_id !== "third") }));
     await screen.findByRole("button", { name: "Show schedule for All calendars" });
-    expect(screen.getByRole("heading", { name: "This week at a glance" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "After meetings" })).toBeVisible();
   });
 
   it("uses each account's current Hussh profile across pickers and booking, including empty accounts", async () => {
@@ -463,9 +463,9 @@ describe("three-account Calendar board", () => {
     expect(within(insights).getByTestId("insights-restored-day")).toHaveTextContent("2026-10-14");
     fireEvent.click(screen.getByRole("tab", { name: "Schedule" }));
     fireEvent.click(screen.getByRole("tab", { name: "Insights" }));
-    fireEvent.click(screen.getByRole("button", { name: "Meeting files" }));
-    expect(screen.getByTestId("insights-account")).toHaveTextContent("second");
-    expect(screen.getByTestId("insights-restored-day")).toHaveTextContent("none");
+    // The one-time return is spent: Insights now shows its own page, not the library again.
+    expect(screen.queryByTestId("insights-account")).toBeNull();
+    expect(screen.getByRole("heading", { name: "After meetings" })).toBeVisible();
   });
 
   it("books an account's free time into that account without asking for an account", async () => {
