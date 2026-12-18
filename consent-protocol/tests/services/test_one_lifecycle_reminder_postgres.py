@@ -183,6 +183,50 @@ async def _exercise_real_postgres_sweeps(
             old_ts,
         )
 
+        # 1b. Repeat Nearby Check-In pointing to an older open visit (regression test for trigger 219)
+        repeat_visit_id = uuid4()
+        repeat_presence_expires_at = now - timedelta(minutes=5)
+        await conn.execute(
+            """
+            INSERT INTO public.one_location_nearby_visits(
+              id, owner_user_id, place_ciphertext, place_iv, place_tag,
+              place_algorithm, place_key_id, place_token,
+              checked_in_at, ended_at, expires_at
+            ) VALUES (
+              $1, $2, 'ct', 'iv', 'tag',
+              'aes-256-gcm', 'k1', 'repeat-place-token',
+              $3, NULL, $4
+            )
+            """,
+            repeat_visit_id,
+            owner_id,
+            now - timedelta(days=3),
+            now + timedelta(days=6),
+        )
+        await conn.execute(
+            """
+            INSERT INTO public.one_location_nearby_presences(
+              id, owner_user_id, participant_alias, status, audience,
+              allow_connection_requests, consent_version, radius_meters,
+              anchor_ciphertext, anchor_iv, anchor_tag, anchor_algorithm,
+              anchor_key_id, anchor_cell_epoch, anchor_cell_token,
+              checked_in_at, expires_at, checked_out_at, rating_visit_id
+            ) VALUES (
+              $1, $2, $3, 'active', 'all_opted_in',
+              TRUE, 'one-location-nearby-presence-v3', 500,
+              'ct', 'iv', 'tag', 'aes-256-gcm',
+              'k1', 1, 'cell-token',
+              $4, $5, NULL, $6
+            )
+            """,
+            uuid4(),
+            owner_id,
+            uuid4(),
+            now - timedelta(minutes=35),
+            repeat_presence_expires_at,
+            repeat_visit_id,
+        )
+
         # 2. Wallet card request
         await conn.execute(
             """
@@ -286,6 +330,21 @@ async def _exercise_real_postgres_sweeps(
             by_trigger["location.access_request_pending"].payload_safe["requester_first_name"]
             == "Neelesh"
         )
+        # Verify trigger 219 cleared p.rating_visit_id while auto-expiry still closed v.ended_at
+        # and emitted location.checkin_expired for the reused repeat visit.
+        assert "location.checkin_expired" in by_trigger
+        assert by_trigger["location.checkin_expired"].entity_id == str(repeat_visit_id)
+        expired_presence = await conn.fetchrow(
+            "SELECT status, rating_visit_id FROM public.one_location_nearby_presences WHERE owner_user_id = $1",
+            owner_id,
+        )
+        assert expired_presence["status"] == "expired"
+        assert expired_presence["rating_visit_id"] is None
+        closed_visit = await conn.fetchrow(
+            "SELECT ended_at FROM public.one_location_nearby_visits WHERE id = $1",
+            repeat_visit_id,
+        )
+        assert closed_visit["ended_at"] == repeat_presence_expires_at
         assert (
             by_trigger["wallet.card_request_pending"].payload_safe["requester_first_name"]
             == "Neelesh"
