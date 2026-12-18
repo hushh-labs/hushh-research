@@ -11,9 +11,9 @@ import {
  * first board read and never waits for One.
  */
 
-/** The hours the timeline spans, 7 AM to 11 PM. A meeting outside them widens it. The card scrolls inside a fixed height. */
-export const DEFAULT_START_HOUR = 7;
-export const DEFAULT_END_HOUR = 23;
+/** The hours the timeline spans: the whole day, 12 AM through 11 PM and the closing midnight rule. The card scrolls inside a fixed height. */
+export const DEFAULT_START_HOUR = 0;
+export const DEFAULT_END_HOUR = 24;
 /** Where a day with nothing to point at opens: 8 AM. */
 export const QUIET_FOCUS_HOUR = 8;
 /** One hour of the timeline, in CSS pixels. */
@@ -106,10 +106,9 @@ export function layoutTimeline(events: CalendarEventSummary[], date: string, zon
     blocks.push({ key: occurrenceKey(event), event, startMinute, endMinute, minutes: endMinute - startMinute, lane: 0, lanes: 1, variant: eventVariant(event) });
   }
   assignLanes(blocks);
-  const first = blocks.length ? Math.min(...blocks.map(block => block.startMinute)) : DEFAULT_START_HOUR * 60;
-  const last = blocks.length ? Math.max(...blocks.map(block => block.endMinute)) : DEFAULT_END_HOUR * 60;
-  const startHour = Math.max(0, Math.min(DEFAULT_START_HOUR, Math.floor(first / 60)));
-  const endHour = Math.min(24, Math.max(DEFAULT_END_HOUR, Math.ceil(last / 60)));
+  // The whole civil day is always drawn, so an early or late meeting is on the grid without widening it.
+  const startHour = DEFAULT_START_HOUR;
+  const endHour = DEFAULT_END_HOUR;
   const hours = endHour - startHour;
   const nowMinute = date === today && now >= bounds.start && now < bounds.end ? wallMinutes(now, zone) : null;
   const nowOffset = nowMinute !== null && nowMinute >= startHour * 60 && nowMinute <= endHour * 60
