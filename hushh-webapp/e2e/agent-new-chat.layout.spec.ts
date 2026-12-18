@@ -69,7 +69,7 @@ for (const width of [375, 1440]) {
       // The veil eases in over 180ms; read it once it has settled.
       await expect.poll(async () => (await dim())[0]).toBe("1");
       const [, gradient, pointerEvents] = await dim();
-      expect(gradient).toContain(`rgba(0, 0, 0, ${dark ? "0.32" : "0.12"})`);
+      expect(gradient).toContain(`rgba(0, 0, 0, ${dark ? "0.38" : "0.16"})`);
       expect(pointerEvents).toBe("none");
       const mask = await page.locator("[data-one-transcript-viewport]").evaluate(el => getComputedStyle(el).maskImage);
       expect(mask).toMatch(/^linear-gradient\(rgb\(0, 0, 0\) 0px/);
