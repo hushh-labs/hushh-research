@@ -26,6 +26,11 @@ import {
 } from "@/lib/consent/financial-plaid-export-refresh";
 import { ROUTES } from "@/lib/navigation/routes";
 import { OwnerFacingConsentError, ownerFacingConsentError } from "@/lib/consent/consent-owner-copy";
+import { AuthService } from "@/lib/services/auth-service";
+import {
+  ConsentCenterService,
+  type ConsentCenterEntry,
+} from "@/lib/services/consent-center-service";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 import { approvePaidOwnerTerms, isPkmScope, usePaidApprovalState } from "@/lib/consent/paid-owner-approval";
 import type { NegativeNetAcknowledgement } from "@/lib/services/scope-commerce-service";
@@ -177,6 +182,77 @@ function quietConsentError(error: unknown, fallback: string): Error {
 const APPROVE_FAILED = "Could not allow this. Nothing was shared.";
 const DENY_FAILED = "Could not decline this. Try again.";
 const REVOKE_FAILED = "Could not stop sharing. Try again.";
+const REVOKE_ALREADY_ENDED = "This access had already ended. Nothing more to stop.";
+const REVOKE_STILL_ON = "Sharing is still on. Try again.";
+const REVOKE_UNCONFIRMED =
+  "We could not confirm whether sharing stopped. Check Active, then try again.";
+
+/** The lifecycle's stable error code, peeled from the route's envelopes. */
+function envelopeCode(body: string): string | null {
+  let current: unknown = body;
+  for (let depth = 0; depth < 3; depth += 1) {
+    if (typeof current !== "string") break;
+    try {
+      current = JSON.parse(current);
+    } catch {
+      return null;
+    }
+    const record = current as { error?: unknown; detail?: unknown; code?: unknown } | null;
+    const detail = record?.detail as { code?: unknown } | undefined;
+    if (detail && typeof detail === "object" && typeof detail.code === "string") return detail.code;
+    if (typeof record?.code === "string") return record.code;
+    current = record?.error ?? record?.detail;
+  }
+  return null;
+}
+
+/**
+ * The live grants for this scope (and person, when known), read from the
+ * server without any cache. `null` when the read itself failed.
+ */
+async function readLiveGrants(
+  userId: string,
+  scope: string,
+  counterpartId?: string | null,
+): Promise<ConsentCenterEntry[] | null> {
+  try {
+    const idToken = await AuthService.getIdToken();
+    if (!idToken) return null;
+    const page = await ConsentCenterService.listEntries({
+      idToken,
+      userId,
+      surface: "active",
+      limit: 100,
+      force: true,
+    });
+    if (page.has_more) return null;
+    const holders = page.items.filter((entry) => entry.scope === scope);
+    if (!counterpartId) return holders;
+    const theirs = holders.filter((entry) => entry.counterpart_id === counterpartId);
+    // Someone still holds this access but not under the id we were given. That
+    // is not proof this person's access ended, so it stays unconfirmed.
+    return theirs.length === 0 && holders.length > 0 ? null : theirs;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Why a stop failed, in words the owner can act on. A missing or expired
+ * unlock is the common cause; anything else keeps the generic sentence.
+ */
+export function revokeFailureSentence(status: number, code?: string | null): string | null {
+  if (status === 409 && code === "CONSENT_GRANT_AMBIGUOUS") {
+    return "More than one person has this access, so nothing was stopped. Open the person in Consent and stop it there.";
+  }
+  if (status === 401) {
+    return "Your unlock expired, so sharing did not stop. Unlock One, then try again.";
+  }
+  if (status === 429) {
+    return "Too many changes at once, so sharing did not stop. Wait a moment, then try again.";
+  }
+  return null;
+}
 const NOTHING_TO_SHARE = "There is nothing to share for this yet. Nothing was shared.";
 
 // ============================================================================
@@ -919,41 +995,71 @@ export function useConsentActions(options: UseConsentActionsOptions = {}) {
     (
       scope: string,
       requestId?: string | null,
-      options?: { quiet?: boolean },
+      options?: {
+        quiet?: boolean;
+        /** Whose access this is; lets a stale request id be re-targeted safely. */
+        counterpartId?: string | null;
+      },
     ): Promise<void> => {
       const normalizedScope = scope.trim();
-      const actionKey = `revoke:${normalizedScope}`;
+      const normalizedRequestId = String(requestId || "").trim() || undefined;
+      // Two people can hold the same scope; the lock is per grant, not per scope.
+      const actionKey = `revoke:${normalizedScope}:${normalizedRequestId ?? ""}`;
       return runWithActionLock(
         { key: actionKey, kind: "revoke", scope: normalizedScope },
         async () => {
       if (!userId) return;
 
-      const promise = (async () => {
-        const vaultOwnerToken = getVaultOwnerToken();
-        const response = await ApiService.revokeConsent({
+      const sendRevoke = (targetRequestId: string | undefined) =>
+        ApiService.revokeConsent({
           userId,
           scope: normalizedScope,
-          requestId: String(requestId || "").trim() || undefined,
+          requestId: targetRequestId,
           // Revoke is consent-gated; always include the VAULT_OWNER token explicitly.
           // (On native builds, relying on sessionStorage can be flaky across webview lifecycles.)
-          token: vaultOwnerToken || "",
+          token: getVaultOwnerToken() || "",
         });
+      const failure = async (response: Response): Promise<never> => {
+        const errorText = await response.text();
+        const detail = new Error(extractConsentActionError(errorText, REVOKE_FAILED));
+        const sentence = revokeFailureSentence(response.status, envelopeCode(errorText));
+        if (sentence) throw new OwnerFacingConsentError(sentence, { cause: detail });
+        throw detail;
+      };
 
-        if (!response.ok) {
-          const errorText = await response.text();
-          throw new Error(extractConsentActionError(errorText, REVOKE_FAILED));
+      const promise = (async (): Promise<{ lockVault?: boolean; alreadyEnded?: boolean }> => {
+        const response = await sendRevoke(normalizedRequestId);
+        if (response.ok) return response.json();
+        const errorText = await response.clone().text().catch(() => "");
+        // Only the lifecycle's own "no live grant matched" may lead to "already
+        // ended", and only after the server confirms nothing live remains. A
+        // bare 404 (missing route or proxy) is an ordinary failure.
+        if (response.status !== 404 || envelopeCode(errorText) !== "CONSENT_GRANT_NOT_FOUND") {
+          return failure(response);
         }
-
-        // Check if backend signals to lock vault (for VAULT_OWNER revocation)
-        const data = await response.json();
-        return data;
+        const live = await readLiveGrants(userId, normalizedScope, options?.counterpartId);
+        if (live === null) {
+          throw new OwnerFacingConsentError(REVOKE_UNCONFIRMED);
+        }
+        if (live.length === 0) return { lockVault: false, alreadyEnded: true };
+        const renewed = live.length === 1 ? String(live[0]?.request_id || "").trim() : "";
+        // A renewed grant for the same person keeps the scope with a new
+        // request id. Stop that exact grant once, and only when the person is
+        // known; otherwise say plainly that sharing is still on.
+        if (options?.counterpartId && renewed && renewed !== normalizedRequestId) {
+          const retry = await sendRevoke(renewed);
+          if (retry.ok) return retry.json();
+          return failure(retry);
+        }
+        throw new OwnerFacingConsentError(REVOKE_STILL_ON);
       })();
 
       if (!options?.quiet) {
         toast.promise(promise, {
           id: actionKey,
           loading: "Stopping...",
-          success: () => "Sharing stopped.",
+          success: (result: { alreadyEnded?: boolean } | undefined) =>
+            result?.alreadyEnded ? REVOKE_ALREADY_ENDED : "Sharing stopped.",
           error: (err) => ownerFacingConsentError(err, REVOKE_FAILED),
           duration: 3000,
         });

@@ -614,3 +614,31 @@ describe("A2uiConnectorSurfaceCard", () => {
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("first connection (UAT-11, UAT-14)", () => {
+  beforeEach(() => {
+    mocks.privateGoogleAccounts.mockReset();
+    publishValidatedAuthSessionPrincipal({ ownerId: "owner", firebaseUid: "owner", accountGeneration: 0 });
+  });
+  afterEach(() => publishValidatedAuthSessionPrincipal(null));
+
+  it.each(["gmail", "calendar"])("a %s card with nothing linked shows one line and one Connect button", async (provider) => {
+    mocks.privateGoogleAccounts.mockResolvedValue([]);
+    const { surface, root } = buildConnectorSurface({
+      provider,
+      status: "connect_required",
+      rows: [],
+      actions: [
+        { label: "Manage", intent: `connector.open_hub:${provider}`, variant: "outline" },
+        { label: "Refresh", intent: `connector.refresh:${provider}`, variant: "outline" },
+        { label: provider === "gmail" ? "Connect Gmail" : "Connect Google Calendar", intent: `connector.connect:${provider}`, variant: "primary" },
+      ],
+    });
+    render(<A2uiConnectorSurfaceCard node={root} surface={surface} onTriggerAction={vi.fn()} />);
+    await screen.findByText("Not connected");
+    const buttons = screen.getAllByRole("button");
+    expect(buttons.map((b) => b.textContent)).toEqual([provider === "gmail" ? "Connect Gmail" : "Connect Google Calendar"]);
+    expect(screen.queryByText(/Accounts checked/)).toBeNull();
+    expect(screen.getByText(/to continue\.$/)).toBeVisible();
+  });
+});

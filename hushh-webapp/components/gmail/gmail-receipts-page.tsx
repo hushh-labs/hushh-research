@@ -1,6 +1,6 @@
 "use client";
 
-import { MAX_MAIL_ACCOUNTS, usePrivateMailSession } from "@/lib/mail/private-mail-session";
+import { MAX_MAIL_ACCOUNTS, useMailOnScreen, usePrivateMailSession } from "@/lib/mail/private-mail-session";
 import { TaskAlertDialogContent } from "@/lib/morphy-ux/ui/task-surfaces";
 import { MailFollowupsScreen, type MailDraftRequest } from "./mail-followups-screen";
 import { PrivateMailState } from "./private-mail-state";
@@ -246,6 +246,7 @@ function MailPageContent({
   const mailSession = usePrivateMailSession();
   const privateMail = !standaloneKyc && journeyVariant === "workspace" && mailSession?.private;
   const privateMailbox = privateMail ? mailSession.selected : null;
+  useMailOnScreen(Boolean(privateMail));
   // This component is hosted on both /one/gmail and /one/setup/gmail, so the
   // origin handed to the agent has to be the live path, not a route constant.
   const pathname = usePathname();

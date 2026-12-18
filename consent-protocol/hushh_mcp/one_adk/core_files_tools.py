@@ -11,6 +11,7 @@ import time
 from collections.abc import Awaitable, Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 from weakref import WeakKeyDictionary
 
@@ -29,6 +30,7 @@ from hushh_mcp.one_adk.owner_style import (
 )
 from hushh_mcp.one_adk.request_secrets import resolve_request_secret
 from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE, STATE_USER_ID
+from hushh_mcp.services import pod_fold_checkpoint
 from hushh_mcp.services.pod_log_replay import PodLogCursor
 
 POD_CORE_FILES_EVENT_KIND = "pod_core_files_v1"
@@ -115,6 +117,30 @@ def active_core_files_port() -> PodCoreFilesPort | None:
 # only to the admitted request. A different log object must prove its own chain.
 _core_file_snapshots: WeakKeyDictionary[Any, tuple[str, PodLogCursor, bytes]] = WeakKeyDictionary()
 
+# A new process starts from this sealed checkpoint and reads only newer records.
+CHECKPOINT_INTERVAL = 64
+_CHECKPOINT_MAX_BYTES = 2 * 1024 * 1024
+
+
+@dataclass
+class _CheckpointSlot:
+    owner: str
+    generation: Any  # None: never write this slot from this process
+    saved_seq: int
+
+
+_core_file_checkpoints: WeakKeyDictionary[Any, _CheckpointSlot] = WeakKeyDictionary()
+
+
+def _decode_checkpoint(state: Any, _cursor: PodLogCursor) -> dict[str, str]:
+    """Strict: any surprise discards the checkpoint for a full verified fold."""
+    if not isinstance(state, dict):
+        raise ValueError("core files")
+    for doc_id, content in state.items():
+        if doc_id not in _EDITABLE_CORE_FILES or _accepted_content(content) != content:
+            raise ValueError("core file")
+    return state
+
 
 class PodCommitLogCoreFilesStore:
     """PodCoreFilesPort persisted to the pod's encrypted hash-chained commit log."""
@@ -145,23 +171,64 @@ class PodCommitLogCoreFilesStore:
             return
         owner_id = str(payload.get("owner_id") or "").strip()
         doc_id = normalize_core_file_name(payload.get("file_name"))
-        raw_content = payload.get("content")
+        content = _accepted_content(payload.get("content"))
+        if owner_id != owner or doc_id not in _EDITABLE_CORE_FILES or content is None:
+            return
+        latest.setdefault(doc_id, content)
+
+    async def _load_checkpoint(self, owner: str) -> tuple[str, PodLogCursor, bytes] | None:
+        """This process's first read of this log: start from the sealed checkpoint."""
+        hushh_id = getattr(self._log, "_owner_id", None)
+        store = getattr(self._log, "_store", None)
+        if not hushh_id or not callable(getattr(store, "put_if_generation", None)):
+            return None
+        loaded = await pod_fold_checkpoint.load(
+            self._log,
+            key=pod_fold_checkpoint.CORE_FILES_KEY,
+            owner=owner,
+            hushh_id=hushh_id,
+            max_bytes=_CHECKPOINT_MAX_BYTES,
+            decode=_decode_checkpoint,
+        )
+        _core_file_checkpoints[self._log] = _CheckpointSlot(
+            owner, loaded.generation, loaded.cursor.seq if loaded.cursor else 0
+        )
+        if loaded.cursor is None:
+            return None
+        return owner, loaded.cursor, self._log._seal(loaded.state)
+
+    async def _save_checkpoint(
+        self, owner: str, cursor: PodLogCursor, latest: dict[str, str]
+    ) -> None:
+        slot = _core_file_checkpoints.get(self._log)
         if (
-            owner_id != owner
-            or doc_id not in _EDITABLE_CORE_FILES
-            or not isinstance(raw_content, str)
-            or not raw_content.strip()
-            or "\x00" in raw_content
-            or len(raw_content) > _MAX_CORE_FILE_CHARS
-            or contains_secret_span(raw_content)
+            slot is None
+            or slot.owner != owner
+            or slot.generation is None
+            or (slot.saved_seq and cursor.seq - slot.saved_seq < CHECKPOINT_INTERVAL)
         ):
             return
-        latest.setdefault(doc_id, raw_content.strip())
+        # Claim the generation first, so two requests on one log never both write it.
+        generation, slot.generation = slot.generation, None
+        written = await pod_fold_checkpoint.save(
+            self._log,
+            key=pod_fold_checkpoint.CORE_FILES_KEY,
+            owner=owner,
+            hushh_id=self._log._owner_id,
+            cursor=cursor,
+            state=latest,
+            generation=generation,
+            max_bytes=_CHECKPOINT_MAX_BYTES,
+        )
+        if written is not None:
+            slot.generation, slot.saved_seq = written, cursor.seq
 
     async def _sync_locked(self, owner: str) -> None:
         snapshot = _core_file_snapshots.get(self._log)
         if snapshot is not None and snapshot[0] != owner:
             snapshot = None
+        if snapshot is None:
+            snapshot = await self._load_checkpoint(owner)
         anchor = snapshot[1] if snapshot else None
         latest: dict[str, str] = {}
         # fold_since visits newest first. Publish nothing until both ancestry
@@ -172,6 +239,8 @@ class PodCommitLogCoreFilesStore:
         await self._admit()
         if snapshot:
             latest = {**self._log._unseal(snapshot[2]), **latest}
+        if cursor:
+            await self._save_checkpoint(owner, cursor, latest)
         current = _core_file_snapshots.get(self._log)
         if cursor and (current is None or current[1].seq < cursor.seq):
             _core_file_snapshots[self._log] = (owner, cursor, self._log._seal(latest))
@@ -265,6 +334,19 @@ def normalize_core_file_name(raw_name: object) -> str | None:
 
 def contains_secret_span(text: str) -> bool:
     return any(pattern.search(text) is not None for pattern in _SECRET_PATTERNS)
+
+
+def _accepted_content(raw: Any) -> str | None:
+    """The one content rule for a logged record and for a checkpointed file."""
+    if (
+        not isinstance(raw, str)
+        or not raw.strip()
+        or "\x00" in raw
+        or len(raw) > _MAX_CORE_FILE_CHARS
+        or contains_secret_span(raw)
+    ):
+        return None
+    return raw.strip()
 
 
 def get_core_files_cache_version(owner_id: str) -> int:
