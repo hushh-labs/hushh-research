@@ -6,6 +6,7 @@ import { parsePortfolioContextRequest, readPortfolioContext } from "@/lib/kai/po
 import { executePlaidConnectorClientTool, normalizePlaidToolRequest } from "@/lib/kai/plaid-vault/plaid-chat-client-tools";
 import { parseSSEBlocks } from "@/lib/streaming/sse-parser";
 import { ApiService } from "./api-service";
+import { hasRecentAgentAnswer } from "./pod-chat-turn-transport";
 import { boundedAgentEvents } from "./agent-event-boundary";
 import { createAgentStreamLiveness } from "./agent-chat-liveness";
 import {
@@ -38,7 +39,11 @@ export async function admitsNativeCloudChat(
         headers, signal, cache: "no-store",
       }, false, undefined, undefined, active);
     },
-    { signal, isOwnerAgent: async () => active(), onWaking: () => onWaking?.() },
+    {
+      signal, isOwnerAgent: async () => active(), onWaking: () => onWaking?.(),
+      // A slow reply from an agent that answered recently is thinking, not starting.
+      isAlreadyAwake: () => hasRecentAgentAnswer(),
+    },
   );
   if (!response.ok) {
     void response.body?.cancel().catch(() => undefined);
@@ -76,7 +81,11 @@ export async function streamNativeCloudChat(input: {
     () => sendWhileAgentWakes(
       () => ApiService.ownerPodRequest("agent-chat", { ...request, signal }, true,
         hushhId => { admittedPod = hushhId; }, admittedPod, active),
-      { signal, isOwnerAgent: async () => active(), onWaking: () => handlers.onStreamHealth?.({ kind: "waking" }) },
+      {
+        signal, isOwnerAgent: async () => active(),
+        onWaking: () => handlers.onStreamHealth?.({ kind: "waking" }),
+        isAlreadyAwake: () => hasRecentAgentAnswer(),
+      },
     ),
     () => watchdog.abort(),
     () => handlers.onStreamHealth?.({ kind: "bytes" }),
