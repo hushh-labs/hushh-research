@@ -85,8 +85,8 @@ export function InvitationCard(props: InvitationCardProps) {
       {joinable ? <CalendarJoinLink url={event.conference_url} accountEmail={accountEmail} label="Join" className={styles.link}><InvitationGlyph name="video" size={14} />Join</CalendarJoinLink> : null}
     </div> : null}
     <div className={styles.rsvp}>
-      {!started ? <button type="button" className={styles.accept} disabled={busy || (reply === "checking" && !unchecked)} aria-haspopup="dialog" onClick={props.onAccept}>Accept</button> : null}
       <button type="button" className={styles.decline} disabled={busy} aria-label={`Decline ${event.title}`} aria-expanded={declining} onClick={() => setDeclining(open => !open)}>Decline</button>
+      {!started ? <button type="button" className={styles.accept} disabled={busy || (reply === "checking" && !unchecked)} aria-haspopup="dialog" onClick={props.onAccept}>Accept</button> : null}
     </div>
   </div> : <p className={styles.note}>This calendar only allows viewing. Respond from your own Calendar invitation.</p> : null;
 
