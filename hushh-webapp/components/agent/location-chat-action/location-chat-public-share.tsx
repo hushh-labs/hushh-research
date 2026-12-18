@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { LocationChatActionCard } from "./location-chat-action-card";
 import { LocationChatSend } from "./location-chat-send";
+import { DualModeDurationPills } from "./location-chat-dual-mode-controls";
 import { chatLocationPermissionIssue, LocationChatPermissionRecovery, type ChatLocationPermissionIssue } from "./location-chat-permission";
 import { useCoarseClock } from "@/lib/perf/use-periodic-task";
 import { subscribeToOneLocationStateChanges } from "@/lib/one-location/one-location-state-events";
@@ -139,6 +140,20 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, initialHours
     // A public bearer link belongs on the unlocked device, outside transcript and model memory.
     const url = active && invite?.publicUrl ? publicInviteUrlLabel(invite.publicUrl) : "";
     return <>
+      {!active && !cancelled && loaded && !validHours ? (
+        <DualModeDurationPills
+          host={sendHost}
+          options={PUBLIC_MINUTES}
+          busy={busy}
+          onSelect={(durationMinutes) => {
+            if (!durationMinutes) return;
+            setMinutes(durationMinutes);
+            onDurationChange?.(durationMinutes);
+            setError(undefined);
+          }}
+          onCancel={() => setCancelled(true)}
+        />
+      ) : null}
       {!active && !cancelled && loaded && validHours ? (
         <LocationChatSend
           host={sendHost}
