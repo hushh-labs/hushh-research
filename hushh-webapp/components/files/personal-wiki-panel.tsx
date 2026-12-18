@@ -465,7 +465,7 @@ export function PersonalWikiPanel({
             .at(-1) ?? "—";
         return { folder, files: sortedFiles, latestModified };
       });
-  }, [overview?.pages, filterQuery, focusedFolder]);
+  }, [overview?.pages, filterQuery, focusedFolder, ownerId]);
 
   const visibleCoreDocs = useMemo(() => {
     if (focusedFolder) return [];
