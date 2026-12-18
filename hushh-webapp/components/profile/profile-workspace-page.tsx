@@ -52,6 +52,7 @@ import type { NativeProfilePage } from "@/lib/capacitor/native-drawers";
 import { PROFILE_LABELS, profileMenuGroups, type ProfileMenuActions } from "./profile-menu-model";
 import { VaultMethodsPanel } from "@/components/profile/vault-methods-panel";
 import { PaymentsAndEarnings } from "@/components/consent/payments-and-earnings";
+import { ConsentSharingRevokeDialog } from "@/components/consent/consent-sharing-revoke-dialog";
 import { useProfileVaultMethodsModel } from "./use-profile-vault-methods-model";
 import { useNativeVaultMethods } from "./use-native-vault-methods";
 import { NativeVaultPasswordEditor } from "./native-vault-password-editor";
@@ -577,6 +578,15 @@ function ProfilePageContent({
   >("profile_data");
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [cloudCleanupProvider, setCloudCleanupProvider] = useState<"azure" | "gcp" | null>(null);
+  // Every stop confirms first, here as in the Consent list, detail and History.
+  const [pendingAccessStop, setPendingAccessStop] = useState<{
+    scope: string;
+    requestId: string | null;
+    counterpartId: string | null;
+    isPaid: boolean;
+    counterpartLabel: string;
+    informationLabel: string | null;
+  } | null>(null);
   const cloudCleanupRequired = cloudCleanupProvider !== null;
   useEffect(() => { setCloudCleanupProvider(null); }, [applicationOwnerId]);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -1313,7 +1323,7 @@ function ProfilePageContent({
       if (!handleEditFinancialContextEntry(entity)) return;
       setNativeContextError(null); setNativeContextOpen(true);
     },
-    revoke: scope => handleRevoke(scope, undefined, { quiet: true }),
+    revoke: grant => handleRevoke(grant.scope, grant.requestId, { quiet: true, counterpartId: grant.counterpartUserId ?? null }),
   });
   useBackLayer(pathname, nativeMemoryActive && !nativeMemoryWebBody && nativeMemory.nested ? 3 : 0, nativeMemory.back,
     isPanePresentation ? { profile_pane: "1" } : undefined);
@@ -4620,7 +4630,36 @@ function ProfilePageContent({
             <PkmAccessConnectionDetailPanel
               connection={selectedConnection}
               onRevokeAccess={async (scope) => {
-                await handleRevoke(scope);
+                const grant = selectedConnection.grants.find(
+                  (candidate) => candidate.scope === scope,
+                );
+                setPendingAccessStop({
+                  scope,
+                  requestId: grant?.requestId ?? null,
+                  counterpartId: grant?.counterpartUserId ?? null,
+                  isPaid: grant?.isPaid === true,
+                  counterpartLabel: selectedConnection.requesterLabel,
+                  informationLabel:
+                    grant?.readableAccessLabel || grant?.domainTitle || null,
+                });
+              }}
+            />
+            <ConsentSharingRevokeDialog
+              open={pendingAccessStop !== null}
+              onOpenChange={(open) => {
+                if (!open) setPendingAccessStop(null);
+              }}
+              counterpartLabel={pendingAccessStop?.counterpartLabel ?? "this person"}
+              informationLabel={pendingAccessStop?.informationLabel ?? null}
+              isPaid={pendingAccessStop?.isPaid ?? false}
+              onConfirm={() => {
+                const stop = pendingAccessStop;
+                setPendingAccessStop(null);
+                if (stop) {
+                  void handleRevoke(stop.scope, stop.requestId, {
+                    counterpartId: stop.counterpartId,
+                  });
+                }
               }}
             />
           </div>
@@ -4804,6 +4843,7 @@ function ProfilePageContent({
     preferences: openPreferencesPanel,
     security: openSecurityPanel,
     devices: () => openVaultBackedPanel("security", "trusted-devices"),
+    consent: () => router.push(ROUTES.CONSENTS),
     connectors: () => openVaultBackedPanel("connectors"),
     invite: () => updateProfileView({ panel: "referrals", detail: null }, "push"),
     support: () => updateProfileView({ panel: "support", detail: null }, "push"),
@@ -5503,16 +5543,14 @@ function NotificationsPreferenceGroup() {
 
 function ChatSendPreference() {
   const [settings, updateSettings] = useSettings();
-  const [saving, setSaving] = useState(false);
+  // The settings service flips the cached value at once and rolls back on a
+  // failed save, so the switch never waits or disables itself.
   const change = async (queueWhileReplying: boolean) => {
-    if (!settings || saving) return;
-    setSaving(true);
+    if (!settings) return;
     try {
       await updateSettings({ queueWhileReplying });
     } catch {
       morphyToast.error("Couldn’t save the chat preference.");
-    } finally {
-      setSaving(false);
     }
   };
   return (
@@ -5520,11 +5558,11 @@ function ChatSendPreference() {
       <SettingsRow
         icon={PROFILE_ICONS.message}
         iconTone="capability"
-        title="Queue follow-up messages"
-        description="Let One finish before sending. Turn off to interrupt and send immediately on this device."
+        title="Queue messages while One is replying"
+        description="Off: messages reach One right away."
         trailing={
-          <Switch size="ios" aria-label="Queue follow-up messages"
-            checked={settings?.queueWhileReplying === true} disabled={!settings || saving}
+          <Switch size="ios" aria-label="Queue messages while One is replying"
+            checked={settings?.queueWhileReplying === true} disabled={!settings}
             onCheckedChange={(next) => void change(next)} />
         }
       />

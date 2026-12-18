@@ -810,7 +810,14 @@ async def test_personal_recovery_requires_authoritative_absence(owner, monkeypat
     else:
         with monkeypatch.context() as ctx:
             ctx.setattr(recovery.personal, "get_task", AsyncMock(return_value=None))
-            ctx.setattr(owner.log, "replay_since", AsyncMock(side_effect=TimeoutError))
+            fold = owner.log.fold_since
+
+            async def unreadable_history(cursor, visit):
+                if cursor is None:  # only the complete read that could prove absence
+                    raise TimeoutError
+                return await fold(cursor, visit)
+
+            ctx.setattr(owner.log, "fold_since", unreadable_history)
             with pytest.raises(TimeoutError):
                 await recovery.execute(command)
     [unresolved] = await recovery.execute(status)
@@ -818,6 +825,17 @@ async def test_personal_recovery_requires_authoritative_absence(owner, monkeypat
     assert unresolved.revision == command.revision
     assert "fenced_create" not in unresolved.public()
     assert not any(row["kind"] == "pod_tasks_v1" for row in await owner.log.replay())
+
+
+async def test_personal_recovery_reads_a_history_longer_than_the_replay_limit(owner, monkeypatch):
+    service, _ = await _review_personal(owner, monkeypatch)
+    [review] = await service.execute(Status(operation="status", conversation_id="A"))
+    await service.log.advance(review, state="saving", lease_until_ms=1, fenced_create=True)
+    recovery, command = await _expired_approval(owner, monkeypatch)
+    # One byte stands in for a history far longer than the bounded replay allows.
+    monkeypatch.setitem(type(owner.log).replay_since.__kwdefaults__, "max_bytes", 1)
+    [outcome] = await recovery.execute(command)
+    assert outcome.state == "failed" and not outcome.verified
 
 
 @pytest.mark.parametrize("recover", [False, True])

@@ -356,6 +356,18 @@ def test_capability_graph_artifact_remains_digest_valid(monkeypatch: pytest.Monk
     assert isinstance(graph, dict) and graph.get("revision")
 
 
+def test_sending_current_location_once_is_not_live_sharing():
+    """'Send my current location to X' asks for one position, never live tracking (UAT-24)."""
+    from hushh_mcp.one_adk.location_chat_proposal import (
+        LOCATION_CHAT_INSTRUCTION,
+        LOCATION_CHAT_TYPED_INSTRUCTION,
+    )
+
+    for instruction in (LOCATION_CHAT_INSTRUCTION, LOCATION_CHAT_TYPED_INSTRUCTION):
+        once = instruction.index("send my current location")
+        assert instruction.index("share_mode='static_pin'") - once < 200
+
+
 def test_p2_bug2_sos_dry_run_counts_only_configured_emergency_contacts(monkeypatch):
     """BUG-2B: Dry-run SOS readiness must match real Save My Soul eligibility (configured sms_ids only)."""
     from hushh_mcp.services import one_location_account_settings_service as acct_mod

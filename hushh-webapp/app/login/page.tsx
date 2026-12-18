@@ -25,6 +25,13 @@ function useSafeAuth() {
   }
 }
 
+/** Deletion outcomes render as one in-flow banner above sign-in, never also as a floating toast. */
+const INLINE_DELETION_NOTICE_CODES: ReadonlySet<string> = new Set([
+  "account_deleted_cloud_pending", "account_deleted", "account_deleted_ready_to_start_fresh",
+  "account_deletion_finishing", "account_deletion_requested", "account_deletion_identity_retained",
+  "account_deletion_uncertain",
+]);
+
 function LoginContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -32,11 +39,7 @@ function LoginContent() {
   const [freshSelected, setFreshSelected] = useState(false);
   const [deletionNotice] = useState(() => {
     const notice = readAuthSessionLandingNotice(searchParams);
-    return notice?.code === "account_deleted_cloud_pending" || notice?.code === "account_deleted" || notice?.code === "account_deleted_ready_to_start_fresh" ||
-      notice?.code === "account_deletion_finishing" || notice?.code === "account_deletion_requested" || notice?.code === "account_deletion_identity_retained" ||
-      notice?.code === "account_deletion_uncertain"
-      ? notice
-      : null;
+    return notice && INLINE_DELETION_NOTICE_CODES.has(notice.code) ? notice : null;
   });
   const showDeletionNotice = Boolean(deletionNotice && !auth?.user && !auth?.accountRegistration);
   const canChooseFresh = showDeletionNotice && deletionNotice?.code === "account_deleted_cloud_pending" && !freshSelected;
@@ -72,15 +75,8 @@ function LoginContent() {
     consumedNoticeRef.current = searchParamsString;
 
     const notice = readAuthSessionLandingNotice(searchParams);
-    if (notice) {
-      const showNotice =
-        notice.code === "account_deleted_cloud_pending" || notice.code === "account_deleted" ||
-        notice.code === "account_deleted_ready_to_start_fresh"
-          ? toast.success
-          : notice.code === "account_deletion_requested"
-            ? toast.info
-          : toast.error;
-      showNotice(notice.message, { id: notice.toastId });
+    if (notice && !INLINE_DELETION_NOTICE_CODES.has(notice.code)) {
+      toast.error(notice.message, { id: notice.toastId });
     }
 
     // Scrub valid and invalid values alike. This prevents refresh/back from

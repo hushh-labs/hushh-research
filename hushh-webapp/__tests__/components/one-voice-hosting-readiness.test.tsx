@@ -141,6 +141,60 @@ describe("voice compute follows verified owner hosting with ADK-native pod live"
     expect(readiness).not.toHaveBeenCalled();
   });
 
+  it("asks a ready agent once across focus, visibility and Feed events, and again when placement changes", async () => {
+    hosting.mockResolvedValue({ hostingMode: "hussh_pods", deploymentTarget: "gcp", hushhId: "ha1_owner_a" });
+    const start = Date.now();
+    const now = vi.spyOn(Date, "now").mockReturnValue(start);
+    render(view());
+    await screen.findByText("pod_live");
+    const wake = async () => {
+      for (const event of [
+        () => window.dispatchEvent(new Event("focus")),
+        () => document.dispatchEvent(new Event("visibilitychange")),
+        () => dispatchFeedStateChanged(),
+      ]) {
+        const before = hosting.mock.calls.length;
+        act(() => { event(); });
+        await waitFor(() => expect(hosting.mock.calls.length).toBe(before + 1));
+        await act(async () => {});
+      }
+    };
+    await wake();
+    expect(ownerPodRequest).toHaveBeenCalledTimes(1);
+    now.mockReturnValue(start + 5 * 60_000);
+    await wake();
+    expect(ownerPodRequest).toHaveBeenCalledTimes(2);
+    hosting.mockResolvedValue({ hostingMode: "byoc", deploymentTarget: "user_gcp", hushhId: "ha1_owner_a" });
+    await wake();
+    expect(ownerPodRequest).toHaveBeenCalledTimes(3);
+  });
+
+  it("asks an agent that was not ready again after ten seconds", async () => {
+    hosting.mockResolvedValue({ hostingMode: "hussh_pods", deploymentTarget: "gcp" });
+    const ready = ownerPodRequest.getMockImplementation()!;
+    ownerPodRequest.mockResolvedValue(podReadinessResponse({ enabled: false, status: "provider_unavailable" }));
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    render(view());
+    await screen.findByText("none");
+    ownerPodRequest.mockImplementation(ready);
+    now.mockReturnValue(1_000_000 + 10_000);
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    await screen.findByText("pod_live");
+    expect(ownerPodRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks an agent that was not ready again as soon as hosting says it changed", async () => {
+    hosting.mockResolvedValue({ hostingMode: "hussh_pods", deploymentTarget: "gcp" });
+    const ready = ownerPodRequest.getMockImplementation()!;
+    ownerPodRequest.mockResolvedValue(podReadinessResponse({ enabled: false, status: "provider_unavailable" }));
+    render(view());
+    await screen.findByText("none");
+    ownerPodRequest.mockImplementation(ready);
+    act(() => dispatchFeedStateChanged("action"));
+    await screen.findByText("pod_live");
+    expect(ownerPodRequest).toHaveBeenCalledTimes(2);
+  });
+
   it("discards an old owner's response even after returning to the same UID", async () => {
     let settle!: (value: { hostingMode: string }) => void;
     hosting.mockReturnValueOnce(
