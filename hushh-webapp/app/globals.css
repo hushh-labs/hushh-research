@@ -1010,8 +1010,8 @@ html.native-keyboard-inset.kb-open
   --top-veil-matte-dark: 40%;
   --top-veil-skirt: 12px;
   /* The dim's eased tail starts at the measured bottom of the top chrome and
-   * spans 30% of that height, kept between these bounds. */
-  --top-veil-feather-min: 24px;
+   * spans 35% of that height, kept between these bounds. */
+  --top-veil-feather-min: 32px;
   --top-veil-feather-max: 40px;
   --top-shell-row-gap: var(--top-systembar-row-gap);
   --top-shell-reserved-height: calc(
@@ -7314,8 +7314,8 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
   transform: translate3d(0, calc(var(--top-veil-lift, 0px) * -1), 0);
   transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
   --top-veil-feather: clamp(
-    var(--top-veil-feather-min, 24px),
-    calc(var(--top-veil-chrome-bottom) * 0.3),
+    var(--top-veil-feather-min, 32px),
+    calc(var(--top-veil-chrome-bottom) * 0.35),
     var(--top-veil-feather-max, 40px)
   );
   --top-chrome-dim: var(--top-veil-dim, 0.16);

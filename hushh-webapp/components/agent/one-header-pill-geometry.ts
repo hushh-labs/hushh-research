@@ -2,17 +2,6 @@
 
 import { useLayoutEffect, type RefObject } from "react";
 
-const PILL_TOP_VAR = "--one-header-pill-top";
-const PILL_HEIGHT_VAR = "--one-header-pill-height";
-
-function writeVar(style: CSSStyleDeclaration, name: string, value: string | null) {
-  if (value === null) {
-    if (style.getPropertyValue(name)) style.removeProperty(name);
-    return;
-  }
-  if (style.getPropertyValue(name) !== value) style.setProperty(name, value);
-}
-
 /**
  * Publishes the centered One header's identity pill layout box onto the header
  * so the shared top dim (`app/globals.css`, `.agent-chat-header::before`) ends
@@ -23,8 +12,18 @@ function writeVar(style: CSSStyleDeclaration, name: string, value: string | null
  * never per scroll frame. When the portrait is hidden (split pane) or absent
  * (native compact header) the variables are cleared and the dim falls back to
  * the bar row.
+ *
+ * Self-contained (no module-scope references) so layout tests can run the same
+ * function inside a browser page.
  */
 export function publishOneHeaderPillGeometry(header: HTMLElement): void {
+  const write = (name: string, value: string | null) => {
+    if (value === null) {
+      if (header.style.getPropertyValue(name)) header.style.removeProperty(name);
+      return;
+    }
+    if (header.style.getPropertyValue(name) !== value) header.style.setProperty(name, value);
+  };
   const identity = header.querySelector<HTMLElement>(
     ':scope > [data-agent-chat-header-region="identity"]',
   );
@@ -41,12 +40,12 @@ export function publishOneHeaderPillGeometry(header: HTMLElement): void {
     pill.offsetParent === identity &&
     pill.offsetHeight > 0;
   if (!measurable) {
-    writeVar(header.style, PILL_TOP_VAR, null);
-    writeVar(header.style, PILL_HEIGHT_VAR, null);
+    write("--one-header-pill-top", null);
+    write("--one-header-pill-height", null);
     return;
   }
-  writeVar(header.style, PILL_TOP_VAR, `${identity.offsetTop + pill.offsetTop}px`);
-  writeVar(header.style, PILL_HEIGHT_VAR, `${pill.offsetHeight}px`);
+  write("--one-header-pill-top", `${identity.offsetTop + pill.offsetTop}px`);
+  write("--one-header-pill-height", `${pill.offsetHeight}px`);
 }
 
 /** Keeps the header pill geometry current for the split section's header. */
