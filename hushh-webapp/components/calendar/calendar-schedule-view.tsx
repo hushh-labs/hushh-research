@@ -16,7 +16,7 @@ import type { BriefState } from "./use-schedule-brief";
 import type { CalendarBoardAccount, CalendarBoardDay, CalendarBoardRange, CalendarEventSummary, CalendarOpening, GoogleCalendarAccount, GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
 import { calendarResponse, meetingProvider } from "./calendar-schedule-presentation";
 import { CalendarDateDialog, CalendarDateTrigger, calendarMonthTitle } from "./calendar-date-dialog";
-import { CalendarDayTimeline } from "./calendar-day-timeline";
+import { CalendarDayTimeline, CalendarDayTimelineSkeleton } from "./calendar-day-timeline";
 import { CalendarFreeTimeCard } from "./calendar-free-time-card";
 import { canChangeMeeting } from "./calendar-meeting-inspector";
 import { MonthGrid, WeekBoard, WeekStrip } from "./calendar-schedule-periods";
@@ -199,12 +199,15 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
         : <WeekStrip date={date} today={today} zone={zone} events={stripEvents} onPick={props.onDate} open read={props.range ? { from: props.range.start_date, to: props.range.end_date } : { from: date, to: date }} />}
       {period !== "free" ? <header className={styles.agendaHead}>
         <div><h2>{date === today ? "Today's schedule" : dateText(date, { weekday: "long", day: "numeric", month: "long" })}</h2>
-          {board ? <span>{phaseSummary}</span> : null}
+          {/* Holds its line while the day loads, so the heading does not move when the count arrives. */}
+          <span data-calendar-agenda-summary>{board ? phaseSummary : "\u00a0"}</span>
         </div>
         {props.onAdd ? <button type="button" className={styles.addMeeting} disabled={props.disabled} onClick={click => props.onAdd?.(click.currentTarget)}><Plus aria-hidden size={14} strokeWidth={1.75} />Add</button> : null}
       </header> : null}
       {props.rangeError && !props.range ? <div className={styles.state} data-tone="warn" role="status"><p>Booked days could not be checked.</p></div> : null}
-      {loading && !board ? <div className={styles.agenda} role="status" aria-label="Checking all connected calendars"><ul className={styles.grid}>{[0, 1, 2].map(index => <li key={index} className={styles.skeleton} />)}</ul></div>
+      {loading && !board ? <div className={styles.agenda} role="status" aria-label="Checking all connected calendars">{period === "free"
+          ? <ul className={styles.grid}>{[0, 1, 2].map(index => <li key={index} className={styles.skeleton} />)}</ul>
+          : <CalendarDayTimelineSkeleton />}</div>
         : !board && error ? <div className={styles.state} role="alert"><p>{error}</p><button type="button" className={styles.fileLink} onClick={props.onRetry}>Retry</button></div>
         : board ? <>
           {error ? <div className={styles.state} data-tone="warn" role="alert"><p>Latest refresh failed. Times below were last checked {board.checked_at ? clockLabel(Date.parse(board.checked_at), zone) : "earlier"}.</p><button type="button" className={styles.fileLink} onClick={props.onRetry}>Retry</button></div> : null}
