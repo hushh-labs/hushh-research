@@ -35,7 +35,7 @@ from hushh_mcp.one_adk.skill_toolset import (
     load_voice_gateway_skill_instructions,
 )
 from hushh_mcp.one_adk.tool_scoping import (
-    CLEAN_ROOT_TOOL_INVENTORY,
+    CORE_TOOLS,
     deduplicate_llm_request_tools,
     deduplicate_root_roster_tools,
 )
@@ -230,11 +230,7 @@ async def test_root_one_system_instruction_reduced_by_at_least_50_pct_and_zero_d
         assert "\u2014" not in ref_text and "\u2013" not in ref_text
 
     # Verify clean root inventory & zero duplicate tool names across hub & pod rosters.
-    assert CLEAN_ROOT_TOOL_INVENTORY["progressive_skills"] == (
-        "list_skills",
-        "load_skill",
-        "load_skill_resource",
-    )
+    assert {"list_skills", "load_skill", "load_skill_resource", "load_tools"} <= CORE_TOOLS
     roster = agent_tree._one_roster_tools(
         specialist_model="gemini-2.5-flash",
         allow_workspace_tools=True,
