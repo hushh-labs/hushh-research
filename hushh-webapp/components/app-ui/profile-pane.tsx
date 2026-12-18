@@ -20,6 +20,8 @@ import {
 import headerStyles from "./profile-pane-header-controls.module.css";
 import { presentationMotionDuration, renderedDrawerOffset } from "@/components/app-ui/drawer-motion";
 import { nativeShellOverlayBlocked, useNativeNavigationBlocked } from "@/lib/capacitor/native-navigation";
+import { runCompositorSpring, SPRING_PRESETS, type SpringDriverHandle } from "@/lib/motion/closed-form-spring";
+import { afterNextPaint, claimSurfaceSpring, interruptSurfaceSpring, releaseSurfaceSpring, rubberBand } from "@/lib/motion/gesture-frame";
 import { useNativeFullWindowOverlayReady } from "@/lib/capacitor/native-presentation-regions";
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy";
 import { nativeDrawers, nativeDrawerAcknowledged, nativeDrawersPlatformEligible } from "@/lib/capacitor/native-drawers";
@@ -384,10 +386,21 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, pendingLocati
     const panel = useLivePanel ? panelRef.current : previewRef.current;
     const scrim = useLivePanel ? scrimRef.current : previewScrimRef.current;
     if (!panel || !scrim || open || !isVaultUnlocked) return;
-    let timer = 0;
-    let generation = 0;
     let committed = false;
     let dragOrigin: number | null = null;
+    let width = 1;
+    let drawnOffset = 0;
+    let spring: SpringDriverHandle | null = null;
+    let cancelPreviewingCommit: (() => void) | null = null;
+    const stopSpring = (): number | null => {
+      const current = spring;
+      spring = null;
+      if (!current) return null;
+      releaseSurfaceSpring(panel, current);
+      if (!current.getState().running) return null;
+      current.cancel();
+      return current.getState().value;
+    };
     const clear = () => {
       if (useLivePanel) {
         delete panel.dataset.profilePull;
@@ -404,78 +417,97 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, pendingLocati
       }
       previewOffset.current = null;
       dragOrigin = null;
+      cancelPreviewingCommit?.(); cancelPreviewingCommit = null;
       setPreviewing(false);
+    };
+    const coverage = (offset: number) => String(Math.min(1, Math.max(0, 1 - offset / width)));
+    // The same drawer spring as a tap open, seeded with the finger's velocity.
+    const springTo = (to: number, velocity: number, done: () => void) => {
+      const from = stopSpring() ?? drawnOffset;
+      if (useLivePanel) {
+        panel.dataset.profilePull = "spring";
+        scrim.dataset.profilePull = "spring";
+      }
+      const handle = runCompositorSpring({
+        tracks: [
+          { element: panel, property: "transform", format: (value) => `translate3d(${value}px,0,0)` },
+          { element: scrim, property: "opacity", format: (value) => coverage(value) },
+        ],
+        from,
+        to,
+        options: { ...SPRING_PRESETS.drawer, initialVelocity: velocity },
+        onComplete: () => {
+          if (spring !== null && spring !== handle) return;
+          spring = null;
+          releaseSurfaceSpring(panel, handle);
+          done();
+        },
+      });
+      drawnOffset = to;
+      if (handle.getState().running) {
+        spring = handle;
+        claimSurfaceSpring(panel, handle);
+      }
     };
     const onPreview = (event: Event) => {
       const detail = (event as CustomEvent<ProfilePanePreview>).detail;
       if (!detail || !Number.isFinite(detail.distance) || detail.distance < 0) return;
       if (detail.phase === "cancel" && (dragOrigin === null || committed)) return;
-      window.clearTimeout(timer);
-      const current = ++generation;
-      const width = Math.max(1, panel.offsetWidth || Math.min(window.innerWidth, parseFloat(getComputedStyle(panel).maxWidth) || window.innerWidth));
+      const velocity = Number.isFinite(detail.velocity) ? detail.velocity as number : 0;
       if (detail.phase === "drag") {
-        setPreviewing(true);
-        committed = false;
         if (dragOrigin === null) {
-          const liveOffset = !useLivePanel && panel.hidden ? width : renderedDrawerOffset(panel);
+          // Once per pull: geometry, presentation and React. Moves only write.
+          committed = false;
+          const caught = stopSpring() ?? interruptSurfaceSpring(panel);
+          width = Math.max(1, panel.offsetWidth || Math.min(window.innerWidth, parseFloat(getComputedStyle(panel).maxWidth) || window.innerWidth));
+          const liveOffset = caught ?? (!useLivePanel && panel.hidden ? width : renderedDrawerOffset(panel));
           dragOrigin = liveOffset > 0 && liveOffset < width ? liveOffset : width;
-        }
-        const offset = Math.max(0, Math.min(width, dragOrigin - detail.distance));
-        if (useLivePanel) {
-          panel.dataset.profilePull = "drag";
-          scrim.dataset.profilePull = "drag";
-        } else {
-          panel.hidden = false;
-          scrim.hidden = false;
+          if (useLivePanel) {
+            panel.dataset.profilePull = "drag";
+            scrim.dataset.profilePull = "drag";
+          } else {
+            panel.hidden = false;
+            scrim.hidden = false;
+          }
           panel.style.transition = "none";
           scrim.style.transition = "none";
+          panel.style.willChange = "transform";
+          scrim.style.willChange = "opacity";
+          // Native isolation follows the first moved frame instead of sharing it.
+          cancelPreviewingCommit = afterNextPaint(() => { cancelPreviewingCommit = null; setPreviewing(true); });
         }
-        panel.style.willChange = "transform";
-        scrim.style.willChange = "opacity";
-        panel.style.transform = `translate3d(${offset}px,0,0)`;
-        scrim.style.opacity = String(1 - offset / width);
+        const raw = dragOrigin - detail.distance;
+        // Past the open position the pane resists instead of stopping dead.
+        drawnOffset = raw >= 0 ? Math.min(width, raw) : -rubberBand(-raw, 24);
+        panel.style.transform = `translate3d(${drawnOffset}px,0,0)`;
+        scrim.style.opacity = coverage(drawnOffset);
       } else if (detail.phase === "commit") {
         committed = true;
-        previewOffset.current = Math.max(0, (dragOrigin ?? width) - detail.distance);
-        if (useLivePanel) {
-          panel.dataset.profilePull = "settle";
-          scrim.dataset.profilePull = "settle";
-          panel.style.setProperty("transition-duration", "200ms", "important");
-          panel.style.setProperty("transition-timing-function", "cubic-bezier(0.22, 1, 0.36, 1)", "important");
-          scrim.style.setProperty("transition-duration", "200ms", "important");
-          scrim.style.setProperty("transition-timing-function", "cubic-bezier(0.22, 1, 0.36, 1)", "important");
-          panel.style.transform = "translate3d(0px,0,0)";
-          scrim.style.opacity = "1";
-          timer = window.setTimeout(() => { if (generation === current) clear(); }, 230);
-        } else {
-          panel.style.transition = "transform 200ms cubic-bezier(0.22, 1, 0.36, 1)";
-          scrim.style.transition = "opacity 200ms cubic-bezier(0.22, 1, 0.36, 1)";
-          panel.style.transform = "translate3d(0px,0,0)";
-          scrim.style.opacity = "1";
-          timer = window.setTimeout(() => { if (generation === current) clear(); }, 450);
-        }
+        previewOffset.current = Math.max(0, drawnOffset);
+        springTo(0, velocity, () => {
+          if (!useLivePanel) { clear(); return; }
+          // The opened pane keeps its settled marker so CSS entry does not replay.
+          if (panel.dataset.state === "open") {
+            panel.dataset.profilePull = "settled";
+            scrim.dataset.profilePull = "settled";
+            for (const prop of ["transform", "transition", "will-change"]) panel.style.removeProperty(prop);
+            for (const prop of ["opacity", "transition", "will-change"]) scrim.style.removeProperty(prop);
+            previewOffset.current = null;
+            dragOrigin = null;
+            cancelPreviewingCommit?.(); cancelPreviewingCommit = null;
+            setPreviewing(false);
+          } else clear();
+        });
       } else {
         dragOrigin = null;
-        if (useLivePanel) {
-          panel.dataset.profilePull = "settle";
-          scrim.dataset.profilePull = "settle";
-          panel.style.setProperty("transition-duration", "180ms", "important");
-          panel.style.setProperty("transition-timing-function", "cubic-bezier(0.22, 1, 0.36, 1)", "important");
-          scrim.style.setProperty("transition-duration", "180ms", "important");
-          scrim.style.setProperty("transition-timing-function", "cubic-bezier(0.22, 1, 0.36, 1)", "important");
-        } else {
-          panel.style.transition = "transform 180ms cubic-bezier(0.22, 1, 0.36, 1)";
-          scrim.style.transition = "opacity 180ms cubic-bezier(0.22, 1, 0.36, 1)";
-        }
-        panel.style.transform = `translate3d(${width}px,0,0)`;
-        scrim.style.opacity = "0";
-        timer = window.setTimeout(() => { if (generation === current) clear(); }, 195);
+        springTo(width, velocity, clear);
       }
     };
     window.addEventListener(PROFILE_PANE_PREVIEW_EVENT, onPreview);
     return () => {
-      generation += 1; window.clearTimeout(timer); window.removeEventListener(PROFILE_PANE_PREVIEW_EVENT, onPreview);
-      if (!committed || focusOwner.current.owner !== owner || !focusOwner.current.isVaultUnlocked) clear();
+      window.removeEventListener(PROFILE_PANE_PREVIEW_EVENT, onPreview);
+      // A committed opening spring outlives this listener; it settles the pane itself.
+      if (!committed || focusOwner.current.owner !== owner || !focusOwner.current.isVaultUnlocked) { stopSpring(); clear(); }
     };
   }, [open, owner, isVaultUnlocked, isRetainedDomWarm]);
   const pathname = usePathname() || "/";
