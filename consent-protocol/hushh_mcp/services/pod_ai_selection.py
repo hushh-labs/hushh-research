@@ -188,14 +188,31 @@ def selection_from_records(
     return (saved_map.get(active_provider) if active_provider else None), floor
 
 
+async def selection_records(log: Any) -> tuple[tuple[dict[str, Any], ...], int]:
+    """Every AI selection record (oldest first) and the head they cover.
+
+    Folded incrementally and cached per log, so readers no longer decrypt and
+    hold the whole history; ``selection_*_from_records`` reads only this kind,
+    so the result equals a full replay. Records are shared: read them only.
+    """
+    from hushh_mcp.services.pod_log_fold import fold_kinds, keep_records
+
+    return await fold_kinds(
+        log,
+        kinds=frozenset({POD_AI_SELECTION_RECORD_KIND}),
+        key="ai_selection_records",
+        initial=(),
+        reducer=keep_records(),
+    )
+
+
 async def _snapshot_state(
     log: Any, *, hushh_id: str
 ) -> tuple[dict[str, AiSelection], Optional[str], int, Optional[str], int]:
-    records = await log.replay()
+    records, last_seq = await selection_records(log)
     saved_map, active_provider, floor, retired_provider = selection_state_from_records(
         records, hushh_id=hushh_id
     )
-    last_seq = int(records[-1]["seq"]) if records else 0
     return saved_map, active_provider, floor, retired_provider, last_seq
 
 
@@ -222,7 +239,7 @@ async def read_ai_selection(log: Any, *, hushh_id: str) -> tuple[Optional[AiSele
 
         records = await replay_owner_records(log)
     else:
-        records = await log.replay()
+        records, _ = await selection_records(log)
     return selection_from_records(records, hushh_id=hushh_id, strict=True)
 
 
@@ -618,7 +635,7 @@ async def load_active_ai_selection(
         retired_provider: Optional[str] = None
         if hushh_id:
             if records is None:
-                records = await log.replay() if log is not None else []
+                records = (await selection_records(log))[0] if log is not None else []
             saved_map, active_provider, _floor, retired_provider = selection_state_from_records(
                 records, hushh_id=hushh_id, strict=True
             )

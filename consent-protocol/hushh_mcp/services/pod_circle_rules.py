@@ -111,6 +111,41 @@ def count_fulfillments_last_24h(
     return counts
 
 
+def _compact_circle_records(records: tuple[dict[str, Any], ...]) -> tuple[dict[str, Any], ...]:
+    """Keep every receipt but only each owner's newest readable rules snapshot.
+
+    ``rules_from_records`` reads only that snapshot, so dropping older ones keeps
+    every reader's result identical while the kept set stays small.
+    """
+    newest_rules: dict[str, int] = {}
+    for index, record in enumerate(records):
+        if str((record or {}).get("kind") or "") != CIRCLE_RULES_RECORD_KIND:
+            continue
+        payload = (record or {}).get("payload") or {}
+        if isinstance(payload.get("rules"), list):
+            newest_rules[str(payload.get("hushh_id") or "")] = index
+    keep = set(newest_rules.values())
+    return tuple(
+        record
+        for index, record in enumerate(records)
+        if str((record or {}).get("kind") or "") != CIRCLE_RULES_RECORD_KIND or index in keep
+    )
+
+
+async def _circle_records(log: Any) -> tuple[dict[str, Any], ...]:
+    """Circle rules and receipts, folded incrementally and cached per log (read-only)."""
+    from hushh_mcp.services.pod_log_fold import fold_kinds, keep_records
+
+    records, _ = await fold_kinds(
+        log,
+        kinds=frozenset({CIRCLE_RULES_RECORD_KIND, CIRCLE_RECEIPT_RECORD_KIND}),
+        key="circle_records",
+        initial=(),
+        reducer=keep_records(_compact_circle_records),
+    )
+    return records
+
+
 async def _write_rules_snapshot(
     log: Any, *, hushh_id: str, rules: list[CircleAutoApproveRule], now_ms: int
 ) -> None:
@@ -141,7 +176,7 @@ async def list_circle_rules(
     """Return all active/paused Circle rules plus recent structural receipts."""
     if log is None or not str(hushh_id or "").strip():
         return [], []
-    records = await log.replay()
+    records = await _circle_records(log)
     return (
         rules_from_records(records, hushh_id=hushh_id),
         receipts_from_records(records, hushh_id=hushh_id),
@@ -162,7 +197,7 @@ async def upsert_circle_rule(
             "This pod has no durable encrypted store for Circle rules.",
         )
     ts = now_ms if now_ms is not None else _now_ms()
-    records = await log.replay()
+    records = await _circle_records(log)
     existing = rules_from_records(records, hushh_id=hushh_id)
 
     requested_id = (
@@ -213,7 +248,7 @@ async def toggle_circle_rule(
         )
     clean_id = validate_rule_id(rule_id)
     ts = now_ms if now_ms is not None else _now_ms()
-    records = await log.replay()
+    records = await _circle_records(log)
     existing = rules_from_records(records, hushh_id=hushh_id)
 
     target: CircleAutoApproveRule | None = None
@@ -262,7 +297,7 @@ async def delete_circle_rule(
         )
     clean_id = validate_rule_id(rule_id)
     ts = now_ms if now_ms is not None else _now_ms()
-    records = await log.replay()
+    records = await _circle_records(log)
     existing = rules_from_records(records, hushh_id=hushh_id)
     remaining = [r for r in existing if r.rule_id != clean_id]
     if len(remaining) == len(existing):
@@ -290,7 +325,7 @@ async def evaluate_incoming_circle_request(
     """Evaluate an inbound Circle request against persisted rules & pod lockdown."""
     ts = now_ms if now_ms is not None else _now_ms()
     pod_cfg = await resolve_pod_config(log, hushh_id=hushh_id)
-    records = await log.replay() if log is not None else []
+    records = await _circle_records(log) if log is not None else ()
     rules = rules_from_records(records, hushh_id=hushh_id)
     counts = count_fulfillments_last_24h(records, hushh_id=hushh_id, now_ms=ts)
 
