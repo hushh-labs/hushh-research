@@ -563,17 +563,34 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
             <Link href={tasksHref} data-one-type-role="action" className="inline-flex min-h-11 items-center text-one-action font-medium text-primary hover:underline">Open Tasks</Link>
             <GoalScheduledRuns {...goalRuns} />
             {error && !readbackPending ? <HelperText as="p" role="alert">{error}</HelperText> : null}
-            <div className="grid gap-2 border-t border-border pt-4">
-
-              <div className="flex flex-wrap gap-2">
-                <Button variant="none" disabled={saving || loadError || readbackPending} onClick={() => openEditor(selected)}>{editLabel}</Button>
-                <ActionButton variant={selected.status === "active" ? "default" : "secondary"}
-                  size={selected.status === "active" ? "flow" : "action"} disabled={saving || loadError || readbackPending}
-                  onClick={() => selected.status === "active" ? setConfirm("complete") : setStatus(selected, "active")}>
+            <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-border pt-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <ActionButton
+                  variant={selected.status === "active" ? "default" : "secondary"}
+                  size="action"
+                  disabled={saving || loadError || readbackPending}
+                  onClick={() => selected.status === "active" ? setConfirm("complete") : setStatus(selected, "active")}
+                >
                   {changeStatusLabel}
                 </ActionButton>
-                <Button variant="none" className="text-destructive" disabled={saving || loadError || readbackPending} onClick={() => setConfirm("delete")}>Delete</Button>
+                <ActionButton
+                  variant="secondary"
+                  size="action"
+                  disabled={saving || loadError || readbackPending}
+                  onClick={() => openEditor(selected)}
+                >
+                  {editLabel}
+                </ActionButton>
               </div>
+              <ActionButton
+                variant="ghost"
+                size="action"
+                className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                disabled={saving || loadError || readbackPending}
+                onClick={() => setConfirm("delete")}
+              >
+                Delete
+              </ActionButton>
             </div>
           </div>
         </SurfaceCard>

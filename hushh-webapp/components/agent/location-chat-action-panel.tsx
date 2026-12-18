@@ -44,7 +44,7 @@ import { ROUTES } from "@/lib/navigation/routes";
 
 const LiveMap = dynamic(() => import("@/components/one-location/live-map").then((module) => module.LiveMap));
 const LocationChatSafety = dynamic(() => import("@/components/agent/location-chat-action/location-chat-safety").then((module) => module.LocationChatSafety), {
-  loading: () => <p role="status">Opening Save My Soul…</p>,
+  loading: () => <p role="status">Opening SMS…</p>,
 });
 const LocationChatWorkspace = dynamic(() => import("@/components/agent/location-chat-action/location-chat-workspace").then((module) => module.LocationChatWorkspace), {
   loading: () => <p role="status">Opening Location…</p>,
@@ -61,7 +61,7 @@ const titles: Record<MainLocationAction, string> = {
   ask_extension: "Request extra time", approve: "Approve request", decline: "Decline request", withdraw_request: "Cancel location request",
   setup_location: "Set up Location", enable_location: "Turn on Location sharing", enable_device_location: "Enable device location",
   resume_updates: "Resume location updates", pause_updates: "Pause location updates",
-  sos_review: "SMS (Save My Soul)", sos_stop: "Stop Save My Soul", sos_test: "Test SMS (Save My Soul)", emergency_share: "SMS (Save My Soul)", sms_contacts: "Emergency contacts",
+  sos_review: "SMS", sos_stop: "Stop SMS alert", sos_test: "Test SMS alert", emergency_share: "SMS alert", sms_contacts: "Emergency contacts",
   manage_circles: "Location Circles", manage_places: "Saved places", manage_ratings: "Place ratings", manage_contacts: "Find contacts", manage_settings: "Location settings", manage_links: "Public location links",
   enable_auto_approve: "Turn on automatic approval", disable_auto_approve: "Turn off automatic approval",
   check_in: "Private check-in", nearby_check_in: "Nearby check-in",
@@ -98,6 +98,17 @@ async function capturePoint(
     captureChatLocation(),
     getLocationAccountSettings(token),
   ]);
+  const settingsOwnerId = settings.user_id;
+  if (
+    settingsOwnerId &&
+    settings.sharing_consent_accepted_at &&
+    settings.os_permission_reported !== "granted" &&
+    typeof updateLocationAccountSettings === "function"
+  ) {
+    void updateLocationAccountSettings(token, { osPermissionReported: "granted" })
+      .then(({ settings: updated }) => LocationAccountSettingsResource.write(settingsOwnerId, updated))
+      .catch(() => undefined);
+  }
   if (forSharing && settings.sharing_state !== "on") throw new Error("Location sharing is off in your account.");
   if (!Number.isFinite(position.latitude) || Math.abs(position.latitude) > 90 ||
       !Number.isFinite(position.longitude) || Math.abs(position.longitude) > 180) {
@@ -227,6 +238,7 @@ export function LocationChatActionPanel(props: PanelProps) {
   });
   const [setupRequiredProposal, setSetupRequiredProposal] = useState<MainLocationProposal | null>(null);
   const [dismissedSetupProposal, setDismissedSetupProposal] = useState<MainLocationProposal | null>(null);
+  const [followUpSmsAlert, setFollowUpSmsAlert] = useState<{ proposalId: string; note?: string } | null>(null);
   const [setupOpening, setSetupOpening] = useState(false);
   const [setupError, setSetupError] = useState("");
   useEffect(() => {
@@ -406,15 +418,20 @@ export function LocationChatActionPanel(props: PanelProps) {
         )}
       </div>
     );
+  const activeFollowUpSms = followUpSmsAlert?.proposalId === proposal.id ? followUpSmsAlert : null;
   const safety = action === "sos_review" || action === "sos_stop" || action === "sms_contacts";
   const e2e = isE2eLocationAction(proposal);
-  return <div ref={node} hidden={props.paused} className="scroll-mb-48 pb-2">{activated ? e2e
+  return <div ref={node} hidden={props.paused} className="scroll-mb-48 pb-2">{activated ? activeFollowUpSms
     ? props.ownerId && props.token
-      ? <LocationChatE2eActions proposal={proposal} ownerId={props.ownerId} token={props.token} vaultKey={props.vaultKey} allowReview={props.allowReview} onConversationText={onConversationText ? publish : undefined} onFinished={reportSafetyFinished} />
+      ? <LocationChatSafety key={`${props.ownerId}:followup:${proposal.id}`} action="sos_review" ownerId={props.ownerId} token={props.token} allowReview={props.allowReview} sendHost={props.sendHost} hidden={props.paused} initialNote={activeFollowUpSms.note} onFinished={reportSafetyFinished} {...childConversation} />
+      : props.allowReview ? <UnlockLocationCard onUnlock={props.onUnlock} /> : null
+    : e2e
+    ? props.ownerId && props.token
+      ? <LocationChatE2eActions proposal={proposal} ownerId={props.ownerId} token={props.token} vaultKey={props.vaultKey} allowReview={props.allowReview} onConversationText={onConversationText ? publish : undefined} onFinished={reportSafetyFinished} onStartSmsAlert={props.allowReview ? (note) => setFollowUpSmsAlert({ proposalId: proposal.id, note }) : undefined} />
       : props.allowReview ? <UnlockLocationCard onUnlock={props.onUnlock} /> : null
     : safety
       ? props.ownerId && props.token
-        ? <LocationChatSafety key={props.ownerId} action={action} ownerId={props.ownerId} token={props.token} allowReview={props.allowReview} sendHost={props.sendHost} hidden={props.paused} onFinished={reportSafetyFinished} {...childConversation} />
+        ? <LocationChatSafety key={props.ownerId} action={action} ownerId={props.ownerId} token={props.token} allowReview={props.allowReview} sendHost={props.sendHost} hidden={props.paused} initialNote={props.proposal.checkInMessage} onFinished={reportSafetyFinished} {...childConversation} />
         : props.allowReview ? <UnlockLocationCard onUnlock={props.onUnlock} /> : null
       : <LocationChatActionContent {...props} firstObservation={firstUse ? checkedSetup : null} nearViewport={nearViewport} childConversation={childConversation} /> : null}</div>;
 }
@@ -1606,6 +1623,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
         : undefined;
     return !needsVaultKey || vaultKey ? <LocationChatWorkspace
       {...childConversation}
+      sendHost={sendHost}
       mode={workspaceMode}
       ownerId={ownerId} token={token} vaultKey={vaultKey ?? ""} onBack={completeWorkspace} onChanged={announce}
       onFinished={reportChildFinished}
@@ -1617,6 +1635,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
       <UnlockLocationCard onUnlock={onUnlock} />;
   }
   if (stage === "links" && allowReview) return <LocationChatPublicLinks {...childConversation}
+    sendHost={sendHost}
     ownerId={ownerId} token={token} loadState={loadState} onChanged={announce} onBack={dismiss}
     onFinished={reportChildFinished}
     onCreate={() => { setIntent({ ...proposal, action: "share_public" }); setStage("public-share"); }} />;

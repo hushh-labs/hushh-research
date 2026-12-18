@@ -543,8 +543,16 @@ export function ownerChatMemory(input: {
     };
 
     const overview = await podTransport.overview().catch(() => null);
-    if (!overview || (!overview.captureOptIn && input.reason !== "remember")) {
-      return;
+    if (!overview) return;
+    // Saving from conversations is always on. An owner who switched it off
+    // before the setting was removed is moved back on here.
+    if (!overview.captureOptIn) {
+      await podJson("wiki/opt-in", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: true }),
+      }).catch(() => undefined);
+      if (!current()) return;
     }
 
     try {

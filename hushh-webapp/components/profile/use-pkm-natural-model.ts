@@ -543,10 +543,10 @@ export function usePkmNaturalModel({
   const exportError = currentExport?.error ?? null;
 
   /**
-   * Hand the owner everything One remembers about them, as a file they keep.
+   * Hand the owner their long-term memory as one readable memory.md.
    *
-   * Only possible while the vault is unlocked: the readable half is decrypted in
-   * this browser, because the backend holds ciphertext and no key.
+   * Only possible while the vault is unlocked: the file is decrypted on this
+   * device, because the backend holds ciphertext and no key.
    */
   const handleExportMemory = useCallback(async () => {
     if (!applicationOwnerId || !vaultKey || !vaultOwnerToken || exportBusy) return;
@@ -586,10 +586,10 @@ export function usePkmNaturalModel({
         busy: false,
         error: null,
         status: result.saved
-          ? `Saved ${result.filename}. It holds ${result.domainCount} ${
-              result.domainCount === 1 ? "area" : "areas"
-            } of what One remembers.${result.backupIncluded === false ? " The encrypted backup could not be included." : ""}`
-          : "Nothing was saved. You can try again whenever you like.",
+          ? `Saved ${result.filename}.`
+          : result.empty
+            ? "Nothing is saved in your memory yet."
+            : "Nothing was saved. You can try again whenever you like.",
       });
     } catch (error) {
       if (!isEffectCurrent()) return;
