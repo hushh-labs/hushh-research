@@ -2826,6 +2826,9 @@ async def _propose(
             ],
         },
     }
+    move_note = _opening_move_note(payload.get("opening_selection"))
+    if move_note:
+        directive["payload"]["moveNote"] = move_note
     from hushh_mcp.one_adk.scheduled_action_approval import (
         is_scheduled_action_surface,
         park_scheduled_pod_action,
@@ -2915,6 +2918,9 @@ async def _propose(
             "The app is showing the cancellation details for owner confirmation. "
             'Tap "Confirm cancellation" to remove the event.'
         )
+    if move_note:
+        # Never move a meeting silently: the reply must say why (R207-08).
+        confirmation_message = f"{move_note} Tell the owner this first. {confirmation_message}"
     return {
         "status": "confirmation_required",
         "proposal_id": proposal_id,
@@ -2922,7 +2928,26 @@ async def _propose(
         "conflicts": conflicts,
         "directive": directive,
         "message": confirmation_message,
+        **({"move_note": move_note} if move_note else {}),
     }
+
+
+def _opening_move_note(selection: object) -> str | None:
+    """Why a chosen opening falls on a later day than the requested window (R207-08)."""
+    if not isinstance(selection, dict) or not isinstance(selection.get("slot"), dict):
+        return None
+    zone = normalize_time_zone(str(selection.get("time_zone") or "UTC"))
+    requested = _parse_local_dt(selection.get("query_start"), zone)
+    chosen = _parse_local_dt(selection["slot"].get("start_at"), zone)
+    if requested is None or chosen is None or chosen.date() <= requested.date():
+        return None
+    label = (chosen.tzname() or zone).strip()
+    minutes = selection.get("duration_minutes")
+    length = f"{_format_duration_label(minutes)} " if isinstance(minutes, int) else ""
+    return (
+        f"Moved to {chosen:%a, %b} {chosen.day} at {_fmt_clock_12h(chosen)} {label} "
+        f"because there was no free {length}slot on {requested:%a, %b} {requested.day}."
+    )
 
 
 def _proposal_summary(

@@ -41,6 +41,15 @@ describe("AgentCalendarProposalCard", () => {
     expect(screen.getByText(/Fri, Dec 18, 3:00 PM - 3:30 PM IST/)).toBeTruthy();
   });
 
+  it("says why a meeting moved to a later day (R207-08)", () => {
+    render(<AgentCalendarProposalCard accountId="default" action="create" title="Planning"
+      startAt="2026-12-19T04:30:00Z" endAt="2026-12-19T05:00:00Z" timeZone="Asia/Kolkata"
+      moveNote="Moved to Sat, Dec 19 at 10:00 AM IST because there was no free 30 min slot on Fri, Dec 18."
+      attendees={[]} location={null} sendUpdates={false} conflicts={[]}
+      confirmLabel="Add to Calendar" onConfirm={vi.fn()} onCancel={vi.fn()} />);
+    expect(screen.getByTestId("agent-calendar-move-note").textContent).toContain("no free 30 min slot on Fri, Dec 18");
+  });
+
   it("never shows a time without its zone when the review has no zone", () => {
     render(<AgentCalendarProposalCard accountId="default" action="create" title="Planning"
       startAt="2026-12-18T09:30:00Z" endAt="2026-12-18T10:00:00Z"

@@ -1831,3 +1831,75 @@ def test_propose_with_a_refused_token_refresh_asks_to_reconnect(monkeypatch) -> 
 
     assert result["status"] == "connection_required"
     assert result["message"] == "Reconnect Google Calendar to schedule or edit events."
+
+
+def test_a_meeting_moved_to_a_later_day_says_why(monkeypatch) -> None:  # noqa: ANN001
+    """R207-08: when the requested day is full, the review says why it moved."""
+    calendar = _Calendar()
+
+    async def find_openings(**kwargs: object) -> dict[str, object]:
+        return {
+            "duration_minutes": kwargs["duration_minutes"],
+            "openings": [
+                {
+                    "start_at": "2099-11-05T04:30:00Z",
+                    "end_at": "2099-11-05T05:00:00Z",
+                    "available_until": "2099-11-05T12:30:00Z",
+                }
+            ],
+        }
+
+    calendar.find_openings = find_openings  # type: ignore[method-assign]
+    monkeypatch.setattr(tools, "get_google_calendar_service", lambda: calendar)
+    context = _context()
+    slots = asyncio.run(
+        tools.calendar_free_slots(
+            context,
+            start_at="2099-11-04T09:00:00+05:30",
+            end_at="2099-11-05T18:00:00+05:30",
+            duration_minutes=30,
+        )
+    )
+    assert slots["rolls_to_next_day"] is True
+
+    result = asyncio.run(tools.propose_calendar_event(context, title="Planning", opening_ordinal=1))
+
+    assert result["status"] == "confirmation_required"
+    note = result["move_note"]
+    assert "Wed, Nov 4" in note and "Thu, Nov 5" in note and "10:00 AM" in note
+    assert result["directive"]["payload"]["moveNote"] == note
+    assert note in result["message"]
+
+
+def test_a_meeting_on_the_requested_day_has_no_move_note(monkeypatch) -> None:  # noqa: ANN001
+    calendar = _Calendar()
+
+    async def find_openings(**kwargs: object) -> dict[str, object]:
+        return {
+            "duration_minutes": kwargs["duration_minutes"],
+            "openings": [
+                {
+                    "start_at": "2099-11-04T04:30:00Z",
+                    "end_at": "2099-11-04T05:00:00Z",
+                    "available_until": "2099-11-04T12:30:00Z",
+                }
+            ],
+        }
+
+    calendar.find_openings = find_openings  # type: ignore[method-assign]
+    monkeypatch.setattr(tools, "get_google_calendar_service", lambda: calendar)
+    context = _context()
+    asyncio.run(
+        tools.calendar_free_slots(
+            context,
+            start_at="2099-11-04T09:00:00+05:30",
+            end_at="2099-11-04T18:00:00+05:30",
+            duration_minutes=30,
+        )
+    )
+
+    result = asyncio.run(tools.propose_calendar_event(context, title="Planning", opening_ordinal=1))
+
+    assert result["status"] == "confirmation_required"
+    assert "move_note" not in result
+    assert "moveNote" not in result["directive"]["payload"]
