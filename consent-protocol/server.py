@@ -938,6 +938,35 @@ async def startup_required_schema_guard():
 
 
 @app.on_event("startup")
+async def startup_hub_custody_kms_guard():
+    """Fail closed when the custody backend names a Cloud KMS key that is missing or unusable.
+
+    New owner keys must never be wrapped under a weaker backend than the one configured,
+    so a revision with ``HUSSH_HUB_CUSTODY_KMS_BACKEND=gcp_kms`` and no reachable key
+    refuses to start; Cloud Run then keeps serving the previous revision.
+    """
+    from hushh_mcp.services.pod_capability_broker import (
+        probe_hub_gcp_kms_key,
+        validate_hub_custody_kms_config,
+    )
+
+    backend = validate_hub_custody_kms_config()
+    if backend != "gcp_kms":
+        return
+    last_error: Exception | None = None
+    for attempt in range(3):
+        try:
+            await asyncio.to_thread(probe_hub_gcp_kms_key)
+            logger.info("startup.hub_custody_kms_ready backend=gcp_kms")
+            return
+        except RuntimeError as exc:
+            last_error = exc
+            await asyncio.sleep(0.5 * (attempt + 1))
+    logger.critical("startup.hub_custody_kms_unavailable backend=gcp_kms")
+    raise RuntimeError(str(last_error))
+
+
+@app.on_event("startup")
 async def startup_remote_mcp_transport():
     """Start the hosted remote MCP session manager."""
     await startup_remote_mcp()

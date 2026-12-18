@@ -48,13 +48,17 @@ export function hostingOptionsFor({
   azureSelectable,
   hostedUnderMaintenance,
   ownCloudAvailable,
+  ownCloudComingSoon = false,
   pooledSandboxAvailable = isSandboxChoiceEnabled(),
 }: {
   azureSelectable: boolean;
   hostedUnderMaintenance: boolean;
   ownCloudAvailable: boolean;
+  /** This build has not opened Bring your own cloud yet; the card stays, disabled. */
+  ownCloudComingSoon?: boolean;
   pooledSandboxAvailable?: boolean;
 }): HostingChoiceOption[] {
+  const ownSelectable = ownCloudAvailable && !ownCloudComingSoon;
   const ownOption: HostingChoiceOption = {
     value: "own",
     icon: OwnCloudRowIcon,
@@ -62,14 +66,14 @@ export function hostingOptionsFor({
     description: azureSelectable
       ? `Runs in your own Google Cloud or Microsoft Azure account, which you pay for. ${OWN_CLOUD_TRUST_NOTE} ${AZURE_OWN_CLOUD_NOTE}`
       : `Runs in your own Google Cloud account, which you pay for. ${OWN_CLOUD_TRUST_NOTE}`,
-    supporting: !ownCloudAvailable ? "Cloud setup is unavailable in this environment." : (
+    supporting: ownCloudComingSoon ? "Coming soon" : !ownCloudAvailable ? "Cloud setup is unavailable in this environment." : (
       <>
         <GoogleCloudLogo decorative className="h-4" />
         {azureSelectable ? <MicrosoftAzureLogo decorative className="h-4 w-4" /> : null}
       </>
     ),
-    supportingDecorative: ownCloudAvailable,
-    unavailable: !ownCloudAvailable,
+    supportingDecorative: ownSelectable,
+    unavailable: !ownSelectable,
     testId: "cloud-tier-own",
   };
 
