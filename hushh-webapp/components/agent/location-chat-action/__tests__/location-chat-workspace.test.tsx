@@ -303,7 +303,7 @@ describe("inline Location workspace", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Turn off sharing" }));
     expect(mock.updateLocationAccountSettings).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Turn off", exact: true }));
-    const includeSos = await screen.findByRole("button", { name: "Turn off including Save My Soul" });
+    const includeSos = await screen.findByRole("button", { name: "Turn off including SMS alert" });
     expect(mock.updateLocationAccountSettings).toHaveBeenCalledExactlyOnceWith("owner-token", { sharingState: "off", includeSos: false });
     expect(mock.writeAccountSettings).not.toHaveBeenCalled();
 
