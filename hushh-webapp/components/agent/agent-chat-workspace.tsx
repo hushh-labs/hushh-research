@@ -7197,8 +7197,12 @@ export function AgentChatWorkspace({
       });
       try {
         await deletion;
+        // The server confirmed the delete: withdraw this chat's memory for the
+        // same owner even if the screen or vault session has moved on since.
+        if (workspaceOwnerIdRef.current === owner.userId) {
+          void chatMemory.withdrawConversation(targetConversationId).catch(() => undefined);
+        }
         if (!stillCurrent()) return;
-        void chatMemory.withdrawConversation(targetConversationId).catch(() => undefined);
         useOneConversationSession.getState().forgetComposerDraft(owner.userId, targetConversationId);
         // Fence any pre-delete list/transcript read before warming again.
         clearAgentChatHistoryCache(owner.userId, { includeDevice: true });

@@ -191,6 +191,20 @@ describe("History caller authority", () => {
     publishValidatedAuthSessionPrincipal(null);
   });
 
+  it("withdraws memory after a confirmed delete even when the vault session moved on", async () => {
+    const { callbacks, deps } = historyCallbacks();
+    let release!: () => void;
+    deps.deleteAgentChatConversation.mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; }));
+    const pending = callbacks.handleDeleteConversation("selected-chat");
+    await Promise.resolve();
+    expect(deps.chatMemory.withdrawConversation).not.toHaveBeenCalled();
+    advanceVaultSessionEpoch();
+    release();
+    await pending.catch(() => undefined);
+    expect(deps.chatMemory.withdrawConversation).toHaveBeenCalledExactlyOnceWith("selected-chat");
+    publishValidatedAuthSessionPrincipal(null);
+  });
+
   it("preserves text and attachment until deletion commits", async () => {
     const { callbacks, deps, session } = historyCallbacks();
     const draft = structuredClone(deps.currentDraftRef.current);
