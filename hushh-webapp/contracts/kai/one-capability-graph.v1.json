@@ -64879,12 +64879,17 @@
     }
   ],
   "semantic_diff": {
-    "added": [],
+    "added": [
+      "actions:messages.ask_question",
+      "actions:messages.people_mute_chat",
+      "actions:messages.request_card",
+      "actions:messages.retry_shared_card"
+    ],
     "breaking": [],
     "changed": [],
     "compatible": [],
     "deprecated": [],
-    "from_revision": null,
+    "from_revision": "a91b14169f891e80",
     "migrated": [],
     "removed": []
   },
