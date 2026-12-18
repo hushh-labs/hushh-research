@@ -79,6 +79,7 @@ import { useKaiSession } from "@/lib/stores/finance-session-store";
 import type { Persona } from "@/lib/services/ria-service";
 import {
   resolveTopShellBreadcrumb,
+  showsTopShellBackArrow,
   resolveTopShellTitleSlot,
   type TopShellBreadcrumbConfig,
   type TopShellBreadcrumbItem,
@@ -892,6 +893,12 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
     normalizedPathname !== ROUTES.CALENDAR && normalizedPathname !== ROUTES.ONE_SETUP_CALENDAR;
   const showOneHomeBrand =
     model.mode !== "hidden" && model.brand === "one" && !showOnboardingActions;
+  // Tab roots (Connect, Feed) have no back arrow; their parent is a peer tab.
+  // The parent stays for system Back. With no arrow and no brand, the nav slot
+  // is dropped so the title sits on the bar's leading edge like Dashboard's.
+  const showBackArrow = showsTopShellBackArrow(normalizedPathname, topShellBreadcrumb);
+  const tabRootWithoutBack =
+    Boolean(topShellBreadcrumb && !topShellBreadcrumb.hideBack) && !showBackArrow && !showOneHomeBrand;
   const handleTopShellBack = useCallback(() => {
     navigateTopShellBack({
       pathname: normalizedPathname,
@@ -1088,7 +1095,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
                 data-testid="top-app-bar-breadcrumb-row"
                 className="pointer-events-none flex h-full w-full items-center gap-3 sm:gap-4"
               >
-                <div
+                {tabRootWithoutBack ? null : <div
                   data-testid="top-app-bar-nav-slot"
                   className="pointer-events-none flex h-full shrink-0 items-center justify-start"
                   style={{
@@ -1098,10 +1105,10 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
                       : "var(--top-bar-side-w)",
                   }}
                 >
-                  {topShellBreadcrumb && !topShellBreadcrumb.hideBack ? (
+                  {showBackArrow ? (
                     // Keep the entire target inside the authored reading frame.
                     <NativeShellBack
-                      label={topShellBreadcrumb.backLabel ?? "Go back"}
+                      label={topShellBreadcrumb?.backLabel ?? "Go back"}
                       onBack={handleTopShellBack}
                       owner={publicLegalBack ? `legal:${normalizedPathname}` : userId ? `account:${userId}` : null}
                       context={`${normalizedPathname}?${searchParams.toString()}`}
@@ -1139,7 +1146,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
                   ) : (
                     <div className="h-10 w-10" aria-hidden />
                   )}
-                </div>
+                </div>}
 
                 {/* Shrink the title/status before it can collide with account actions. */}
                 <div

@@ -307,7 +307,7 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
         <Button variant="outline" onClick={close} disabled={busy}>{uncertain ? "Close" : "Cancel"}</Button>
         {review ? <Button variant="ghost" disabled={busy} onClick={() => setReview(null)}>Edit</Button> : null}
         <Button onClick={() => void schedule()} disabled={busy || uncertain || !draft.accountId}>
-          {busy ? (opening.reviewFirst || change ? "Checking Calendar…" : "Scheduling…") : review ? (cancelling ? "Confirm cancellation" : change ? "Confirm move" : "Confirm meeting") : opening.reviewFirst || change ? "Review" : title}
+          {busy ? (review ? (cancelling ? "Cancelling…" : change ? "Moving…" : "Scheduling…") : opening.reviewFirst || change ? "Checking Calendar…" : "Scheduling…") : review ? (cancelling ? "Confirm cancellation" : change ? "Confirm move" : "Confirm meeting") : opening.reviewFirst || change ? "Review" : title}
         </Button>
       </div>
     </DialogContent>

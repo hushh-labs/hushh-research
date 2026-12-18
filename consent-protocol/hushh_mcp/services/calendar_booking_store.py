@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import secrets
 from contextlib import asynccontextmanager
 
@@ -18,6 +19,18 @@ def refusal(
 
 def identifier():
     return secrets.token_urlsafe(24)
+
+
+SHORT_CODE = re.compile(r"^[A-Za-z0-9_-]{10}$")
+
+
+def short_code():
+    """A new link's id and its public /b/<code>: 10 URL-safe characters, 56 random bits.
+
+    Short enough to read aloud and to paste in chat. Like the full capability it is a bearer secret, so it is
+    never enumerable (the public routes are rate limited) and it is only ever generated here.
+    """
+    return secrets.token_urlsafe(7)
 
 
 def capability(owner: str, link: str, booking: str | None = None):
@@ -105,6 +118,21 @@ class Records:
 class BookingStore:
     def __init__(self, pool=None):
         self.pool = pool
+
+    async def link_owner(self, code: str) -> str | None:
+        """The one owner whose booking link has this id, or None. Ambiguity is refused, never guessed."""
+        from db.connection import get_pool
+
+        if not SHORT_CODE.fullmatch(code):
+            return None
+        pool = self.pool or await get_pool()
+        rows = await pool.fetch(
+            """SELECT user_id FROM calendar_booking_records
+            WHERE kind='link' AND record_id=$1 AND (retire_at IS NULL OR retire_at>clock_timestamp())
+            LIMIT 2""",
+            code,
+        )
+        return rows[0]["user_id"] if len(rows) == 1 else None
 
     @asynccontextmanager
     async def session(self, owner: str, *, write=False):

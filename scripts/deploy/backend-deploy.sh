@@ -1237,7 +1237,7 @@ hub_custody_kms_backend=""
 hub_custody_kms_key=""
 if [[ -z "${commerce_preview_prefix:-}" ]]; then
   case "${_DEPLOY_ENV}:${PROJECT_ID}" in
-    dev:hushh-pda-dev) hub_custody_kms_backend="" ;;
+    dev:hushh-pda-dev) hub_custody_kms_backend="gcp_kms" ;;
     uat:hushh-pda-uat) hub_custody_kms_backend="" ;;
     production:hushh-pda) hub_custody_kms_backend="" ;;
     *) hub_custody_kms_backend="none" ;;
