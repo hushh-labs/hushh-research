@@ -74,26 +74,22 @@
 .scopeOption strong { display: block; font-weight: 600; overflow-wrap: anywhere; }
 .scopeOption small { display: block; color: var(--s-muted); }
 
-.dateHeader { display: flex; justify-content: space-between; align-items: center; gap: .5rem .65rem; flex-wrap: wrap; padding-block: .2rem .5rem; }
-.titleGroup { display: flex; align-items: center; gap: .25rem; min-width: 0; }
+.dateHeader { display: flex; justify-content: flex-start; align-items: center; gap: .5rem .65rem; flex-wrap: wrap; padding-block: .2rem .25rem; }
 .dateHeader h2 {
   --foundation-title2-size: var(--one-type-title-size); --foundation-title2-line: 22px; --foundation-title2-weight: 700; --foundation-title2-tracking: 0;
   --foundation-title3-size: var(--one-type-title-size); --foundation-title3-line: 22px; --foundation-title3-weight: 700; --foundation-title3-tracking: 0;
   --foundation-headline-size: var(--one-type-title-size); --foundation-headline-line: 22px; --foundation-headline-weight: 700; --foundation-headline-tracking: 0;
   margin: 0; color: var(--s-ink); font-family: var(--font-app-body), Inter, sans-serif;
 }
-.viewMenu { flex: none; min-width: 0; }
-.controls, .stepper { display: flex; align-items: center; flex-wrap: wrap; gap: .38rem; }
-.stepper { gap: 0; border: 1px solid var(--s-line); border-radius: 999px; background: var(--s-paper); box-shadow: var(--s-shadow); }
-.step, .today { display: grid; place-items: center; min-width: 44px; min-height: 44px; padding: .25rem .5rem; border: 0; border-radius: 999px; background: transparent; color: var(--s-ink); }
-.today { font-size: var(--one-type-label-size); line-height: 1.4; font-weight: 600; }
-.step:hover, .today:hover { background: var(--s-wash); }
-.step:disabled, .today:disabled { opacity: .45; }
 
 /* Day strip and month grid */
 .calendar { margin-top: .68rem; overflow: hidden; border: 1px solid var(--s-line); border-radius: 16px; background: var(--s-paper); box-shadow: var(--s-panel-shadow); }
 /* The open day strip: seven tiles on the page, no card. Names are 12px, numbers 14px in 36px squircles. */
 .openStrip { margin-top: .25rem; }
+/* Weeks in a row that scrolls sideways: seven tiles wide, each one a snap point, no scrollbar, and the sideways drag stays inside. */
+.openStrip .stripScroll { position: relative; display: grid; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: calc((100% - 12px) / 7); overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scroll-snap-type: x proximity; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.openStrip .stripScroll::-webkit-scrollbar { display: none; }
+.openStrip .stripScroll .date { scroll-snap-align: start; }
 .openStrip .week { padding: 0; gap: 2px; }
 .openStrip .date { min-height: 60px; gap: 4px; padding: 4px 0; border-radius: 12px; }
 .openStrip .weekday { font-size: var(--one-type-caption-size); line-height: 16px; font-weight: 400; }
@@ -218,7 +214,9 @@
 
 /* Free time */
 .free { margin-top: .85rem; min-width: 0; }
-.freeHead { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: 10px; }
+.freeHead { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .25rem .75rem; margin-bottom: 10px; }
+.backLink { min-height: 44px; padding: 0; border: 0; background: transparent; color: var(--s-link); font-size: var(--one-type-label-size); line-height: 1.4; font-weight: 600; cursor: pointer; }
+.backLink:hover { text-decoration: underline; text-underline-offset: 3px; }
 .signal { display: inline-flex; align-items: center; gap: 9px; max-width: 100%; min-height: 44px; padding: 5px 12px 5px 7px; border: 1px solid var(--s-line); border-radius: 12px; background: var(--s-paper); color: var(--s-ink); font-size: var(--one-type-body-size); line-height: 20px; text-align: start; }
 .signal strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 575; }
 .signalState { display: inline-flex; align-items: center; gap: 5px; padding: 5px 7px; border-radius: 7px; background: var(--s-live-bg); color: var(--s-live); font-size: var(--one-type-caption-size); font-weight: 670; white-space: nowrap; }
@@ -251,7 +249,6 @@
 @media (prefers-reduced-motion: reduce) { .skeleton, .brief { animation: none; } }
 
 @media (max-width: 540px) {
-  .controls { gap: 0; width: calc(133% + 4px); }
   .week { padding: 3px; }
   .week .date { min-height: 47px; }
   .brief { padding: .55rem .82rem .65rem; }
