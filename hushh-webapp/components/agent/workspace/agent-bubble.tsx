@@ -1371,32 +1371,28 @@ export function ChatTimeSeparatorRow({ separator }: { separator: ChatTimeSeparat
   );
 }
 
-export type ChatPresenceDotTone = "active" | "idle" | "waking" | "warning";
-
-const PRESENCE_DOT_CLASS: Record<ChatPresenceDotTone, string> = {
-  active: "bg-emerald-500",
-  idle: "bg-emerald-500/70",
-  waking: "bg-amber-400 motion-safe:animate-pulse",
-  warning: "bg-amber-500",
-};
-
-export function ChatAgentSubtitle({ text, working, brand, icon, presenceDot }: { text: string; working: boolean; brand?: ConnectorBrand | null; icon?: AgentActivityIcon; presenceDot?: ChatPresenceDotTone | null }) {
-  const [display, setDisplay] = useState({ text, working, brand, icon, presenceDot });
+/**
+ * The line under the agent's name. Status is carried in words here and by the
+ * identity pill's border edge (`data-agent-state`), so no presence dot is drawn
+ * beside the text; `id` lets the pill name this line as its description.
+ */
+export function ChatAgentSubtitle({ text, working, brand, icon, id }: { text: string; working: boolean; brand?: ConnectorBrand | null; icon?: AgentActivityIcon; id?: string }) {
+  const [display, setDisplay] = useState({ text, working, brand, icon });
   const [visible, setVisible] = useState(true);
   useEffect(() => {
-    if (display.text === text && display.working === working && display.brand === brand && display.icon === icon && display.presenceDot === presenceDot) {
+    if (display.text === text && display.working === working && display.brand === brand && display.icon === icon) {
       setVisible(true);
       return;
     }
     setVisible(false);
     // The mark and label are one projection, including during the fade.
-    const timer = window.setTimeout(() => { setDisplay({ text, working, brand, icon, presenceDot }); setVisible(true); }, 90);
+    const timer = window.setTimeout(() => { setDisplay({ text, working, brand, icon }); setVisible(true); }, 90);
     return () => window.clearTimeout(timer);
-  }, [display, text, working, brand, icon, presenceDot]);
+  }, [display, text, working, brand, icon]);
   if (!display.text) return null;
-  return <p aria-live="polite" data-testid="agent-chat-header-status" className="flex max-w-[260px] items-center gap-1.5 truncate text-xs text-muted-foreground sm:max-w-[340px]">
+  return <p id={id} aria-live="polite" data-testid="agent-chat-header-status" className="flex max-w-[260px] items-center gap-1.5 truncate text-xs text-muted-foreground sm:max-w-[340px]">
     <span className={`flex min-w-0 items-center gap-1.5 transition-opacity duration-100 motion-reduce:transition-none ${visible ? "opacity-100" : "opacity-0"}`}>
-      {display.brand || display.icon ? <AgentActivityMark brand={display.brand} icon={display.icon} /> : display.working ? <Loader2 aria-hidden="true" className="size-3 shrink-0 animate-spin motion-reduce:animate-none" /> : display.presenceDot ? <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${PRESENCE_DOT_CLASS[display.presenceDot]}`} /> : null}
+      {display.brand || display.icon ? <AgentActivityMark brand={display.brand} icon={display.icon} /> : display.working ? <Loader2 aria-hidden="true" className="size-3 shrink-0 animate-spin motion-reduce:animate-none" /> : null}
       <span className="truncate">{display.text}</span>
     </span>
   </p>;
