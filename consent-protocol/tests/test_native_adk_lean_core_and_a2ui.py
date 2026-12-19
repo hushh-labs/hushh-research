@@ -643,3 +643,24 @@ def test_location_has_only_the_gated_review_path(enabled):
         assert b"validated_a2ui_json" not in frame
     else:
         assert frame == b""
+
+
+def test_a_calendar_review_with_its_own_card_is_not_rendered_twice() -> None:
+    """R207-09: the confirmation directive already renders the review card in chat."""
+    from hushh_mcp.one_adk.native_chat_output import _enriched_tool_a2ui_surfaces
+
+    response = {
+        "status": "confirmation_required",
+        "proposal_id": "gcal_" + "a" * 20,
+        "plan": {
+            "title": "Planning",
+            "date": "Fri, Dec 18",
+            "time_window": "3:00 PM - 3:30 PM IST",
+        },
+        "directive": {
+            "kind": "action",
+            "delegateAgentId": "agent_calendar",
+            "payload": {"type": "calendar.execute_proposal", "proposalId": "gcal_" + "a" * 20},
+        },
+    }
+    assert _enriched_tool_a2ui_surfaces("propose_calendar_event", response) == []
