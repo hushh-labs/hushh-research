@@ -111,6 +111,7 @@ const OWNER_POD_ROUTES = new Set([
   "live/session",
   "memory/proposals",
   "memory/rewrite",
+  "memory/document",
   "answers/compose",
   "information-exchange/prepare",
   "memory/status",
@@ -653,6 +654,12 @@ export async function ownerPodRequest(
     ) {
       throw new Error("POD_GOALS_PLAN_REQUEST_REFUSED");
     }
+  }
+  if (
+    route === "memory/document" &&
+    (method !== "PUT" || session.role !== "app" || !session.scopes.includes("pod.config"))
+  ) {
+    throw new Error("POD_MEMORY_DOCUMENT_REQUEST_REFUSED");
   }
   if (GOOGLE_CONNECTOR_ROUTE.test(route)) {
     if (

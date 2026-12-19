@@ -262,6 +262,15 @@ from tests.email_oss_cases.turn_context import (
 from tests.email_oss_cases.turn_context import (
     test_rejects_another_owner_or_conversation as test_rejects_another_owner_or_conversation,
 )
+from tests.email_oss_cases.weekly_budget import (
+    test_small_page_keeps_full_bodies_negative_control as test_small_page_keeps_full_bodies_negative_control,
+)
+from tests.email_oss_cases.weekly_budget import (
+    test_spent_tool_budget_lets_the_model_answer_with_partial_coverage as test_spent_tool_budget_lets_the_model_answer_with_partial_coverage,
+)
+from tests.email_oss_cases.weekly_budget import (
+    test_weekly_summary_page_fits_the_read_gate_with_shortened_bodies as test_weekly_summary_page_fits_the_read_gate_with_shortened_bodies,
+)
 from tests.helpers.email_chat_fakes import (
     _TOKEN,
     _FakeGmail,
