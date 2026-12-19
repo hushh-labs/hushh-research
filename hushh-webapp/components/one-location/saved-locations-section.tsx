@@ -462,15 +462,10 @@ export function SavedLocationsSection({
     captureRequestIdRef.current = captureRequestId;
     const session = { userId, vaultKey, vaultOwnerToken };
     try {
-      // Reuse the already-captured position when Location is already on so
-      // Settings -> Add place opens immediately instead of hanging on a fresh
-      // desktop GPS timeout (Report 3 Fix #10 / #12). When no fix is held yet,
-      // capture cleanly with fast network fallback and full denial detection.
-      // A place is saved where the person stands now, so only a fix no older
-      // than the "fresh" bound may stand in for a capture (#11252).
+      // Reuse the already-captured fresh position when available so Settings ->
+      // Add place opens immediately instead of hanging on a desktop GPS timeout.
       const busState = LocationBus.getState();
       const alreadyCaptured: PlainLocationPoint | null =
-        readOneLocationControlState(userId).selfPreviewEnabled &&
         busState.permission !== "denied" &&
         busState.snapshot &&
         isUsableFixAge(busState.snapshot.capturedAt, FRESH_FIX_MAX_AGE_MS)
@@ -555,7 +550,13 @@ export function SavedLocationsSection({
         setLocationBlocked(true);
         return;
       }
-      toast.error("Check location permission and try again.", { className: connectTypography.toast });
+      // On non-denial GPS/network capture failures (e.g. desktop timeout), fall
+      // back to opening the modal in manual place-search mode instead of failing
+      // silently so the user can still search and save a place.
+      setSaveLocationPoint(null);
+      setSaveLocationAddress(null);
+      setSaveLocationAddressLoading(false);
+      setSaveLocationModalOpen(true);
     } finally {
       if (
         captureRequestIdRef.current === captureRequestId &&
@@ -572,6 +573,57 @@ export function SavedLocationsSection({
     vaultKey,
     vaultOwnerToken,
   ]);
+
+  const searchSavedPlaces = useCallback(
+    async (input: string) => {
+      if (!vaultOwnerToken) {
+        throw new Error("Vault owner token required.");
+      }
+      return OneLocationService.placesAutocomplete({
+        vaultOwnerToken,
+        input,
+      });
+    },
+    [vaultOwnerToken],
+  );
+
+  const selectSavedPlace = useCallback(
+    async (placeId: string) => {
+      if (!vaultOwnerToken) {
+        throw new Error("Vault owner token required.");
+      }
+      const place = await OneLocationService.placeDetails({
+        vaultOwnerToken,
+        placeId,
+      });
+      if (
+        !Number.isFinite(place.latitude) ||
+        !Number.isFinite(place.longitude) ||
+        place.latitude < -90 ||
+        place.latitude > 90 ||
+        place.longitude < -180 ||
+        place.longitude > 180
+      ) {
+        throw new Error("The selected place did not return valid coordinates.");
+      }
+      const label = place.label.trim();
+      if (!label) {
+        throw new Error("The selected place did not return an address.");
+      }
+      addressResolutionIdRef.current += 1;
+      const selectedPoint: PlainLocationPoint = {
+        latitude: place.latitude,
+        longitude: place.longitude,
+        accuracyM: null,
+        capturedAt: new Date().toISOString(),
+        sourcePlatform: "web",
+      };
+      setSaveLocationPoint(selectedPoint);
+      setSaveLocationAddress(label);
+      setSaveLocationAddressLoading(false);
+    },
+    [vaultOwnerToken],
+  );
 
   useEffect(() => {
     if (!userId || !hasVaultAccess || capturing || saveLocationModalOpen) return;
@@ -1266,6 +1318,8 @@ export function SavedLocationsSection({
         saving={saveLocationSaving}
         saveError={saveLocationError}
         onClearSaveError={() => setSaveLocationError(null)}
+        onSearchPlaces={vaultOwnerToken ? searchSavedPlaces : undefined}
+        onSelectPlace={vaultOwnerToken ? selectSavedPlace : undefined}
         mapInitial={
           saveLocationPoint
             ? {
