@@ -4,6 +4,7 @@ import { useEffect, type ReactNode } from "react";
 import { Check, Copy, Loader2 } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { useCopyConfirmation } from "@/components/agent/chat-markdown-link";
+import { PUPPY_MODEL_COMMAND } from "@/lib/agent/puppy-turn-copy";
 import { markPuppySetupStarted } from "@/lib/agent/puppy-setup-timing";
 import { PUPPY_ONE_INSTALL_URL, puppyConnectCommand } from "@/lib/services/puppy-one-service";
 import { cn } from "@/lib/utils";
@@ -80,7 +81,8 @@ export function PuppyPairingCard({
       />
 
       <p className="text-xs text-muted-foreground">
-        Puppy answers with the model running on your Mac.
+        Puppy answers with a local model on your Mac, never a cloud one. Choose it first by running{" "}
+        <code className="font-mono text-[0.95em] text-foreground">{PUPPY_MODEL_COMMAND}</code> on that Mac.
       </p>
 
       {(mode === "unlinked" || trustedDevicesLink) ? (

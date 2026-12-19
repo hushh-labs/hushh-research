@@ -81,6 +81,9 @@ async function confirmPuppyTarget(signal: AbortSignal, onConnecting: () => void)
   window.performance.mark("puppy.turn.hosting-confirmed");
   const link = await refreshPuppyLink();
   signal.throwIfAborted();
+  if (link.state === "revoked" || link.state === "unlinked") throw new Error("PUPPY_REVOKED");
+  // A failed read says nothing about the Mac, so never blame it.
+  if (link.state === "unavailable") throw new Error("PUPPY_LINK_UNAVAILABLE");
   if (!link.device?.id || (link.state !== "live" && link.state !== "quiet")) throw new Error("PUPPY_OFFLINE");
   window.performance.mark("puppy.turn.device-confirmed");
   return { hushhId: status.hushhId, deviceId: link.device.id };
@@ -317,7 +320,7 @@ export function usePuppyTurn({
         outcome.cancelled ? "puppy.turn.cancelled" : "puppy.turn.failed");
       painter.flush();
       recordFailure(update, ids, {
-        message: puppyFailureMessage(reason, outcome, machine),
+        message: puppyFailureMessage(reason, { ...outcome, modelChosen: chatModel !== null }, machine),
         retryable: puppyFailureIsRetryable(reason, outcome.cancelled),
       }, Boolean(painter.live.text));
     } finally {
