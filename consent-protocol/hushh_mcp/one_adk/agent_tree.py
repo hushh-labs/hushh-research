@@ -3219,7 +3219,9 @@ def build_one_live_runner(
         [_PrivateLiveAccessPlugin(require_access)] if require_access is not None else []
     )
     from hushh_mcp.hushh_adk.product_activity import product_activity_plugins
+    from hushh_mcp.one_adk.agui_turn_timing import ToolOutcomeTelemetryPlugin
 
+    plugins.insert(0, ToolOutcomeTelemetryPlugin())
     plugins.extend(product_activity_plugins("agent_one", default_surface="voice"))
     if extra_plugins:
         plugins.extend(extra_plugins)

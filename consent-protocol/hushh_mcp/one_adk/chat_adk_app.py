@@ -14,6 +14,7 @@ from google.adk.plugins.base_plugin import BasePlugin
 from google.adk.tools import FunctionTool
 from google.genai import types as genai_types
 
+from hushh_mcp.one_adk.agui_turn_timing import ToolOutcomeTelemetryPlugin
 from hushh_mcp.one_adk.finance_a2ui import (
     send_a2ui_json_to_client as send_legacy_finance_a2ui_to_client,
 )
@@ -110,8 +111,18 @@ def build_chat_adk_app(
     summarizer: Any | None = None,
 ) -> App:
     resolved_plugins = list(plugins or [])
+    if not any(isinstance(plugin, ToolOutcomeTelemetryPlugin) for plugin in resolved_plugins):
+        resolved_plugins.insert(0, ToolOutcomeTelemetryPlugin())
     if not any(isinstance(plugin, SafeSchemaRetryToolPlugin) for plugin in resolved_plugins):
-        resolved_plugins.insert(0, SafeSchemaRetryToolPlugin())
+        telemetry_idx = next(
+            (
+                i
+                for i, plugin in enumerate(resolved_plugins)
+                if isinstance(plugin, ToolOutcomeTelemetryPlugin)
+            ),
+            -1,
+        )
+        resolved_plugins.insert(telemetry_idx + 1, SafeSchemaRetryToolPlugin())
     if not any(isinstance(plugin, PodMultimodalAttachmentPlugin) for plugin in resolved_plugins):
         retry_idx = next(
             (
