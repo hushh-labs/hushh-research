@@ -16,7 +16,6 @@
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FlowActionGroup } from "@/components/app-ui/flow-actions";
-import { HelperText } from "@/components/app-ui/typography";
 import { MessageWalletCardSetup } from "./message-wallet-card-setup";
 import {
   IllustratedRequestContent,
@@ -329,10 +328,21 @@ export function DirectMessageAnswerRequestDialog({
               />
             </fieldset> : null}
 
-            {presentation === "question" ? <HelperText as="p">{ANSWER_REQUEST_HELPER}</HelperText> : <p className="text-sm text-muted-foreground">They choose what to share.</p>}
-            {presentation === "question" ? <HelperText as="p">
-              Zero-wake arrival: {peerDisplayName}&apos;s agent stays asleep until they tap Check with One.
-            </HelperText> : null}
+            {presentation === "question" ? (
+              <div className="space-y-1.5 rounded-[12px] border border-[color:var(--app-separator)]/60 bg-foreground/[0.025] px-3 py-2.5 text-xs text-muted-foreground dark:bg-white/[0.03]">
+                <div className="flex flex-wrap items-center justify-between gap-2 font-medium text-foreground">
+                  <span>{formatPreference === "pdf" ? "Document request" : "Private question"}</span>
+                  <span>Free</span>
+                </div>
+                <p>{ANSWER_REQUEST_HELPER}</p>
+                <p>{peerDisplayName} chooses whether to respond.</p>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-[color:var(--app-separator)]/60 bg-foreground/[0.025] px-3 py-2 text-xs text-muted-foreground dark:bg-white/[0.03]">
+                <span>They choose what to share.</span>
+                <span className="font-medium text-foreground">Free</span>
+              </div>
+            )}
 
             {error ? (
               <p role="alert" className="text-sm text-destructive">
@@ -896,10 +906,7 @@ export function DirectMessageLocationShareDialog({
                   size="sm"
                 />
                 <p className="text-xs text-muted-foreground">
-                  Precision: {precision === "approximate" ? "Approximate area" : "Precise location"}. You can stop sharing anytime from the chat card.
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  Sharing again replaces your existing live share with {peerDisplayName}.
+                  Your location is encrypted for {peerDisplayName} and only they can open it. You can stop sharing anytime from the chat card.
                 </p>
               </fieldset>
             )}

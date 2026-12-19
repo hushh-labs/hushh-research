@@ -217,7 +217,7 @@ export function CircleChat({ session, circleName, initialOpen = false, onOpenInt
       <ImageIcon className="h-5 w-5" aria-hidden="true" />
     </button>
     <label className="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap text-sm text-muted-foreground">
-    <span className={chatLane ? "sr-only" : undefined}>Alerts</span>
+    <span className="text-xs font-medium text-muted-foreground">Alerts</span>
     <Switch size="ios" aria-label="Chat alerts" checked={!state.muted} disabled={muting} aria-busy={muting}
       title={state.muted ? "Turn on circle alerts" : "Mute circle alerts"}
       className="motion-reduce:transition-none motion-reduce:[&_[data-slot=switch-thumb]]:transition-none" onCheckedChange={async (enabled) => {
