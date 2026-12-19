@@ -119,6 +119,14 @@ def test_pod_execution_is_derived_from_service_for_not_from_the_manifest(matrix:
             assert row["declared"]["confirmation_owner"] == "owner_browser"
             assert agent_id not in dispatchable
             continue
+        if row["derived"]["pod_chat_helper"]:
+            assert agent_id in generator.local_chat_helpers()
+            assert row["declared"]["executes_in_pod"] is True
+            assert row["declared"]["information_source"] == "none"
+            assert row["declared"]["write_scope"] == "none"
+            assert row["declared"]["confirmation_owner"] == "none"
+            assert agent_id not in dispatchable
+            continue
         assert row["declared"]["executes_in_pod"] is (agent_id in dispatchable), agent_id
         assert row["derived"]["pod_dispatchable"] is (agent_id in dispatchable)
     # Every pod-dispatchable id is a registered specialist; otherwise dispatch KeyErrors.
@@ -237,6 +245,41 @@ def test_memory_helper_cannot_gain_write_or_dispatch_authority():
     assert generator._check_row(
         "agent_chat_memory_manager", declared, {**derived, "pod_dispatchable": True}
     )
+
+
+@pytest.mark.parametrize("surface", ["pod chat", "summary"])
+def test_chat_summary_requires_the_pod_turn_and_manifest(monkeypatch, tmp_path, surface):
+    assert generator.local_chat_helpers() == {"agent_chat_stm"}
+    attribute, old, new = (
+        ("POD_CHAT_PATH", "SHARED_CHAT_KEY: self.summarizes", "OTHER_KEY: self.summarizes")
+        if surface == "pod chat"
+        else ("CHAT_SUMMARY_PATH", "agents/chat_stm/agent.yaml", "agents/unrelated/agent.yaml")
+    )
+    original = getattr(generator, attribute)
+    source = original.read_text().replace(old, new)
+    assert source != original.read_text()
+    changed = tmp_path / original.name
+    changed.write_text(source)
+    monkeypatch.setattr(generator, attribute, changed)
+    assert generator.local_chat_helpers() == set()
+    matrix = generator.build_matrix()
+    assert any(
+        line.startswith("agent_chat_stm:") and "refuses" in line for line in matrix["disagreements"]
+    )
+
+
+def test_chat_summary_cannot_gain_information_write_or_dispatch_authority():
+    declared = dict(generator.declaration_table()["agent_chat_stm"])
+    derived = {"pod_chat_helper": True, "pod_dispatchable": False}
+    assert generator._check_row("agent_chat_stm", declared, derived) == []
+    for field, value in (
+        ("executes_in_pod", False),
+        ("information_source", "pkm_projection"),
+        ("write_scope", "proposal_only"),
+        ("confirmation_owner", "owner"),
+    ):
+        assert generator._check_row("agent_chat_stm", {**declared, field: value}, derived)
+    assert generator._check_row("agent_chat_stm", declared, {**derived, "pod_dispatchable": True})
 
 
 def test_a_declaration_that_contradicts_service_for_is_a_disagreement() -> None:
