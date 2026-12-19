@@ -356,7 +356,7 @@ jobs:
       queue_selection_files: ${{ steps.filter.outputs.queue_selection_files }}
       # Only a pull request to dev that touches no database input may defer
       # the Protocol Database shards; the merge queue always runs them.
-      database: ${{ github.event_name == 'pull_request' && (steps.backend-tests.outputs.database || steps.database.outputs.database) || 'true' }}
+      database: ${{ github.event_name == 'pull_request' && steps.owner-route.outputs.owner_route == 'false' && (steps.backend-tests.outputs.database || steps.database.outputs.database) || 'true' }}
       # `affected` only on a pull request to dev: one job per kind runs the
       # named files. The merge queue, uat, main and dispatch always run `all`.
       backend_tests: ${{ steps.backend-tests.outputs.backend_tests || 'all' }}
@@ -366,6 +366,11 @@ jobs:
       # own inputs. The merge queue, uat, main and dispatch always run both.
       integration_lane: ${{ steps.resolve.outputs.integration_lane }}
       mcp_lane: ${{ steps.resolve.outputs.mcp_lane }}
+      # `true` when a pull request to dev touches a protected pipeline path. Those
+      # land through the owner route (admin-merge), which never runs a merge-queue
+      # pass, so the pull request itself runs every lane and its receipt is exact.
+      owner_route: ${{ steps.owner-route.outputs.owner_route || 'false' }}
+      unit_selection: ${{ steps.owner-route.outputs.unit_selection || 'wide' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -830,6 +835,20 @@ jobs:
               - 'hushh-webapp/package.json'
               - 'hushh-webapp/package-lock.json'
 
+      # Guarded by scripts/ci/test_owner_route_selection.py.
+      - name: Select the owner route for protected pipeline changes
+        id: owner-route
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          CHANGED_FILES: ${{ runner.temp }}/owner-route-selection.json
+        run: |
+          cat > "$CHANGED_FILES" <<'HUSSH_OWNER_ROUTE_JSON'
+          ${{ toJSON(steps.filter.outputs.queue_selection_files) }}
+          HUSSH_OWNER_ROUTE_JSON
+          python3 scripts/ci/owner_route_selection.py --event pull_request \
+            --base-ref "$BASE_REF" --changed-files "$CHANGED_FILES" >> "$GITHUB_OUTPUT"
+
       # Preserve explicit frontend/backend diagnostics and default-branch auto.
       # Release scope=all uses the filter's native ownership instead.
       - id: override
@@ -855,6 +874,7 @@ jobs:
           IOS_NATIVE_FILTER: ${{ steps.filter.outputs.ios_native }}
           INTEGRATION_FILTER: ${{ steps.filter.outputs.integration_input }}
           MCP_FILTER: ${{ steps.filter.outputs.mcp_input }}
+          OWNER_ROUTE: ${{ steps.owner-route.outputs.owner_route }}
         run: |
           # Every unknown value runs the lane.
           integration_lane=true
@@ -889,7 +909,7 @@ jobs:
             case "$EVENT_NAME:${TARGET_REF#refs/heads/}" in
               pull_request:dev|merge_group:dev) ios="$IOS_NATIVE_FILTER" ;;
             esac
-            if [ "$EVENT_NAME:$TARGET_REF" = pull_request:dev ]; then
+            if [ "$EVENT_NAME:$TARGET_REF" = pull_request:dev ] && [ "$OWNER_ROUTE" = false ]; then
               if [ "$INTEGRATION_FILTER" = false ]; then integration_lane=false; fi
               if [ "$MCP_FILTER" = false ]; then mcp_lane=false; fi
             fi
@@ -928,6 +948,7 @@ jobs:
         id: backend-tests
         if: >-
           github.event_name == 'pull_request' && github.base_ref == 'dev' &&
+          steps.owner-route.outputs.owner_route == 'false' &&
           steps.resolve.outputs.backend == 'true' && !github.event.pull_request.draft
         env:
           CHANGED_FILES: ${{ runner.temp }}/database-selection.json
@@ -981,10 +1002,32 @@ jobs:
 
       - *ci_impact
 
+      # Same owner-route decision as the Path filters job, from the tested merge,
+      # so the shard plan matches the selection Web Unit Contracts runs.
+      - name: Select the owner route for protected pipeline changes
+        id: unit-owner-route
+        # No step condition: UI Contracts always runs. Non-pull-request events
+        # resolve to the wide selection inside the selector.
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          CHANGED_FILES: ${{ runner.temp }}/unit-owner-route.json
+        run: |
+          if git rev-parse --verify --quiet HEAD^2 >/dev/null; then
+            git diff --no-renames --name-only HEAD^1 HEAD \
+              | python3 -c 'import json, sys; print(json.dumps([line for line in sys.stdin.read().splitlines() if line]))' \
+              > "$CHANGED_FILES"
+          else
+            : > "$CHANGED_FILES"
+          fi
+          python3 scripts/ci/owner_route_selection.py --event "$EVENT_NAME" \
+            --base-ref "$BASE_REF" --changed-files "$CHANGED_FILES" >> "$GITHUB_OUTPUT"
+
       - name: Plan unit concurrency
         id: unit-plan
         env:
           CI_ACCOUNT_DELETION_CLIENT_OWNED: "1"
+          CI_UNIT_SELECTION: ${{ steps.unit-owner-route.outputs.unit_selection || 'wide' }}
           PRODUCTION_RECOVERY_SHA: *recovery_sha
         run: |
           if [ -n "$PRODUCTION_RECOVERY_SHA" ]; then
@@ -1026,6 +1069,8 @@ jobs:
       backend_test_files: ${{ needs.paths.outputs.backend_test_files }}
       integration_lane: ${{ needs.paths.outputs.integration_lane }}
       mcp_lane: ${{ needs.paths.outputs.mcp_lane }}
+      owner_route: ${{ needs.paths.outputs.owner_route }}
+      unit_selection: ${{ needs.paths.outputs.unit_selection }}
       # github (or empty) | cloudbuild | shadow. Empty unless the switch opts in.
       compute: ${{ steps.compute-plan.outputs.compute }}
     steps:
@@ -1354,6 +1399,7 @@ jobs:
       - name: Run affected unit contracts
         run: bash scripts/ci/orchestrate.sh web-full-suite
         env:
+          CI_UNIT_SELECTION: ${{ needs['preflight-gate'].outputs.unit_selection || 'wide' }}
           WEB_FULL_SUITE_SHARD: ${{ matrix.shard }}
           CI_ACCOUNT_DELETION_CLIENT_OWNED: "1"
           CAPABILITY_GRAPH_BASE_REF: *application_capability_graph_base
@@ -2824,9 +2870,11 @@ jobs:
           QUEUE_SELECTION_FILE: ${{ runner.temp }}/queue-selection.json
           QUEUE_AUTH_HEALTH_ONLY: ${{ needs.paths.outputs.auth_health_only }}
           # Fail closed: a lane is complete only when it ran or nothing selected it.
-          # Frontend unit tests are narrowed on every pull request to dev.
+          # Frontend unit tests are narrowed on every pull request to dev unless
+          # it takes the owner route, which runs the wide selection.
           QUEUE_LANES_DEFERRED: >-
-            ${{ (needs['preflight-gate'].outputs.frontend == 'false' || github.base_ref != 'dev') &&
+            ${{ (needs['preflight-gate'].outputs.frontend == 'false' || github.base_ref != 'dev' ||
+                 needs['preflight-gate'].outputs.unit_selection == 'wide') &&
                 (needs['preflight-gate'].outputs.backend == 'false' ||
                  needs['preflight-gate'].outputs.database == 'true' && needs['preflight-gate'].outputs.backend_tests == 'all' &&
                  needs['preflight-gate'].outputs.mcp_lane == 'true') &&

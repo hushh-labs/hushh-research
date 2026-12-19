@@ -903,14 +903,17 @@ def test_database_shards_defer_only_on_explicit_false_selection() -> None:
         assert "backend_tests" not in jobs[first]["if"]
     selector = next(step for step in jobs["paths"]["steps"] if step.get("id") == "backend-tests")
     assert "github.event_name == 'pull_request' && github.base_ref == 'dev'" in selector["if"]
+    # A protected pull request takes the owner route and runs every backend test.
+    assert "steps.owner-route.outputs.owner_route == 'false'" in selector["if"]
     assert jobs["paths"]["outputs"]["backend_tests"] == (
         "${{ steps.backend-tests.outputs.backend_tests || 'all' }}"
     )
     assert jobs["preflight-gate"]["outputs"]["database"] == "${{ needs.paths.outputs.database }}"
-    # Outside a pull request, or when the selector did not answer, the lane runs.
+    # Outside a pull request, on the owner route, or when the selector did not
+    # answer, the lane runs.
     assert jobs["paths"]["outputs"]["database"] == (
-        "${{ github.event_name == 'pull_request' && (steps.backend-tests.outputs.database || "
-        "steps.database.outputs.database) || 'true' }}"
+        "${{ github.event_name == 'pull_request' && steps.owner-route.outputs.owner_route == 'false' && "
+        "(steps.backend-tests.outputs.database || steps.database.outputs.database) || 'true' }}"
     )
     record = next(
         step

@@ -182,6 +182,7 @@ def _resolve_path_outputs(
     override: bool,
     level="focused",
     target="main",
+    owner_route="false",
 ) -> dict[str, str]:
     """Run the workflow's real resolver with bounded synthetic filter outputs."""
     step = next(
@@ -218,6 +219,7 @@ def _resolve_path_outputs(
         "IOS_NATIVE_FILTER": filter_outputs.get("ios_native", ""),
         "INTEGRATION_FILTER": filter_outputs.get("integration_input", ""),
         "MCP_FILTER": filter_outputs.get("mcp_input", ""),
+        "OWNER_ROUTE": owner_route,
     }
     completed = subprocess.run(  # noqa: S603 - executes the workflow's real resolver
         ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],  # noqa: S607
@@ -231,10 +233,14 @@ def _resolve_path_outputs(
     return dict(line.split("=", 1) for line in output.read_text().splitlines())
 
 
-def _core_outputs(event: str, target: str, tmp_path: Path, **filters: str) -> dict[str, str]:
+def _core_outputs(
+    event: str, target: str, tmp_path: Path, owner_route: str = "false", **filters: str
+) -> dict[str, str]:
     names = ("frontend", "backend", "document", "ios", "android", "editor")
     values = {**dict.fromkeys(names, "true"), **filters}
-    outputs = _resolve_path_outputs(event, values, tmp_path, override=False, target=target)
+    outputs = _resolve_path_outputs(
+        event, values, tmp_path, override=False, target=target, owner_route=owner_route
+    )
     return {name: outputs[name] for name in ("ios", "integration_lane", "mcp_lane")}
 
 
@@ -271,6 +277,18 @@ def test_only_dev_pull_requests_leave_unaffected_lanes_to_the_queue(tmp_path: Pa
             mcp_input=value,
         )
         assert set(outputs.values()) == {"true"}, (value, outputs)
+    # A protected pull request lands through the owner route, which runs no merge
+    # queue pass, so it defers nothing. An unknown owner-route answer defers nothing.
+    for index, owner_route in enumerate(("true", "")):
+        run_dir = tmp_path / f"owner-route-{index}"
+        run_dir.mkdir()
+        outputs = _core_outputs(
+            "pull_request", "dev", run_dir, owner_route=owner_route, **unaffected
+        )
+        assert (outputs["integration_lane"], outputs["mcp_lane"]) == ("true", "true"), (
+            owner_route,
+            outputs,
+        )
 
 
 def test_deferrable_lane_inputs_cover_what_the_lanes_own() -> None:
