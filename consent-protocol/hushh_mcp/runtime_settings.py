@@ -187,6 +187,9 @@ _BACKEND_RUNTIME_ENV_MAP: dict[str, str] = {
     "hushh_tech_proxy_audience": "HUSSH_TECH_PROXY_AUDIENCE",
     "hushh_tech_trusted_proxy_service_accounts": ("HUSSH_TECH_TRUSTED_PROXY_SERVICE_ACCOUNTS"),
     "one_wallet_card_enabled": "ONE_WALLET_CARD_ENABLED",
+    "one_mail_enabled": "ONE_MAIL_ENABLED",
+    "one_calendar_enabled": "ONE_CALENDAR_ENABLED",
+    "one_main_chat_location_enabled": "ONE_MAIN_CHAT_LOCATION_ENABLED",
     "workos_sso_enabled": "WORKOS_SSO_ENABLED",
     "one_career_enabled": "ONE_CAREER_ENABLED",
     "wallet_pass_team_identifier": "WALLET_PASS_TEAM_IDENTIFIER",
@@ -1179,6 +1182,38 @@ def kai_analyze_durable_run_store_enabled() -> bool:
     worker process, so it is required for correctness and defaults ON. Set
     ``KAI_ANALYZE_DURABLE_RUN_STORE=false`` only as an emergency rollback."""
     return _bool_from_value(_clean_env("KAI_ANALYZE_DURABLE_RUN_STORE"), default=True)
+
+
+def _fail_closed_kill_switch(env_name: str) -> bool:
+    """Default-on connector kill switch that fails closed on any non-truthy value."""
+    raw = _clean_env(env_name)
+    if not raw:
+        return True
+    return raw.lower() in {"1", "true", "yes", "on", "enabled"}
+
+
+def one_mail_enabled() -> bool:
+    """Runtime kill switch for the Mail connector and Gmail routes/tools.
+
+    Defaults on when unset or empty; set ``ONE_MAIL_ENABLED=false`` (or any
+    non-truthy value) to disable Mail cleanly without a code revert."""
+    return _fail_closed_kill_switch("ONE_MAIL_ENABLED")
+
+
+def one_calendar_enabled() -> bool:
+    """Runtime kill switch for the Calendar connector and Calendar routes/tools.
+
+    Defaults on when unset or empty; set ``ONE_CALENDAR_ENABLED=false`` (or any
+    non-truthy value) to disable Calendar cleanly without a code revert."""
+    return _fail_closed_kill_switch("ONE_CALENDAR_ENABLED")
+
+
+def one_location_enabled() -> bool:
+    """Runtime kill switch for Location connector availability.
+
+    Reads ``ONE_MAIN_CHAT_LOCATION_ENABLED``: defaults on when unset or empty;
+    fails closed when set to ``false`` or any non-truthy value."""
+    return _fail_closed_kill_switch("ONE_MAIN_CHAT_LOCATION_ENABLED")
 
 
 def one_wallet_card_enabled() -> bool:

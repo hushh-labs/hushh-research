@@ -3,9 +3,10 @@
 import json
 import os
 
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from api.routes.one._connector_guards import require_one_calendar_enabled
 from api.routes.one.pod_migration import _require_hub_caller
 from api.routes.one.pod_owner_door import admit_owner_local, owner_local_door
 from api.routes.one.pod_session import _refuse, authority_or_503
@@ -32,7 +33,7 @@ from hushh_mcp.services.pod_role import PodRoleRefused, require_serving_role
 from hushh_mcp.services.pod_session_authority import SCOPE_POD_ACT, PodSessionRefused
 from hushh_mcp.services.scheduler_identity import SchedulerIdentity
 
-router = APIRouter(prefix=MACHINE_PATH)
+router = APIRouter(prefix=MACHINE_PATH, dependencies=[Depends(require_one_calendar_enabled)])
 
 
 async def _body(request: Request) -> dict:

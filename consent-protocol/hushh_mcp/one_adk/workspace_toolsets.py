@@ -28,7 +28,7 @@ from google.adk.tools import FunctionTool
 from google.adk.tools.base_tool import BaseTool
 from google.adk.tools.base_toolset import BaseToolset
 
-from hushh_mcp.runtime_settings import pod_mode
+from hushh_mcp.runtime_settings import one_calendar_enabled, one_mail_enabled, pod_mode
 from hushh_mcp.services.pod_owner_cloud import (
     hosted_ace_runtime,
     owner_cloud_agent,
@@ -181,6 +181,8 @@ class CalendarToolset(WorkspaceDomainToolset):
         super().__init__("calendar", tools)
 
     async def get_tools(self, readonly_context: ReadonlyContext | None = None) -> list[BaseTool]:
+        if not one_calendar_enabled():
+            return []
         tools = await super().get_tools(readonly_context)
         if (getattr(readonly_context, "state", None) or {}).get(
             "temp:one_execution_surface"
@@ -206,6 +208,8 @@ class GmailToolset(WorkspaceDomainToolset):
         super().__init__("gmail", tools)
 
     async def get_tools(self, readonly_context: ReadonlyContext | None = None) -> list[BaseTool]:
+        if not one_mail_enabled():
+            return []
         tools = await super().get_tools(readonly_context)
         state = getattr(readonly_context, "state", None)
         if state is None or state.get("temp:one_execution_surface") != "scheduled_task":

@@ -15,15 +15,21 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 
+from api.routes.one._connector_guards import require_one_calendar_enabled
 from api.routes.one.pod_calendar_schedule import _failure
 from api.routes.one.pod_todo_sources import _HEADERS, _admit, _door, _key, _refuse
 from api.utils.private_no_store import PrivateNoStoreRoute
 
-router = APIRouter(prefix="/api/one/pod", tags=["personal-agent"], route_class=PrivateNoStoreRoute)
+router = APIRouter(
+    prefix="/api/one/pod",
+    tags=["personal-agent"],
+    route_class=PrivateNoStoreRoute,
+    dependencies=[Depends(require_one_calendar_enabled)],
+)
 
 _MAX_BODY = 512
 _RUN_SECONDS = 25

@@ -32,10 +32,11 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, model_validator
 
+from api.routes.one._connector_guards import require_one_calendar_enabled
 from api.routes.one.pod_calendar_schedule import (
     _ACCOUNT,
     _RESPONSES,
@@ -51,7 +52,12 @@ from api.routes.one.pod_todo_sources import _HEADERS, _admit, _door, _key, _refu
 from api.utils.private_no_store import PrivateNoStoreRoute
 from hushh_mcp.services.pod_session_authority import SCOPE_POD_ACT
 
-router = APIRouter(prefix="/api/one/pod", tags=["personal-agent"], route_class=PrivateNoStoreRoute)
+router = APIRouter(
+    prefix="/api/one/pod",
+    tags=["personal-agent"],
+    route_class=PrivateNoStoreRoute,
+    dependencies=[Depends(require_one_calendar_enabled)],
+)
 
 _MAX_BODY = 4096
 _MAX_WINDOW = timedelta(days=93)

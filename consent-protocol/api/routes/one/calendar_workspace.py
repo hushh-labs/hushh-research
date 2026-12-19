@@ -14,6 +14,7 @@ from api.middleware import (
 )
 from api.middlewares.observability import get_request_id
 from api.middlewares.rate_limit import limiter
+from api.routes.one._connector_guards import require_one_calendar_enabled
 from api.routes.one.calendar import _http
 from api.routes.one.calendar_booking_links import router as booking_router
 from api.routes.one.calendar_workspace_models import (
@@ -68,7 +69,11 @@ from hushh_mcp.services.owner_placement_guard import (
     hub_content_owner,
 )
 
-router = APIRouter(prefix="/api/one/calendar", tags=["One Calendar Workspace"])
+router = APIRouter(
+    prefix="/api/one/calendar",
+    tags=["One Calendar Workspace"],
+    dependencies=[Depends(require_one_calendar_enabled)],
+)
 router.include_router(booking_router)
 
 
