@@ -33,13 +33,15 @@ import { type CalendarBoardAccount, type CalendarBoardConflict, type CalendarBoa
 import { CalendarInvitationActions } from "./calendar-invitation-actions";
 import { CalendarConflictPanel } from "./calendar-conflict-panel";
 import { CalendarCompactAction } from "./calendar-compact-action";
-import { CalendarInvitationsBoard } from "./calendar-invitations-board";
+import { CalendarInvitationsBoard, type InvitationSummary } from "./calendar-invitations-board";
+import { CalendarBannerFigure, CalendarBannerSummary, CalendarHeroBanner } from "./calendar-hero-banner";
 import { CalendarPersonAvatar } from "./calendar-person-avatar";
 import { CalendarDateField } from "./calendar-date-dialog";
 import { CalendarInsights } from "./calendar-insights";
 import { CalendarInsightsActivity } from "./calendar-insights-activity";
 import insightsPalette from "./calendar-insights-palette.module.css";
 import { CalendarAccountSwitcher } from "./calendar-account-switcher";
+import { useCalendarWarmup } from "./use-calendar-warmup";
 import { CalendarScheduleView, scopeAccounts, scopedDayEvents, type SchedulePeriod } from "./calendar-schedule-view";
 import { readScheduleDay, readScheduleRange } from "@/lib/calendar/calendar-schedule-reads";
 import { scheduleDaySnapshot, scheduleRangeSnapshot, storeScheduleDay, storeScheduleRange } from "@/lib/calendar/calendar-schedule-resource";
@@ -133,6 +135,17 @@ function accountEmailParts(email: string | null): [string, string] {
   return at > 0 ? [value.slice(0, at), value.slice(at)] : [value, ""];
 }
 
+/** `4 invitations need your reply` over `2 overlap with your calendar`, summed over the accounts on screen for the day shown. */
+function InvitationsSummary({ accounts, date, summaries }: { accounts: GoogleCalendarAccount[]; date: string; summaries: Record<string, InvitationSummary> }) {
+  const entries = accounts.map(account => summaries[account.account_id]).filter((entry): entry is InvitationSummary => Boolean(entry) && entry!.date === date);
+  const ready = accounts.length === 0 || (entries.length === accounts.length && entries.every(entry => entry.ready));
+  const needs = ready ? entries.reduce((total, entry) => total + entry.needs, 0) : null;
+  const overlaps = ready ? entries.reduce((total, entry) => total + entry.overlaps, 0) : null;
+  return <CalendarBannerSummary busy={!ready}
+    headline={needs === 0 ? "All invitations handled" : <><CalendarBannerFigure value={needs} /> {needs === 1 ? "invitation needs" : "invitations need"} your reply</>}
+    detail={overlaps === 0 ? "No overlaps with your calendar" : <><CalendarBannerFigure value={overlaps} /> {overlaps === 1 ? "overlaps" : "overlap"} with your calendar</>} />;
+}
+
 export function CalendarAccountBoard({ userId, status, calendarPeople, busy, connectionRevision, connectionNotice, scheduleTasks = NO_TASKS, taskActions = null, token, getIdToken, getVaultOwnerToken, recoverVaultOwnerToken, onAddAccount, onReconnectAccount, onDisconnectAccount, onAllowMeetingFiles, onConnect, onMailConnect, onFollowupMailConnect, onChat }: Props) {
   const nativeFrame = useNativeCalendarFrame();
   const nativeEnabled = useNativeCalendarEnabled();
@@ -149,6 +162,12 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   const [tab, setTab] = useState<"board" | "invitations" | "insights">(restored ? "insights" : "board");
   const [scope, setScope] = useState(restored?.accountId || "all");
   const [invitationDate, setInvitationDate] = useState(today);
+  // What each account's board says about the day on screen, for the Invitations hero.
+  const [invitationSummaries, setInvitationSummaries] = useState<Record<string, InvitationSummary>>({});
+  const reportInvitations = useCallback((summary: InvitationSummary) => setInvitationSummaries(previous => {
+    const old = previous[summary.accountId];
+    return old && old.date === summary.date && old.needs === summary.needs && old.overlaps === summary.overlaps && old.ready === summary.ready ? previous : { ...previous, [summary.accountId]: summary };
+  }), []);
   const visibleAccounts = (status.accounts || []).filter(account => scope === "all" || scope === account.account_id).slice(0, 3);
   const invitationAccount = scope === "all" ? undefined : scope;
   const selectedInsightsAccount = visibleAccounts.find(account => account.connected);
@@ -202,6 +221,8 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   const board = snapshot.key === key ? snapshot.value : remembered;
   const error = snapshot.key === key ? snapshot.error : null;
   const loading = snapshot.key !== key && !remembered;
+  // Schedule has something to show: read Invitations and Insights quietly now, so switching to either is instant.
+  useCalendarWarmup({ enabled: Boolean(board) && !loading, userId, accounts: status.accounts || [], scope, zone, today, connectionRevision, getIdToken });
   const [selected, setSelected] = useState<Selection | null>(null);
   // A tablet or laptop opens the picked meeting beside the day timeline; a phone raises a bottom sheet.
   const wide = useCalendarSplit();
@@ -519,17 +540,16 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
       {connectionNotice}
       <div role="tabpanel" id={`top-shell-calendar-panel-${tab}`} aria-labelledby={`top-shell-calendar-tab-${tab}`}>
       {tab === "board" ? scheduleView : tab === "invitations" ? <section className={styles.secondary} aria-label="Invitations">
-        {/* The page's own heading with the Booking control beside it; the cards below are not titled a second time. */}
-        <div className={styles.invitationsHead}>
-          <h2>Needs your reply</h2>
-          <BookingWorkspace key={userId + String(connectionRevision)} variant="pill" getIdToken={getIdToken} status={status} preferredAccountId={invitationAccount} />
-        </div>
+        {/* The hero: Booking beside the illustration, what needs a reply and what overlaps underneath. The cards below are not titled a second time. */}
+        <CalendarHeroBanner kind="invitations" trailing={<BookingWorkspace key={userId + String(connectionRevision)} variant="banner" getIdToken={getIdToken} status={status} preferredAccountId={invitationAccount} />}>
+          <InvitationsSummary accounts={visibleAccounts.filter(account => account.connected)} date={invitationDate} summaries={invitationSummaries} />
+        </CalendarHeroBanner>
 
         {/* One date for every account on screen. `18 December 2026` opens the same Choose date dialog as the Schedule's month. */}
         <div className={styles.invitationDate}><CalendarDateField date={invitationDate} today={today} onChange={setInvitationDate} /></div>
         {visibleAccounts.map(account => account.connected ? <CalendarInvitationsBoard key={account.account_id} userId={userId}
           accountId={account.account_id} accountEmail={account.google_email} zone={zone} now={now} getIdToken={getIdToken}
-          accountDot={ACCOUNT_DOTS[accountSlot((status.accounts || []).map(item => item.account_id), account.account_id)]} hideNeedsTitle
+          accountDot={ACCOUNT_DOTS[accountSlot((status.accounts || []).map(item => item.account_id), account.account_id)]} hideNeedsTitle onSummary={reportInvitations}
           sharedDate={invitationDate}
           busy={busy} connectionRevision={connectionRevision}
           onReconnectAccount={id => id === "default" ? onConnect("manage", true) : onReconnectAccount(id)}

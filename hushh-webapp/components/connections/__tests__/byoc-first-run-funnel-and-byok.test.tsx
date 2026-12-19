@@ -258,7 +258,7 @@ describe("4-step pre-chat setup funnel & pre-vault Claude/OpenAI key staging", (
       "Step 3 of 4",
     );
     const knockCard = screen.getByTestId("pchp-live-knock-card");
-    expect(knockCard).toHaveTextContent("Sample live request · PCHP");
+    expect(knockCard).toHaveTextContent("Example request");
     expect(knockCard).toHaveTextContent("Grand Hotel Check-in");
     expect(knockCard).toHaveTextContent("Room preference");
     expect(knockCard).toHaveTextContent("Dietary allergies");
@@ -266,7 +266,7 @@ describe("4-step pre-chat setup funnel & pre-vault Claude/OpenAI key staging", (
     // 0ms Approve -> Signed Receipt -> Revoke -> Reset -> Decline
     fireEvent.click(screen.getByTestId("pchp-preview-approve"));
     expect(screen.getByTestId("pchp-preview-receipt")).toHaveTextContent(
-      "Approved with your key · Signed receipt #01 · Tap to revoke",
+      "Approved with your key. Tap to revoke.",
     );
     fireEvent.click(screen.getByTestId("pchp-preview-receipt"));
     expect(screen.getByTestId("pchp-preview-revoked")).toHaveTextContent(
@@ -275,7 +275,7 @@ describe("4-step pre-chat setup funnel & pre-vault Claude/OpenAI key staging", (
     fireEvent.click(screen.getByTestId("pchp-preview-reset"));
     fireEvent.click(screen.getByTestId("pchp-preview-decline"));
     expect(screen.getByTestId("pchp-preview-declined")).toHaveTextContent(
-      "Declined · Nothing shared, zero trace",
+      "Declined. Nothing was shared.",
     );
 
     fireEvent.click(screen.getByTestId("first-run-step-3-create-vault"));
@@ -304,6 +304,74 @@ describe("4-step pre-chat setup funnel & pre-vault Claude/OpenAI key staging", (
     await waitFor(() => {
       expect(mocks.replace).toHaveBeenCalledWith("/");
     });
+  });
+
+  // UAT-04 (fresh start, 14 to 18 Dec): a new person met sandbox, protocol
+  // and key-custody jargon, plus an "existing setup" line, and the primary
+  // action sat under the bottom talk bar on a 390px phone.
+  it("speaks plainly on every first-run step and pins each primary action (UAT-04)", async () => {
+    // The tier keeps its documented name (Private Sandbox); its description,
+    // the steps and the example card carry no other jargon.
+    const JARGON = /lockdown|pchp|knock|subscribes|signed receipt|zero trace|api key|existing setup|end-to-end|hussh pods|isolated container|in your sandbox|not even hussh/i;
+    const expectPlain = (step: string) => {
+      const text = document.body.textContent ?? "";
+      expect(text, step).not.toMatch(JARGON);
+      expect(text, step).not.toMatch(/[\u2013\u2014]/);
+      expect(text, step).not.toMatch(/\bhussh\b/);
+    };
+    const expectPinned = (testId: string) => {
+      const wrapper = screen.getByTestId(testId).closest("[data-setup-footer-placement]");
+      expect(wrapper, testId).toHaveAttribute("data-setup-footer-placement", "pinned");
+      expect(wrapper?.className, testId).toContain("sticky");
+      expect(wrapper?.className, testId).toContain("bottom-[var(--app-sticky-bottom-offset,0px)]");
+    };
+
+    render(
+      <VaultContext.Provider
+        value={
+          {
+            vaultKey: null,
+            vaultOwnerToken: null,
+            vaultOwnerTokenExpiresAt: null,
+            isVaultUnlocked: false,
+            unlockVault: vi.fn(),
+            lockVault: vi.fn(),
+            getVaultKey: () => null,
+            getVaultOwnerToken: () => null,
+          } as never
+        }
+      >
+        <ByocCloudSetupPage />
+      </VaultContext.Provider>,
+    );
+
+    const step1Continue = await screen.findByTestId("first-run-step-1-continue");
+    expect(screen.getByText("Choose where Agent One works for you.")).toBeVisible();
+    expect(screen.getByRole("radio", { name: /Hussh Private Sandbox/ })).toBeInTheDocument();
+    expect(screen.getByTestId("cloud-tier-hosted")).toHaveTextContent(
+      "Nothing to set up. Agent One gets its own private space. It is encrypted when stored, and access is limited and audited. Hussh runs it for you.",
+    );
+    expectPlain("step 1");
+    expectPinned("first-run-step-1-continue");
+
+    fireEvent.click(step1Continue);
+    expect(
+      screen.getByText("Built-in AI works right away. You can also use your own AI key."),
+    ).toBeVisible();
+    expectPlain("step 2");
+    expectPinned("first-run-step-2-continue");
+
+    fireEvent.click(screen.getByRole("button", { name: "Confirm Built-in AI" }));
+    fireEvent.click(screen.getByTestId("first-run-step-2-continue"));
+    expect(await screen.findByText("Your information, your call")).toBeVisible();
+    expect(
+      screen.getByText(
+        "Google or Apple signs you in. Your Vault key is a second lock on your vault, and only you hold it. Hussh sees only the locked copy. You also use it to approve requests.",
+      ),
+    ).toBeVisible();
+    expect(screen.getByTestId("pchp-live-knock-card")).toHaveTextContent("Example request");
+    expectPlain("step 3");
+    expectPinned("first-run-step-3-create-vault");
   });
 
   it("validates a Claude key live against the Pod pre-vault and stages in memory without calling onRequestVaultCreation", async () => {

@@ -16,11 +16,11 @@ import { CacheService } from "@/lib/services/cache-service";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { calendarRefreshKey, notifyCalendarChanged } from "@/lib/calendar/calendar-refresh";
 import { calendarEventPeople } from "@/lib/calendar/calendar-hussh-people";
-import { invitationResourceKey } from "@/lib/calendar/calendar-invitations-resource";
+import { INVITATION_SNAPSHOT_TTL, invitationBoardKey, invitationWindow, pendingInvitationRead, type InvitationOffers, type InvitationSnapshot, type LoadedInvitations } from "@/lib/calendar/calendar-warm-reads";
 import { bookingWindow, dismissEmailMeeting, readEmailMeetings, senderName, type EmailMeeting } from "@/lib/calendar/calendar-invitation-email";
 import type { FollowupRequest } from "@/lib/services/calendar-followups-service";
 import {
-  GoogleCalendarError, type CalendarAttendanceResult, type CalendarAttendanceReview, type CalendarInvitation, type CalendarInvitationsResponse,
+  GoogleCalendarError, type CalendarAttendanceResult, type CalendarAttendanceReview, type CalendarInvitation,
 } from "@/lib/services/google-calendar-service";
 import {
   invitationKey, readInvitationCheck, readInvitationDayView, readInvitationHolds, readInvitationOpenings, readInvitations, type InvitationWindow,
@@ -33,9 +33,12 @@ import {
   civilDate, compactRange, dayLabel, intervalOf, invitationStatus, occursOnDay, organizerFirstName, organizerName,
   type InvitationCheck, type InvitationClash, type InvitationHold, type InvitationOpening, type InvitationStatus,
 } from "@/lib/calendar/calendar-invitation-model";
-import { dayBounds, shiftDate, todayIn } from "@/lib/calendar/calendar-schedule-model";
+import { shiftDate, todayIn } from "@/lib/calendar/calendar-schedule-model";
 import { availabilityFor, type Availability } from "@/lib/calendar/calendar-invitation-availability";
 import type { InvitationDayView } from "@/lib/calendar/calendar-invitation-day";
+
+/** What one account's board says about the day on screen, for the page's hero banner. */
+export type InvitationSummary = { accountId: string; date: string; needs: number; overlaps: number; ready: boolean };
 
 type Props = {
   userId: string; accountId?: string; accountEmail?: string | null; zone: string; now: number; getIdToken: () => Promise<string>;
@@ -44,6 +47,8 @@ type Props = {
   accountDot?: string;
   /** The page already shows "Needs your reply" with its Booking control, so the first list is not titled again. */
   hideNeedsTitle?: boolean;
+  /** Reports how many invitations need a reply on the day on screen, and how many of those overlap the owner's calendars. */
+  onSummary?: (summary: InvitationSummary) => void;
   onConnect: (access: "read" | "manage", includeCalendarList?: boolean) => void;
   /** Sign one of the owner's accounts in again, by its account id. Without it only this account can be offered. */
   onReconnectAccount?: (accountId: string) => void;
@@ -53,7 +58,7 @@ type Props = {
   onReviewFollowupMeeting?: (request: FollowupRequest, startAt: string, endAt: string, timeZone: string) => void;
 };
 
-type Loaded = CalendarInvitationsResponse & { custody: "private" | "shared"; window: InvitationWindow };
+type Loaded = LoadedInvitations;
 type Sheet =
   | { kind: "original" | "overlaps" | "withdraw"; event: CalendarInvitation }
   /** Proposing a new time. `again` is what the owner had chosen when they came back from reviewing the email. */
@@ -63,34 +68,24 @@ type Sheet =
   | { kind: "draft"; event: CalendarInvitation; plan: EmailPlan }
   | { kind: "email"; meeting: EmailMeeting };
 
-type Offers = { open: Map<string, InvitationHold>; offersEnabled: boolean };
-type Snapshot = { data: Loaded; offers: Offers; checks: Record<string, InvitationCheck | "failed">; email: EmailMeeting[] };
-const SNAPSHOT_TTL = 60_000;
-const WINDOW_DAYS = 60;
-/** What the server reads in one go is at most 93 days; stay well inside it. */
-const MAX_WINDOW_MS = 90 * 86_400_000;
+type Offers = InvitationOffers;
+type Snapshot = InvitationSnapshot;
 const CHECKS_AT_ONCE = 3;
 const RESPONDED_PAGE = 10;
 const FINAL = ["accepted", "declined", "tentative"];
 
 export function CalendarInvitationsBoard(props: Props) {
-  const { userId, accountId = "default", accountEmail, zone, now, getIdToken, busy, accountDot, hideNeedsTitle, onConnect, onReconnectAccount, onSchedule, onBusyChange, onReviewFollowupMeeting } = props;
+  const { userId, accountId = "default", accountEmail, zone, now, getIdToken, busy, accountDot, hideNeedsTitle, onSummary, onConnect, onReconnectAccount, onSchedule, onBusyChange, onReviewFollowupMeeting } = props;
   const nativeEnabled = useNativeCalendarEnabled();
   const today = todayIn(now, zone);
   // The day on screen. It starts on today and is kept through replies, refreshes and every sheet.
   const [ownDate, setDate] = useState(today);
   const date = props.sharedDate ?? ownDate;
-  // One read covers the next 60 days, so moving between those days is instant. A day outside it
-  // (an earlier day, or one far ahead) reads its own window, never more than the server allows.
-  const window_ = useMemo<InvitationWindow>(() => {
-    const first = dayBounds(today, zone).start, chosen = dayBounds(date, zone);
-    let start = Math.min(first, chosen.start), end = Math.max(first + WINDOW_DAYS * 86_400_000, chosen.end);
-    if (end - start > MAX_WINDOW_MS) { start = chosen.start; end = start + WINDOW_DAYS * 86_400_000; }
-    return { startAt: new Date(start).toISOString(), endAt: new Date(end).toISOString() };
-  }, [today, date, zone]);
+  // One read covers the next 60 days, so moving between those days is instant; the warm-up reads the same window.
+  const window_ = useMemo<InvitationWindow>(() => invitationWindow(today, date, zone), [today, date, zone]);
   // A short-lived, memory-only snapshot: coming back to the tab shows what was read a moment ago
   // instead of a spinner, and a confirmed Calendar change drops it so the next read is live.
-  const resourceKey = invitationResourceKey(userId, ["board", accountId, accountEmail?.toLowerCase(), zone, window_.startAt, window_.endAt, props.connectionRevision]);
+  const resourceKey = invitationBoardKey(userId, { accountId, accountEmail, zone, window: window_, connectionRevision: props.connectionRevision });
   const [seed] = useState(() => CacheService.getInstance().peek<Snapshot>(resourceKey)?.data ?? null);
   const [data, setData] = useState<Loaded | null>(seed?.data ?? null);
   const [offers, setOffers] = useState<Offers>(seed?.offers ?? { open: new Map(), offersEnabled: false });
@@ -123,6 +118,14 @@ export function CalendarInvitationsBoard(props: Props) {
     if (!force && cached?.isFresh) { setData(cached.data.data); setOffers(cached.data.offers); setChecks(cached.data.checks); setEmail(cached.data.email); setLoading(false); return; }
     setLoading(true);
     try {
+      // A background warm-up of this very read is already on its way: wait for it rather than ask twice.
+      const warming = force ? null : pendingInvitationRead(resourceKey);
+      if (warming) {
+        await warming.catch(() => undefined);
+        if (!current()) return;
+        const warmed = CacheService.getInstance().peek<Snapshot>(resourceKey);
+        if (warmed?.isFresh) { setData(warmed.data.data); setOffers(warmed.data.offers); setChecks(warmed.data.checks); setEmail(warmed.data.email); return; }
+      }
       const firebaseIdToken = await tokenGetter.current();
       if (!current()) return;
       const auth = { firebaseIdToken, signal: abort.signal, isEffectCurrent: current };
@@ -147,7 +150,7 @@ export function CalendarInvitationsBoard(props: Props) {
 
   useEffect(() => { void load(); return () => { controller.current?.abort(); }; }, [load]);
   useEffect(() => CacheService.getInstance().subscribe(event => { if (event.type === "set" && event.key === calendarRefreshKey(userId)) void load(true); }), [userId, load]);
-  useEffect(() => { if (data) CacheService.getInstance().set<Snapshot>(resourceKey, { data, offers, checks, email }, SNAPSHOT_TTL); }, [resourceKey, data, offers, checks, email]);
+  useEffect(() => { if (data) CacheService.getInstance().set<Snapshot>(resourceKey, { data, offers, checks, email }, INVITATION_SNAPSHOT_TTL); }, [resourceKey, data, offers, checks, email]);
 
   const emailOf = data?.account_email || accountEmail;
   // Only verified profile photos the read already returned; anyone without one gets their generated cartoon.
@@ -220,6 +223,8 @@ export function CalendarInvitationsBoard(props: Props) {
   const dayRows = rows.filter(row => occursOnDay(row.event, date, zone));
   const needs = dayRows.filter(row => !row.hold && row.event.response_status === "needsAction");
   const waiting = rows.filter(row => row.status === "waiting" || (row.hold && row.status === "expired"));
+  // A clash is what the card itself shows: the full check once it has landed, the list's own overlaps until then.
+  const overlapCount = needs.filter(row => row.check ? row.check.state === "busy" : row.event.conflicts.length > 0).length;
   const responded = dayRows.filter(row => !row.hold && FINAL.includes(row.event.response_status));
   const waitingNames = new Set(waiting.map(row => organizerFirstName(row.event.organizer)));
   const waitingTitle = waitingNames.size === 1 ? `Waiting for ${[...waitingNames][0]}` : "Waiting for a reply";
@@ -227,6 +232,10 @@ export function CalendarInvitationsBoard(props: Props) {
   const dayEmail = email.filter(meeting => civilDate(Date.parse(meeting.startAt), zone) === date);
   // A window read for another day is still arriving: say so instead of calling the day empty.
   const reading = !data || data.window.startAt !== window_.startAt || data.window.endAt !== window_.endAt;
+  // A revalidation of data already on screen is not "checking": the figures stay.
+  const summaryReady = Boolean(error) || !reading;
+  const needsCount = needs.length;
+  useEffect(() => { onSummary?.({ accountId, date, needs: needsCount, overlaps: overlapCount, ready: summaryReady }); }, [onSummary, accountId, date, needsCount, overlapCount, summaryReady]);
 
   const reply = useMemo<(event: CalendarInvitation) => ReplyContext>(() => (event) => ({
     event, custody: data?.custody ?? "shared", zone, startAt: data?.window.startAt ?? window_.startAt, endAt: data?.window.endAt ?? window_.endAt,

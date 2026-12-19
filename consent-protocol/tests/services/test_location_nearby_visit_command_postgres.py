@@ -473,3 +473,66 @@ async def test_expire_due_closes_open_visit_under_trigger_219_and_allows_fresh_r
     fresh_visits = [v for v in visits if v["id"] != first_visit[0]["id"]]
     assert len(fresh_visits) == 1
     assert fresh_visits[0]["ended_at"] is None
+
+
+@pytest.mark.asyncio
+async def test_venue_switch_closes_prior_visit_and_stale_open_visit_self_heals(db, monkeypatch):
+    store, values, _, _, _ = await nearby_command(db, monkeypatch)
+    service = rating_fixture(db, monkeypatch)
+    values.pop("command_operation_id")
+
+    # 1. Check in at venue-a, then switch directly to venue-b without checking out.
+    store.upsert_presence(**{**values, "prepared_rating_visit": prepared(service, "venue-a")})
+    visit_a1 = db.execute_raw("SELECT id, ended_at FROM one_location_nearby_visits").data[0]
+    assert visit_a1["ended_at"] is None
+
+    store.upsert_presence(**{**values, "prepared_rating_visit": prepared(service, "venue-b")})
+    visits_after_switch = db.execute_raw(
+        "SELECT id, ended_at FROM one_location_nearby_visits ORDER BY created_at ASC"
+    ).data
+    assert len(visits_after_switch) == 2
+    by_id = {v["id"]: v for v in visits_after_switch}
+    # Superseded venue-a visit must be closed so returning later opens a fresh visit_id.
+    assert by_id[visit_a1["id"]]["ended_at"] is not None
+    visit_b_id = [v["id"] for v in visits_after_switch if v["id"] != visit_a1["id"]][0]
+    assert by_id[visit_b_id]["ended_at"] is None
+
+    # Returning to venue-a opens a brand-new visit_id (not reusing visit_a1).
+    store.upsert_presence(**{**values, "prepared_rating_visit": prepared(service, "venue-a")})
+    visits_after_return = db.execute_raw("SELECT id, ended_at FROM one_location_nearby_visits").data
+    assert len(visits_after_return) == 3
+    by_id2 = {v["id"]: v for v in visits_after_return}
+    assert by_id2[visit_b_id]["ended_at"] is not None
+    visit_a2_id = [v["id"] for v in visits_after_return if v["ended_at"] is None][0]
+    assert visit_a2_id not in {visit_a1["id"], visit_b_id}
+
+    # 2. Simulate a legacy >7-day-old orphaned open visit at venue-c (invisible to
+    # list_rateable_visits because checked_in_at < now - 168h). Re-checking into venue-c
+    # must self-heal by closing the stale row and inserting a fresh rateable visit.
+    store.checkout("owner")
+    stale_visit = service.record_visit(user_id="owner", place_id="venue-c", place_label="Venue C")
+    db.execute_raw(
+        """
+        UPDATE one_location_nearby_visits
+           SET checked_in_at = NOW() - INTERVAL '9 days',
+               expires_at = NOW() + INTERVAL '5 days',
+               ended_at = NULL
+         WHERE id = :id
+        """,
+        {"id": stale_visit["id"]},
+    )
+    assert all(
+        item["placeId"] != "venue-c" for item in service.list_rateable_visits(user_id="owner")
+    )
+
+    store.upsert_presence(**{**values, "prepared_rating_visit": prepared(service, "venue-c")})
+    stale_after = db.execute_raw(
+        "SELECT ended_at FROM one_location_nearby_visits WHERE id = :id",
+        {"id": stale_visit["id"]},
+    ).data[0]
+    assert stale_after["ended_at"] is not None
+
+    pending = service.list_rateable_visits(user_id="owner", limit=10)
+    venue_c_pending = [item for item in pending if item["placeId"] == "venue-c"]
+    assert len(venue_c_pending) == 1
+    assert venue_c_pending[0]["visitId"] != str(stale_visit["id"])

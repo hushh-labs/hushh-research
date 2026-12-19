@@ -668,6 +668,24 @@ def pod_drive_search_scope(port: DriveSearchPort | None):
         _drive_search_port.reset(token)
 
 
+def _format_file_size_label(size: Any) -> str | None:
+    try:
+        num = float(size)
+    except (TypeError, ValueError):
+        return None
+    if num <= 0:
+        return "0 KB"
+    if num < 1_000:
+        return f"{round(num)} B"
+    kb = num / 1_000
+    if kb < 1_000:
+        return f"{max(1, round(kb))} KB"
+    mb = kb / 1_000
+    if mb < 1_000:
+        return f"{mb:.1f} MB"
+    return f"{mb / 1_000:.2f} GB"
+
+
 def _preview_card_for_entry(
     entry: dict[str, Any],
     *,
@@ -684,6 +702,7 @@ def _preview_card_for_entry(
         if source == "google_drive"
         else f"/one/files?file={file_id}"
     )
+    size_bytes = entry.get("size")
     return {
         "kind": "file_preview",
         "fileId": file_id,
@@ -692,7 +711,8 @@ def _preview_card_for_entry(
         "source": source,
         "sourceLabel": "Google Drive" if source == "google_drive" else "One Files",
         "mimeType": entry.get("mimeType"),
-        "size": entry.get("size"),
+        "size": size_bytes,
+        "sizeLabel": None if is_folder else _format_file_size_label(size_bytes),
         "isFolder": bool(is_folder),
         "openHref": open_href or None,
         "tappable": True,

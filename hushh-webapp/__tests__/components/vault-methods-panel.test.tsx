@@ -207,4 +207,147 @@ describe("Vault methods privacy and mutation authority", () => {
     expect(modelMocks.outcomes).toEqual(["success"]);
     view.unmount();
   });
+
+  it("filters cross-platform methods into a collapsed Other devices drawer on iOS and uses MorphyCombobox", () => {
+    const faceId: VaultWrapper = {
+      ...passwordWrapper,
+      method: "generated_default_native_biometric",
+      wrapperId: "ios-local-biometric",
+    };
+    const icloudPasskey: VaultWrapper = {
+      ...passwordWrapper,
+      method: "generated_default_native_passkey_prf",
+      wrapperId: "ios-icloud-passkey",
+      passkeyDeviceLabel: "iOS passkey",
+    };
+    const androidPasskey: VaultWrapper = {
+      ...passwordWrapper,
+      method: "generated_default_native_passkey_prf",
+      wrapperId: "android-pixel-passkey",
+      passkeyDeviceLabel: "Android passkey",
+    };
+    const webPasskey: VaultWrapper = {
+      ...passwordWrapper,
+      method: "generated_default_web_prf",
+      wrapperId: "chrome-web-passkey",
+      passkeyDeviceLabel: "Chrome passkey on Android",
+    };
+    const select = vi.fn();
+    const remove = vi.fn();
+    const view = render(
+      createElement(VaultMethodsPanel, {
+        wrappers: [passwordWrapper, faceId, icloudPasskey, androidPasskey, webPasskey],
+        primaryMethod: faceId.method,
+        primaryWrapperId: faceId.wrapperId!,
+        biometricLabel: "Face ID",
+        localBiometricId: "ios-local-biometric",
+        currentPlatform: "ios",
+        mutable: true,
+        busy: false,
+        needsRefresh: false,
+        onSelect: select,
+        onRemove: remove,
+        onChangePassphrase: vi.fn(),
+        onRefresh: vi.fn(),
+      }),
+    );
+
+    // Zero raw OS <select> elements; MorphyCombobox powers Default unlock.
+    expect(view.container.querySelector("select")).toBeNull();
+    const combobox = screen.getByRole("combobox", { name: "Default unlock" });
+    fireEvent.click(combobox);
+    const listbox = screen.getByRole("listbox");
+    expect(within(listbox).getByText("Face ID")).toBeInTheDocument();
+    expect(within(listbox).getByText("iOS passkey")).toBeInTheDocument();
+    expect(within(listbox).getByText("Password")).toBeInTheDocument();
+    expect(within(listbox).queryByText("Android passkey")).toBeNull();
+    expect(within(listbox).queryByText("Chrome passkey on Android")).toBeNull();
+
+    // Other devices drawer is closed by default so cross-platform keys never clutter iOS.
+    expect(screen.queryByTestId("vault-other-devices-list")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Android passkey/i })).toBeNull();
+
+    // Expanding Other devices shows Android/Web keys as view/remove-only (no Use as default).
+    fireEvent.click(screen.getByRole("button", { name: /Other devices \(2\)/i }));
+    const otherList = screen.getByTestId("vault-other-devices-list");
+    expect(within(otherList).getByText("Android passkey")).toBeInTheDocument();
+    expect(within(otherList).getByText("Chrome passkey on Android")).toBeInTheDocument();
+
+    fireEvent.click(within(otherList).getByRole("button", { name: /Android passkey/i }));
+    const detail = screen.getByRole("dialog");
+    expect(within(detail).getByText("Enrolled on another device")).toBeInTheDocument();
+    expect(within(detail).queryByRole("button", { name: "Use as default" })).toBeNull();
+    fireEvent.click(within(detail).getByRole("button", { name: "Remove passkey" }));
+    expect(remove).toHaveBeenCalledExactlyOnceWith(androidPasskey);
+    expect(select).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it("isolates Apple/Web passkeys into Other devices on Android native", () => {
+    const androidBio: VaultWrapper = {
+      ...passwordWrapper,
+      method: "generated_default_native_biometric",
+      wrapperId: "android-local-bio",
+    };
+    const iosPasskey: VaultWrapper = {
+      ...passwordWrapper,
+      method: "generated_default_native_passkey_prf",
+      wrapperId: "ios-passkey-wrapper",
+      passkeyDeviceLabel: "iOS passkey",
+    };
+    const view = render(
+      createElement(VaultMethodsPanel, {
+        wrappers: [passwordWrapper, androidBio, iosPasskey],
+        primaryMethod: androidBio.method,
+        primaryWrapperId: androidBio.wrapperId!,
+        biometricLabel: "Biometrics",
+        localBiometricId: "android-local-bio",
+        currentPlatform: "android",
+        mutable: true,
+        busy: false,
+        needsRefresh: false,
+        onSelect: vi.fn(),
+        onRemove: vi.fn(),
+        onChangePassphrase: vi.fn(),
+        onRefresh: vi.fn(),
+      }),
+    );
+
+    const combobox = screen.getByRole("combobox", { name: "Default unlock" });
+    fireEvent.click(combobox);
+    const listbox = screen.getByRole("listbox");
+    expect(within(listbox).getByText("Biometrics")).toBeInTheDocument();
+    expect(within(listbox).queryByText("iOS passkey")).toBeNull();
+    expect(screen.getByRole("button", { name: /Other devices \(1\)/i })).toBeInTheDocument();
+    view.unmount();
+  });
+
+  it("partitions native SwiftUI vault methods so cross-platform keys cannot be set as default on iOS", async () => {
+    const androidPasskey: VaultWrapper = {
+      ...passwordWrapper,
+      method: "generated_default_native_passkey_prf",
+      wrapperId: "android-native-wrapper",
+      passkeyDeviceLabel: "Android passkey",
+    };
+    modelMocks.getVaultState.mockResolvedValue({
+      primaryMethod: "passphrase",
+      primaryWrapperId: "default",
+      wrappers: [passwordWrapper, androidPasskey],
+    });
+    const view = renderHook(() => {
+      const model = useProfileVaultMethodsModel(modelPorts);
+      return { model, native: useNativeVaultMethods(model, true, true, "ios") };
+    });
+    await waitFor(() => expect(view.result.current.model.wrappers).toHaveLength(2));
+    const [primarySection, otherSection] = view.result.current.native.pages[0]!.sections;
+    expect(primarySection!.rows.some((row) => row.label === "Android passkey")).toBe(false);
+    expect(otherSection?.id).toBe("vault-other-devices");
+    const androidRow = otherSection!.rows.find((row) => row.label === "Android passkey")!;
+    expect(androidRow).toBeDefined();
+    act(() => view.result.current.native.rows.get(androidRow.id)!());
+    const detailRows = view.result.current.native.pages[1]!.sections[0]!.rows;
+    expect(detailRows.some((row) => row.id === "vault-use-default")).toBe(false);
+    expect(detailRows.some((row) => row.id === "vault-remove")).toBe(true);
+    view.unmount();
+  });
 });

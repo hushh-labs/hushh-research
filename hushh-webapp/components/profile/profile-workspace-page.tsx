@@ -50,6 +50,7 @@ import { NativeSupportComposer } from "./native-support-composer";
 import { projectNativeProfileLegal } from "./profile-native-legal";
 import type { NativeProfilePage } from "@/lib/capacitor/native-drawers";
 import { PROFILE_LABELS, profileMenuGroups, type ProfileMenuActions } from "./profile-menu-model";
+import { ProfileDisclosureGroup, ProfileInlineDisclosure } from "./profile-disclosure-group";
 import { VaultMethodsPanel } from "@/components/profile/vault-methods-panel";
 import { PaymentsAndEarnings } from "@/components/consent/payments-and-earnings";
 import { ConsentSharingRevokeDialog } from "@/components/consent/consent-sharing-revoke-dialog";
@@ -3812,13 +3813,24 @@ function ProfilePageContent({
           voiceLabel="Payouts" voicePurpose="Opens payout setup and transaction history."
           chevron onClick={() => openVaultBackedPanel("payouts")} />
       </SettingsGroup>
-      <SettingsGroup title="Email">
+      <ProfileDisclosureGroup
+        icon={PROFILE_ICONS.mail}
+        title="Email updates"
+        description="Product news and account reminders."
+        testId="account-email-updates-toggle"
+      >
         <div id="email-updates">
           <MarketingPreferencePanel model={emailPreference} title={PRODUCT_UPDATES_TITLE} />
           <LifecycleEmailPreferencePanel model={lifecycleEmailPreference} />
         </div>
-      </SettingsGroup>
-      <SettingsGroup title="Account actions">
+      </ProfileDisclosureGroup>
+      <ProfileDisclosureGroup
+        icon={PROFILE_ICONS.reset}
+        tone="destructive"
+        title="Reset & delete account"
+        description="Clear saved details or permanently delete your account."
+        testId="account-danger-zone-toggle"
+      >
         <SettingsRow
           icon={PROFILE_ICONS.reset}
           iconTone="capability"
@@ -3839,7 +3851,7 @@ function ProfilePageContent({
           chevron
           onClick={() => void handleDeleteClick()}
         />
-      </SettingsGroup>
+      </ProfileDisclosureGroup>
     </div>
   );
 
@@ -3890,16 +3902,25 @@ function ProfilePageContent({
       </SettingsGroup>
       </>
       )}
-      <ChatSendPreference />
-      <ExperimentalNativeInterface />
       <NotificationsPreferenceGroup />
-      <CommunicationPreferencesSection
-        nativeScene={presentation === "native-page"}
-        userId={applicationOwnerId ?? null}
-        vaultKey={vaultKey}
-        vaultOwnerToken={vaultOwnerToken}
-        onRequestUnlock={() => requestVaultUnlock("profile_data")}
-      />
+      <ProfileDisclosureGroup
+        icon={PROFILE_ICONS.preferences}
+        title="More preferences"
+        description="Send key, interface options, and response style."
+        testId="preferences-more-toggle"
+      >
+        <div className="space-y-4 p-3">
+          <ChatSendPreference />
+          <ExperimentalNativeInterface />
+          <CommunicationPreferencesSection
+            nativeScene={presentation === "native-page"}
+            userId={applicationOwnerId ?? null}
+            vaultKey={vaultKey}
+            vaultOwnerToken={vaultOwnerToken}
+            onRequestUnlock={() => requestVaultUnlock("profile_data")}
+          />
+        </div>
+      </ProfileDisclosureGroup>
     </div>
   );
 
@@ -4194,7 +4215,21 @@ function ProfilePageContent({
               mutable={vaultAccess.canMutateSecureData} busy={switchingVaultMethod} needsRefresh={vaultMethodsNeedRefresh}
               onSelect={(wrapper) => void vaultMethods.select(wrapper)}
               onRemove={vaultMethods.requestRemove}
-              onAdd={vaultAccess.canMutateSecureData && recommendedQuickMethod ? () => void vaultMethods.add(recommendedQuickMethod) : undefined}
+              onAdd={
+                vaultAccess.canMutateSecureData &&
+                recommendedQuickMethod &&
+                !(
+                  recommendedQuickMethod === "generated_default_native_biometric" &&
+                  Boolean(localBiometricWrapperId) &&
+                  enrolledVaultWrappers.some(
+                    (wrapper) =>
+                      wrapper.method === "generated_default_native_biometric" &&
+                      (wrapper.wrapperId ?? "default") === localBiometricWrapperId,
+                  )
+                )
+                  ? () => void vaultMethods.add(recommendedQuickMethod)
+                  : undefined
+              }
               addLabel={recommendedQuickMethod === "generated_default_native_biometric"
                 ? `Add ${capabilityMatrix?.biometricLabel || "biometrics"}` : enrolledPasskeyWrappers.length ? "Add another passkey" : "Add passkey"}
               onChangePassphrase={vaultMethods.openPassword} onRefresh={() => void vaultMethods.refresh()} />
@@ -4910,18 +4945,62 @@ function ProfilePageContent({
               });
             }}
           >
-            {menuGroups.map(group => <SettingsGroup key={group.id} title={group.title} separatorInset rowSizing="uniform">
-              {group.entries.map(entry => <SettingsRow key={entry.id}
-                icon={entry.icon} iconTone="capability" title={entry.label} chevron
-                tone={"destructive" in entry && entry.destructive ? "destructive" : "default"}
-                trailing={"localOnly" in entry ? <Badge variant="secondary">Local</Badge> : undefined}
-                testId={entry.id === "privacy" || entry.id === "terms" ? `profile-legal-${entry.id}-row` : undefined}
-                voiceControlId={"voiceControlId" in entry ? entry.voiceControlId : entry.id === "security" ? "profile_security" : entry.id === "invite" ? "profile_referrals" : undefined}
-                voiceActionId={"voiceActionId" in entry ? entry.voiceActionId : entry.id === "security" ? "route.profile_security_panel" : entry.id === "invite" ? "route.profile_referrals_panel" : undefined}
-                voiceLabel={"voiceActionId" in entry || entry.id === "security" || entry.id === "invite" ? entry.label : undefined}
-                voicePurpose={"voicePurpose" in entry ? entry.voicePurpose : entry.id === "security" ? "Opens vault, account access, and account deletion controls." : entry.id === "invite" ? "Opens your referral link and referral status." : undefined}
-                onClick={() => { void menuActions[entry.id](); }} />)}
-            </SettingsGroup>)}
+            {menuGroups.map((group) => {
+              const renderMenuRow = (entry: (typeof group.entries)[number]) => (
+                <SettingsRow
+                  key={entry.id}
+                  icon={entry.icon}
+                  iconTone="capability"
+                  title={entry.label}
+                  chevron
+                  tone={"destructive" in entry && entry.destructive ? "destructive" : "default"}
+                  trailing={"localOnly" in entry ? <Badge variant="secondary">Local</Badge> : undefined}
+                  testId={entry.id === "privacy" || entry.id === "terms" ? `profile-legal-${entry.id}-row` : undefined}
+                  voiceControlId={"voiceControlId" in entry ? entry.voiceControlId : entry.id === "security" ? "profile_security" : entry.id === "invite" ? "profile_referrals" : undefined}
+                  voiceActionId={"voiceActionId" in entry ? entry.voiceActionId : entry.id === "security" ? "route.profile_security_panel" : entry.id === "invite" ? "route.profile_referrals_panel" : undefined}
+                  voiceLabel={"voiceActionId" in entry || entry.id === "security" || entry.id === "invite" ? entry.label : undefined}
+                  voicePurpose={"voicePurpose" in entry ? entry.voicePurpose : entry.id === "security" ? "Opens vault, account access, and account deletion controls." : entry.id === "invite" ? "Opens your referral link and referral status." : undefined}
+                  onClick={() => { void menuActions[entry.id](); }}
+                />
+              );
+
+              if (group.id === "settings") {
+                const PRIMARY_SETTING_IDS = new Set([
+                  "account",
+                  "connectors",
+                  "preferences",
+                  "hosting",
+                  "security",
+                  "consent",
+                  "devices",
+                  "world-model",
+                ]);
+                const primaryEntries = group.entries.filter((entry) => PRIMARY_SETTING_IDS.has(entry.id));
+                const secondaryEntries = group.entries.filter((entry) => !PRIMARY_SETTING_IDS.has(entry.id));
+
+                return (
+                  <SettingsGroup key={group.id} title={group.title} separatorInset rowSizing="uniform">
+                    {primaryEntries.map(renderMenuRow)}
+                    {secondaryEntries.length > 0 ? (
+                      <ProfileInlineDisclosure
+                        icon={PROFILE_ICONS.preferences}
+                        title={`More settings (${secondaryEntries.length})`}
+                        description="Payouts, referrals, updates, and help"
+                        testId="profile-more-settings-toggle"
+                      >
+                        {secondaryEntries.map(renderMenuRow)}
+                      </ProfileInlineDisclosure>
+                    ) : null}
+                  </SettingsGroup>
+                );
+              }
+
+              return (
+                <SettingsGroup key={group.id} title={group.title} separatorInset rowSizing="uniform">
+                  {group.entries.map(renderMenuRow)}
+                </SettingsGroup>
+              );
+            })}
           </div>
         </SurfaceStack>
       </AppPageContentRegion>

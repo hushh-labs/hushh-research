@@ -52,6 +52,7 @@ from api.middlewares.observability import (  # noqa: E402
 from api.middlewares.pod_ingress import PodIngressPolicy  # noqa: E402
 from api.middlewares.pod_role_guard import PodRoleGuard  # noqa: E402
 from api.middlewares.rate_limit import limiter  # noqa: E402
+from api.middlewares.server_timing import CalendarServerTimingMiddleware  # noqa: E402
 from api.routes import health  # noqa: E402
 from api.routes.one.a2a import router as a2a_router  # noqa: E402
 from api.routes.one.a2a import well_known_router as a2a_well_known_router  # noqa: E402
@@ -294,6 +295,8 @@ app.add_middleware(
     ],
 )
 app.middleware("http")(observability_middleware)
+# Calendar reads report their hops in Server-Timing and share identical in-flight Google reads.
+app.add_middleware(CalendarServerTimingMiddleware)
 # Outermost, outside every BaseHTTPMiddleware, so it writes to the server's own
 # ``send``: a chat stream cut by SIGTERM (deploy, scale-down, Spot preemption)
 # still ends with the transport's retryable restart error, never a bare close.
@@ -688,11 +691,13 @@ async def _pod_startup() -> None:
 async def _stop_files_queue() -> None:
     from hushh_mcp.market_data.http_pool import close_pooled_http_clients
     from hushh_mcp.one_adk.pod_chat_transport import drain_pod_chat_turns
+    from hushh_mcp.services.calendar_read_runtime import close_calendar_http_clients
 
     # Usually already done by the watcher; bounded and idempotent either way.
     await drain_pod_chat_turns()
 
     await close_pooled_http_clients()
+    await close_calendar_http_clients()
     names = ("files_queue_consumer", "gmail_restart_consumer")
     tasks = [task for name in names if (task := getattr(app.state, name, None)) is not None]
     for task in tasks:

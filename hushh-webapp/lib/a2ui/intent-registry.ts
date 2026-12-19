@@ -306,7 +306,7 @@ export async function dispatchA2uiSurfaceIntent(
       ctx.vaultAccess?.vaultOwnerToken
     ) {
       try {
-        const { connectGoogleConnector, connectRefusalMessage } = await import(
+        const { addAccountResult, connectGoogleConnector, connectRefusalMessage } = await import(
           "@/lib/one/google-native-connect"
         );
         const outcome = await connectGoogleConnector(provider as GoogleConnector, {
@@ -314,17 +314,23 @@ export async function dispatchA2uiSurfaceIntent(
           ...(provider === "calendar" ? { includeCalendarList: true } : {}),
           vaultOwnerCapability: ctx.vaultAccess.vaultOwnerToken,
         });
+        if (action === "add_account") {
+          // Signing in to an account that is already connected adds nothing, so
+          // it is never reported as an added account.
+          const added = addAccountResult(outcome, label);
+          if (added.status === "added") {
+            ctx.notifySuccess?.(`Added another ${label} account.`);
+            emitConnectorContinuation(ctx, provider, `Refresh my ${label} accounts and continue.`);
+          } else if (added.status === "handoff" || (!outcome.ok && outcome.code === "CONTACTS_OWNER_CLOUD_ONLY")) {
+            openConnectorHub(provider, ctx);
+          } else {
+            ctx.notifyError?.(added.message);
+          }
+          return { handled: true, domain: "connector", action, target: provider };
+        }
         if (outcome.ok || outcome.code === "MAIL_ACCOUNT_ALREADY_CONNECTED") {
-          ctx.notifySuccess?.(
-            action === "add_account" ? `Added another ${label} account.` : `Connected ${label}.`,
-          );
-          emitConnectorContinuation(
-            ctx,
-            provider,
-            action === "add_account"
-              ? `Refresh my ${label} accounts and continue.`
-              : `Continue my pending ${label} request.`,
-          );
+          ctx.notifySuccess?.(`Connected ${label}.`);
+          emitConnectorContinuation(ctx, provider, `Continue my pending ${label} request.`);
           return { handled: true, domain: "connector", action, target: provider };
         }
         if ("handoff" in outcome || outcome.code === "CONTACTS_OWNER_CLOUD_ONLY") {

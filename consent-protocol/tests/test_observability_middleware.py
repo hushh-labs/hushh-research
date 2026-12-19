@@ -474,3 +474,39 @@ def test_invalid_traceparent_does_not_claim_distributed_correlation(traceparent)
         "/metadata", headers={REQUEST_ID_HEADER: "req_fallback_123456", "traceparent": traceparent}
     )
     assert response.json()["trace_id"] == "req_fallback_123456"
+
+
+def test_calendar_routes_report_server_timing_and_only_display_reads_share_google_calls() -> None:
+    from api.middlewares.server_timing import CalendarServerTimingMiddleware
+    from hushh_mcp.services.calendar_read_runtime import read_cache_active, timed
+
+    app = FastAPI()
+    app.add_middleware(CalendarServerTimingMiddleware)
+    seen: dict[str, bool] = {}
+
+    async def record(name: str) -> dict[str, bool]:
+        with timed("google_api"):
+            seen[name] = read_cache_active()
+        return {"ok": True}
+
+    @app.post("/api/one/calendar/invitations")
+    async def display_read():
+        return await record("display")
+
+    @app.post("/api/one/calendar/invitations/decision")
+    async def write_preparation():
+        return await record("decision")
+
+    @app.get("/health")
+    async def health():
+        return await record("other")
+
+    client = TestClient(app)
+    display = client.post("/api/one/calendar/invitations?refresh=1")
+    assert display.headers["server-timing"].startswith("google_api;dur=")
+    assert "total;dur=" in display.headers["server-timing"]
+    decision = client.post("/api/one/calendar/invitations/decision")
+    assert "server-timing" in decision.headers
+    assert "server-timing" not in client.get("/health").headers
+    # Only the exact display-read paths open the read cache; write preparation never does.
+    assert seen == {"display": True, "decision": False, "other": False}

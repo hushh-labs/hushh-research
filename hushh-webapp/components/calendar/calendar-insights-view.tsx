@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { CameraIcon, ChevronRight, FileText, Search, TrendingUp } from "@/components/icons";
+import { CameraIcon, ChevronDown, ChevronRight, FileText, Search, TrendingUp } from "@/components/icons";
 import { Input } from "@/components/ui/input";
 import { Button as MorphyButton } from "@hushh/morphy/ui/button";
 import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
@@ -9,6 +9,7 @@ import { insightAttendees } from "@/lib/calendar/calendar-insights-model";
 import { firstName, noun, savedLabel, upperMeridiem, type PastRow, type WeekSummary } from "@/lib/calendar/calendar-insights-library-model";
 import { compactRange } from "@/lib/calendar/calendar-invitation-model";
 import { eventInterval } from "@/lib/calendar/calendar-schedule-model";
+import { CalendarBannerFigure, CalendarBannerLink, CalendarBannerSummary, CalendarHeroBanner } from "./calendar-hero-banner";
 import { CalendarNotesIllustration, CalendarRecordingsIllustration, OneShushBadge } from "./calendar-insights-illustrations";
 import palette from "./calendar-insights-palette.module.css";
 import styles from "./calendar-insights-view.module.css";
@@ -48,12 +49,14 @@ function MeetingCard({ row, zone, onOpen }: { row: PastRow; zone: string; onOpen
  * page renders with Calendar alone and gains files and email context only where they already exist.
  */
 export function CalendarInsightsView({
-  zone, next, nextBusy, followupsChecking, openCount, notesCount, recordingsCount, filesChecking, week,
+  zone, next, nextBusy, followupsChecking, openCount, dueToday, notesCount, recordingsCount, filesChecking, week,
   groups, shown, total, query, expanded, historyChecking, canLoadEarlier, earlierBusy, emptyText,
   onQuery, onToggleAll, onLoadEarlier, onViewRequest, onMarkDone, onOpenFollowups, onOpenNotes, onOpenRecordings, onOpenWeek, onOpenMeeting, banner,
 }: {
   zone: string;
   next: NextStep | null; nextBusy: boolean; followupsChecking: boolean; openCount: number;
+  /** Of the open steps, those due today or already past due. The rest are due later or have no date. */
+  dueToday: number;
   notesCount: number; recordingsCount: number; filesChecking: boolean;
   week: WeekSummary;
   groups: { label: string; rows: PastRow[] }[]; shown: number; total: number; query: string; expanded: boolean;
@@ -66,6 +69,11 @@ export function CalendarInsightsView({
   const meetings = (count: number) => count === 0 ? (filesChecking ? "Checking…" : "No meetings yet") : noun(count, "meeting");
   const canToggle = total > 0 || canLoadEarlier;
   return <div className={`${palette.palette} ${styles.page} ${connectTypography.surface}`} data-one-type-scale="16-14-12" data-connect-type-scale="page">
+    <CalendarHeroBanner kind="insights" trailing={<CalendarBannerLink aria-haspopup="dialog" onClick={onOpenWeek}>This week<ChevronDown aria-hidden size={16} strokeWidth={2} /></CalendarBannerLink>}>
+      <CalendarBannerSummary busy={followupsChecking}
+        headline={followupsChecking ? <>You have <CalendarBannerFigure value={null} /> pending actions</> : openCount === 0 ? "You're all caught up" : `You have ${openCount} pending ${openCount === 1 ? "action" : "actions"}`}
+        detail={followupsChecking ? <><CalendarBannerFigure value={null} /> due today · <CalendarBannerFigure value={null} /> due later</> : openCount === 0 ? "Nothing is waiting on you" : `${dueToday} due today · ${openCount - dueToday} due later`} />
+    </CalendarHeroBanner>
     {banner}
     <div className={styles.hero}>
       <h2 className={styles.afterTitle} id="insights-after-meetings">After meetings</h2>
