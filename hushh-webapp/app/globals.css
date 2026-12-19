@@ -7566,13 +7566,16 @@ html.native-android .ambient-chrome-mask.ambient-chrome-mask--bottom {
 }
 /* Calendar is one surface from the header to the dock: the page canvas, the header strip, the tab bar and the persistent
  * chrome masks (which the dock sits on) all read #F6F8FB in Light, so the screen never splits into three colour bands.
+ * The page's own base moves, not the chrome alone: --app-layout-surface must stay the grouped background in every theme.
  * Dark keeps the app's own base, which the page canvas already follows. */
 html:not(.dark) [data-app-shell-root="true"]:has([data-calendar-account-board]) {
-  --app-layout-surface: #f6f8fb;
+  --app-grouped-background: #f6f8fb;
+  --app-layout-surface: var(--app-grouped-background);
 }
 html:not(.dark):has([data-calendar-account-board]),
 html:not(.dark) body:has([data-calendar-account-board]) {
-  background-color: #f6f8fb;
+  --app-grouped-background: #f6f8fb;
+  background-color: var(--app-grouped-background);
 }
 /* The strip above is the whole header. The dim veil that fades in under the top mask once cards scroll past it would
  * draw a translucent grey band beneath that crisp edge, so Calendar does not draw it. */
