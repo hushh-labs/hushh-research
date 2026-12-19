@@ -40,6 +40,10 @@ from fastapi.responses import JSONResponse  # noqa: E402
 from slowapi import _rate_limit_exceeded_handler  # noqa: E402
 from slowapi.errors import RateLimitExceeded  # noqa: E402
 
+from api.middlewares.agent_chat_drain import (  # noqa: E402
+    POD_AGENT_CHAT_STREAM_PATHS,
+    AgentChatDrainMiddleware,
+)
 from api.middlewares.chat_key import ChatKeyMiddleware, chat_key_error_handler  # noqa: E402
 from api.middlewares.observability import (  # noqa: E402
     configure_opentelemetry,
@@ -290,6 +294,10 @@ app.add_middleware(
     ],
 )
 app.middleware("http")(observability_middleware)
+# Outermost, outside every BaseHTTPMiddleware, so it writes to the server's own
+# ``send``: a chat stream cut by SIGTERM (deploy, scale-down, Spot preemption)
+# still ends with the transport's retryable restart error, never a bare close.
+app.add_middleware(AgentChatDrainMiddleware, paths=POD_AGENT_CHAT_STREAM_PATHS)
 
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)  # type: ignore[arg-type]
@@ -561,6 +569,21 @@ def pod_public_key() -> dict:
 
 
 @app.on_event("startup")
+async def _watch_shutdown_for_chat_drain() -> None:
+    # Registered before the owner startup so even a pod still recovering drains.
+    from hushh_mcp.one_adk.pod_chat_transport import (
+        drain_pod_chat_on_shutdown,
+        reset_pod_chat_drain,
+    )
+    from hushh_mcp.one_adk.run_errors import server_is_draining
+
+    reset_pod_chat_drain()
+    app.state.chat_drain_watcher = asyncio.create_task(
+        drain_pod_chat_on_shutdown(server_is_draining)
+    )
+
+
+@app.on_event("startup")
 async def _pod_startup() -> None:
     # The HusshID is logged as a VALUE, not a presence bit. It is the opaque public
     # handle (personal_agent_identity_service) -- it is already this pod's Cloud Run
@@ -664,6 +687,10 @@ async def _pod_startup() -> None:
 @app.on_event("shutdown")
 async def _stop_files_queue() -> None:
     from hushh_mcp.market_data.http_pool import close_pooled_http_clients
+    from hushh_mcp.one_adk.pod_chat_transport import drain_pod_chat_turns
+
+    # Usually already done by the watcher; bounded and idempotent either way.
+    await drain_pod_chat_turns()
 
     await close_pooled_http_clients()
     names = ("files_queue_consumer", "gmail_restart_consumer")

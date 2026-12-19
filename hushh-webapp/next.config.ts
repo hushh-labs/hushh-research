@@ -95,6 +95,23 @@ const config: NextConfig = {
     contentSecurityPolicy: "default-src 'self'; script-src 'none'; sandbox;",
   },
 
+  // Short first-party booking links: /b/<code> opens the guest page for that code. The code moves into the
+  // URL fragment, which the page reads once and removes, exactly as for a full /calendar/book#<capability>
+  // link. The static native export has no server to redirect, and guests never open it there.
+  ...(isCapacitorBuild
+    ? {}
+    : {
+        async redirects() {
+          return [
+            {
+              source: "/b/:code([A-Za-z0-9_-]{10})",
+              destination: "/calendar/book#:code",
+              permanent: false,
+            },
+          ];
+        },
+      }),
+
   // Performance optimizations
   compress: true,
   poweredByHeader: false,

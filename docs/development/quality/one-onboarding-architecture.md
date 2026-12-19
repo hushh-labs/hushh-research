@@ -129,7 +129,7 @@ create the first vault. Vault keys and owner tokens remain in memory only.
 flowchart TD
   Hub["/one/setup (hub)<br/>tiles + live status<br/>Continue → optional memory import → Finish setup"]
   Placement["/one/setup/cloud<br/>verify hosting first"]
-  Sandbox["Hussh Confidential Sandbox<br/>isolated single-owner pod (ace)"]
+  Sandbox["Hussh Private Sandbox<br/>isolated single-owner pod (ace)"]
   Byoc["BYOC<br/>owner's Google Cloud or Azure pod"]
   Hosted["Hussh Pods<br/>legacy hosted adapter; new assignments gated"]
   Connections["AI access inside the cloud wizard<br/>save verified provider and credential"]

@@ -1909,3 +1909,99 @@ async def test_pod_rename_refuses_unverified_replace_and_stale_undo(tmp_path, mo
     latest = await service.get_session(**scope)
     assert latest.state["hussh:thread_title"] == "Newer"
     assert title_revision(latest) != revision
+
+
+@pytest.mark.asyncio
+async def test_a_resent_turn_keeps_one_user_message_across_pods(tmp_path):
+    """2026-12-18 UAT: a pod restart ends the turn and the app resends it once.
+
+    The resend carries the same request runId. The new pod must reuse the user
+    message the first pod saved, not save it again, and still run the turn.
+    """
+    from collections.abc import AsyncGenerator
+    from unittest.mock import AsyncMock
+
+    from google.adk.agents import BaseAgent
+    from google.adk.agents.run_config import RunConfig
+    from google.adk.runners import Runner
+
+    from hushh_mcp.one_adk.agent_tree import ONE_APP_NAME
+    from hushh_mcp.one_adk.native_pod_chat import native_turn_run_config
+    from hushh_mcp.one_adk.pod_adk_session_repository import (
+        PodAdkSessionProjection,
+        PodAdkSessionRepository,
+    )
+    from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
+
+    seen: list[list[str]] = []
+
+    class _Answer(BaseAgent):
+        async def _run_async_impl(self, ctx) -> AsyncGenerator[Event, None]:
+            seen.append(
+                [
+                    part.text or ""
+                    for event in ctx.session.events
+                    if event.author == "user" and event.content is not None
+                    for part in event.content.parts or []
+                ]
+            )
+            yield Event(
+                author=self.name,
+                invocation_id=ctx.invocation_id,
+                content=types.Content(role="model", parts=[types.Part(text="Here it is.")]),
+            )
+
+    owner_id, pod_id, thread = "owner-resend", "ha1_resend-test", "resend-thread"
+    log = PodCommitLog(LocalObjectStore(str(tmp_path)), b"r" * 32, owner_id=pod_id)
+
+    def pod_service() -> EncryptedAdkSessionService:
+        # Each call is a fresh pod process over the same durable commit log.
+        return EncryptedAdkSessionService(
+            static_chat_cipher(),
+            repository=PodAdkSessionRepository(
+                projection=PodAdkSessionProjection(owner_id=owner_id, hushh_id=pod_id, log=log),
+                require_access=AsyncMock(),
+            ),
+        )
+
+    first_pod = pod_service()
+    await first_pod.create_session(app_name=ONE_APP_NAME, user_id=owner_id, session_id=thread)
+
+    async def send(service, run_id: str, text: str, run_config: RunConfig) -> None:
+        runner = Runner(app_name=ONE_APP_NAME, agent=_Answer(name="one"), session_service=service)
+        async for _event in runner.run_async(
+            user_id=owner_id,
+            session_id=thread,
+            new_message=types.Content(role="user", parts=[types.Part(text=text)]),
+            state_delta={"temp:hussh:turn_marker": run_id},
+            run_config=run_config,
+        ):
+            pass
+
+    def run_config(run_id: str) -> RunConfig:
+        return native_turn_run_config(SimpleNamespace(run_id=run_id, decision=None))
+
+    await send(first_pod, "run-aaaaaaaa", "What is on my calendar?", run_config("run-aaaaaaaa"))
+    # The first pod was preempted; the replacement pod receives the same request.
+    await send(pod_service(), "run-aaaaaaaa", "What is on my calendar?", run_config("run-aaaaaaaa"))
+    # A new turn with its own runId is a new message, even with the same words.
+    await send(pod_service(), "run-bbbbbbbb", "What is on my calendar?", run_config("run-bbbbbbbb"))
+
+    stored = await pod_service().get_session(
+        app_name=ONE_APP_NAME, user_id=owner_id, session_id=thread
+    )
+    assert stored is not None
+    user_texts = [
+        part.text
+        for event in stored.events
+        if event.author == "user" and event.content is not None
+        for part in event.content.parts or []
+    ]
+    assert user_texts == ["What is on my calendar?", "What is on my calendar?"]
+    answers = [event for event in stored.events if event.author == "one"]
+    assert len(answers) == 3
+    # The resent turn still ran with the saved message as its prompt.
+    assert seen[1] == ["What is on my calendar?"]
+    # A connector decision is never matched to an earlier message.
+    decision = native_turn_run_config(SimpleNamespace(run_id="run-cccccccc", decision=object()))
+    assert not decision.custom_metadata

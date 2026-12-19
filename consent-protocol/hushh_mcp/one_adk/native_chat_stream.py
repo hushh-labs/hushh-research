@@ -27,6 +27,8 @@ from hushh_mcp.one_adk.output_privacy import normalize_history_error, safe_excep
 from hushh_mcp.one_adk.pod_chat_transport import stream_pod_chat_frames
 from hushh_mcp.one_adk.run_errors import (
     EMPTY_RESPONSE_CODE,
+    NATIVE_CHAT_TRANSPORT,
+    SERVER_RESTARTING_NATIVE_FRAME,
     UNFINISHED_WORK_CODE,
     provider_stop_code,
 )
@@ -293,7 +295,8 @@ async def native_chat_frames(
             ),
             busy_frame=lambda: _BUSY,
             error_frame=_exception_frame,
-            transport="native-adk-v1",
+            transport=NATIVE_CHAT_TRANSPORT,
+            restart_frame=lambda: SERVER_RESTARTING_NATIVE_FRAME,
         )
     ) as stream:
         async for frame in stream:

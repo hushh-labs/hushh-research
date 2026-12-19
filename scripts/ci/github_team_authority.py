@@ -685,8 +685,14 @@ def authorize_queue(read, run, policy):
     except Exception as error:
         _reraise_structured_refusal(error, queue.Refused)
         raise
+    # Predecessors in this group may land while it is checked. That moves the
+    # destination to one of this group's own synthetic commits, never past the
+    # group head; every member, including the landed ones, was authorized and
+    # validated above. Any other motion still refuses.
+    landed_prefix = {member["combined"] for member in included[:-1]}
+    after = read(f"repos/{REPOSITORY}/git/ref/heads/{branch}")["object"]["sha"]
     require(
-        read(f"repos/{REPOSITORY}/git/ref/heads/{branch}")["object"]["sha"] == base
+        (after == base or after in landed_prefix)
         and read(f"repos/{REPOSITORY}/git/ref/heads/{branch_ref}")["object"]["sha"]
         == run["head_sha"],
         "Destination or queue ref advanced during authorization",

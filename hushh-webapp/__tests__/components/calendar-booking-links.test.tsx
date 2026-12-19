@@ -7,8 +7,20 @@ import {
   within,
 } from "@testing-library/react";
 import { it, expect, vi, beforeEach, afterEach, onTestFinished } from "vitest";
+
+// One switch for "this owner is known to run on a private pod"; off for every other test in this file.
+const privateOwner = vi.hoisted(() => ({ known: false }));
+vi.mock("@/lib/auth/session-owner", async (original) => ({
+  ...(await original<typeof import("@/lib/auth/session-owner")>()),
+  snapshotValidatedAuthSessionOwner: () => (privateOwner.known ? { userId: "owner-1", generation: 1 } : null),
+}));
+vi.mock("@/lib/one/connector-custody", async (original) => ({
+  ...(await original<typeof import("@/lib/one/connector-custody")>()),
+  knownConnectorCustody: () => (privateOwner.known ? true : undefined),
+}));
 import { CalendarBooker } from "@/components/calendar/calendar-booker";
 import { BookingWorkspace } from "@/components/calendar/booking-workspace";
+import { linkAddress } from "@/lib/calendar/calendar-booking-link-model";
 import { ApiService } from "@/lib/services/api-service";
 import { ownerRequest } from "@/lib/services/calendar-booking-links";
 import type { GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
@@ -91,7 +103,7 @@ it("one time tap holds quietly and one submit confirms with name and email", asy
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     hour: "numeric",
     minute: "2-digit",
-    timeZoneName: "short",
+    hour12: true,
   });
   fireEvent.click(await screen.findByRole("button", { name: label }));
   await screen.findByText(/Held for 10 minutes/);
@@ -118,6 +130,78 @@ it("one time tap holds quietly and one submit confirms with name and email", asy
     "meet.google.com",
   );
 });
+const at = (date: string, hour: number) => ({
+  date,
+  start_at: `${date}T${String(hour).padStart(2, "0")}:00:00Z`,
+  end_at: `${date}T${String(hour).padStart(2, "0")}:30:00Z`,
+});
+const nextMonth = {
+  ...page,
+  month: "2027-02",
+  first_available_date: "2027-02-02",
+  slots: [at("2027-02-02", 10)],
+  day_counts: { "2027-02-02": 1 },
+};
+const heldReply = () => response({ hold_id: "held", expires_at: new Date(Date.now() + 600000).toISOString() });
+
+it("shows the guest plain times in their own zone: no Time zone box, no GMT suffix", async () => {
+  fetchMock.mockResolvedValue(response(page));
+  render(<CalendarBooker />);
+  const time = await screen.findByRole("button", { name: /^\d{1,2}:\d{2} (AM|PM)$/ });
+  expect(time.textContent).not.toMatch(/GMT|UTC/);
+  expect(screen.queryByText(/Time zone/i)).toBeNull();
+  expect(screen.queryByRole("button", { name: /▾/ })).toBeNull();
+  expect(document.querySelector("datalist")).toBeNull();
+  // The zone still travels with the read, detected from the browser.
+  expect(fetchMock.mock.calls[0][0]).toContain("time_zone=" + encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone));
+});
+
+it("flips months without ever blanking the calendar, and reads a month only once", async () => {
+  fetchMock.mockImplementation(async (url: string) => response(String(url).includes("month=2027-02") ? nextMonth : page));
+  render(<CalendarBooker />);
+  await screen.findByLabelText(slot.date);
+  const before = fetchMock.mock.calls.length;
+  fireEvent.click(screen.getByRole("button", { name: "Next month" }));
+  // At once: the next month's heading and grid are on screen and the old month is never replaced by a status line.
+  expect(screen.queryByText("Checking availability…")).toBeNull();
+  expect(screen.getByLabelText("2027-02-02")).toBeDisabled();
+  expect(document.querySelector('[aria-busy="true"]')).not.toBeNull();
+  await waitFor(() => expect(screen.getByLabelText("2027-02-02")).toBeEnabled());
+  expect(document.querySelector('[aria-busy="true"]')).toBeNull();
+  expect(fetchMock.mock.calls.length).toBe(before + 1);
+  // Back to January is answered from what is already known: no second read, no shimmer.
+  fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
+  await waitFor(() => expect(screen.getByLabelText(slot.date)).toBeEnabled());
+  expect(document.querySelector('[aria-busy="true"]')).toBeNull();
+  expect(fetchMock.mock.calls.length).toBe(before + 1);
+});
+
+it("a time that was just taken says so calmly and offers the nearest openings in one tap", async () => {
+  const [first, second, third] = [at(slot.date, 10), at(slot.date, 11), at(slot.date, 12)];
+  const full = { ...page, slots: [first, second, third], day_counts: { [slot.date]: 3 } };
+  const after = { ...page, slots: [second, third], day_counts: { [slot.date]: 2 } };
+  let reads = 0;
+  let holds = 0;
+  fetchMock.mockImplementation(async (_url: string, init?: { method?: string; body?: string }) => {
+    if (!init?.body) return response(++reads === 1 ? full : after);
+    const body = JSON.parse(init.body);
+    if (body.action === "hold" && ++holds === 1) return { ok: false, status: 409, json: async () => ({ detail: "That option changed. Refresh and choose again." }) };
+    return heldReply();
+  });
+  render(<CalendarBooker />);
+  const options = await screen.findAllByRole("button", { name: /^\d{1,2}:\d{2} (AM|PM)$/ });
+  fireEvent.click(options[0]!);
+  const notice = await screen.findByRole("status");
+  expect(notice.textContent).toContain("That time was just taken.");
+  expect(screen.queryByRole("alert")).toBeNull();
+  const offered = within(notice).getAllByRole("button");
+  expect(offered).toHaveLength(2);
+  fireEvent.click(offered[0]!);
+  await screen.findByText(/Held for 10 minutes/);
+  expect(JSON.parse(fetchMock.mock.calls.at(-1)![1].body)).toMatchObject({ action: "hold", start_at: second.start_at });
+  expect(screen.queryByText("That time was just taken.")).toBeNull();
+});
+
 const accounts = [
   { id: "default", label: "Owner", email: "owner@example.com", writable: true },
   { id: "second", label: "Second", email: "second@example.com", writable: true },
@@ -278,6 +362,16 @@ it("lists links with one tap copy and leaves a guest request for the owner to ap
   await waitFor(() => expect(sentBody(1)).toMatchObject({ action: "approve", id: "request" }));
   await waitFor(() => expect(screen.queryByText("Needs your approval")).toBeNull());
 });
+it("copies a short first-party address for new links and the full address for older ones", async () => {
+  const origin = window.location.origin;
+  const link = (id: string, extra: object = {}) => ({ ...stored, id, public_token: "sealed-capability-token", ...extra });
+  expect(linkAddress(link("AbCdEf12_-"))).toBe(origin + "/b/AbCdEf12_-");
+  // The server's own https address always wins.
+  expect(linkAddress(link("AbCdEf12_-", { url: "https://dev.one.hussh.ai/b/AbCdEf12_-" }))).toBe("https://dev.one.hussh.ai/b/AbCdEf12_-");
+  // Negative controls: an older long id, and an id of any other length, keep the full capability address.
+  expect(linkAddress(link("x".repeat(32)))).toBe(origin + "/calendar/book#sealed-capability-token");
+  expect(linkAddress(link("AbCdEf12"))).toBe(origin + "/calendar/book#sealed-capability-token");
+});
 async function chooseSingleUse() {
   render(<BookingWorkspace getIdToken={async () => "firebase"} />);
   const more = await screen.findByRole("button", { name: "More actions for Quick chat" });
@@ -383,6 +477,25 @@ it.each([
   expect(screen.getByText(/Instant booking/).textContent).toContain(new Date(expires_at).toLocaleString());
   expect(screen.getByText("Guest hours · Asia/Kolkata")).toBeTruthy();
   expect(screen.getByText("2030-01-07").parentElement?.textContent).toContain("10:00–12:00");
+});
+it("never prints the weekly hours or asks which accounts to check when reviewing a link in chat", async () => {
+  fetchMock.mockResolvedValueOnce(response({
+    accounts, id: "review", event: { ...event, title: "45 Min Meeting", duration_minutes: 45, conflict_account_ids: ["default", "second"] },
+    schedule_preview: { name: "Working Hours", time_zone: "Asia/Kolkata", weekly: { 0: [{ start: "00:00", end: "23:59" }] }, overrides: {} },
+  }));
+  render(<BookingWorkspace reviewId="review" getIdToken={async () => "firebase"} />);
+  await screen.findByText("Confirm");
+  expect(screen.getByLabelText("Title")).toHaveValue("45 Min Meeting");
+  expect(screen.getByLabelText("Duration in minutes")).toHaveValue(45);
+  expect(screen.queryByText(/Check conflicts on/)).toBeNull();
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  for (const day of ["Mon", "Tue", "Sun"]) expect(screen.queryByText(day)).toBeNull();
+  expect(screen.queryByText(/Working Hours/)).toBeNull();
+  // The reviewed accounts are still sent on confirm: conflicts use every connected calendar by default.
+  fetchMock.mockResolvedValueOnce(response({ id: "abc", public_token: "tok", event: { ...event, title: "45 Min Meeting", duration_minutes: 45 }, uses: 0 }));
+  fireEvent.click(screen.getByText("Confirm"));
+  await screen.findByText(/45 Min Meeting · 45 min · Google Meet/);
+  expect(sentBody(1)).toMatchObject({ action: "confirm", id: "review", conflict_account_ids: ["default", "second"] });
 });
 async function confirmReviewedOneUse(saved: object) {
   const accounts = [{ id: "default", label: "Owner", writable: true }];
@@ -514,7 +627,7 @@ it("checks the original booking after uncertain confirmation and reads a delayed
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     hour: "numeric",
     minute: "2-digit",
-    timeZoneName: "short",
+    hour12: true,
   });
   fireEvent.click(await screen.findByRole("button", { name: time }));
   await screen.findByText(/Held for 10 minutes/);
@@ -602,6 +715,38 @@ it("keeps workspace and review bound to the serving pod across an older revision
     expect([route, pod]).toEqual(["calendar/booking/owner-review", "serving-pod"]);
     expect(init.method).toBe("POST");
   }
+});
+
+it("sends a known private owner's workspace and review straight to the pod, with no routing hop through the hub", async () => {
+  privateOwner.known = true;
+  onTestFinished(() => { privateOwner.known = false; });
+  const ownerPod = vi.spyOn(ApiService, "ownerPodRequest")
+    .mockResolvedValueOnce(new Response(JSON.stringify({ accounts, links: [], schedules: [], bookings: [] })))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ accounts, id: "review", event })));
+  onTestFinished(() => { ownerPod.mockRestore(); });
+  await expect(ownerRequest("firebase", { action: "workspace" })).resolves.toMatchObject({ accounts });
+  await expect(ownerRequest("firebase", { action: "review", event })).resolves.toMatchObject({ id: "review" });
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(ownerPod.mock.calls.map(([route]) => route)).toEqual(["calendar/booking/owner-review", "calendar/booking/owner-review"]);
+  expect(JSON.parse(ownerPod.mock.calls[1]![1]!.body as string)).toMatchObject({ action: "review", event });
+});
+
+it("falls back to the hub's own routing when the pod will not take a direct review, and never skips a confirm", async () => {
+  privateOwner.known = true;
+  onTestFinished(() => { privateOwner.known = false; });
+  const ownerPod = vi.spyOn(ApiService, "ownerPodRequest")
+    .mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Not found" }), { status: 404 }))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ accounts, id: "review", event })));
+  onTestFinished(() => { ownerPod.mockRestore(); });
+  fetchMock.mockResolvedValueOnce(response({ private_review_required: { pod_id: "serving-pod" } }));
+  await expect(ownerRequest("firebase", { action: "review", event })).resolves.toMatchObject({ id: "review" });
+  expect(fetchMock).toHaveBeenCalledOnce();
+  expect(ownerPod.mock.calls[1]![4]).toBe("serving-pod");
+  // A confirm always goes to the hub first: it is the hub that issues the grant the pod then approves.
+  fetchMock.mockResolvedValueOnce(response({ id: "link", public_token: "t", event, uses: 0 }));
+  await ownerRequest("firebase", { action: "confirm", id: "review" });
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(ownerPod).toHaveBeenCalledTimes(2);
 });
 
 it("refuses to grant Pod booking authority during a workspace load", async () => {

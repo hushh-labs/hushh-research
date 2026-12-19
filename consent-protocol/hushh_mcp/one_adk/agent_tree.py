@@ -2741,10 +2741,12 @@ def _one_roster_tools(
     from hushh_mcp.one_adk.skill_toolset import (
         OneSkillToolset,
     )
-    from hushh_mcp.one_adk.tool_scoping import deduplicate_root_roster_tools
+    from hushh_mcp.one_adk.tool_scoping import deduplicate_root_roster_tools, load_tools
 
     tools.extend(
         [
+            # Core tool: brings a tool family into the declared list (tool_scoping.py).
+            load_tools,
             CoreFilesToolset(),
             PreferencesToolset(),
             MessagesAndCircleToolset(),
@@ -2990,7 +2992,8 @@ def build_one_text_agent(
     from hushh_mcp.one_adk.rolling_horizon import compact_horizon_before_model
     from hushh_mcp.one_adk.tool_scoping import (
         deduplicate_llm_request_tools,
-        scope_leaf_tools_before_model,
+        scope_live_tools_before_model,
+        scope_tools_on_use_before_model,
     )
     from hushh_mcp.one_adk.wiki_recall_tools import wiki_after_model, wiki_before_model
 
@@ -3046,7 +3049,8 @@ def build_one_text_agent(
             email_memory_before_model,
             guest_before_model,
             _scope_location_chat_review,
-            scope_leaf_tools_before_model,
+            # Live audio fixes its tools at connect time, so it keeps the full list.
+            scope_live_tools_before_model if is_live_audio else scope_tools_on_use_before_model,
             deduplicate_llm_request_tools,
             compact_horizon_before_model,
             heal_unanswered_function_calls_before_model,

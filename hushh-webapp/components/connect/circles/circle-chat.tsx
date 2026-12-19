@@ -251,6 +251,29 @@ export function CircleChat({ session, circleName, initialOpen = false, onOpenInt
       ) : null}
     </div> : null}
     {error && !revoked ? <div role="alert" className="p-4 text-sm">{error} <Button variant="text" size="sm" className={chatLane ? quietStyles.action : undefined} onClick={() => setRevision((n) => n + 1)}>Reconnect</Button></div> : null}
+    {chatLane && !state && !error && !revoked ? (
+      <>
+        <div role="status" aria-label="Loading circle messages" className="flex min-h-0 flex-1 flex-col justify-end gap-3 px-4 py-6 sm:px-6">
+          <div className="h-10 w-48 max-w-[68%] animate-pulse rounded-2xl bg-muted/60" />
+          <div className="ml-auto h-10 w-56 max-w-[72%] animate-pulse rounded-2xl bg-muted/50" />
+          <div className="h-9 w-40 max-w-[55%] animate-pulse rounded-2xl bg-muted/60" />
+        </div>
+        <AgentDockPortal enabled={chatLane} active={open && paneActive} visible={open && paneActive}>
+          <div className={laneStyles.composer} data-theme={chatLaneTheme} data-circle-chat-composer data-messages-type-scale>
+            <ConversationComposer
+              placeholder={`Message ${circleName}`}
+              value=""
+              onChange={() => false}
+              onSend={() => undefined}
+              maxLength={MAX_CHAT_TEXT}
+              visible={open && paneActive}
+              sendDisabled
+              showSend={false}
+            />
+          </div>
+        </AgentDockPortal>
+      </>
+    ) : null}
     {started && state && !revoked ? <div hidden={!open || !paneActive} className={chatLane ? "min-h-0 flex-1" : inlineStyles.thread}><CircleChatThread key={`${threadScope.current.revision}:${state.membershipJoinedAt ?? "legacy"}`} circleName={circleName} session={session} membershipJoinedAt={state.membershipJoinedAt} initialPage={state.latest} visible={open && paneActive} readingBlocked={readingBlocked} chatLane={chatLane} chatLaneTheme={chatLaneTheme}
       circleDetailsHref={circleDetailsHref} onOpenCircleDetails={onOpenCircleDetails}
       galleryOpen={galleryOpen} onGalleryOpenChange={setGalleryOpen}

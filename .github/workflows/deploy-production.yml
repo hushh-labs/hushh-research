@@ -5266,3 +5266,20 @@ jobs:
           name: deletion-recovery-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/deletion-recovery.json
           if-no-files-found: error
+
+  release-control-center:
+    name: Sync Release Control Center
+    needs:
+      - validate-dispatch
+      - verify-current-production
+      - deploy
+      - stage-drive-worker
+      - complete-phone-activation
+      - complete-restoration-activation
+      - reconcile-fence-49081022416
+    if: always()
+    permissions:
+      contents: read
+      id-token: write
+      issues: write
+    uses: ./.github/workflows/release-control-center-sync.yml

@@ -50,6 +50,7 @@ import { ConnectCirclesTab } from "@/components/connect/circles/connect-circles-
 import {
   ConnectDirectoryPersonRow,
   ConnectPersonRow,
+  ConnectPersonRowSkeleton,
   DirectoryMutualLine,
 } from "@/components/connect/connect-person-row";
 import { ProfilePaneMessageIcon } from "@/components/profile/profile-pane-icons";
@@ -142,7 +143,6 @@ import {
   CACHE_TTL,
   CacheService,
 } from "@/lib/services/cache-service";
-import { Skeleton } from "@/components/ui/skeleton";
 import { subscribeToConnectionGraphChanges } from "@/lib/connections/connection-graph-events";
 import { usePeriodicTask } from "@/lib/perf/use-periodic-task";
 import { useOutgoingRequestResolutionWatch } from "@/lib/connections/use-outgoing-request-resolution-watch";
@@ -3575,15 +3575,11 @@ export default function ConnectPageClient() {
                         )}
                         {sortedConnections.length === 0 &&
                         (!connectionsLoaded || connectionSearch.loading) ? (
-                          Array.from({ length: 4 }, (_, index) => (
-                            <SettingsRow
-                              key={`connection-placeholder-${index}`}
-                              layout="person"
-                              leading={<Skeleton className="h-10 w-10 rounded-full" />}
-                              title={<Skeleton className="h-4 w-32 rounded" />}
-                              disabled
-                            />
-                          ))
+                          <div role="status" aria-label="Loading connections">
+                            {Array.from({ length: 4 }, (_, index) => (
+                              <ConnectPersonRowSkeleton key={`connection-placeholder-${index}`} />
+                            ))}
+                          </div>
                         ) : connectionsEmptyForNewPerson ? (
                           // A new person has no network yet: offer the two ways to build one
                           // here, instead of a disabled row and a Refresh that cannot help.
@@ -3780,11 +3776,11 @@ export default function ConnectPageClient() {
                             >
                               {exploreNetworkAction}
                               {directoryLoading ? (
-                                <SettingsRow
-                                  title="Finding people…"
-                                  density="compact"
-                                  disabled
-                                />
+                                <div role="status" aria-label="Finding people…">
+                                  {Array.from({ length: 4 }, (_, index) => (
+                                    <ConnectPersonRowSkeleton key={`directory-placeholder-${index}`} />
+                                  ))}
+                                </div>
                               ) : error && people.length === 0 ? (
                                 <SettingsRow
                                   title={

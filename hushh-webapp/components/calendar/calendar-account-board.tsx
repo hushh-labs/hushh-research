@@ -38,6 +38,7 @@ import { CalendarPersonAvatar } from "./calendar-person-avatar";
 import { CalendarDateField } from "./calendar-date-dialog";
 import { CalendarInsights } from "./calendar-insights";
 import { CalendarInsightsActivity } from "./calendar-insights-activity";
+import insightsPalette from "./calendar-insights-palette.module.css";
 import { CalendarAccountSwitcher } from "./calendar-account-switcher";
 import { CalendarScheduleView, scopeAccounts, scopedDayEvents, type SchedulePeriod } from "./calendar-schedule-view";
 import { readScheduleDay, readScheduleRange } from "@/lib/calendar/calendar-schedule-reads";
@@ -45,21 +46,18 @@ import { scheduleDaySnapshot, scheduleRangeSnapshot, storeScheduleDay, storeSche
 import type { BriefItem } from "@/lib/calendar/calendar-schedule-brief";
 import { eventIdentity as focusEventIdentity } from "@/lib/calendar/calendar-focus-blocks";
 import type { ScheduleTaskActions, ScheduleTasks } from "@/lib/calendar/use-schedule-tasks";
-import { CalendarMeetingWorkspace } from "./calendar-meeting-workspace";
-import { useMeetingExtras } from "./calendar-meeting-detail";
 import { prepCandidates, usePrepSourcesState } from "./use-schedule-prep";
 import { useFocusBlockState, useScheduleBrief } from "./use-schedule-brief";
-import { useScheduleFiles } from "./use-schedule-files";
 import { knownConnectorCustody } from "@/lib/one/connector-custody";
-import { eventInterval, monthGrid, occurrenceKey, overlappingEvents, seriesKey, shiftDate, weekStart, type ScheduleInterval } from "@/lib/calendar/calendar-schedule-model";
+import { eventInterval, monthGrid, occurrenceKey, overlappingEvents, shiftDate, weekStart, type ScheduleInterval } from "@/lib/calendar/calendar-schedule-model";
 import { CalendarBookingDialog, type BookingOpening } from "./calendar-booking-dialog";
 import { CalendarFollowupsService, type FollowupRequest } from "@/lib/services/calendar-followups-service";
 import { calendarJoinHref } from "./calendar-join-link";
 import { CalendarMeetingInspector } from "./calendar-meeting-inspector";
 import { useCalendarSplit } from "@/lib/calendar/use-calendar-split";
 import { ACCOUNT_DOTS, accountSlot, clashesFor, type FreeWindow } from "@/lib/calendar/calendar-timeline-model";
-import sideStyles from "./calendar-schedule-side.module.css";
 import { bookingInstant, bookingLocalFields } from "@/lib/calendar/calendar-booking-time";
+import { applyConfirmedChange } from "@/lib/calendar/calendar-board-optimistic";
 import { calendarFollowupHref } from "@/lib/calendar/calendar-followup-notification";
 import { calendarTimeZone } from "@/lib/calendar/calendar-time-zone";
 import { consumeCalendarMeetingOAuthReturn, type CalendarMeetingReturnContext } from "@/lib/calendar/calendar-oauth-journey";
@@ -191,7 +189,6 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   // A private agent reads every connected account on its own login; the accounts it names are read, never guessed.
   const readAccounts = useRef(status.accounts); readAccounts.current = status.accounts;
   const privateOwner = knownConnectorCustody(userId) === true;
-  const primaryOnly = (accountId: string) => privateOwner && accountId !== "default";
   const bookingAccounts = status.accounts || [];
   const key = `${userId}:${unsupportedAccountCount}:${date}:${zone}:${ownerKey}:${connectionRevision || 0}:${accountGeneration}`;
   const requestKey = `${key}:${revision}`;
@@ -299,8 +296,6 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   };
   const selectedAccount = selected ? accounts.find(account => account.account_id === selected.accountId) : null;
   const selectedEvent = selectedAccount?.events.find(event => eventIdentity(event) === identity(selected!));
-  // Recurrence is the provider's own series identity, never a matching title.
-  const selectedSeries = selectedEvent ? seriesKey(selectedEvent) : null;
   const selectedDeclines = (() => {
     if (!selectedEvent || !selectedAccount) return null;
     const email = selectedAccount.google_email;
@@ -325,6 +320,13 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     setSelected({ accountId: event.account_id || "default", calendarId: event.calendar_id || "primary", eventId: event.id || "" });
   };
   const close = useCallback(() => { if (!actionBusy) { setSelected(null); setResolving(false); setConflictDraft({ selected: [], notes: {} }); if (refreshOnClose.current) { refreshOnClose.current = false; setRevision(value => value + 1); } } }, [actionBusy]);
+  // The meeting inspector belongs to Schedule alone. Leaving the tab folds the open meeting away, so it can
+  // never reappear as a dialog over Invitations or Insights.
+  useEffect(() => {
+    if (tab === "board" || !selectedRef.current) return;
+    setSelected(null); setResolving(false); setConflictDraft({ selected: [], notes: {} });
+    if (refreshOnClose.current) { refreshOnClose.current = false; setRevision(value => value + 1); }
+  }, [tab]);
   useEffect(() => {
     if (loading || actionBusy) return;
     if (selected && !selectedEvent) close();
@@ -355,7 +357,6 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   };
 
   const focusTask = useRef<{ id: string; title: string } | null>(null);
-  const [detailFile, setDetailFile] = useState<"notes" | "recording" | null>(null);
   const scheduleEvents = useMemo(() => scopedDayEvents(board, scope), [board, scope]);
   const briefOn = tab === "board" && period === "day" && date >= today && Boolean(board);
   const prep = usePrepSourcesState({ enabled: briefOn && !board?.accounts.some(account => account.status !== "complete"), date, zone, candidates: useMemo(() => briefOn ? prepCandidates(scheduleEvents, now) : [], [briefOn, scheduleEvents, now]), getIdToken });
@@ -370,7 +371,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     const action = item.action;
     if (action.kind === "overlap") {
       const first = scheduleEvents.find(event => action.events.includes(occurrenceKey(event)));
-      if (first) { setDetailFile(null); open(first, button); } else setRevision(value => value + 1);
+      if (first) { open(first, button); } else setRevision(value => value + 1);
     } else if (action.kind === "prep") {
       const { prep: source } = action;
       onChat(`Prepare me for ${source.eventTitle} at ${new Date(source.startAt).toLocaleTimeString(undefined, { timeZone: zone, hour: "numeric", minute: "2-digit" })}. Use my notes from the ${source.sourceLabel} occurrence of this recurring meeting, cite them, and say so if they do not cover something.`);
@@ -381,10 +382,9 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
       openBooking({ start_at: new Date(action.slot.start).toISOString(), end_at: new Date(action.slot.end).toISOString() }, only.length === 1 ? only[0]!.account_id : null, button, action.task.title);
     }
   };
-  const openSchedule = (event: CalendarEventSummary, button: HTMLButtonElement | null, file?: "notes" | "recording") => {
+  const openSchedule = (event: CalendarEventSummary, button: HTMLButtonElement | null) => {
     // Picking the open meeting again folds the inspector away, as its close button does.
-    if (inline && !file && selected && eventIdentity(event) === identity(selected)) { close(); return; }
-    setDetailFile(file ?? null);
+    if (inline && selected && eventIdentity(event) === identity(selected)) { close(); return; }
     open(event, button);
   };
   const bookSlot = (slot: ScheduleInterval, accountId: string | null, button: HTMLButtonElement) => {
@@ -431,10 +431,6 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     firebaseIdToken: await tokenGetter.current(), date: day, timeZone: zone, durationMinutes: BOARD_MIN_OPENING_MINUTES,
     accounts: readAccounts.current, unsupportedAccountCount, signal, isEffectCurrent: () => !signal.aborted,
   }), [zone, unsupportedAccountCount]);
-  const extras = useMeetingExtras({ userId, event: selectedEvent ?? null, date, zone, accountEmail: selectedAccount?.google_email ?? null, getIdToken });
-  // Files exist only for meetings that have ended; ask Drive nothing about the future.
-  const fileScopeKey = `${userId}:${date}:${zone}:${scope}:${revision}:${ownerKey}:${accountGeneration}`;
-  const fileKinds = useScheduleFiles({ enabled: tab === "board" && date <= today && period !== "free", userId, board, accounts: scopeAccounts(board, scope).filter(account => !primaryOnly(account.account_id)), date, zone, scopeKey: fileScopeKey, privateOwner, now, getIdToken });
   const followupBooking = useMemo(() => new Map((status.accounts || []).map(({ account_id: accountId }) =>
     [accountId, (request: FollowupRequest, startAt: string, endAt: string, timeZone: string) =>
       setBooking({ start_at: startAt, end_at: endAt, accountId, scope: "account", titleHint: request.title,
@@ -454,18 +450,6 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
               const sameAccount = overlappingEvents(selectedEvent, scheduleEvents).filter(other => !named.has(eventIdentity(other)));
               return sameAccount.length ? <div className={styles.overlapDetail}><h3><AlertTriangle aria-hidden className="size-4" />Also overlapping</h3>{sameAccount.map(other => <div key={eventIdentity(other)} className={styles.overlapItem}><strong>{other.title}</strong><p>{accountLabel(other.account_email || selectedAccount.google_email)} · {eventTime(other, zone)}</p></div>)}</div> : null;
             })()}
-            {!resolving && isCalendarEventEnded(selectedEvent, now, zone) ? (() => {
-              const kinds = fileKinds(selectedEvent);
-              return kinds && (kinds.notes || kinds.recording) ? <div className={sideStyles.chips} role="group" aria-label="Meeting files">
-                {kinds.notes ? <button type="button" className={`${sideStyles.btn} ${sideStyles.btnSlate}`} aria-label={`Open notes for ${selectedEvent.title}`} onClick={() => setDetailFile("notes")}>Notes</button> : null}
-                {kinds.recording ? <button type="button" className={`${sideStyles.btn} ${sideStyles.btnSlate}`} aria-label={`Play recording for ${selectedEvent.title}`} onClick={() => setDetailFile("recording")}>Recording</button> : null}
-              </div> : null;
-            })() : null}
-            {!selectedSeries && (eventInterval(selectedEvent)?.start ?? 0) > now ? null
-              : <div className={styles.detailFiles}>{status.accounts?.find(account => account.account_id === selectedAccount.account_id)
-                ? <CalendarMeetingWorkspace key={`${eventIdentity(selectedEvent)}:${detailFile ?? ""}`} userId={userId} account={status.accounts.find(account => account.account_id === selectedAccount.account_id)!}
-                  event={selectedEvent} occurrences={extras?.occurrences ?? []} zone={zone} now={now} initialKind={detailFile} scheduleTasks={scheduleTasks} taskActions={taskActions}
-                  getIdToken={getIdToken} getVaultOwnerToken={getVaultOwnerToken} onAllowMeetingFiles={onAllowMeetingFiles} /> : null}</div>}
             {selectedEvent.can_decline ? <CalendarInvitationActions key={eventIdentity(selectedEvent)} event={toInvitation(selectedEvent, selectedAccount)} userId={userId} accountId={selectedAccount.account_id} token={token} zone={zone} getIdToken={getIdToken} workspaceLayout expectedAccountEmail={selectedAccount.google_email} onBusyChange={setActionBusy} onConnect={selectedAccount.account_id === "default" ? onConnect : () => onReconnectAccount(selectedAccount.account_id)} onMailConnect={onMailConnect} onResult={result => {
               if (!isFinalInvitationResponse(result.calendar)) return;
               const response = result.calendar;
@@ -487,7 +471,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
             }} /> : null}
             </>}
           </> : null;
-  const inspectorNode = selected && selectedEvent && selectedAccount ? <CalendarMeetingInspector key={identity(selected)} event={selectedEvent} account={selectedAccount}
+  const inspectorNode = tab === "board" && selected && selectedEvent && selectedAccount ? <CalendarMeetingInspector key={identity(selected)} event={selectedEvent} account={selectedAccount}
     accountIds={(status.accounts || []).map(account => account.account_id)} zone={zone} now={now} board={board} sheet={!inline} disabled={busy || actionBusy} resolving={resolving} readDay={readDay}
     onClose={() => { close(); if (inline) requestAnimationFrame(() => trigger.current?.focus()); }}
     onReviewMove={(slot, button) => changeMeeting(selectedEvent, "reschedule", button, { slot })}
@@ -512,7 +496,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     <p>{account.google_email || "Calendar account"} needs to be reconnected.</p>
     <Button size="compact" variant="outline" onClick={() => onReconnectAccount(account.account_id)}>Reconnect</Button>
   </div>;
-  const content = <AppPageShell ref={nativeFrame} width="agent" headerContentSpacing="compact" fitContent className={`${styles.shell} ${presentationStyles.scope}`} data-one-type-scale="16-14-12" data-connect-type-scale="page" nativeTest={{ routeId: ROUTES.CALENDAR, marker: "native-route-calendar", authState: "authenticated", dataState: loading ? "loading" : error ? "error" : board?.complete ? "loaded" : "unavailable-valid" }}>
+  const content = <AppPageShell ref={nativeFrame} width="agent" headerContentSpacing="compact" fitContent className={`${styles.shell} ${presentationStyles.scope}${tab === "insights" ? ` ${insightsPalette.palette} ${styles.insightsCanvas}` : ""}`} data-one-type-scale="16-14-12" data-connect-type-scale="page" nativeTest={{ routeId: ROUTES.CALENDAR, marker: "native-route-calendar", authState: "authenticated", dataState: loading ? "loading" : error ? "error" : board?.complete ? "loaded" : "unavailable-valid" }}>
     <AppPageHeaderRegion>
       {/* The app's top bar names the screen; the account chip and menu sit beside the profile, as in Mail, on every tab. */}
       {coverageWarning && <p role="status">{coverageWarning}</p>}
@@ -556,7 +540,9 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
           scope={scope} today={today} zone={zone} now={now} revision={insightsRefreshRevision + (connectionRevision || 0)}
           coverageLimited={Boolean(status.over_limit || unsupportedAccountCount)}
           getIdToken={getIdToken} getVaultOwnerToken={getVaultOwnerToken} recoverVaultOwnerToken={recoverVaultOwnerToken}
-          onReconnect={id => id === "default" ? onConnect("manage", true) : onReconnectAccount(id)} onChanged={() => notifyCalendarChanged(userId)}
+          onReconnect={id => id === "default" ? onConnect("manage", true) : onReconnectAccount(id)}
+          followups={scheduleTasks.followups} followupsSettled={scheduleTasks.settled !== false} taskActions={taskActions} privateOwner={privateOwner}
+          onChat={prompt => onChat(prompt)}
           initialFiles={Boolean(restored?.accountId === insightsAccount || followupIntent?.accountId === insightsAccount)}
           followupsAvailable={Boolean(onFollowupMailConnect)}
           files={!privateOwner && selectedInsightsAccount?.connected ? (close, showFollowups) => <CalendarInsights embedded webOnly showFollowups={showFollowups} onClose={close}
@@ -581,6 +567,11 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
         }
         const request = booking.followupRequest;
         const selectedAccount = booking.accountId;
+        // A confirmed move or cancel shows on the timeline at once; the re-read below quietly settles it.
+        if (result.action === "reschedule" || result.action === "cancel") {
+          const confirmed = { action: result.action, accountId, event: created };
+          setSnapshot(previous => previous.key !== key || !previous.value ? previous : { ...previous, value: applyConfirmedChange(previous.value, confirmed) });
+        }
         closeBooking();
         setDate(bookingLocalFields(startAt, booking.timeZoneHint || zone).date);
         notifyCalendarChanged(userId);
