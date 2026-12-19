@@ -35,6 +35,43 @@ this repository does not install a second bootstrap policy. Tool connections and
 subagent execution remain capabilities of the active host, not claims made by a
 Markdown file.
 
+## Repository orientation facts
+
+The canonical layout lives in the
+[repository map](../docs/development/repository-map.md) and the
+one-hop machine index is root [llms.txt](../llms.txt). The
+load-bearing facts a new lane needs before routing:
+
+| Surface | Path | Stack and authority |
+| --- | --- | --- |
+| One web and native app | `hushh-webapp/` | Next.js 16, React 19, Capacitor 8, TypeScript 5.9. Client auth is Firebase Auth. The webapp holds no consent authority: its `app/api/consent/*` routes are thin proxies to the consent backend. |
+| Consent backend | `consent-protocol/` | FastAPI, Python 3.13, Postgres via asyncpg. All durable data and all consent authority live here. |
+| Agent layer | inside `consent-protocol/` | Google ADK with the A2A adapter (`google-adk[a2a]`) and the MCP SDK (`mcp`). |
+| Published MCP package | `packages/hushh-mcp/` | Released by the `publish-hushh-mcp.yml` workflow. |
+
+Consent mechanics, as orientation only; the contract itself is
+[consent-protocol.md](../consent-protocol/docs/reference/consent-protocol.md)
+and the boundary is
+[backend-semantic-boundary.md](../consent-protocol/docs/reference/backend-semantic-boundary.md):
+
+- A connection carries no scopes. Consent is requested for one
+  discovered scope at a time (`POST /api/v1/request-consent`).
+- Consent tokens (HCT, `consent-protocol/hushh_mcp/consent/token.py`)
+  are single-scope, HMAC-signed and expiring: vault-owner tokens
+  run 24 hours; agent scoped tokens run 7 days.
+- Tokens are revocable (`POST /api/consent/revoke`); validation
+  checks the revoked-token cache and fails closed.
+- Every request, grant, denial and revocation is written to the
+  append-only `consent_audit` chain.
+
+Per-surface test entrypoints (canonical source: root
+[TESTING.md](../TESTING.md); run `./bin/hushh ci` before a PR that
+spans surfaces, and `./bin/hushh test` as the repo entrypoint):
+
+- Webapp: `cd hushh-webapp && npm run test` (vitest), plus
+  `npm run typecheck` when touching API routes or contracts.
+- Backend: `cd consent-protocol && pytest tests/ -v`.
+
 ## One delivery loop
 
 1. **Orient:** read the root contract, verify the current source and running artifact.
