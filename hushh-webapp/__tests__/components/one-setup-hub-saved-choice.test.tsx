@@ -408,14 +408,14 @@ describe("optional onboarding memory import", () => {
   });
 });
 
-it("displays Hussh Confidential Sandbox copy on Dev cutover lane without Hussh Shared", async () => {
+it("displays Hussh Private Sandbox copy on Dev cutover lane without Hussh Shared", async () => {
   vi.stubEnv("NEXT_PUBLIC_APP_ENV", "dev");
   try {
     state.hasCloudProject = false;
     state.saved = false;
     render(<OneSetupHub />);
     expect(
-      await screen.findByText("Choose Hussh Confidential Sandbox or your own cloud."),
+      await screen.findByText("Choose Hussh Private Sandbox or your own cloud."),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Hussh Shared/i)).toBeNull();
   } finally {
@@ -423,7 +423,7 @@ it("displays Hussh Confidential Sandbox copy on Dev cutover lane without Hussh S
   }
 });
 
-it("auto-defaults oneRuntimeSetupChoice when Hussh Confidential Sandbox (ace) is auto-placed", async () => {
+it("auto-defaults oneRuntimeSetupChoice when Hussh Private Sandbox (ace) is auto-placed", async () => {
   state.hasCloudProject = true;
   state.saved = false;
   state.personalAgentStatus = {

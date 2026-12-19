@@ -124,6 +124,7 @@ from hushh_mcp.one_adk.receipt_turn_admission import (
     admit_receipt_continuation,
 )
 from hushh_mcp.one_adk.request_secrets import store_request_secret
+from hushh_mcp.one_adk.run_errors import NATIVE_CHAT_TRANSPORT
 from hushh_mcp.one_adk.specialist_focus import (
     STATE_SPECIALIST_FOCUS,
     SpecialistFocusInvalid,
@@ -465,12 +466,14 @@ def _trusted_turn_state(
     return state, options
 
 
-def _stream_response(frames) -> EventSourceResponse:
+def _stream_response(frames, *, transport: str = "ag-ui") -> EventSourceResponse:
+    # The shutdown drain guard frames its restart error by this header.
     return EventSourceResponse(
         frames,
         headers={
             "Cache-Control": "no-cache, no-store, no-transform",
             "X-Accel-Buffering": "no",
+            "X-One-Chat-Transport": transport,
         },
     )
 
@@ -584,7 +587,7 @@ async def _native_chat(input: NativePodChatRequest, owner: PodChatContext) -> Ev
     turn = AdmittedNativePodTurn(
         input.thread_id, input.run_id, state, input.message, decision, portfolio, plaid
     )
-    return _stream_response(owner.stream_native(options, turn))
+    return _stream_response(owner.stream_native(options, turn), transport=NATIVE_CHAT_TRANSPORT)
 
 
 def _portfolio_binding(owner: PodChatContext) -> bytes:

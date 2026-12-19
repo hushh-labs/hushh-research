@@ -6,6 +6,7 @@ import { browserTaskProgress } from "@/lib/computer-use/chat-progress";
 import { parsePortfolioContextRequest, readPortfolioContext } from "@/lib/finance/portfolio-chat-context";
 import { executePlaidConnectorClientTool, normalizePlaidToolRequest } from "@/lib/finance/plaid-vault/plaid-chat-client-tools";
 import { parseSSEBlocks } from "@/lib/streaming/sse-parser";
+import { parseAgentToolResultExperience } from "@/lib/agent/agui-structured-experiences";
 import { ApiService } from "./api-service";
 import { boundedAgentEvents } from "./agent-event-boundary";
 import { createAgentStreamLiveness } from "./agent-chat-liveness";
@@ -21,6 +22,14 @@ export const DEV_FINANCE_VISUAL_MODE = "finance-dev" as const;
 
 // Stop acknowledges the request before the preceding producer has released its lane.
 const BUSY_DELAYS_MS = [500, 1_500, 4_000] as const;
+/**
+ * The pod restarted under the turn (a deploy or a Spot preemption) and ended it
+ * with the typed, retryable SERVER_RESTARTING error. When no tool had started,
+ * nothing the turn did can repeat, so it is sent once more after this pause,
+ * which lets the replacement pod take the owner's route. Otherwise the person
+ * decides, from a Retry that checks history first.
+ */
+export const RESTART_RETRY_DELAY_MS = 2_000;
 
 /** Contact the owner's pod directly. A caller decides compatibility before sending a turn. */
 export async function admitsNativeCloudChat(
@@ -95,6 +104,7 @@ export async function streamNativeCloudChat(input: {
   let lastMessageId: string | undefined;
   const browserReceipts = new Set<string>();
   const deliveredDirectives = new Set<string>();
+  const deliveredStructuredResponses = new Set<string>();
   let lastLocationProposalId: string | undefined;
   let lastFollowUpsKey = "";
   let fileScheduleDelivered = false;
@@ -102,13 +112,32 @@ export async function streamNativeCloudChat(input: {
   let sentPortfolioResult = false;
   const sentPlaidRequests = new Set<string>();
   let retryIndex = 0;
+  // Per attempt: whether this attempt's run began, and whether it started any
+  // tool or client action (each is announced before it executes).
+  let attemptStarted = false;
+  let attemptActed = false;
+  let restartRetried = false;
+  const markStarted = () => {
+    attemptStarted = true;
+    if (!started) {
+      started = true;
+      handlers.onStart?.({ conversationId });
+    }
+  };
+  const restartRetry = (turn: NativeAdkTurnOutput) =>
+    !restartRetried && !attemptActed && turn.status === "error" &&
+    turn.errorCode === "SERVER_RESTARTING" && Boolean(admittedPod) && typeof request.body === "string";
   // The private pod emits this refusal before opening the run. Never resend
   // after start, on a lost response, or across a change in owner or pod.
-  const retryDelay = (turn: NativeAdkTurnOutput) =>
-    !started && !turn.sessionId && turn.status === "error" && turn.errorCode === "POD_CHAT_BUSY" &&
-    admittedPod && typeof request.body === "string"
+  const retryDelay = (turn: NativeAdkTurnOutput) => {
+    if (restartRetry(turn)) return RESTART_RETRY_DELAY_MS;
+    return !attemptStarted && !turn.sessionId && turn.status === "error" &&
+      turn.errorCode === "POD_CHAT_BUSY" && admittedPod && typeof request.body === "string"
       ? BUSY_DELAYS_MS[retryIndex] : undefined;
+  };
   const attempt = async () => {
+    attemptStarted = false;
+    attemptActed = false;
     if (active()) input.markTiming?.("wire-start");
     const response = await liveness.fetch({ ...request, signal });
     if (active()) input.markTiming?.("response-headers");
@@ -148,10 +177,7 @@ export async function streamNativeCloudChat(input: {
                   const startPayload = JSON.parse(block.data) as { sessionId?: unknown } | null;
                   if (startPayload?.sessionId === conversationId) {
                     sawStart = true;
-                    if (!started) {
-                      started = true;
-                      handlers.onStart?.({ conversationId });
-                    }
+                    markStarted();
                   }
                 } catch {
                   // Visual stream enforces start integrity.
@@ -184,6 +210,7 @@ export async function streamNativeCloudChat(input: {
                 /^[A-Za-z0-9_.-]{1,64}$/.test(payload.tool)
               ) {
                 const trace = payload.phase === "result" ? parseSafeAdkTrace(payload.adk_trace) : null;
+                attemptActed = true;
                 const toolEvent = buildNativeAdkToolEvent(payload.phase, {
                   callId: payload.callId,
                   toolName: payload.tool,
@@ -210,10 +237,8 @@ export async function streamNativeCloudChat(input: {
     const result = await readNativeAdkTurn(visualResponse, output => {
       if (!active() || retryDelay(output) !== undefined) return;
       if (output.sessionId && output.sessionId !== conversationId) throw new Error("POD_CHAT_REQUEST_INVALID");
-      if (!started && output.sessionId) {
-        started = true;
-        handlers.onStart?.({ conversationId });
-      }
+      if (output.sessionId) markStarted();
+      if (output.status === "awaiting_review") attemptActed = true;
       if (!started && output.status !== "error") throw new Error("POD_CHAT_REQUEST_INVALID");
       const {
         portfolioContext,
@@ -221,9 +246,11 @@ export async function streamNativeCloudChat(input: {
         goalPlanProposal,
         fileScheduleProposal,
         podScheduleProposal,
+        structuredToolResponses,
         followUps,
         ...visible
       } = output;
+      if (portfolioContext || plaidContext) attemptActed = true;
       if (portfolioContext && input.portfolio && !sentPortfolioResult) {
         sentPortfolioResult = true;
         handlers.onReceiptPrivate?.("portfolio");
@@ -300,6 +327,19 @@ export async function streamNativeCloudChat(input: {
         podScheduleDelivered = true;
         handlers.onPodScheduleProposal?.(podScheduleProposal);
       }
+      if (structuredToolResponses?.length) {
+        for (const item of structuredToolResponses) {
+          if (deliveredStructuredResponses.has(item.id)) continue;
+          deliveredStructuredResponses.add(item.id);
+          const experience = parseAgentToolResultExperience(
+            item.toolName,
+            item.response,
+          );
+          if (experience) {
+            handlers.onStructuredExperience?.(experience, item.id);
+          }
+        }
+      }
       if (followUps?.length) {
         const nextKey = JSON.stringify(followUps);
         if (nextKey !== lastFollowUpsKey) {
@@ -312,9 +352,10 @@ export async function streamNativeCloudChat(input: {
       const progress = browserTaskProgress(receipt, ownerId);
       if (!active() || !progress.accepted) return;
       if (sessionId !== conversationId) throw new Error("POD_CHAT_REQUEST_INVALID");
+      attemptActed = true;
       // Several frames may share a network chunk; the parser has already seen
       // start even when its aggregate visual update has not been delivered yet.
-      if (!started) { started = true; handlers.onStart?.({ conversationId }); }
+      markStarted();
       const key = JSON.stringify([receipt.invocationId, receipt.toolCallId, receipt.binding.task_id]);
       if (browserReceipts.has(key) || !active()) return;
       browserReceipts.add(key);
@@ -322,10 +363,8 @@ export async function streamNativeCloudChat(input: {
     }, input.locationChatReview, (directive, sessionId) => {
       if (!active()) return;
       if (sessionId !== conversationId) throw new Error("POD_CHAT_REQUEST_INVALID");
-      if (!started) {
-        started = true;
-        handlers.onStart?.({ conversationId });
-      }
+      attemptActed = true;
+      markStarted();
       if (!active() || deliveredDirectives.has(directive.id)) return;
       deliveredDirectives.add(directive.id);
       if (directive.payload.type === "gmail.create_todos") {
@@ -359,7 +398,12 @@ export async function streamNativeCloudChat(input: {
       const delay = retryDelay(result);
       if (delay === undefined) return result;
       liveness.stop();
-      retryIndex++;
+      if (restartRetry(result)) {
+        restartRetried = true;
+        handlers.onStreamHealth?.({ kind: "moving" });
+      } else {
+        retryIndex++;
+      }
       await waitForOwnerPod(delay, signal);
     }
     throw new DOMException("Agent turn cancelled", "AbortError");

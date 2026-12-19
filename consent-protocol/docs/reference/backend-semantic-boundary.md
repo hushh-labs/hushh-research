@@ -209,6 +209,22 @@ These paths should remain deterministic by design:
   left without the call or answer it preceded. Replayed, the model copied `ask_email_agent({})` for every
   later mail request (UAT, 2026-10-29). Stored history keeps its redaction. Each
   request that loses parts logs `one.history_hygiene removed=<n>`, a count only.
+- root One tool surface: `one_adk/tool_scoping.py` declares a fixed core set on
+  every model call and adds a tool family (one per connector or product area)
+  only from session state: a tool of that family was called in this
+  conversation, One called `load_tools` naming it or loaded its domain skill,
+  or the typed `connectorContinuation` provider marks a just-connected
+  connector. Large connectors split into read and write families (a read never
+  declares writes); a connected Workspace connector keeps one front-door entry
+  tool declared with the core. It never
+  reads the person's words; the keyword packs it replaced are retired. The
+  family list is stored per conversation (`hussh:one_tool_families`), only
+  grows, and is emitted core first then families in join order, so the cached
+  prefix changes at most once per family. Only declarations are scoped: every
+  tool stays callable, and consent, owner and confirm-before-write checks stay
+  in tool execution. Live audio keeps its connect-time list. Accuracy gate:
+  `consent-protocol/scripts/eval_one_tool_surface.py` (30 fixed prompts, any new wrong first
+  tool blocks); size: `consent-protocol/scripts/measure_one_tool_surface.py`.
 
 These are safety and infrastructure concerns, not semantic classification concerns.
 
@@ -1671,7 +1687,7 @@ agent is added.
   1. Model-declared capability gating in `live_run_config` (avoiding
      unsupported provider handshake fields on Vertex AI).
   2. Placement admission in `live_placement` (Vertex AI on Google Cloud BYOC
-     and Confidential Sandbox; explicit `voice_disabled` on Azure and AWS pods).
+     and Private Sandbox; explicit `voice_disabled` on Azure and AWS pods).
   3. Per-tool consent re-verification (`LiveConsentBoundaryPlugin`), per-turn
      CaMeL untrusted-read provenance blocking (`LiveCaMeLTaintPlugin`, keeping
      `tools` immutable for Vertex prefix caching), deterministic outcome

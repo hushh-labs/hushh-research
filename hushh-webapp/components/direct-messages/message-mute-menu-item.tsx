@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Bell, BellOff } from "@/components/icons";
+import { Bell, BellOff, Star } from "@/components/icons";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import {
   isValidatedAuthSessionOwnerCurrent,
@@ -14,48 +14,68 @@ import {
   subscribeVaultSessionEpoch,
 } from "@/lib/vault/session-epoch";
 import { DirectMessagePreferencesService } from "@/lib/services/direct-message-preferences-service";
+import { morphyToast } from "@/lib/morphy-ux/morphy";
 
-type State = { scope: object; phase: "loading" | "saving" | "ready" | "error" | "retired"; muted?: boolean };
+type State = { scope: object; phase: "loading" | "saving" | "ready" | "error" | "retired"; muted?: boolean; favorite?: boolean };
 
 /** Mounted only in the open chat menu; reopening always confirms current server state. */
-export function MessageMuteMenuItem({ ownerId, conversationId, getIdToken }: {
+export function MessageMuteMenuItem({ ownerId, conversationId, getIdToken, initialMuted, onMutedChanged, onFavoriteChanged }: {
   ownerId: string;
   conversationId: string;
   getIdToken: () => Promise<string>;
+  initialMuted?: boolean;
+  onMutedChanged?: (muted: boolean) => void;
+  onFavoriteChanged?: (favorite: boolean) => void;
 }) {
   const scope = useMemo(() => ({ ownerId, conversationId }), [ownerId, conversationId]);
   const latestScope = useRef(scope); latestScope.current = scope;
   const token = useRef(getIdToken); token.current = getIdToken;
-  const request = useRef<{ controller: AbortController; pending: boolean } | null>(null);
-  const [state, setState] = useState<State>({ scope, phase: "loading" });
-  const perform = useCallback(async (muted?: boolean) => {
-    if (request.current?.pending) return;
+  const onMutedChangedRef = useRef(onMutedChanged); onMutedChangedRef.current = onMutedChanged;
+  const favoriteChanged = useRef(onFavoriteChanged); favoriteChanged.current = onFavoriteChanged;
+  const hasInitialMuted = typeof initialMuted === "boolean";
+  const request = useRef<{ controller: AbortController; pending: boolean; write: boolean } | null>(null);
+  const [state, setState] = useState<State>(() =>
+    hasInitialMuted ? { scope, phase: "ready", muted: initialMuted } : { scope, phase: "loading" },
+  );
+  const perform = useCallback(async (muted?: boolean, favorite?: boolean) => {
+    const isWrite = muted !== undefined || favorite !== undefined;
+    if (request.current?.pending && (!isWrite || request.current.write)) return;
     const owner = snapshotValidatedAuthSessionOwner();
     if (!owner || owner.userId !== scope.ownerId) {
       setState({ scope, phase: "retired" }); return;
     }
     const epoch = snapshotVaultSessionEpoch();
-    const lease = { controller: new AbortController(), pending: true };
+    const lease = { controller: new AbortController(), pending: true, write: isWrite };
     request.current?.controller.abort();
     request.current = lease;
     const current = () => request.current === lease && latestScope.current === scope
       && isValidatedAuthSessionOwnerCurrent(owner) && isVaultSessionEpochCurrent(epoch);
-    setState({ scope, phase: muted === undefined ? "loading" : "saving" });
+    if (isWrite || !hasInitialMuted) {
+      setState(previous => ({ scope, phase: !isWrite ? "loading" : "saving",
+        ...(previous.scope === scope ? { muted: previous.muted, favorite: previous.favorite } : {}) }));
+    }
     try {
       const idToken = await token.current();
       if (!current()) return;
       const input = { idToken, conversationId: scope.conversationId, signal: lease.controller.signal, isCurrent: current };
-      const value = await (muted === undefined
-        ? DirectMessagePreferencesService.get(input)
-        : DirectMessagePreferencesService.setMuted({ ...input, muted }));
-      if (current()) setState({ scope, phase: "ready", muted: value.muted });
+      const value = await (muted !== undefined ? DirectMessagePreferencesService.setMuted({ ...input, muted })
+        : favorite !== undefined ? DirectMessagePreferencesService.setFavorite({ ...input, favorite })
+        : DirectMessagePreferencesService.get(input));
+      if (current()) {
+        setState({ scope, phase: "ready", muted: value.muted, favorite: value.favorite });
+        onMutedChangedRef.current?.(value.muted);
+        if (muted !== undefined) {
+          morphyToast.success(value.muted ? "Chat muted" : "Chat unmuted");
+        }
+        if (favorite !== undefined && typeof value.favorite === "boolean") favoriteChanged.current?.(value.favorite);
+      }
     } catch {
       // A failed response may follow an accepted write: read again before another toggle.
       if (current()) setState({ scope, phase: "error" });
     } finally {
       lease.pending = false;
     }
-  }, [scope]);
+  }, [scope, hasInitialMuted]);
 
   useEffect(() => {
     const retire = () => {
@@ -71,13 +91,17 @@ export function MessageMuteMenuItem({ ownerId, conversationId, getIdToken }: {
     };
   }, [scope, perform]);
 
-  const value = state.scope === scope ? state : { scope, phase: "loading" as const };
+  const value = state.scope === scope
+    ? state
+    : hasInitialMuted
+      ? { scope, phase: "ready" as const, muted: initialMuted }
+      : { scope, phase: "loading" as const };
   const ready = value.phase === "ready";
   const Icon = value.muted ? BellOff : Bell;
   const label = ready ? value.muted ? "Unmute chat" : "Mute chat"
-    : value.phase === "loading" ? "Checking notifications…"
-    : value.phase === "saving" ? "Saving notifications…"
-    : value.phase === "error" ? "Retry chat notifications" : "Chat settings unavailable";
+    : value.phase === "loading" ? "Checking chat settings…"
+    : value.phase === "saving" ? "Saving chat settings…"
+    : value.phase === "error" ? "Retry chat settings" : "Chat settings unavailable";
   return <>
     <DropdownMenuItem disabled={!ready && value.phase !== "error"}
       data-voice-control-id="messages-people-mute-chat"
@@ -87,8 +111,10 @@ export function MessageMuteMenuItem({ ownerId, conversationId, getIdToken }: {
       }}>
       <Icon className="size-4" aria-hidden="true" /> {label}
     </DropdownMenuItem>
-    {value.phase === "error" ? <p role="status" className="m-0 max-w-60 px-2 py-1 text-xs text-muted-foreground">
-      Notifications could not be confirmed. Try again.
-    </p> : null}
+    <DropdownMenuItem disabled={!ready || value.favorite === undefined}
+      onSelect={event => { event.preventDefault(); if (ready && value.favorite !== undefined) void perform(undefined, !value.favorite); }}>
+      <Star className="size-4" aria-hidden="true" /> {value.favorite === undefined
+        ? ready ? "Favorites unavailable" : "Favorites" : value.favorite ? "Remove from favorites" : "Add to favorites"}
+    </DropdownMenuItem>
   </>;
 }

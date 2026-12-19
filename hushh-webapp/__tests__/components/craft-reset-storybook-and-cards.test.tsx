@@ -77,7 +77,7 @@ describe("Core design system craft reset & Reference-Design Storybook", () => {
     expect(screen.getByTestId("storybook-controls-bar")).toBeVisible();
     expect(screen.getByText("Sleek Global Button Scale & Toolbar Alignment")).toBeVisible();
     expect(screen.getByText("Universal Raised-Cosine Progressive Mask Fade")).toBeVisible();
-    expect(screen.getByText("Living Confidential Sandbox Hero Card")).toBeVisible();
+    expect(screen.getByText("Living Private Sandbox Hero Card")).toBeVisible();
     expect(screen.getByText("Compact Tactile Shared-Access & Settlement Cards")).toBeVisible();
     expect(screen.getByText("Tabular Metric Strip & Brokerage Holdings Table")).toBeVisible();
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  clashesFor, freeWindows, layoutTimeline, slotWithin, timelineFocusMinute, timelineScrollTop, windowFitting,
+  clashesFor, freeWindows, hourLabel, layoutTimeline, slotWithin, timelineFocusMinute, timelineScrollTop, windowFitting,
 } from "@/lib/calendar/calendar-timeline-model";
 import { occurrenceKey } from "@/lib/calendar/calendar-schedule-model";
 import type { CalendarBoardDay, CalendarEventSummary } from "@/lib/services/google-calendar-service";
@@ -13,14 +13,21 @@ describe("Schedule day timeline layout", () => {
   const zone = "Asia/Kolkata";
   const date = "2026-12-17";
 
-  it("keeps the 7 AM to 11 PM range, and widens it only for a meeting outside it", () => {
+  it("always draws the whole day, 12 AM to the closing midnight, whatever the meetings are", () => {
     const quiet = layoutTimeline([meeting("standup", "2026-12-17T10:00:00+05:30", "2026-12-17T10:30:00+05:30")], date, zone, 0, "2026-12-18");
-    expect([quiet.startHour, quiet.endHour]).toEqual([7, 23]);
+    expect([quiet.startHour, quiet.endHour, quiet.height]).toEqual([0, 24, 24 * 80]);
+    const empty = layoutTimeline([], date, zone, 0, "2026-12-18");
+    expect([empty.startHour, empty.endHour]).toEqual([0, 24]);
     const wide = layoutTimeline([
-      meeting("early", "2026-12-17T06:30:00+05:30", "2026-12-17T07:00:00+05:30"),
+      meeting("early", "2026-12-17T00:30:00+05:30", "2026-12-17T01:00:00+05:30"),
       meeting("late", "2026-12-17T23:00:00+05:30", "2026-12-17T23:30:00+05:30"),
     ], date, zone, 0, "2026-12-18");
-    expect([wide.startHour, wide.endHour]).toEqual([6, 24]);
+    expect([wide.startHour, wide.endHour]).toEqual([0, 24]);
+    // The 3 AM meeting sits 3.5 hours down a 24 hour plot.
+    const night = layoutTimeline([meeting("night", "2026-12-17T03:30:00+05:30", "2026-12-17T04:00:00+05:30")], date, zone, 0, "2026-12-18");
+    expect(night.blocks[0]!.startMinute).toBe(3 * 60 + 30);
+    expect(hourLabel(0)).toBe("12 AM");
+    expect(hourLabel(23)).toBe("11 PM");
   });
 
   it("opens on the next meeting that has not ended, else the clock, else 8 AM, so a late meeting is never hunted for", () => {
@@ -35,8 +42,9 @@ describe("Schedule day timeline layout", () => {
     const over = layoutTimeline(evening, date, zone, instant("2026-12-17T23:45:00+05:30"), date);
     expect(timelineFocusMinute(over, { date, today: date, now: instant("2026-12-17T23:45:00+05:30"), zone })).toBe(23 * 60 + 45);
     // Scrolling leaves a short lead above the minute and never goes negative.
-    expect(timelineScrollTop(day, 23 * 60)).toBe(16 * 80 - 28);
-    expect(timelineScrollTop(day, 7 * 60)).toBe(0);
+    expect(timelineScrollTop(day, 23 * 60)).toBe(23 * 80 - 28);
+    expect(timelineScrollTop(day, 0)).toBe(0);
+    expect(timelineScrollTop(day, 7 * 60)).toBe(7 * 80 - 28);
   });
 
   it("puts overlapping meetings side by side and leaves a following meeting full width", () => {

@@ -114,3 +114,11 @@
   .item { border: 1px solid CanvasText; }
   .item[data-variant="solid"] { background: Highlight; color: HighlightText; }
 }
+
+/* The loading card: the timeline's own frame, rules where the hour rules sit, and two muted blocks. */
+.loadingPlot { position: relative; height: 100%; margin-left: 52px; }
+.loadingRule { position: absolute; left: 0; right: 0; height: 1px; background: var(--tl-rule); }
+.loadingBlock { position: absolute; left: var(--tl-gutter); right: 12%; border-radius: 10px; background: var(--tl-rule); opacity: .8; }
+@media (prefers-reduced-motion: no-preference) { .loadingBlock { animation: tlPulse 1.4s ease-in-out infinite; } }
+@keyframes tlPulse { 50% { opacity: .45; } }
+@media (max-width: 540px) { .loadingPlot { margin-left: 44px; } }

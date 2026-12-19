@@ -274,6 +274,17 @@ export function nativeActionReview(actionId: string, slots: Record<string, unkno
       details: [{ label: "Message", value: message.body }],
     };
   }
+  if (actionId === "circle_chat.send") {
+    const circleId = text(slots.circleId ?? slots.circle_id);
+    const circleName = text(slots.circleName ?? slots.circle_name);
+    const body = text(slots.body);
+    if (circleId && circleName && body) {
+      return {
+        summary: `Send a message to ${circleName}?`,
+        details: [{ label: "Message", value: body }],
+      };
+    }
+  }
   const navigation = chatNavigation(actionId, slots);
   if (navigation?.kind === "new") {
     return {

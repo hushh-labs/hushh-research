@@ -124,7 +124,7 @@ describe("Top app bar responsive contract", () => {
     expect(providers).toContain("const topShellScrollResetKey =");
     expect(providers).toContain("topShellModel.tabs.activeValue");
     expect(providers).toContain("useScrollReset(topShellScrollResetKey");
-    expect(providers).toContain("}, [topShellScrollResetKey]);");
+    expect(providers).toContain("useRevealBottomChromeOnNavigation(topShellScrollResetKey, profilePaneOpen);");
     expect(providers).not.toContain("<TopAppBar />");
   });
 
@@ -211,6 +211,14 @@ describe("Top app bar responsive contract", () => {
     expect(source).toContain('data-testid="top-app-bar-nav-slot"');
     expect(source).toContain("resolveCommonRouteBreadcrumb");
     expect(source).not.toContain("AgentSectionDropdown");
+  });
+
+  it("draws no back arrow on a tab root", () => {
+    const source = read("components/app-ui/top-app-bar.tsx");
+
+    expect(source).toContain("showsTopShellBackArrow(normalizedPathname, topShellBreadcrumb)");
+    expect(source).toContain("{showBackArrow ? (");
+    expect(source).not.toContain("{topShellBreadcrumb && !topShellBreadcrumb.hideBack ? (");
   });
 
   it("renders the One home brand in the left slot without duplicating navigation", () => {

@@ -272,7 +272,7 @@ describe("PuppyOneSurface when it is not the surface on screen", () => {
     expect(mocks.fetchPuppyResources).not.toHaveBeenCalled();
   });
 
-  it.each([true, false])("opens the private chat for an eligible Confidential Sandbox (localhost=%s)", async (localHost) => {
+  it.each([true, false])("opens the private chat for an eligible Private Sandbox (localhost=%s)", async (localHost) => {
     mocks.localHost = localHost;
     mocks.hosting.mockResolvedValueOnce({ hostingMode: "hussh_pods", deploymentTarget: "ace",
       state: "active", hushhId: "ha1_owner", puppySandboxRelayEnabled: true });

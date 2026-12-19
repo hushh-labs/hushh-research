@@ -19,7 +19,7 @@ The [system overview](../system.md) owns the end-to-end sovereign system topolog
 | [Files and documents](files.md) | Encrypted personal document library (`4 MiB` CAS chunks) and bounded processing workflows |
 | [Connected services](connections.md) | Multi-account OAuth and MCP connectors behind stateless multi-replica Sentinel egress |
 | [Sharing and MCP](sharing.md) | Unified Zero-Knowledge Information Exchange, single-item Secrets sharing, escrow, and `@hushh/mcp` |
-| [Hosting and lifecycle](hosting.md) | Single-container `hussh` Confidential Sandbox (GKE Autopilot), BYOC (GCP/Azure), and Local Puppy |
+| [Hosting and lifecycle](hosting.md) | Single-container `hussh` Private Sandbox (GKE Autopilot), BYOC (GCP/Azure), and Local Puppy |
 | [Browser](browser.md) | Owner-supervised Chromium with direct takeover, saved Secrets login leases, and immediate stop |
 | [Puppy](puppy.md) | End-to-end sealed local-computer model relay via Edge Gateway WebSocket |
 | [Finance specialist](finance.md) | `Kai` financial analysis, provenance guarantees, and explicit degraded-state reporting |

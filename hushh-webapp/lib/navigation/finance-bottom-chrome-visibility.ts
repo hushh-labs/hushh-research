@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useSyncExternalStore } from "react";
 
 const MIN_SCROLL_Y_FOR_SHOW = 10;
 const JITTER_DELTA_PX = 0.2;
@@ -440,6 +440,40 @@ export function resetKaiBottomChromeVisibility(): void {
   // on it, so the page's own first scroll cannot hide the chrome.
   lastUserScrollInputAt = Number.NEGATIVE_INFINITY;
   emit();
+}
+
+/**
+ * A tab change, or Profile closing back onto a tab, starts a new screen: the
+ * tab bar is shown, whatever the previous screen's scroll left it at.
+ *
+ * The retained tab deck moves the scroll-root marker between panes that all
+ * stay mounted, so no node is replaced and the root observer never fires. The
+ * listener stayed on the pane the person left; the next tab's scroll then
+ * drove nothing and the chrome held its old hidden state. Rebind first, then
+ * reveal.
+ */
+export function revealKaiBottomChromeForNavigation(): void {
+  if (scrollListenerAttached && resolveScrollTarget() !== activeScrollTarget) {
+    // Rebinding resets the state and re-seeds it from the new root.
+    attachScrollListener();
+    return;
+  }
+  resetKaiBottomChromeVisibility();
+}
+
+/**
+ * Reveals the tab bar before the browser paints the destination of a
+ * navigation (`navigationKey`) and when an overlay over the current tab closes.
+ * A layout effect, so the first frame a person sees already has the bar.
+ */
+export function useRevealBottomChromeOnNavigation(
+  navigationKey: string,
+  overlayOpen: boolean,
+): void {
+  useLayoutEffect(() => {
+    if (overlayOpen) return;
+    revealKaiBottomChromeForNavigation();
+  }, [navigationKey, overlayOpen]);
 }
 
 /** Reveal the shell after a control activates or a voice action requires it. */

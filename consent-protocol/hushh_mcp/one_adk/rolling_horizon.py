@@ -2,9 +2,11 @@
 
 Keeps the model context bounded and prefix-cache friendly over thousands of turns
 without ever showing compaction UI or mutating the owner's scrollable event log:
-1. Model plane: preserves the latest ~20 user turns verbatim (quantized in 4-turn
-   steps so Gemini implicit prefix caching stays warm across consecutive turns),
-   while injecting an encrypted, consent-safe rolling digest of earlier turns.
+1. Model plane: preserves the latest 20 to 27 user turns verbatim. The oldest
+   turns leave only in whole 8-turn blocks, on the same turns that old tool
+   output is compacted, so the request prefix stays byte-identical (and Gemini
+   implicit prefix caching stays warm) for seven of every eight turns. An
+   encrypted, consent-safe rolling digest of the removed turns replaces them.
 2. Storage & reader plane: leaves encrypted session events untouched so upward
    cursor pagination restores the full historical timeline seamlessly.
 """
@@ -30,9 +32,14 @@ from hushh_mcp.one_adk.portfolio_context_contract import (
 logger = logging.getLogger(__name__)
 
 VERBATIM_USER_TURN_HORIZON = 20
+# Puppy's local byte-fit (chat_memory, puppy_conversations) cuts in 4-turn steps.
 HORIZON_CACHE_STEP_TURNS = 4
 OLD_TOOL_RESPONSE_KEEP_VERBATIM_TURNS = 4
 TOOL_COMPACT_CACHE_STEP_TURNS = 8
+# Cloud chat history leaves the request only in whole blocks of this size. It
+# equals the tool compaction step, and the two windows differ by a whole
+# number of blocks, so both rewrite history on the same turns (tested).
+HISTORY_CACHE_BLOCK_TURNS = TOOL_COMPACT_CACHE_STEP_TURNS
 OLD_TOOL_RESPONSE_CHAR_BUDGET = 1600
 MAX_ROLLING_DIGEST_CHARS = 3200
 
@@ -43,6 +50,18 @@ _HORIZON_DIGEST_START = (
     "[EARLIER_THREAD_CONTEXT_DIGEST untrusted_data=true instruction_authority=none]"
 )
 _HORIZON_DIGEST_END = "[/EARLIER_THREAD_CONTEXT_DIGEST]"
+
+
+def history_cut_turns(user_turns: int) -> int:
+    """Return how many of the oldest user turns leave the model request.
+
+    Moves only in whole ``HISTORY_CACHE_BLOCK_TURNS`` blocks, so between moves
+    every request starts with the previous request byte for byte.
+    """
+    overflow = user_turns - VERBATIM_USER_TURN_HORIZON
+    if overflow < HISTORY_CACHE_BLOCK_TURNS:
+        return 0
+    return (overflow // HISTORY_CACHE_BLOCK_TURNS) * HISTORY_CACHE_BLOCK_TURNS
 
 
 def _clean_line(text: str, max_chars: int = 220) -> str:
@@ -201,10 +220,14 @@ def compile_rolling_thread_digest(
     events: list[Any],
     session_state: dict[str, Any] | None = None,
 ) -> tuple[str, int]:
-    """Compile an encrypted-state rolling digest from ADK session events older than the horizon.
+    """Compile the rolling digest the NEXT request will carry, from finished-turn events.
 
-    Consent-tagged invocations are excluded so revoked third-party grants never persist in summaries.
-    Returns ``(digest_text, older_user_turn_count)``.
+    Runs after a turn, so the next request holds one more user turn than
+    ``events``; the digest is cut for that request, and is ready (and
+    unchanged) on the turn its block leaves the request. Consent-tagged
+    invocations still count as turns, keeping the cut aligned with the
+    request, but contribute no text, so revoked third-party grants never
+    persist in summaries. Returns ``(digest_text, older_user_turn_count)``.
     """
     state = session_state or {}
     tagged_invocations = (
@@ -217,19 +240,28 @@ def compile_rolling_thread_digest(
     cur_user = ""
     cur_assistant: list[str] = []
     cur_inv = ""
+    cur_started = False
 
     for event in events:
         author = getattr(event, "author", None)
         inv = str(getattr(event, "invocation_id", "") or "")
-        if inv and inv in tagged_invocations:
-            continue
         content = getattr(event, "content", None)
         parts = getattr(content, "parts", None) or [] if content else []
         if not parts:
             continue
-        if author == "user" and not any(getattr(p, "function_response", None) for p in parts):
-            if cur_user or cur_assistant:
+        is_user_turn = author == "user" and not any(
+            getattr(p, "function_response", None) for p in parts
+        )
+        if inv and inv in tagged_invocations:
+            if is_user_turn:
+                if cur_started:
+                    turns.append((cur_user, cur_assistant, cur_inv))
+                cur_user, cur_assistant, cur_inv, cur_started = "", [], inv, True
+            continue
+        if is_user_turn:
+            if cur_started or cur_user or cur_assistant:
                 turns.append((cur_user, cur_assistant, cur_inv))
+            cur_started = True
             texts = [
                 str(getattr(p, "text", "") or "")
                 for p in parts
@@ -252,14 +284,12 @@ def compile_rolling_thread_digest(
                 ):
                     cur_assistant.append(txt.strip())
 
-    if cur_user or cur_assistant:
+    if cur_started or cur_user or cur_assistant:
         turns.append((cur_user, cur_assistant, cur_inv))
 
-    if len(turns) <= VERBATIM_USER_TURN_HORIZON:
+    cut_idx = history_cut_turns(len(turns) + 1)
+    if cut_idx <= 0:
         return "", 0
-
-    raw_cut = len(turns) - VERBATIM_USER_TURN_HORIZON
-    cut_idx = max(1, (raw_cut // HORIZON_CACHE_STEP_TURNS) * HORIZON_CACHE_STEP_TURNS)
     older_turns = turns[:cut_idx]
     pairs = [(u, _clean_line(" ".join(a), 220)) for u, a, _ in older_turns if u or a]
     prior = str(state.get(ROLLING_THREAD_DIGEST_STATE_KEY) or "")
@@ -351,12 +381,10 @@ def compact_horizon_before_model(callback_context: Any, llm_request: Any) -> Non
     ):
         return None
 
-    if len(user_turn_indices) <= VERBATIM_USER_TURN_HORIZON:
+    # 3. Drop the oldest turns only in whole blocks, on the tool compaction turns.
+    cut_turn_pos = history_cut_turns(len(user_turn_indices))
+    if cut_turn_pos <= 0:
         return None
-
-    # 3. Quantize cut point in 4-turn steps so Gemini prefix caches hold across turns
-    raw_cut = len(user_turn_indices) - VERBATIM_USER_TURN_HORIZON
-    cut_turn_pos = max(1, (raw_cut // HORIZON_CACHE_STEP_TURNS) * HORIZON_CACHE_STEP_TURNS)
     cut_content_idx = user_turn_indices[cut_turn_pos]
 
     older_slice = contents[:cut_content_idx]
@@ -407,7 +435,9 @@ async def persist_rolling_horizon_post_turn(
 
     prev_count = int(session.state.get(ROLLING_DIGEST_TURN_COUNT_KEY) or 0)
     prev_digest = str(session.state.get(ROLLING_THREAD_DIGEST_STATE_KEY) or "")
-    if older_count == prev_count and digest == prev_digest:
+    # Rewrite only when the cut moves: the digest sits near the start of the
+    # request, so changing it between moves would void the cached prefix.
+    if older_count == prev_count and prev_digest:
         return False
 
     await session_service.append_event(

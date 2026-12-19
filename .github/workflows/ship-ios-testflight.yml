@@ -1082,3 +1082,16 @@ jobs:
           for name in ('asc.p8', 'asc-beta-review-contact.json', 'asc-beta-review-notes.txt'):
               pathlib.Path(os.environ['RUNNER_TEMP'], name).unlink(missing_ok=True)
           PY
+
+  release-control-center:
+    name: Sync Release Control Center
+    needs: [ship, distribute, resume]
+    if: always()
+    permissions:
+      contents: read
+      id-token: write
+      issues: write
+    uses: ./.github/workflows/release-control-center-sync.yml
+    with:
+      testflight_version: ${{ needs.ship.result == 'success' && inputs.dry_run != true && needs.ship.outputs.marketing_version || '' }}
+      testflight_build: ${{ needs.ship.result == 'success' && inputs.dry_run != true && needs.ship.outputs.build_number || '' }}

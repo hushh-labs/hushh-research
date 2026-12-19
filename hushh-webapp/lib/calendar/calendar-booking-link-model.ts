@@ -53,8 +53,12 @@ export function linkIsShareable(link: Link) {
     && (!link.event.max_uses || link.uses < link.event.max_uses);
 }
 
+/** A link made since short addresses began carries a 10 character id, shared as /b/<id>. */
+const SHORT_LINK_ID = /^[A-Za-z0-9_-]{10}$/;
+
 export function linkAddress(link: Link) {
-  return link.url?.startsWith("https://") ? link.url : bookingUrl(link.public_token);
+  if (link.url?.startsWith("https://")) return link.url;
+  return SHORT_LINK_ID.test(link.id) ? `${window.location.origin}/b/${link.id}` : bookingUrl(link.public_token);
 }
 
 /**
