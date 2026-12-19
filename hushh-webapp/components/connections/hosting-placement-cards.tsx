@@ -9,6 +9,7 @@ import { PodCloudBadge } from "@/components/connections/hussh-pods-cloud-card";
 import { hostedPodProvider } from "@/lib/one/owner-cloud";
 import {
   AZURE_OWN_CLOUD_NOTE,
+  FIRST_RUN_HOSTED_NOTE,
   OWN_CLOUD_TRUST_NOTE,
   PRIVATE_SANDBOX_TRUST_NOTE,
 } from "@/lib/one/private-sandbox-copy";
@@ -50,6 +51,7 @@ export function hostingOptionsFor({
   ownCloudAvailable,
   ownCloudComingSoon = false,
   pooledSandboxAvailable = isSandboxChoiceEnabled(),
+  firstRun = false,
 }: {
   azureSelectable: boolean;
   hostedUnderMaintenance: boolean;
@@ -57,6 +59,8 @@ export function hostingOptionsFor({
   /** This build has not opened Bring your own cloud yet; the card stays, disabled. */
   ownCloudComingSoon?: boolean;
   pooledSandboxAvailable?: boolean;
+  /** First-run setup describes the hosted tier in plain words (UAT-04). */
+  firstRun?: boolean;
 }): HostingChoiceOption[] {
   const ownSelectable = ownCloudAvailable && !ownCloudComingSoon;
   const ownOption: HostingChoiceOption = {
@@ -83,7 +87,7 @@ export function hostingOptionsFor({
         value: "hosted",
         icon: DedicatedHostingRowIcon,
         title: "Hussh Private Sandbox",
-        description: PRIVATE_SANDBOX_TRUST_NOTE,
+        description: firstRun ? FIRST_RUN_HOSTED_NOTE : PRIVATE_SANDBOX_TRUST_NOTE,
         supporting: <GoogleCloudLogo decorative className="h-4 w-auto" />,
         supportingDecorative: true,
         unavailable: false,
