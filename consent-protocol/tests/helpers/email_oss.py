@@ -9,9 +9,11 @@ from hushh_mcp.services.email_oss.runtime import EmailAgentRuntime
 class ToolModel(FakeMessagesListChatModel):
     seen: list = Field(default_factory=list)
     bound_tools: list[str] = Field(default_factory=list)
+    tool_choices: list = Field(default_factory=list)
 
     def bind_tools(self, tools, **kwargs):
         self.bound_tools = [tool.name for tool in tools]
+        self.tool_choices.append(kwargs.get("tool_choice"))
         return self
 
     def _generate(self, messages, stop=None, run_manager=None, **kwargs):
