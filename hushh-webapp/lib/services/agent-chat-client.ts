@@ -2638,7 +2638,16 @@ async function streamAgentChatAttempt(input: {
       const detach = () => { detached = true; transportAbort.abort(); };
       const cancel = () => {
         if (input.signal?.reason === AGENT_TURN_DETACH_REASON) detach();
-        else transportAbort.abort();
+        else {
+          if (input.signal?.reason !== AGENT_TURN_STOP_SENT_REASON && ownerSessionCurrent()) {
+            // Best-effort idempotent cancel in case the request already reached the pod
+            // before onStart (or if aborted without a queue-owned stop).
+            void createQueuedInputPorts(() => input.vaultOwnerToken, ownerSessionCurrent)
+              .stop(threadId)
+              .catch(() => undefined);
+          }
+          transportAbort.abort();
+        }
       };
       const unregister = registerAttachedAgentTurn({ ownerId: input.userId, conversationId: threadId, detach });
       input.signal?.addEventListener("abort", cancel, { once: true });
@@ -2997,14 +3006,27 @@ async function streamAgentChatAttempt(input: {
     }
   }));
   let stopRequest: Promise<void> | null = null;
-  const stopOnServer = () => {
+  let bestEffortStopSent = false;
+  const stopOnServer = (options?: { bestEffort?: boolean }) => {
     if (!ownerSessionCurrent()) return Promise.resolve();
+    const bestEffort = options?.bestEffort === true;
+    if (stopRequest) return stopRequest;
+    if (bestEffort) {
+      if (bestEffortStopSent) return Promise.resolve();
+      bestEffortStopSent = true;
+      return createQueuedInputPorts(() => input.vaultOwnerToken, ownerSessionCurrent)
+        .stop(threadId)
+        .then(() => undefined)
+        .catch(() => undefined);
+    }
     return stopRequest ??= createQueuedInputPorts(() => input.vaultOwnerToken, ownerSessionCurrent)
-    .stop(threadId).then((receipt) => { if (!receipt.stopped) throw new Error(); }).catch(() => {
-      if (!ownerSessionCurrent()) return;
-      failure = new Error("Could not confirm that One stopped. Reconnect before continuing.");
-      handlers.onError?.(failure.message);
-    });
+      .stop(threadId)
+      .then((receipt) => { if (!receipt.stopped) throw new Error(); })
+      .catch(() => {
+        if (!ownerSessionCurrent()) return;
+        failure = new Error("Could not confirm that One stopped. Reconnect before continuing.");
+        handlers.onError?.(failure.message);
+      });
   };
   const startedAtMs = Date.now();
   let settleTerminalRun: (() => void) | null = null;
@@ -3030,7 +3052,9 @@ async function streamAgentChatAttempt(input: {
     handlers.onError?.(failure.message);
     finishTerminalRun();
   };
-  const POD_CHAT_BUSY_RETRY_DELAYS_MS = [150, 350, 750] as const;
+  // Match native cloud chat's 6 s busy-retry budget across 3 retries (4 attempts)
+  // so an immediate follow-up turn after Stop settles cleanly without POD_CHAT_BUSY.
+  const POD_CHAT_BUSY_RETRY_DELAYS_MS = [500, 1_500, 4_000] as const;
   const isPodChatBusySignal = (candidate: unknown): boolean => {
     if (!candidate) return false;
     if (typeof candidate === "string") {
@@ -4258,7 +4282,13 @@ async function streamAgentChatAttempt(input: {
     // Detaching keeps the server turn. A queue-owned Stop already sent the
     // cancellation. Repeating it could stop a later turn in the same thread.
     if (input.signal?.reason === AGENT_TURN_DETACH_REASON) detached = true;
-    else if (input.signal?.reason !== AGENT_TURN_STOP_SENT_REASON) void stopOnServer();
+    else if (input.signal?.reason !== AGENT_TURN_STOP_SENT_REASON) {
+      // Before RUN_STARTED (or any server event), the server may not have
+      // registered a run yet. Abort the in-flight fetch locally and send a
+      // best-effort idempotent cancel without surfacing a false stop error.
+      const hasServerRun = runStarted || serverEvents > 0;
+      void stopOnServer({ bestEffort: !hasServerRun });
+    }
     liveness.stop();
     agent.abortRun();
     finishTerminalRun();

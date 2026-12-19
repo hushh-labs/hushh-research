@@ -279,6 +279,19 @@ class QueuedInputRegistry:
         with self._lock:
             return any(settled_key == key for (settled_key, _) in self._settled)
 
+    def has_other_owner_conversation(self, owner_id: str, conversation_id: str) -> bool:
+        """True when another owner holds an active or settled run for ``conversation_id``."""
+        with self._lock:
+            if any(
+                key_owner != owner_id and key_conv == conversation_id and runs
+                for (key_owner, key_conv), runs in self._inboxes.items()
+            ):
+                return True
+            return any(
+                key_owner != owner_id and key_conv == conversation_id
+                for ((key_owner, key_conv), _) in self._settled
+            )
+
     # ── run-side operations ──────────────────────────────────────────────────
     def drain(self, owner_id: str, conversation_id: str, run_id: str) -> list[_Item]:
         key = (owner_id, conversation_id)
