@@ -36,6 +36,10 @@ async function chatMemoryPorts() {
     import("@/lib/services/secure-durable-resource-service"),
     import("@/lib/agent/chat-memory-rewrite"),
   ]);
+  // Saves wait until the hosting is known; these cases cover the classic own-cloud document.
+  vi.spyOn(ApiService, "getPersonalAgentStatusForRouting").mockResolvedValue({
+    hostingMode: "byoc", deploymentTarget: "cloud_run", state: "active",
+  } as never);
   let revision = 0;
   let pending: { messages: ChatMemoryMessage[] } | null = null;
   let memory = {

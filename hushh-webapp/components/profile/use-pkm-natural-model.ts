@@ -70,6 +70,8 @@ import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
 import { useReviewerPkmProof } from "@/lib/testing/use-reviewer-pkm-proof";
 import { useVault } from "@/lib/vault/vault-context";
 
+import { resolveMemoryFormat } from "@/lib/pkm/memory-format";
+import { downloadMemoryMarkdown } from "@/lib/pkm/memory-pages";
 import { useSoulMemoryModel } from "./use-soul-memory-model";
 import {
   snapshotVaultSessionEpoch,
@@ -564,6 +566,21 @@ export function usePkmNaturalModel({
       error: null,
     });
     try {
+      if ((await resolveMemoryFormat(applicationOwnerId)) === "v2") {
+        const file = await downloadMemoryMarkdown({
+          userId: applicationOwnerId, vaultKey, vaultOwnerToken, isCurrent: isEffectCurrent,
+        });
+        if (!isEffectCurrent()) return;
+        if (file.saved) attempt.settled("returned");
+        trackMemoryOutcome(operationOwnerId, "export_saved", file.saved ? "success" : "expected_error");
+        setExportState({
+          session: memoryReadSession, busy: false, error: null,
+          status: file.saved
+            ? `Saved ${file.filename}. It holds your whole memory.`
+            : "Nothing was saved. You can try again whenever you like.",
+        });
+        return;
+      }
       const result = await PkmExportService.downloadMemoryExport({
         userId: applicationOwnerId,
         vaultKey,
