@@ -78,6 +78,7 @@ import {
   ownerCloudProvider,
   type OwnerCloudProvider,
 } from "@/lib/one/owner-cloud";
+import { FIRST_RUN_HOSTED_ACTION } from "@/lib/one/private-sandbox-copy";
 import { hasStoredAiKey } from "@/lib/one/setup-runtime-readiness";
 import { ApiService } from "@/lib/services/api-service";
 import { FinanceSetupDraftService } from "@/lib/services/finance-setup-draft-service";
@@ -597,12 +598,6 @@ function OwnerCloudSetupPage({
   // person, or setup has no way forward (UAT, 2026-12-18).
   const byocSelectable = isByocSelectableOnBuild();
   const ownCloudSelectable = ownCloudAvailable && byocSelectable;
-  const hostingOptions = hostingOptionsFor({
-    azureSelectable,
-    hostedUnderMaintenance,
-    ownCloudAvailable,
-    ownCloudComingSoon: !byocSelectable,
-  });
   const consentIntent = consentPendingEntry(job);
   const attachBlocked = (job as { attachBlocked?: string | null } | null)?.attachBlocked ?? null;
   const ownerCloudSourceLabel =
@@ -646,19 +641,6 @@ function OwnerCloudSetupPage({
         .trim()
         .toLowerCase(),
     );
-  const hostingCommit =
-    selectedHosting === "hosted" && (!hostedUnderMaintenance || sandboxChoiceEnabled)
-      ? {
-          label: hostedSaving
-            ? "Setting that up…"
-            : sandboxChoiceEnabled
-              ? "Start Hussh Private Sandbox"
-              : "Set up Hussh Pods",
-          onClick: () => void chooseHosted(),
-          disabled: hostedSaving,
-          testId: "cloud-tier-hosted-continue",
-        }
-      : null;
 
   const rawReturnToParam = searchParams.get("return_to");
   const isProfilePaneHostingReturn =
@@ -680,6 +662,28 @@ function OwnerCloudSetupPage({
     !embedded &&
     !isSettingsHostingVisit &&
     (forceFirstRunFunnel || pooledSwitchAvailable);
+  const hostingOptions = hostingOptionsFor({
+    azureSelectable,
+    hostedUnderMaintenance,
+    ownCloudAvailable,
+    ownCloudComingSoon: !byocSelectable,
+    firstRun: isFirstRunFunnel,
+  });
+  const hostingCommit =
+    selectedHosting === "hosted" && (!hostedUnderMaintenance || sandboxChoiceEnabled)
+      ? {
+          label: hostedSaving
+            ? "Setting that up…"
+            : sandboxChoiceEnabled
+              ? isFirstRunFunnel
+                ? FIRST_RUN_HOSTED_ACTION
+                : "Start Hussh Private Sandbox"
+              : "Set up Hussh Pods",
+          onClick: () => void chooseHosted(),
+          disabled: hostedSaving,
+          testId: "cloud-tier-hosted-continue",
+        }
+      : null;
   const activeStep: FirstRunSetupStep = !isFirstRunFunnel
     ? 1
     : !authorized
@@ -1333,7 +1337,11 @@ function OwnerCloudSetupPage({
                     ) : null
                   ) : (
                     <>
-                      <HusshPodsActiveCard deploymentTarget={agentTarget} compactBelowPicker />
+                      <HusshPodsActiveCard
+                        deploymentTarget={agentTarget}
+                        compactBelowPicker
+                        firstRun={isFirstRunFunnel}
+                      />
                       {agentTarget !== "ace" ? (
                         <PooledSandboxSwitchCard
                           hasAssignedCloudPod
@@ -1422,14 +1430,7 @@ function OwnerCloudSetupPage({
               onChange={setChoice}
               busy={hostedSaving}
             />
-            <div
-              data-testid="cloud-tier-detail-region"
-              className={
-                isFirstRunFunnel
-                  ? "min-h-[4.5rem]"
-                  : undefined
-              }
-            >
+            <div data-testid="cloud-tier-detail-region">
               {selectedHosting === "own" && ownCloudSelectable ? (
                 <div key="own" className="motion-step-enter">
                   <OwnerCloudProviderChoice
@@ -1439,7 +1440,9 @@ function OwnerCloudSetupPage({
                     azureBusy={azureSignIn.starting}
                   />
                 </div>
-              ) : hostingCommit ? (
+              ) : hostingCommit && !isFirstRunFunnel ? (
+                // First run pins this action above the bottom bars instead
+                // (footerAndDialogs), so it is never under the talk bar.
                 <div key="hosted" className="motion-step-enter">
                   <Button
                     type="button"
@@ -1517,21 +1520,21 @@ function OwnerCloudSetupPage({
   const firstRunStepHeader =
     activeStep === 1
       ? {
+          // A new person has no existing setup to keep (UAT-04).
           title: "Where your agent lives",
-          description:
-            "Choose where Agent One runs. Your existing setup stays in place.",
+          description: "Choose where Agent One works for you.",
         }
       : activeStep === 2
         ? {
             title: "Choose your AI",
             description:
-              "Built-in AI is ready immediately, or bring your own API key.",
+              "Built-in AI works right away. You can also use your own AI key.",
           }
         : activeStep === 3
           ? {
               title: "Your information, your call",
               description:
-                "Google or Apple signs you in. Your Vault key locks what you own so not even hussh can read it, and approves live requests.",
+                "Google or Apple signs you in. Your Vault key is the second lock, and only you hold it. Not even Hussh can read what it locks. You also use it to approve requests.",
             }
           : null;
 
@@ -1621,13 +1624,25 @@ function OwnerCloudSetupPage({
 
   const footerAndDialogs = isFirstRunFunnel ? (
     <>
-      {activeStep === 1 && authorized ? (
+      {activeStep === 1 && !authorized && hostingCommit ? (
+        <SetupCompletionFooter
+          label={hostingCommit.label}
+          onComplete={hostingCommit.onClick}
+          busy={hostedSaving}
+          disabled={hostingCommit.disabled}
+          testId={hostingCommit.testId}
+          controlId="one-setup-step-1-hosted"
+          purpose="Start Agent One in Hussh Cloud."
+          pinned
+        />
+      ) : activeStep === 1 && authorized ? (
         <SetupCompletionFooter
           label="Continue"
           onComplete={handleStep1Continue}
           busy={hostingSaving}
           disabled={!authorized || hostingSaving || !ownerCurrent()}
           testId="first-run-step-1-continue"
+          pinned
           controlId="one-setup-step-1-continue"
           purpose="Continue to AI access setup."
         />
@@ -1638,6 +1653,7 @@ function OwnerCloudSetupPage({
           busy={hostingSaving}
           disabled={!aiReady || hostingSaving || !ownerCurrent()}
           testId="first-run-step-2-continue"
+          pinned
           controlId="one-setup-step-2-continue"
           purpose="Keep the selected AI access and continue."
           supportingText={
@@ -1653,6 +1669,7 @@ function OwnerCloudSetupPage({
             !authorized || !effectiveAiReady || hostingSaving || !ownerCurrent()
           }
           testId="first-run-step-3-create-vault"
+          pinned
           controlId="one-setup-step-3-vault"
           actionId="setup.finish_cloud"
           purpose="Continue to create your Vault key."

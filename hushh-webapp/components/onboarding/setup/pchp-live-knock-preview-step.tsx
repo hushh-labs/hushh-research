@@ -40,7 +40,7 @@ export function PchpLiveKnockPreviewStep() {
               aria-hidden="true"
               className="inline-block h-1.5 w-1.5 rounded-full bg-[color:var(--app-accent)]"
             />
-            Sample live request · PCHP
+            Example request
           </span>
         </div>
 
@@ -111,7 +111,7 @@ export function PchpLiveKnockPreviewStep() {
                 aria-hidden="true"
               />
               <span className="truncate">
-                Approved with your key · Signed receipt #01 · Tap to revoke
+                Approved with your key. Tap to revoke.
               </span>
             </span>
             <span className="shrink-0 underline underline-offset-2">
@@ -141,7 +141,7 @@ export function PchpLiveKnockPreviewStep() {
             className="flex min-h-11 items-center justify-between gap-3 rounded-[12px] border border-black/[0.08] bg-black/[0.025] px-3.5 py-2 text-xs dark:border-white/[0.10] dark:bg-white/[0.04]"
           >
             <span className="font-medium text-foreground">
-              Declined · Nothing shared, zero trace
+              Declined. Nothing was shared.
             </span>
             <button
               type="button"
@@ -165,9 +165,9 @@ export function PchpLiveKnockPreviewStep() {
           />
           <p className="text-xs leading-relaxed text-[var(--app-text-secondary)]">
             <strong className="font-semibold text-foreground">
-              Only you hold the key:
+              Only you hold the key.
             </strong>{" "}
-            Encrypts your personal records and memory end-to-end.
+            It locks your records and memory so only you can open them.
           </p>
         </div>
         <div className="flex items-start gap-2.5">
@@ -179,10 +179,10 @@ export function PchpLiveKnockPreviewStep() {
           />
           <p className="text-xs leading-relaxed text-[var(--app-text-secondary)]">
             <strong className="font-semibold text-foreground">
-              The world subscribes to you:
+              You decide who sees what.
             </strong>{" "}
-            People and AI agents knock for one purpose at a time, with an instant
-            revocable receipt.
+            People and agents ask for one thing at a time. You can revoke access
+            any time.
           </p>
         </div>
       </div>
