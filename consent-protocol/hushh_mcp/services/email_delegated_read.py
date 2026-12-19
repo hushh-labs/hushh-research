@@ -295,6 +295,7 @@ _ERRORS = {
     "quota_exceeded": "Gmail's daily read limit was reached. Please try again later.",
     "domain_policy": "Your Google Workspace policy does not allow this Mail read.",
     "retryable": "Gmail is temporarily unavailable. Please try again.",
+    "internal_error": "I couldn't finish checking your inbox just now. Please try again.",
     "source_changed": "The inbox changed during that read. Please try again.",
     "response_too_large": "That inbox result is too large. Try a narrower search.",
     "invalid_argument": (
@@ -302,6 +303,35 @@ _ERRORS = {
         "or an email or conversation to read."
     ),
 }
+
+# Auth, permission, and verified upstream provider errors that must surface directly
+# rather than being masked by a recent-inbox fallback.
+_HARD_NEEDS_REPLY_ERRORS = frozenset(
+    {
+        "connect_required",
+        "reconnect_required",
+        "connection_changed",
+        "permission_denied",
+        "quota_exceeded",
+        "domain_policy",
+        "retryable",
+        "invalid_argument",
+    }
+)
+
+
+def _gmail_api_error_code(exc: GmailApiError) -> str:
+    if exc.code == "GMAIL_NOT_CONNECTED":
+        return "connect_required"
+    if exc.code in {"GMAIL_READ_PERMISSION_REQUIRED", "GMAIL_REAUTH_REQUIRED"}:
+        return "reconnect_required"
+    if exc.status_code in {401, 403}:
+        return "reconnect_required"
+    if exc.status_code in {429, 500, 502, 503, 504} or exc.code == "GMAIL_PROVIDER_RETRYABLE":
+        return "retryable"
+    if exc.status_code == 409:
+        return "connection_changed"
+    return "internal_error"
 
 
 # Calendar-date terms in a Gmail query ("after:2026/09/21"). Gmail resolves
@@ -626,11 +656,11 @@ def _metadata_error_result(
 ) -> dict[str, Any]:
     return _result(
         conversation_id,
-        _ERRORS.get(exc.code, "Mail is temporarily unavailable. Please try again."),
+        _ERRORS.get(exc.code, _ERRORS["internal_error"]),
         (
             exc.code
             if exc.code in _ERRORS
-            and exc.code not in {"quota_exceeded", "domain_policy", "retryable"}
+            and exc.code not in {"quota_exceeded", "domain_policy", "retryable", "internal_error"}
             else "unavailable"
         ),
         failure_stage=stage,
@@ -726,12 +756,7 @@ async def run_delegated_mail_read(
                 try:
                     await gmail.assert_read_ready(user_id=user_id)
                 except GmailApiError as exc:
-                    code = {
-                        "GMAIL_NOT_CONNECTED": "connect_required",
-                        "GMAIL_READ_PERMISSION_REQUIRED": "reconnect_required",
-                        "GMAIL_REAUTH_REQUIRED": "reconnect_required",
-                    }.get(exc.code, "retryable")
-                    raise GmailMetadataError(code) from None
+                    raise GmailMetadataError(_gmail_api_error_code(exc)) from None
             read_ids = message_ids
             read_mailbox = offer_mailbox
             read_account = expect_account
@@ -857,10 +882,55 @@ async def run_delegated_mail_read(
             window = _READ_DEADLINE_SECONDS - _ANSWER_RESERVE_SECONDS
             window -= time.monotonic() - started
             reading = asyncio.timeout(max(window, 0.0))
+            used_needs_reply_fallback = False
             try:
                 async with reading:
                     with mail_latency("fetch"):
-                        metadata = await reader.read(operation, arguments)
+                        try:
+                            metadata = await reader.read(operation, arguments)
+                        except (PermissionError, TimeoutError):
+                            raise
+                        except GmailMetadataError as exc:
+                            if (
+                                operation != "list_needs_reply"
+                                or exc.code in _HARD_NEEDS_REPLY_ERRORS
+                            ):
+                                raise
+                            logger.warning(
+                                "one_voice.mail.needs_reply_fallback reason=%s",
+                                exc.code[:23],
+                            )
+                            fallback_reader = reader_factory(
+                                gmail=gmail,
+                                user_id=user_id,
+                                require_access=require_access,
+                                expect_account=read_account,
+                            )
+                            metadata = await fallback_reader.read(
+                                "list_recent",
+                                {"mailbox": "inbox", "limit": arguments.get("limit", 10)},
+                            )
+                            reader = fallback_reader
+                            used_needs_reply_fallback = True
+                        except Exception as exc:  # noqa: BLE001
+                            if operation != "list_needs_reply":
+                                raise
+                            logger.warning(
+                                "one_voice.mail.needs_reply_fallback reason=%s",
+                                type(exc).__name__[:23],
+                            )
+                            fallback_reader = reader_factory(
+                                gmail=gmail,
+                                user_id=user_id,
+                                require_access=require_access,
+                                expect_account=read_account,
+                            )
+                            metadata = await fallback_reader.read(
+                                "list_recent",
+                                {"mailbox": "inbox", "limit": arguments.get("limit", 10)},
+                            )
+                            reader = fallback_reader
+                            used_needs_reply_fallback = True
             except TimeoutError:
                 if not reading.expired():
                     raise
@@ -957,6 +1027,9 @@ async def run_delegated_mail_read(
             # the whole point of computing them here is that prose cannot be
             # trusted with a number. Its prompt stays exactly what it was.
             coverage = dict(metadata.get("coverage") or {})
+            if used_needs_reply_fallback:
+                coverage["fallback_used"] = True
+                coverage["scope"] = "recent_inbox_fallback"
             rows = metadata["untrusted_external_content"]
             if not rows:
                 # No evidence can support model-authored mailbox claims.
@@ -1088,7 +1161,12 @@ async def run_delegated_mail_read(
                 for row in rows
             ]
             text = answer.answer
-            if operation == "list_needs_reply":
+            if used_needs_reply_fallback:
+                text += (
+                    "\n\nI checked your recent inbox messages for emails that may still "
+                    "need a reply; open a thread to confirm whether you have already responded."
+                )
+            elif operation == "list_needs_reply":
                 text += (
                     "\n\nThese are possible replies based on sender metadata; "
                     "I have not confirmed each needs a response."
@@ -1159,8 +1237,9 @@ async def run_delegated_mail_read(
             return _partial_read_result(conversation_id, read_rows, read_coverage, failed_now)
         return _result(
             conversation_id,
-            "Mail is temporarily unavailable. Please try again.",
+            _ERRORS["internal_error"],
             "unavailable",
             failure_stage=stage,
+            failure_reason="internal_error",
             analysis_failed=analysis_categories if stage == "analysis" else (),
         )
