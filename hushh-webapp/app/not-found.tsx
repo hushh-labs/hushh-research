@@ -4,8 +4,8 @@ import { ArrowLeft, Home, SearchX } from "@/components/icons";
 
 import { PageTitle } from "@/components/app-ui/typography";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/lib/morphy-ux/card";
-import { BrandMark, Icon } from "@/lib/morphy-ux/ui";
+import { Card } from "@hushh/morphy/ui/card";
+import { BrandMark, Icon } from "@hushh/morphy/ui";
 import { ROUTES } from "@/lib/navigation/routes";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 

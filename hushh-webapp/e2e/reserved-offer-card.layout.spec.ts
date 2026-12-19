@@ -39,7 +39,7 @@ test.beforeAll(async () => {
           for (const candidate of scanner.scanFiles([{ content: source, extension: "tsx" }])) candidates.add(candidate);
       },
     }],
-    resolve: { alias: [{ find: "@", replacement: root }] },
+    resolve: { alias: [{ find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root }] },
     define: {
       "process.env.NODE_ENV": JSON.stringify("production"),
       // The save card reaches the Firebase config through the PKM save path; a

@@ -18,7 +18,7 @@ vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ user: setup.user, userId:
 vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => ({ isVaultUnlocked: false, vaultKey: null, vaultOwnerToken: null }) }));
 vi.mock("@/lib/testing/native-test", () => ({ useNativeTestConfig: () => ({ enabled: false }) }));
 vi.mock("@/lib/finance/actions/voice-surface-metadata", () => ({ usePublishVoiceSurfaceMetadata: () => undefined }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: { error: setup.error } }));
+vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: { error: setup.error } }));
 vi.mock("@/lib/observability/client", () => ({ trackEvent: vi.fn() }));
 vi.mock("@/lib/services/onboarding-route-cookie", () => ({ setOnboardingRequiredCookie: vi.fn(), setOnboardingFlowActiveCookie: vi.fn() }));
 vi.mock("@/lib/services/vault-service", () => ({ VaultService: { checkVault: async () => false } }));

@@ -29,7 +29,7 @@ import {
   startBootSurface,
   useBootSurfaceState,
 } from "@/lib/boot/boot-surface-store";
-import { HushhMark } from "@/lib/morphy-ux/ui/hushh-mark";
+import { HushhMark } from "@hushh/morphy/ui/hushh-mark";
 
 /**
  * The one boot surface.

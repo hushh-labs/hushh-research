@@ -10,7 +10,7 @@ import type { OneMarketDisplayRow, OneMarketMoverTab } from "@/lib/finance/marke
 import { formatMarketQuoteTime, formatOverviewAsOf } from "@/lib/finance/market-quote-time";
 import { historyRowIntent, useVisibleHistoryPreview, type StockHistoryLoader } from "@/lib/finance/stock-history-resource";
 import type { TickFlashDirection } from "@/lib/finance/use-live-market-quotes";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { buildKaiMarketRoute } from "@/lib/navigation/routes";
 import { openExternalUrl, requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 import { cn } from "@/lib/utils";

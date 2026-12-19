@@ -28,7 +28,7 @@ import {
   type EncryptedDomainBlob,
   type PersonalKnowledgeModelMetadata,
 } from "@/lib/services/personal-knowledge-model-service";
-import { Button } from "@/lib/morphy-ux/morphy";
+import { Button } from "@hushh/morphy/ui/morphy";
 import { type DomainManifest } from "@/lib/personal-knowledge-model/manifest";
 import { isConsumerVisiblePkmDomain } from "@/lib/profile/pkm-profile-presentation";
 import { usePkmDomainChangeRevision } from "@/lib/pkm/use-pkm-domain-change-revision";

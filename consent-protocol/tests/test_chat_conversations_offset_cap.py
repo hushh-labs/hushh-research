@@ -19,6 +19,9 @@ from api.middleware import require_vault_owner_token
 from api.routes.finance import kai_router
 
 _UID = "test-uid"
+
+# The hub content guard admits a live Confidential Sandbox owner so bounds are reached.
+pytestmark = pytest.mark.usefixtures("shared_hub_owner")
 _TOKEN = {"user_id": _UID, "token": "fake-token", "scope": "vault.owner"}
 
 

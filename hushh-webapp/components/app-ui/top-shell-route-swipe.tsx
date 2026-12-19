@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 
 import type { TopShellTabSet } from "@/lib/navigation/top-shell-tabs";
 import { scrollAppToTop } from "@/lib/navigation/use-scroll-reset";
-import { beginRouteTransition } from "@/lib/morphy-ux/hooks/use-route-transition";
+import { beginRouteTransition } from "@hushh/morphy/ui/hooks/use-route-transition";
 import { setTopShellTabSwipeState } from "@/lib/navigation/top-shell-tab-swipe-progress";
 
 const AXIS_LOCK_THRESHOLD_PX = 6;

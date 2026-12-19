@@ -37,7 +37,7 @@ export function bundleChoiceSummary(items: readonly BundleChoiceItem[], chosen: 
   const shared = items.filter((item) => chosen.has(item.key)).map((item) => item.label);
   const held = items.filter((item) => !chosen.has(item.key)).map((item) => item.label);
   if (!held.length) return null;
-  if (!shared.length) return "Choose at least one item to allow, or use Don't allow.";
+  if (!shared.length) return "Choose at least one item to allow, or decline.";
   const heldLabel = joinInformationLabels(held);
   return `Only ${joinInformationLabels(shared)} will be shared. ${heldLabel} won't be.`;
 }

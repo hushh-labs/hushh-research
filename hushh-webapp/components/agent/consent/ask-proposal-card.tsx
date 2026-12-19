@@ -14,8 +14,8 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Check, ChevronRight, ConsentAgentIcon, Minus, Search } from "@/components/icons";
 import { Input } from "@/components/ui/input";
-import { Button as MorphyButton } from "@/lib/morphy-ux/button";
-import { SegmentedControl } from "@/lib/morphy-ux/ui/segmented-control";
+import { Button as MorphyButton } from "@hushh/morphy/ui/button";
+import { SegmentedControl } from "@hushh/morphy/ui/segmented-control";
 import { REQUEST_DURATION_OPTIONS } from "@/lib/agent/action-directive-summary";
 import { proposalDurationLabel, type ScopeProposal } from "@/lib/agent/scope-proposal";
 import { InformationRequestPriceReview } from "@/components/consent/information-request-price";

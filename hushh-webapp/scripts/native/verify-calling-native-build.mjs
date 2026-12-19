@@ -5,7 +5,7 @@ import path from "node:path";
 // builds run the same feature gate; non-Apple builds do not claim this proof.
 if (process.platform === "darwin") {
   const server = await createServer({ configFile: false, appType: "custom",
-    server: { middlewareMode: true }, resolve: { alias: { "@": path.resolve(".") } },
+    server: { middlewareMode: true }, resolve: { alias: { "@hushh/morphy": path.resolve(".") + "/packages/morphy/src", "@": path.resolve(".") } },
     optimizeDeps: { noDiscovery: true, include: [] } });
   try {
     const { verifyCallingWireInterop } = await server.ssrLoadModule("/scripts/native/verify-calling-wire-interop.ts");

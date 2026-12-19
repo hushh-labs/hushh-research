@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { useTypographyToast } from "@/lib/morphy-ux/ui/use-typography-toast";
+import { useTypographyToast } from "@hushh/morphy/ui/use-typography-toast";
 
 import {
   CONTACT_SYNC_CONSENT_CONTRACT_VERSION,

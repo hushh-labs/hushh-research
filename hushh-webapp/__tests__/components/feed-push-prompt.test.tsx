@@ -48,7 +48,7 @@ vi.mock("@/lib/vault/vault-context", () => ({
   }),
 }));
 
-vi.mock("@/lib/morphy-ux/button", () => ({
+vi.mock("@hushh/morphy/ui/button", () => ({
   Button: ({ children, ...props }: Record<string, unknown>) => (
     <button {...(props as object)}>{children as never}</button>
   ),

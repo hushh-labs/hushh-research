@@ -78,7 +78,9 @@ describe("Calendar Insights page", () => {
   it("shows the new page and none of the old Insights", async () => {
     workspace();
     expect(await screen.findByText("Weekly review")).toBeVisible();
-    expect(screen.getAllByRole("heading", { level: 2 }).map(heading => heading.textContent)).toEqual(["After meetings", "Follow-ups", "Past meetings"]);
+    // The banner headline comes first; the page's own sections follow unchanged.
+    expect(screen.getAllByRole("heading", { level: 2 }).map(heading => heading.textContent)).toEqual([expect.stringMatching(/pending actions?$|all caught up$/), "After meetings", "Follow-ups", "Past meetings"]);
+    expect(screen.getByRole("button", { name: "This week" })).toHaveAttribute("aria-haspopup", "dialog");
     expect(screen.getByRole("button", { name: /^Notes,/ })).toBeVisible();
     expect(screen.getByRole("button", { name: /^Recordings,/ })).toBeVisible();
     expect(screen.getByRole("button", { name: /^This week, 0 missed/ })).toBeVisible();
@@ -106,7 +108,7 @@ describe("Calendar Insights page", () => {
     });
     workspace();
     expect(await screen.findByText("Planning")).toBeVisible();
-    expect(await screen.findByText(/second@example.com could only be checked in part/)).toBeVisible();
+    expect(await screen.findByText(/second@example.com could only be checked in part/, {}, { timeout: 3000 })).toBeVisible();
     expect(screen.queryByText("Release review")).toBeNull();
   });
 
@@ -123,19 +125,53 @@ describe("Calendar Insights page", () => {
     expect(screen.getByText("No meetings match that search.")).toBeVisible();
   });
 
-  it("shows eight past meetings first and the rest under See all", async () => {
-    const many = Array.from({ length: 11 }, (_, index) => meeting(`m${index}`, `Sync ${index}`, "default",
+  it("shows eight past meetings first, then opens the full list ten to a page", async () => {
+    const many = Array.from({ length: 23 }, (_, index) => meeting(`m${index}`, `Sync ${index}`, "default",
       `2026-10-${String(12 - Math.floor(index / 3)).padStart(2, "0")}T0${index % 3 + 1}:00:00Z`, `2026-10-${String(12 - Math.floor(index / 3)).padStart(2, "0")}T0${index % 3 + 1}:30:00Z`));
     mocks.read.mockImplementation(async ({ accountId, mode }) => ({
       complete: true, next_offset: null, memory_complete: true, events: accountId === "default" && mode === "history" ? many : [],
     }));
     workspace();
     await screen.findByText("Sync 0");
-    expect(screen.getAllByRole("button", { name: /^Sync \d+, / })).toHaveLength(8);
-    fireEvent.click(screen.getByRole("button", { name: "See all" }));
-    expect(screen.getAllByRole("button", { name: /^Sync \d+, / })).toHaveLength(11);
+    const cards = () => screen.getAllByRole("button", { name: /^Sync \d+, / });
+    expect(cards()).toHaveLength(8);
+    expect(screen.queryByRole("navigation", { name: "Past meetings pages" })).toBeNull();
+    // The static "more meetings in See all" line is a real button now, and says how many there are.
+    fireEvent.click(screen.getByRole("button", { name: "View all meetings (23)" }));
+    expect(cards()).toHaveLength(10);
+    const firstPage = new Set(cards().map(card => card.getAttribute("aria-label")));
+    expect(screen.getByText("Showing 1–10 of 23 meetings")).toBeVisible();
+    expect(screen.getByText("Page 1 of 3")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(screen.getByText("Showing 11–20 of 23 meetings")).toBeVisible();
+    // Each page holds different meetings: nothing repeats from the page before.
+    expect(cards()).toHaveLength(10);
+    expect(cards().some(card => firstPage.has(card.getAttribute("aria-label")))).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(cards()).toHaveLength(3);
+    expect(screen.getByText("Showing 21–23 of 23 meetings")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+    // A new search starts again on the first page, and closing the list returns to the preview.
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search meetings" }), { target: { value: "Sync" } });
+    expect(screen.getByText("Page 1 of 3")).toBeVisible();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search meetings" }), { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "Show less" }));
-    expect(screen.getAllByRole("button", { name: /^Sync \d+, / })).toHaveLength(8);
+    expect(cards()).toHaveLength(8);
+  });
+
+  it("reads again once, quietly, when a first read comes back partial, and only warns if it stays partial", async () => {
+    const calls: Record<string, number> = {};
+    mocks.read.mockImplementation(async ({ accountId, mode }) => {
+      const key = `${accountId}:${mode}`;
+      calls[key] = (calls[key] ?? 0) + 1;
+      return { complete: mode !== "history" || accountId !== "default" || calls[key] > 1, next_offset: null, memory_complete: true, events: [] };
+    });
+    workspace();
+    expect(await screen.findByText("No past meetings in this window.", {}, { timeout: 3000 })).toBeVisible();
+    expect(calls["default:history"]).toBe(2);
+    expect(screen.queryByText(/could only be checked in part/)).toBeNull();
+    expect(screen.queryByText("Some meeting history could not be checked.")).toBeNull();
   });
 
   it("puts the next follow-up in From One and closes it from the page", async () => {

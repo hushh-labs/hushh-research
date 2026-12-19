@@ -12,7 +12,7 @@ import {
   ProfileAccountPhoneIcon,
 } from "@/components/profile/profile-your-account-icons";
 import { HelperText } from "@/components/app-ui/typography";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { formatMaskedPhoneNumber } from "@/lib/services/phone-display";
 import type { PwmProgress } from "@/lib/services/world-model-research-service";

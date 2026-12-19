@@ -88,7 +88,7 @@ test.beforeAll(async () => {
         "lib/services/vault-method-prompt-local-service", "lib/services/vault-quick-unlock-trust-local-service",
         "lib/vault/prf-auth", "lib/utils/native-download", "lib/utils/clipboard", "lib/testing/native-test",
       ].map((name) => ({ find: `@/${name}`, replacement: path.join(root, "e2e/fixtures/boot-vault-services.ts") })),
-      { find: "@", replacement: root },
+      { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
     ] },
     define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
     build: {

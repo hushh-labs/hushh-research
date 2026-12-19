@@ -674,6 +674,48 @@ def test_calendar_proposal_surface_preserves_case_sensitive_id_local_ist_and_dur
     assert validated["createSurface"]["dataModel"]["proposalId"] == mixed_id
 
 
+def test_calendar_conflict_card_uses_the_tools_label_not_add_to_calendar() -> None:
+    """QA 2026-12-18 p6-7: on a conflict One said "Schedule anyway" while the
+    card button read "Add to Calendar". The tool's label is the one source."""
+    surface = build_calendar_proposal_surface(
+        action="create",
+        title="Client call",
+        date_label="Tue, Aug 11",
+        time_window="10:00 AM - 10:30 AM",
+        conflict_summary="Overlaps Design review at 10:00 AM.",
+        proposal_id="gcal_conflict",
+        confirm_label="Schedule anyway",
+    )
+    comps = {c["id"]: c for c in validate_surface_message(surface)["createSurface"]["components"]}
+    labels = [a["label"] for a in comps["actions"]["actions"]]
+    assert labels == ["Not now", "Schedule anyway"]
+
+    # A proposal result that renders as a card (no review directive) carries
+    # the same label the reply names.
+    [rendered] = _enriched_tool_a2ui_surfaces(
+        "propose_calendar_event",
+        {
+            "status": "confirmation_required",
+            "proposal_id": "gcal_conflict",
+            "confirm_label": "Schedule anyway",
+            "plan": {
+                "title": "Client call",
+                "start_at": "2026-08-11T10:00:00+05:30",
+                "end_at": "2026-08-11T10:30:00+05:30",
+                "conflict_summary": "Overlaps Design review at 10:00 AM.",
+            },
+            "message": 'Tap "Schedule anyway" to confirm.',
+        },
+    )
+    rendered_comps = {
+        c["id"]: c for c in validate_surface_message(rendered)["createSurface"]["components"]
+    }
+    assert [a["label"] for a in rendered_comps["actions"]["actions"]] == [
+        "Not now",
+        "Schedule anyway",
+    ]
+
+
 @pytest.mark.asyncio
 async def test_propose_calendar_event_outputs_owner_ist_real_duration_and_aligned_copy(
     monkeypatch: pytest.MonkeyPatch,
@@ -735,21 +777,10 @@ async def test_propose_calendar_event_outputs_owner_ist_real_duration_and_aligne
     assert "Add to Calendar" in result["message"]
     assert "Schedule meeting" not in result["message"]
 
-    # End-to-end check through native_chat_output A2UI projection.
-    surfaces = _enriched_tool_a2ui_surfaces("propose_calendar_event", result)
-    assert len(surfaces) == 1
-    comps = {c["id"]: c for c in surfaces[0]["createSurface"]["components"]}
-    metrics = {item["label"]: item["value"] for item in comps["time_block_metrics"]["items"]}
-    assert metrics == {
-        "Date": "Mon, Dec 14",
-        "Window": "2:50 AM - 3:20 AM IST",
-        "Duration": "30 min",
-    }
-    actions = {a["label"]: a for a in comps["actions"]["actions"]}
-    assert (
-        actions["Add to Calendar"]["intent"]
-        == "calendar.confirm_proposal:gcal_MixedCaseToken_9876543210"
-    )
+    # The directive is the one review card; no second A2UI card repeats it (R207-09).
+    assert result["directive"]["payload"]["proposalId"] == "gcal_MixedCaseToken_9876543210"
+    assert result["directive"]["payload"]["timeWindow"] == "2:50 AM - 3:20 AM IST"
+    assert _enriched_tool_a2ui_surfaces("propose_calendar_event", result) == []
 
 
 @pytest.mark.asyncio

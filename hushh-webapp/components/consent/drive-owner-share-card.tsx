@@ -10,7 +10,7 @@ import {
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { CONSENT_ACTION_COMPLETE_EVENT } from "@/lib/consent/consent-events";
 import { ProfileConnectorsLink } from "@/components/profile/profile-connectors-link";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { BodyText, HelperText, MediumRowLabel } from "@/components/app-ui/typography";
 import {
   DriveSharingError,

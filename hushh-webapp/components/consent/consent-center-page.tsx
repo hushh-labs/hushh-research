@@ -31,6 +31,7 @@ import {
 } from "react";
 import type { ReadonlyURLSearchParams } from "next/navigation";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { openProfilePane } from "@/lib/navigation/profile-pane";
 import {
   ScopeCommerceService,
   formatCommerceMicroUsd,
@@ -190,7 +191,7 @@ import { CACHE_KEYS } from "@/lib/services/cache-service";
 import { useStaleResource } from "@/lib/cache/use-stale-resource";
 import { useFeedPendingConsentRefresh } from "@/lib/feed/use-feed-live-refresh";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { Button as ActionButton } from "@/components/ui/button";
 import { useArmedAction } from "@/lib/ui/use-armed-action";
 import { buildRiaClientWorkspaceRoute, ROUTES } from "@/lib/navigation/routes";
@@ -198,7 +199,7 @@ import {
   buildConsentCenterTabRoute,
   TOP_SHELL_TAB_REGISTRY,
 } from "@/lib/navigation/top-shell-tabs";
-import { SwipeViews } from "@/lib/morphy-ux/ui/swipe-views";
+import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import { cn } from "@/lib/utils";
 import {
   bundleAllowLabel,
@@ -1073,7 +1074,7 @@ function ConsentHistoryLifecycleDetails({
               onClick={() => onRevokeScope(String(trail.scope))}
             >
               {revokeBusy && activeAction?.kind === "revoke"
-                ? "Stopping..."
+                ? "Stopping…"
                 : "Stop sharing"}
             </ActionButton>
           ) : null,
@@ -1409,7 +1410,7 @@ function ConsentEntryDetail({
       >
         <SettingsRow
           title="Nothing selected yet"
-          description="Pending, active, and previous items open here."
+          description="Requests, active access, and history open here."
         />
       </SettingsGroup>
     );
@@ -1507,7 +1508,8 @@ function ConsentEntryDetail({
     !isConnectionDecision &&
     bundleMembers.length > 1 &&
     Boolean(onApproveBundle && onDenyBundle);
-  const denyRestingLabel = isConnectionDecision ? "Decline" : "Don't allow";
+  // One verb per action across Consent: Allow, Decline, Stop sharing.
+  const denyRestingLabel = "Decline";
   // R5: a grouped request is chosen item by item when the page can decide part of it.
   const canChooseItems = isBundleDecision && Boolean(onDecideBundle);
   const bundleChoiceItems = canChooseItems
@@ -1889,14 +1891,10 @@ function ConsentEntryDetail({
             data-voice-control-id="consent_approve"
           >
             {approveBusy
-              ? isConnectionDecision
-                ? "Accepting..."
-                : "Allowing..."
-              : isConnectionDecision
-                ? "Accept"
-                : canChooseItems
-                  ? bundleAllowLabel(bundleChoiceItems.length, chosenCount)
-                  : "Allow"}
+              ? "Allowing…"
+              : canChooseItems
+                ? bundleAllowLabel(bundleChoiceItems.length, chosenCount)
+                : "Allow"}
           </Button>
           <Button data-consent-role="task-action" data-one-type-role="action"
             variant="none"
@@ -1921,9 +1919,7 @@ function ConsentEntryDetail({
             data-voice-control-id="consent_deny"
           >
             {denyBusy
-              ? isConnectionDecision
-                ? "Declining..."
-                : "Rejecting..."
+              ? "Declining…"
               : denyConfirm.label(denyRestingLabel)}
           </Button>
         </section>
@@ -1940,7 +1936,7 @@ function ConsentEntryDetail({
             className="w-full"
             data-voice-control-id="consent_revoke"
           >
-            {revokeBusy ? "Stopping..." : "Stop sharing"}
+            {revokeBusy ? "Stopping…" : "Stop sharing"}
           </ActionButton>
           <ConsentSharingRevokeDialog
             open={revokeDialogOpen}
@@ -2118,7 +2114,7 @@ function ConsentSurfaceListSection({
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch]"
       >
         {loading && items.length === 0 ? (
-          <SettingsRow title="Loading consent entries" />
+          <SettingsRow title="Loading…" />
         ) : null}
         {!loading && items.length === 0 ? (
           <SettingsRow title={emptyMessage} className="py-3 min-h-[64px]" />
@@ -2229,7 +2225,14 @@ function ConsentSurfaceListSection({
             })}
       </div>
       {pagination ? (
-        <div className="shrink-0">
+        // Pagination rides above the Talk to One bar and the navigation while
+        // the list is on screen (QA C12: "Page 1 of 2" was hidden below the
+        // fold). The shared sticky inset is the bottom chrome the scroll root
+        // does not already reserve, so this needs no bar geometry of its own.
+        <div
+          data-consent-pagination="sticky"
+          className="sticky bottom-[var(--app-sticky-bottom-offset,0px)] z-10 shrink-0 bg-[color:var(--app-card-surface-default-solid)]"
+        >
           <PaginatedListFooter
             buttonSize="action"
             page={pagination.page}
@@ -2711,7 +2714,7 @@ export function ConsentCenterPage() {
               "[ConsentCenter] Couldn't accept the connection request:",
               error,
             );
-            toast.error("Could not accept the connection request. Try again.");
+            toast.error("Could not allow the connection request. Try again.");
           }
         })();
         return;
@@ -3003,7 +3006,7 @@ export function ConsentCenterPage() {
     load: async (options) => {
       const idToken = await idTokenLoader();
       if (!userId || !idToken) {
-        throw new Error("Sign in to review consents");
+        throw new Error("Sign in to open Consent Center.");
       }
       return ConsentCenterService.getSummary({
         idToken,
@@ -3028,7 +3031,7 @@ export function ConsentCenterPage() {
     load: async (options) => {
       const idToken = await idTokenLoader();
       if (!userId || !idToken) {
-        throw new Error("Sign in to review consents");
+        throw new Error("Sign in to open Consent Center.");
       }
       const [center, activeConnections] = await Promise.all([
         selectedId
@@ -3078,7 +3081,7 @@ export function ConsentCenterPage() {
     load: async (options) => {
       const idToken = await idTokenLoader();
       if (!userId || !idToken) {
-        throw new Error("Sign in to review consents");
+        throw new Error("Sign in to open Consent Center.");
       }
       return ConsentCenterService.listEntries({
         idToken,
@@ -3111,7 +3114,7 @@ export function ConsentCenterPage() {
     load: async (options) => {
       const idToken = await idTokenLoader();
       if (!userId || !idToken) {
-        throw new Error("Sign in to review consents");
+        throw new Error("Sign in to open Consent Center.");
       }
       return ConsentCenterService.listEntries({
         idToken,
@@ -3143,7 +3146,7 @@ export function ConsentCenterPage() {
     load: async (options) => {
       const idToken = await idTokenLoader();
       if (!userId || !idToken) {
-        throw new Error("Sign in to review consents");
+        throw new Error("Sign in to open Consent Center.");
       }
       return ConsentCenterService.listEntries({
         idToken,
@@ -3572,11 +3575,11 @@ export function ConsentCenterPage() {
       Boolean(listResource?.refreshing) ||
       centerResource.refreshing);
   const accessibilityStatusMessage = activeListLoading
-    ? "Consent entries are loading."
+    ? "Loading Consent Center."
     : activeListRefreshing && !quietlyRefreshing
-      ? "Consent entries are refreshing."
+      ? "Refreshing Consent Center."
       : consentLoadError
-        ? "Consent entries failed to refresh."
+        ? "Could not refresh Consent Center."
         : "";
   const selectedEntry = useMemo(() => {
     if (selectedId) {
@@ -4070,9 +4073,9 @@ export function ConsentCenterPage() {
     actionRow("direction:received", "Received", () => setParam({ requestView: null, page: null, requestId: null, selected: null, bundleId: null }), undefined, !sentDocumentRequests);
     actionRow("direction:sent", "Sent documents", () => setParam({ requestView: "sent", page: null, requestId: null, selected: null, bundleId: null }), undefined, sentDocumentRequests);
   }
-  actionRow("refresh", "Refresh consent entries", retryConsentCenter);
+  actionRow("refresh", "Refresh Consent Center", retryConsentCenter);
   if (isConsentActionRefreshing) nativeRows[nativeRows.length - 1]!.enabled = false;
-  if (activeListLoading && nativeItems.length === 0) nativeRows.push({ id: nativeHandles("loading"), label: "Loading consent entries", enabled: false, readOnly: true });
+  if (activeListLoading && nativeItems.length === 0) nativeRows.push({ id: nativeHandles("loading"), label: "Loading…", enabled: false, readOnly: true });
   if (!activeListLoading && nativeItems.length === 0) nativeRows.push({ id: nativeHandles("empty"), label: emptyListMessage, enabled: false, readOnly: true });
   if (tab === "active") {
     for (const group of groupActiveConsentEntries(activeSurfaceItems)) {
@@ -4116,8 +4119,8 @@ export function ConsentCenterPage() {
     searchValue.length <= 256 && nativeRows.length <= 200 && nativeRows.every(row => row.label.length > 0 && row.label.length <= 4096 && (!row.detail || row.detail.length <= 4096) && (!row.trailing || row.trailing.length <= 32));
   const nativeActive = customNativePresentationEnabled() && nativeCurrent() && nativeSupported && !nativeChild &&
     !selectedId && !selectedBundleId && !isPanelOpen && !rowUnlockPrompt.open;
-  const nativeContent: NativeWorkspaceContent = { workspace: "consent", page: "overview", title: "Consent", enabled: nativeActive, backEnabled: false,
-    sections: [{ id: nativeHandles("section"), rows: nativeRows }], tabs: { label: "Consent", options: tabOptions },
+  const nativeContent: NativeWorkspaceContent = { workspace: "consent", page: "overview", title: "Consent Center", enabled: nativeActive, backEnabled: false,
+    sections: [{ id: nativeHandles("section"), rows: nativeRows }], tabs: { label: "Consent Center", options: tabOptions },
     search: { id: searchId, label: searchPlaceholder, query: searchValue, live: true } };
   const nativePhase = useNativeWorkspace({ owner: userId || "", content: nativeContent, actions: nativeActions, current: nativeCurrent,
     back: () => {}, active: nativeActive, presentationOwner: presentation.owner, contentFrame: nativeFrame, activationRevision: nativeActivation });
@@ -4137,7 +4140,9 @@ export function ConsentCenterPage() {
               <SettingsGroup
                 embedded
                 separatorInset
-                shellClassName="flex min-h-0 flex-col"
+                // Clip, not hidden: a hidden overflow makes the card the
+                // sticky pagination's scroll container, pinning it nowhere.
+                shellClassName="flex min-h-0 flex-col supports-[overflow:clip]:overflow-clip"
                 contentClassName="flex min-h-0 flex-col"
               >
                 <div className="flex min-h-14 items-center gap-2 border-b border-[color:var(--app-card-border-standard)]/45 px-3 py-2">
@@ -4178,7 +4183,7 @@ export function ConsentCenterPage() {
                     effect="fade"
                     size="sm"
                     onClick={retryConsentCenter}
-                    aria-label="Refresh consent entries"
+                    aria-label="Refresh Consent Center"
                     disabled={isConsentActionRefreshing}
                   >
                     <RefreshCcw
@@ -4213,6 +4218,22 @@ export function ConsentCenterPage() {
                       onClick={() => commitConsentTab("requests")}
                       testId="consent-overview-requests"
                     />
+                    {/* Access & sharing lives in Memory. Opened from here, its
+                        Back returns to Consent Center, not to Memory. */}
+                    <SettingsRow
+                      title="Access & sharing"
+                      description="Your sharing settings."
+                      chevron
+                      onClick={() =>
+                        openProfilePane(
+                          window.location.pathname,
+                          window.location.search,
+                          { panel: "my-data", detail: "sharing" },
+                          { returnsToOrigin: true },
+                        )
+                      }
+                      testId="consent-overview-sharing"
+                    />
                   </SettingsGroup>
                 ) : null}
 
@@ -4221,8 +4242,8 @@ export function ConsentCenterPage() {
                 {showCompactRetryState ? (
                   <ApiRetryState
                     variant="compact"
-                    title="Showing saved consent information"
-                    description="The latest refresh failed. You can keep reviewing cached data or refresh from the page header."
+                    title="Showing your saved list"
+                    description="Could not refresh. Tap Refresh to try again."
                     onRetry={retryConsentCenter}
                     showRetryAction={false}
                   />
@@ -4230,11 +4251,11 @@ export function ConsentCenterPage() {
 
                 {showFullRetryState && !showSessionRecovery ? (
                   <ApiRetryState
-                    title="Consent service is unavailable"
+                    title="Consent Center is unavailable"
                     description={
                       consentLoadError
-                        ? `The consent service did not return the latest access state. ${consentLoadError}`
-                        : "The consent service did not return the latest access state. Refresh from the page header when the backend is available."
+                        ? `Could not load the latest access. ${consentLoadError}`
+                        : "Could not load the latest access. Tap Refresh to try again."
                     }
                     onRetry={retryConsentCenter}
                     showRetryAction={false}
@@ -4414,7 +4435,9 @@ export function ConsentCenterPage() {
                     ? "Document request"
                     : selectedEntry
                       ? resolveCounterpartLabel(selectedEntry)
-                      : "Consent details"}
+                      : isExchangeSelection
+                        ? "Shared information"
+                        : "Request details"}
               </span>
             </span>
           )}
@@ -4443,13 +4466,15 @@ export function ConsentCenterPage() {
                                 ? "Automatic agent check-in"
                                 : formatStatus(selectedEntry.status)
                               : selectedEntry.status === "pending"
-                                ? "Request awaiting your decision"
-                                : `${formatStatus(selectedEntry.status)} request`
-                        : selectedRequestMissing
-                          ? "This access record is no longer available."
-                          : selectedRequestResolving
-                            ? "Resolving the selected consent request."
-                            : "Choose a consent entry from the list to review details and next actions."}
+                                ? "Waiting for your decision"
+                                : formatStatus(selectedEntry.status)
+                        : isExchangeSelection
+                          ? "Information exchange"
+                          : selectedRequestMissing
+                            ? "This request is no longer available."
+                            : selectedRequestResolving
+                              ? "Loading request…"
+                              : "Choose a request from the list."}
               </span>
             </span>
           }
@@ -4479,7 +4504,7 @@ export function ConsentCenterPage() {
                   ? "Opened from a notification. Review the request below."
                   : notificationAction === "approve"
                     ? "Allow was selected in the notification. Access changes only when you choose Allow below."
-                    : "Don’t allow was selected in the notification. Nothing changes until you decide below."}
+                    : "Decline was selected in the notification. Nothing changes until you decide below."}
               </span>
             </div>
           ) : null}
@@ -4557,7 +4582,7 @@ export function ConsentCenterPage() {
               ) : selectedRequestMissing ? (
                 <SettingsRow
                   title="Request not found"
-                  description="This request may already be approved, denied, expired, or belong to a different consent lane. Use the tabs to check Active Access or History."
+                  description="It may already be allowed, declined, or expired. Check Active or History."
                   trailing={
                     <Button data-consent-role="compact-action"
                       type="button"

@@ -18,7 +18,7 @@ vi.mock("@/lib/navigation/back-layers", () => ({
 vi.mock("@/lib/utils/clipboard", () => ({
   copyToClipboard: vi.fn().mockResolvedValue(true),
 }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({
+vi.mock("@hushh/morphy/ui/morphy", () => ({
   morphyToast: {
     success: vi.fn(),
     error: vi.fn(),

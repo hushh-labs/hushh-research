@@ -36,8 +36,8 @@ vi.mock("@/lib/connections/custom-connector-configuration", async (importOrigina
     removeInvalidCustomConnectorConfiguration: vi.fn(),
   };
 });
-vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: { promise: vi.fn() } }));
-vi.mock("@/lib/morphy-ux/button", () => ({ Button: ({ children, size, variant: _v, effect: _e, ...props }: any) => <button data-size={size} {...props}>{children}</button> }));
+vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: { promise: vi.fn() } }));
+vi.mock("@hushh/morphy/ui/button", () => ({ Button: ({ children, size, variant: _v, effect: _e, ...props }: any) => <button data-size={size} {...props}>{children}</button> }));
 const access = { userId: "synthetic-owner", vaultKey: "synthetic-key", vaultOwnerToken: "synthetic-owner-token" };
 beforeEach(() => {
   vi.restoreAllMocks();

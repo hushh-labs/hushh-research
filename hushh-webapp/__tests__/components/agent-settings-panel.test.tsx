@@ -62,7 +62,7 @@ vi.mock("@/lib/services/api-service", () => ({
     switchHostingMode: mocks.switchHostingMode,
   },
 }));
-vi.mock("@/lib/morphy-ux/morphy", async (original) => ({
+vi.mock("@hushh/morphy/ui/morphy", async (original) => ({
   ...(await original<object>()),
   morphyToast: { promise: mocks.promiseToast, promiseText: mocks.promiseToast, dismiss: mocks.dismissToast },
 }));

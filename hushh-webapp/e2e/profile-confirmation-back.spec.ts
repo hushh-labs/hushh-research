@@ -13,7 +13,7 @@ test.beforeAll(async () => {
     logLevel: "error",
     oxc: { jsx: { runtime: "automatic" } },
     define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
-    resolve: { alias: { "@": root } },
+    resolve: { alias: { "@hushh/morphy": root + "/packages/morphy/src", "@": root } },
     build: {
       write: false,
       lib: { entry: path.join(root, "e2e/fixtures/profile-confirmation-back.tsx"), formats: ["iife"], name: "ProfileBackFixture" },

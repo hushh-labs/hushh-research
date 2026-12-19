@@ -110,6 +110,12 @@
 .cta:focus-visible { outline: 2px solid var(--ins-blue); outline-offset: 2px; }
 .cta:disabled { opacity: .55; }
 .earlier { justify-self: start; }
+.viewAll { width: 100%; }
+/* The bar under the open list: where you are on the left, how to move on the right. */
+.pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-top: 4px; }
+.pagerCount { margin: 0; font-size: 12px; line-height: 17px; color: var(--ins-muted); }
+.pagerNav { display: flex; align-items: center; gap: 12px; }
+.pagerPage { font-size: 12px; line-height: 17px; color: var(--ins-muted); white-space: nowrap; }
 
 .tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .tile {
@@ -203,7 +209,7 @@
   gap: 12px;
   width: 100%;
   min-width: 0;
-  padding: 16px 17px;
+  padding: 16px 20px;
   border: 1px solid transparent;
   border-radius: 20px;
   background: var(--ins-card);
@@ -255,7 +261,6 @@
   .pastHead[data-all] { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "title search all"; }
   .search { justify-self: end; width: 100%; max-width: 22rem; }
   .search input { height: 40px; border-radius: 999px; }
-  .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .tile { min-height: 0; }
 }
 

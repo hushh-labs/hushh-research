@@ -2,8 +2,8 @@
 
 import type { User } from "firebase/auth";
 import { BriefcaseIcon as BriefcaseBusiness, UserCircleIcon as UserIcon } from "@/components/icons";
-import { Icon } from "@/lib/morphy-ux/ui";
-import { AppleIcon, GoogleIcon } from "@/lib/morphy-ux/social-icons";
+import { Icon } from "@hushh/morphy/ui";
+import { AppleIcon, GoogleIcon } from "@hushh/morphy/ui/social-icons";
 import { shouldUseGoogleBrandMark } from "@/lib/profile/profile-auth-provider-presentation";
 
 export function getProvider(user: User | null) {

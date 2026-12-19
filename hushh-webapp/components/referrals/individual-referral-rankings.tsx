@@ -3,7 +3,7 @@
 import { referralDisplayName } from "@/lib/referral/leaderboard-presentation";
 import { useEffect, useRef, useState } from "react";
 import type { User } from "firebase/auth";
-import { Button } from "@/lib/morphy-ux/morphy";
+import { Button } from "@hushh/morphy/ui/morphy";
 import { ReferralService, type LeaderboardPage } from "@/lib/services/referral-service";
 import { ReferralRankingList, ReferralRankingRow } from "./referral-ranking-row";
 import styles from "./referral-rankings.module.css";

@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import re
+from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -29,8 +30,18 @@ from hushh_mcp.services.calendar_availability_rules import (
     EventType,
     candidate_slots,
 )
-from hushh_mcp.services.calendar_booking_links import BookingLinks, OwnerRequest, PublicAction
-from hushh_mcp.services.calendar_booking_store import SHORT_CODE, BookingStore
+from hushh_mcp.services.calendar_booking_links import (
+    BookingLinks,
+    OwnerRequest,
+    PublicAction,
+    active,
+    receipt_code,
+)
+from hushh_mcp.services.calendar_booking_store import (
+    SHORT_CODE,
+    BookingStore,
+    open_capability,
+)
 from hushh_mcp.services.google_calendar_booking import event_payload
 from hushh_mcp.services.google_connection_contract import GoogleConnectionError
 from tests.helpers.isolated_postgres import is_isolated_command_url
@@ -310,6 +321,26 @@ def test_guests_can_book_evenings_and_weekends_by_default():
     assert saturday[0].strftime("%H:%M") == "10:00" and saturday[-1].strftime("%H:%M") == "23:30"
     assert sunday[0].strftime("%H:%M") == "00:00" and sunday[-1].strftime("%H:%M") == "23:30"
     assert any(t.hour < 8 for t in local) and any(t.hour >= 22 for t in local)
+
+
+@pytest.mark.parametrize(
+    "tz", ["UTC", "America/Los_Angeles", "Asia/Kolkata", "Asia/Tokyo", "Australia/Sydney"]
+)
+def test_a_guest_sees_whole_local_days_in_chronological_order(tz):
+    """The owner's zone never decides a guest's day: each slot is filed under the guest's own date."""
+    schedule = AvailabilitySchedule.booking_default("Europe/London")
+    event = EventType()
+    now = clock("2026-03-01T00:00")
+    start = clock("2026-03-10T00:00")
+    result = candidate_slots(schedule, event, start, start + timedelta(days=3), now, [], [], tz)
+    instants = [datetime.fromisoformat(x["start_at"]) for x in result["slots"]]
+    assert instants == sorted(instants) and len(set(instants)) == len(instants)
+    local = [t.astimezone(ZoneInfo(tz)) for t in instants]
+    assert [t.date().isoformat() for t in local] == [x["date"] for x in result["slots"]]
+    middle = [t for t in local if t.date() == local[len(local) // 2].date()]
+    # A whole local day: it opens at 00:00 and its last slot still ends before the next midnight.
+    assert middle[0].strftime("%H:%M") == "00:00"
+    assert middle[-1] + timedelta(minutes=event.duration_minutes) <= middle[0] + timedelta(days=1)
 
 
 def test_the_whole_day_default_is_one_full_civil_day_even_when_the_clocks_change():
@@ -615,6 +646,46 @@ async def test_real_phase_one_insert(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_a_complete_insert_response_is_the_proof_and_adds_no_second_read(monkeypatch):
+    provider = google.GoogleLinkProvider()
+    monkeypatch.setattr(provider, "verify", AsyncMock())
+
+    async def send(**kwargs):
+        # Only the insert is sent; a read-back would be a second Google round trip.
+        assert kwargs["method"] == "POST"
+        await kwargs["before_write"]()
+        return {**kwargs["payload"], "status": "confirmed", "etag": "insert-echo"}
+
+    calendar = SimpleNamespace(
+        _event_payload=event_payload,
+        _request=AsyncMock(side_effect=send),
+        _check_read_binding=AsyncMock(),
+    )
+    monkeypatch.setattr(
+        google,
+        "account_schedule",
+        lambda key: SimpleNamespace(
+            calendar=calendar, _read_binding=AsyncMock(return_value=("bound",))
+        ),
+    )
+    link = {
+        "id": "one",
+        "event": EventType(destination_account_id="default").model_dump(mode="json"),
+    }
+    row = {
+        "id": "reservation",
+        "time_zone": "UTC",
+        "start_at": "2026-12-15T09:00:00+00:00",
+        "end_at": "2026-12-15T09:30:00+00:00",
+        "guest": guest,
+    }
+    result = await provider.write(owner, link, row, "create")
+    assert calendar._request.await_count == 1 and result["etag"] == "insert-echo"
+    # The grants are still proved right before the insert is sent, and only once.
+    assert provider.verify.await_count == 1
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("count, complete", [(4, True), (3, False)])
 async def test_provider_rejects_incomplete_or_over_limit(monkeypatch, count, complete):
     from hushh_mcp.services import owner_placement_guard
@@ -876,7 +947,7 @@ async def test_owner_review_refuses_a_reassigned_destination_slot(engine):
 
 
 @pytest.mark.asyncio
-async def test_live_provider_refusal_prevents_both_review_and_confirmation(engine, monkeypatch):
+async def test_live_provider_refusal_prevents_confirmation_and_saves_nothing(engine, monkeypatch):
     access = AsyncMock(
         side_effect=GoogleConnectionError(
             "Calendar reauthorization required",
@@ -885,11 +956,110 @@ async def test_live_provider_refusal_prevents_both_review_and_confirmation(engin
         )
     )
     monkeypatch.setattr(engine.provider, "check_booking_access", access)
-    with pytest.raises(GoogleConnectionError):
-        await engine.owner(owner, OwnerRequest(action="review"))
-    access.side_effect = None
+    # Review only prepares the link. Calendar access is proved once, when the owner confirms.
     review = await engine.owner(owner, OwnerRequest(action="review"))
+    access.assert_not_awaited()
+    with pytest.raises(GoogleConnectionError) as refused:
+        await engine.owner(owner, OwnerRequest(action="confirm", id=review["id"]))
+    assert refused.value.reason_code == "calendar_reauthorization_required"
     access.side_effect = GoogleConnectionError("Provider unreachable", status_code=503)
     with pytest.raises(GoogleConnectionError):
         await engine.owner(owner, OwnerRequest(action="confirm", id=review["id"]))
     assert (await engine.owner(owner, OwnerRequest()))["links"] == []
+
+
+LINK_CODE, BOOKING_CODE, OTHER_LINK_CODE = "AAAAAAAAAA", "BBBBBBBBBB", "DDDDDDDDDD"
+
+
+class _Records:
+    def __init__(self, rows):
+        self.rows = rows
+
+    async def get(self, kind, key):
+        if (kind, key) not in self.rows:
+            raise GoogleConnectionError("gone", status_code=410)
+        return self.rows[kind, key]
+
+
+class _Store:
+    def __init__(self, rows, owners):
+        self.rows, self.owners = rows, owners
+
+    async def link_owner(self, code):
+        return self.owners.get(code)
+
+    @asynccontextmanager
+    async def session(self, who, *, write=False):
+        assert who == owner
+        yield _Records(self.rows)
+
+
+def _linked(rows):
+    return BookingLinks(_Store(rows, {LINK_CODE: owner, OTHER_LINK_CODE: owner}), Fake())
+
+
+@pytest.mark.asyncio
+async def test_a_short_receipt_address_opens_only_the_booking_inside_its_own_link():
+    service = _linked(
+        {
+            ("reservation", BOOKING_CODE): {"id": BOOKING_CODE, "link": LINK_CODE},
+            ("reservation", "CCCCCCCCCC"): {"id": "CCCCCCCCCC", "link": OTHER_LINK_CODE},
+        }
+    )
+    claims = open_capability(await service.capability_for(f"{LINK_CODE}.{BOOKING_CODE}"))
+    assert (claims["owner"], claims["link"], claims["booking"]) == (owner, LINK_CODE, BOOKING_CODE)
+    # Negative controls: a booking from another link, an unknown booking or link, and a malformed
+    # address all fail closed, and none of them falls back to opening the plain link.
+    for value in (
+        f"{LINK_CODE}.CCCCCCCCCC",
+        f"{LINK_CODE}.EEEEEEEEEE",
+        f"UNKNOWNLINK.{BOOKING_CODE}",
+        f"{LINK_CODE}.short",
+        f"{LINK_CODE}.{BOOKING_CODE}.extra",
+    ):
+        with pytest.raises(GoogleConnectionError) as refused:
+            await service.capability_for(value)
+        assert refused.value.status_code == 410, value
+    # The plain link address still resolves to the link alone.
+    assert open_capability(await service.capability_for(LINK_CODE))["booking"] is None
+
+
+def test_only_bookings_of_short_links_get_a_short_receipt_address():
+    assert receipt_code({"link": LINK_CODE, "id": BOOKING_CODE}) == f"{LINK_CODE}.{BOOKING_CODE}"
+    # Older links keep their long capability address, so nothing is invented for them.
+    assert receipt_code({"link": "x" * 32, "id": "y" * 32}) is None
+    assert receipt_code({"link": LINK_CODE, "id": "y" * 32}) is None
+
+
+@pytest.mark.asyncio
+async def test_a_revoked_link_is_never_edited_and_guests_are_told_so():
+    revoked = {
+        "id": LINK_CODE,
+        "revision": "r",
+        "event": EventType(is_active=False).model_dump(mode="json"),
+    }
+    live = {**revoked, "event": EventType().model_dump(mode="json")}
+    # Guests are told it was revoked, rather than that it is merely unavailable.
+    with pytest.raises(GoogleConnectionError) as gone:
+        active(revoked)
+    assert (gone.value.status_code, gone.value.reason_code) == (410, "booking_revoked")
+    assert active(live).is_active
+    # Owners cannot reopen or change it: not by review, and not by confirming an earlier review.
+    service = _linked({("link", LINK_CODE): revoked, ("review", "earlier"): {"link_id": LINK_CODE}})
+    for request in (
+        OwnerRequest(action="review", id=LINK_CODE, event={"is_active": True}),
+        OwnerRequest(action="confirm", id="earlier"),
+    ):
+        with pytest.raises(GoogleConnectionError) as refused:
+            await service._owner(_Records(service.store.rows), owner, request, None)
+        assert refused.value.reason_code == "booking_revoked"
+    # Negative control: the same request on a live link is not refused as revoked.
+    service.store.rows["link", LINK_CODE] = live
+    with pytest.raises(Exception) as other:
+        await service._owner(
+            _Records(service.store.rows),
+            owner,
+            OwnerRequest(action="review", id=LINK_CODE, event={"is_active": False}),
+            None,
+        )
+    assert getattr(other.value, "reason_code", None) != "booking_revoked"

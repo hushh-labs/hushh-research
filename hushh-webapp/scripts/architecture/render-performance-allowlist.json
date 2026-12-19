@@ -9,7 +9,7 @@
     "transition-geometric": {
       "components/onboarding/PreviewCarouselStep.tsx": 1,
       "components/ui/sidebar.tsx": 4,
-      "lib/morphy-ux/ui/sidebar-menu-button.tsx": 1
+      "packages/morphy/src/ui/sidebar-menu-button.tsx": 1
     }
   }
 }

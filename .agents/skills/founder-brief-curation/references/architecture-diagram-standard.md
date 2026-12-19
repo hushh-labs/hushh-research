@@ -43,7 +43,7 @@ Keep one abstraction level per figure. Prefer context plus one dynamic flow. Add
 ## Color And Theme
 
 1. Diagram color is owned by the single source, not the diagram. For a PDF, the canonical
-   formatter (`hushh-webapp/lib/morphy-ux/pdf-document-formatter.mjs` via
+   formatter (`hushh-webapp/packages/morphy/src/tokens/pdf-document-formatter.mjs` via
    `hushh-webapp/scripts/reports/export-markdown-pdf.mjs`) themes every Mermaid figure from
    `hushh-webapp/app/globals.css`: edges / actors / signals take the accent
    (`--app-accent-deep`, iOS Blue `#007aff` default; Molten Gold a variant), surfaces and

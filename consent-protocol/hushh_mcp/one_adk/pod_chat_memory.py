@@ -201,11 +201,31 @@ class PodChatMemory(BaseMemoryService):
             read_pod_wiki_migration_state,
         )
 
+        async def wiki_hot_digest() -> str:
+            digest = await read_fenced_pod_wiki_hot_digest()
+            if not digest and self.wiki_library is not None:
+                try:
+                    digest = await build_wiki_hot_digest_context(self.wiki_library)
+                except Exception as exc:
+                    logger.warning("pod_chat.wiki_digest_failed kind=%s", type(exc).__name__)
+            return digest
+
+        async def classic_digest(
+            wiki_hot_read: asyncio.Task[str], migration_read: asyncio.Task[str]
+        ) -> str | None:
+            """The classic digest, read only when the turn will use it.
+
+            A primary Personal Wiki with a hot digest replaces it, so it waits
+            for those two reads and is never fetched just to be dropped. With
+            no hot digest it starts as soon as that read returns.
+            """
+            if self.service is None:
+                return None
+            if await wiki_hot_read and is_wiki_serving_primary(await migration_read):
+                return None
+            return await _memory_digest(self.service)
+
         await self.context.require_access()
-        previous = await self.context.sessions.get_session(
-            app_name=ONE_APP_NAME, user_id=self.context.owner, session_id=input.thread_id
-        )
-        self._prior_event_ids = {event.id for event in previous.events} if previous else set()
         if self.service is not None:
             # Schedule catch-up review asynchronously off the pre-turn critical path so
             # first-token latency is never blocked waiting on background memory review.
@@ -214,19 +234,34 @@ class PodChatMemory(BaseMemoryService):
                 provider=provider,
                 model_id=model_id,
             )
+        # Owner reads, each a storage round trip or more, run together: the turn
+        # waits for the slowest instead of their sum (Dev 2026-12-18: 1,975 ms in
+        # sequence). The digests fail closed to empty; a session read failure
+        # cancels the rest.
+        try:
+            async with asyncio.TaskGroup() as reads:
+                previous_read = reads.create_task(
+                    self.context.sessions.get_session(
+                        app_name=ONE_APP_NAME,
+                        user_id=self.context.owner,
+                        session_id=input.thread_id,
+                    )
+                )
+                wiki_hot_read = reads.create_task(wiki_hot_digest())
+                migration_read = reads.create_task(read_pod_wiki_migration_state(self.wiki_library))
+                classic_read = reads.create_task(classic_digest(wiki_hot_read, migration_read))
+        except BaseExceptionGroup as failed:
+            # Keep the caller's contract: the original refusal, never a group.
+            error = failed.exceptions[0]
+            raise error from error.__cause__
+        previous = previous_read.result()
+        self._prior_event_ids = {event.id for event in previous.events} if previous else set()
+        wiki_hot = wiki_hot_read.result()
+        classic = classic_read.result()
 
-        wiki_hot = await read_fenced_pod_wiki_hot_digest()
-        if not wiki_hot and self.wiki_library is not None:
-            try:
-                wiki_hot = await build_wiki_hot_digest_context(self.wiki_library)
-            except Exception as exc:
-                logger.warning("pod_chat.wiki_digest_failed kind=%s", type(exc).__name__)
-        migration_state = await read_pod_wiki_migration_state(self.wiki_library)
-        suppress_classic = bool(wiki_hot) and is_wiki_serving_primary(migration_state)
-
-        if self.service is not None and not suppress_classic:
+        if classic is not None:
             input.state[STATE_MEMORY_AVAILABLE] = True
-            input.state[STATE_MEMORY_DIGEST] = await _memory_digest(self.service)
+            input.state[STATE_MEMORY_DIGEST] = classic
         else:
             input.state[STATE_MEMORY_AVAILABLE] = False
             input.state[STATE_MEMORY_DIGEST] = ""
@@ -306,9 +341,61 @@ class PodChatMemory(BaseMemoryService):
         return wrote
 
 
+class PodSingleMemoryChat(PodChatMemory):
+    """A turn whose long-term memory is the app's one ``memory.md``.
+
+    The document arrives whole with the message, so the pod's Wiki and saved chat
+    memory are neither read nor written. Older messages are covered by the rolling
+    summary in ``chat_memory``; a Puppy model keeps its own deterministic digest.
+    """
+
+    def __init__(self, context: Any, *, provider: str) -> None:
+        super().__init__(context, None)
+        self.summarizes = provider != "puppy"
+
+    async def prepare_turn(self, input) -> None:
+        from hushh_mcp.one_adk.agent_tree import STATE_MEMORY_AVAILABLE, STATE_MEMORY_DIGEST
+        from hushh_mcp.one_adk.chat_memory import SHARED_CHAT_KEY
+        from hushh_mcp.one_adk.state_keys import STATE_SINGLE_MEMORY
+        from hushh_mcp.one_adk.wiki_recall_tools import STATE_WIKI_HOT_DIGEST
+
+        await self.context.require_access()
+        input.state.update(
+            {
+                STATE_SINGLE_MEMORY: True,
+                SHARED_CHAT_KEY: self.summarizes,
+                # Saved session state: an earlier turn may have switched these on.
+                STATE_MEMORY_AVAILABLE: False,
+                STATE_MEMORY_DIGEST: "",
+                STATE_WIKI_HOT_DIGEST: "",
+            }
+        )
+
+    async def commit(self, input) -> bool:
+        if not self.summarizes:
+            from hushh_mcp.one_adk.agent_tree import ONE_APP_NAME
+            from hushh_mcp.one_adk.rolling_horizon import persist_rolling_horizon_post_turn
+
+            await self.context.require_access()
+            try:
+                await persist_rolling_horizon_post_turn(
+                    self.context.sessions,
+                    app_name=ONE_APP_NAME,
+                    user_id=self.context.owner,
+                    session_id=input.thread_id,
+                )
+            except Exception as exc:  # noqa: BLE001 - never fails a completed reply
+                logger.warning("pod_chat.rolling_horizon_failed kind=%s", type(exc).__name__)
+        return False
+
+
 async def build_memory_hooks(
-    context: Any, *, owner_model: Any, provider: str, model: str
+    context: Any, *, owner_model: Any, provider: str, model: str, single_memory: bool = False
 ) -> tuple[PodChatMemory | None, Callable[[Any], Awaitable[None]]]:
+    if single_memory:
+        single = PodSingleMemoryChat(context, provider=provider)
+        return single, single.prepare_turn
+
     from hushh_mcp.one_adk.text_runtime import _resolve_pod_memory_service
     from hushh_mcp.services.pod_memory_replay import PodMemoryReplay
 

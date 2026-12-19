@@ -73,7 +73,7 @@ vi.mock("@/lib/pkm/live-activity/live-activity-consolidation", () => ({
   consolidateLiveActivity: (...args: unknown[]) => m.consolidate(...args),
   shouldConsolidateLiveActivity: (stats: { pending: number }) => stats.pending > 0,
 }));
-vi.mock("@/lib/morphy-ux/toast-utils", () => ({
+vi.mock("@hushh/morphy/ui/toast-utils", () => ({
   morphyToast: { info: (...args: unknown[]) => m.toastInfo(...args) },
 }));
 

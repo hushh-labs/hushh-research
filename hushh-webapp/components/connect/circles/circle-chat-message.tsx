@@ -5,9 +5,9 @@ import { ArrowBendUpLeft, Check, CheckCheck, ChevronDown, Copy, FileText, Info, 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { MessageReactionMenu } from "@/components/app-ui/message-reaction-menu";
-import { useLongPress } from "@/lib/morphy-ux/hooks/use-long-press";
+import { useLongPress } from "@hushh/morphy/ui/hooks/use-long-press";
 import { copyToClipboard } from "@/lib/utils/clipboard";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { DirectMessageEmojiPicker } from "@/components/direct-messages/direct-message-emoji-picker";
 import { MessageInfoDialog } from "@/components/direct-messages/message-info-dialog";
 import { OneChatTimeSeparator } from "@/components/agent/chat-message-styles";

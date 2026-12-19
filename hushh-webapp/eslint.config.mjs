@@ -126,7 +126,7 @@ export default [
   },
   // App source only: tests assert the rendered copy, so they may spell it out.
   {
-    files: ["app/**/*.{ts,tsx}", "components/**/*.{ts,tsx}", "lib/**/*.{ts,tsx}"],
+    files: ["app/**/*.{ts,tsx}", "components/**/*.{ts,tsx}", "lib/**/*.{ts,tsx}", "packages/**/*.{ts,tsx}"],
     ignores: ["**/__tests__/**", "**/*.test.{ts,tsx}"],
     rules: {
       "no-restricted-syntax": ["error", ...GENERAL_RESTRICTED_SYNTAX, PUPPY_CONNECT_SYNTAX],
@@ -204,6 +204,33 @@ export default [
               from: "./components/app-ui",
               message:
                 "Base primitives in components/ui cannot import from components/app-ui/.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  // @hushh/morphy is the design-system package: it may lean on stock primitives
+  // (components/ui, components/icons) and small host contracts, but never on
+  // app routes, services, or app-ui composition.
+  {
+    files: ["packages/morphy/**/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: [
+                "@/app",
+                "@/app/**",
+                "@/lib/services",
+                "@/lib/services/**",
+                "@/components/app-ui",
+                "@/components/app-ui/**",
+              ],
+              message:
+                "@hushh/morphy cannot import app routes, services, or app-ui.",
             },
           ],
         },

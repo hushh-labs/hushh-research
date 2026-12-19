@@ -14,7 +14,7 @@ import type {
 import { ScopeTariffEditor } from "@/components/consent/scope-tariff-editor";
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { Button } from "@/components/ui/button";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { connectorAccessPurpose } from "@/lib/agent/connector-access-copy";
 import {
   isValidatedAuthSessionOwnerCurrent,

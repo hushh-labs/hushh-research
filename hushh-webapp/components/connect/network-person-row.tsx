@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useAuth } from "@/hooks/use-auth";
 import { cn } from "@/lib/utils";
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { CONNECT_ROW_ACTION_CLASSNAME, CONNECT_ROW_ACTION_PILL_CLASSNAME } from "./connect-row-action";
 import { DirectoryMutualLine } from "@/components/connect/connect-person-row";
 import { ConnectionsService, type NetworkPerson } from "@/lib/services/connections-service";

@@ -7,7 +7,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { useIsMobile } from "@/hooks/use-mobile";
 import { compactActivityLabel } from "@/lib/agent/compact-activity-receipt";
 import { createComputerUseCanvas } from "@/lib/computer-use/preview-canvas";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import {
   type ComputerUseBinding,
   type ComputerUsePhase,

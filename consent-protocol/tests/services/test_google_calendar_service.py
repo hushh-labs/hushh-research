@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+from hushh_mcp.services.calendar_read_runtime import read_cache_scope, read_flights
 from hushh_mcp.services.google_calendar_booking import booking_event_id
 from hushh_mcp.services.google_calendar_service import GoogleCalendarService
 from hushh_mcp.services.google_connection_service import (
@@ -292,6 +293,36 @@ def test_google_oauth_token_envelope_binds_aad(monkeypatch: pytest.MonkeyPatch) 
     assert service._decrypt(envelope, aad="google-connection:user-a") == "refresh-token"
     with pytest.raises(GoogleConnectionError):
         service._decrypt(envelope, aad="google-connection:user-b")
+
+
+@pytest.mark.parametrize(
+    "grant_type,error,status_code",
+    [
+        ("refresh_token", "invalid_grant", 401),
+        # A refresh token minted for another OAuth client (UAT-16): only a reconnect fixes it.
+        ("refresh_token", "unauthorized_client", 401),
+        # The same error while exchanging a code is our client configuration, not the login.
+        ("authorization_code", "unauthorized_client", 502),
+        ("refresh_token", "server_error", 502),
+    ],
+)
+def test_token_refresh_refusal_is_a_reconnect_not_an_outage(
+    monkeypatch: pytest.MonkeyPatch, grant_type: str, error: str, status_code: int
+) -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, json={"error": error})
+
+    transport = httpx.MockTransport(respond)
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kwargs: real_client(transport=transport, **kwargs)
+    )
+    service = GoogleConnectionService(db=_Db())
+
+    with pytest.raises(GoogleConnectionError) as raised:
+        asyncio.run(service._post_form("https://oauth2.example/token", {"grant_type": grant_type}))
+
+    assert raised.value.status_code == status_code
 
 
 def test_calendar_manage_scope_keeps_availability_permission() -> None:
@@ -2961,3 +2992,110 @@ def test_insights_shortens_with_a_durable_prechange_snapshot_and_undo(monkeypatc
         asyncio.run(apply("undo", "2099-12-16T19:00:00Z"))
     asyncio.run(apply("undo", "2099-12-16T18:30:00Z"))
     assert event["end"]["dateTime"] == "2099-12-16T18:30:00Z"
+
+
+class _OwnerConnections(_Connections):
+    """One grant per owner, as in production: the binding carries the owner."""
+
+    async def read_grant_binding(self, *, user_id: str, **_: object) -> tuple[str, ...]:
+        return (user_id, "calendar", "google-sub", "connected-at", "connection-rev", "grant-rev")
+
+
+def _slow_calendar_provider(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """A provider that yields to the loop, so concurrent reads really overlap."""
+    calls: list[str] = []
+
+    class _Client:
+        @asynccontextmanager
+        async def stream(self, method: str, url: str, **kwargs: object):
+            yield await self.request(method, url, **kwargs)
+
+        async def request(self, method: str, url: str, **_: object) -> httpx.Response:
+            calls.append(f"{method} {url}")
+            await asyncio.sleep(0.01)
+            return _provider_response(200, {"items": [{"id": f"event-{len(calls)}"}]})
+
+        async def __aenter__(self):  # noqa: ANN204
+            return self
+
+        async def __aexit__(self, *_: object) -> None:
+            return None
+
+    monkeypatch.setattr(
+        "hushh_mcp.services.google_calendar_service.httpx.AsyncClient", lambda **_: _Client()
+    )
+    return calls
+
+
+def _read(service: GoogleCalendarService, user_id: str):  # noqa: ANN202
+    return service._request(
+        user_id=user_id, method="GET", path="/calendars/primary/events", access="read"
+    )
+
+
+def test_calendar_display_reads_share_one_google_call_per_owner_and_never_cross_owners(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _slow_calendar_provider(monkeypatch)
+    service = GoogleCalendarService(db=_Db(), connections=_OwnerConnections())
+    read_flights().clear()
+
+    async def scenario() -> None:
+        with read_cache_scope():
+            first = await asyncio.gather(*[_read(service, "user-1") for _ in range(3)])
+            assert len(calls) == 1 and first[0] == first[1] == first[2]
+            first[0]["items"].clear()  # a caller mutating its copy never changes what others get
+            assert (await _read(service, "user-1"))["items"]
+            assert len(calls) == 1
+            # Negative control: another owner never receives user-1's copy.
+            await _read(service, "user-2")
+            assert len(calls) == 2
+        with read_cache_scope(refresh=True):
+            await _read(service, "user-1")
+            assert len(calls) == 3
+        # A read outside a display route is never shared or remembered.
+        await _read(service, "user-1")
+        await _read(service, "user-1")
+        assert len(calls) == 5
+
+    asyncio.run(scenario())
+
+
+def test_calendar_write_drops_remembered_reads_and_unfit_in_flight_reads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _slow_calendar_provider(monkeypatch)
+    service = GoogleCalendarService(db=_Db(), connections=_OwnerConnections())
+    read_flights().clear()
+
+    async def write() -> None:
+        await service._request(
+            user_id="user-1", method="PATCH", path="/calendars/primary/events/e", access="manage"
+        )
+
+    async def scenario() -> None:
+        with read_cache_scope():
+            await _read(service, "user-1")
+            await _read(service, "user-1")
+            assert len(calls) == 1
+            await write()
+            assert len(calls) == 2
+            await _read(service, "user-1")
+            assert len(calls) == 3, "a read after a write must reach Google, not the old copy"
+            # A read already in flight when the write lands is not kept, and a read after the
+            # write does not join it.
+            slow = asyncio.ensure_future(_read(service, "user-2"))
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            await service._request(
+                user_id="user-2",
+                method="PATCH",
+                path="/calendars/primary/events/e",
+                access="manage",
+            )
+            await slow
+            before = len(calls)
+            await _read(service, "user-2")
+            assert len(calls) == before + 1
+
+    asyncio.run(scenario())

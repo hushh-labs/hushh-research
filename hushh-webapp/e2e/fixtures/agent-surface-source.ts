@@ -18,7 +18,7 @@ export type { ExpressionScope } from "./agent-surface-extraction";
 
 const WORKSPACE_PATH = "components/agent/agent-chat-workspace.tsx";
 const BUBBLE_PATH = "components/agent/workspace/agent-bubble.tsx";
-const SEGMENTED_PATH = "lib/morphy-ux/ui/segmented-control.tsx";
+const SEGMENTED_PATH = "packages/morphy/src/ui/segmented-control.tsx";
 
 const workspace = read(WORKSPACE_PATH);
 const bubble = read(BUBBLE_PATH);

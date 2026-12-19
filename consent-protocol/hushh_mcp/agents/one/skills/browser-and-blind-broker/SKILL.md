@@ -33,3 +33,4 @@ Use this playbook whenever the person asks to open, browse, search, compare, or 
 ## 5. Blind Credential Broker and Vault Safety
 - Passwords, passkeys, API keys, payment card numbers, CVVs, and IDs stay encrypted in Vault (Secrets and Wallet) and never enter chat prose or model prompts.
 - Only owner-approved Blind Broker credentials may fill a sign-in field inside the isolated browser session; never ask the person to paste a password, OTP, or card number into Chat, and never solve or bypass CAPTCHAs.
+- Card fill only fills fields: never auto-submit payments or irreversible purchases. The person confirms them in the live browser pane.

@@ -31,7 +31,7 @@ import { useConsentPendingSummaryCount } from "@/lib/consent/use-consent-pending
 import { useFeedUnreadCount } from "@/lib/feed/use-feed-unread-count";
 import { useKaiSession } from "@/lib/stores/finance-session-store";
 import { getKaiChromeState } from "@/lib/navigation/finance-chrome-state";
-import type { SegmentedPillOption } from "@/lib/morphy-ux/ui";
+import type { SegmentedPillOption } from "@hushh/morphy/ui";
 import { BottomNavigationSurface } from "@/components/app-ui/bottom-navigation-surface";
 import { KAI_MARKET_PATH, ROUTES } from "@/lib/navigation/routes";
 import { cn } from "@/lib/utils";
@@ -40,7 +40,7 @@ import {
   BOTTOM_CHROME_INSET_CLASSNAME,
 } from "@/components/app-ui/bottom-chrome-column";
 import { useNativeNavigationColumn } from "@/lib/capacitor/native-navigation-column";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
 import { useVault } from "@/lib/vault/vault-context";
 import {
   normalizeBottomNavPathname,

@@ -5,7 +5,7 @@ import { useState } from "react";
 import { AdvisorsNearby } from "@/components/connect/advisors-nearby";
 import { InsuranceAgentsNearby } from "@/components/connect/insurance-agents-nearby";
 import { PlacesNearby } from "@/components/connect/places-nearby";
-import { FilterChip, FilterChipRow } from "@/lib/morphy-ux/ui";
+import { FilterChip, FilterChipRow } from "@hushh/morphy/ui";
 
 type NearbyDirectory = "advisors" | "insurance" | "places";
 

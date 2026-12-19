@@ -20,8 +20,8 @@ import {
 import headerStyles from "./profile-pane-header-controls.module.css";
 import { presentationMotionDuration, renderedDrawerOffset } from "@/components/app-ui/drawer-motion";
 import { nativeShellOverlayBlocked, useNativeNavigationBlocked } from "@/lib/capacitor/native-navigation";
-import { runCompositorSpring, SPRING_PRESETS, type SpringDriverHandle } from "@/lib/motion/closed-form-spring";
-import { afterNextPaint, claimSurfaceSpring, interruptSurfaceSpring, releaseSurfaceSpring, rubberBand } from "@/lib/motion/gesture-frame";
+import { runCompositorSpring, SPRING_PRESETS, type SpringDriverHandle } from "@hushh/morphy/physics/closed-form-spring";
+import { afterNextPaint, claimSurfaceSpring, interruptSurfaceSpring, releaseSurfaceSpring, rubberBand } from "@hushh/morphy/physics/gesture-frame";
 import { useNativeFullWindowOverlayReady } from "@/lib/capacitor/native-presentation-regions";
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy";
 import { nativeDrawers, nativeDrawerAcknowledged, nativeDrawersPlatformEligible } from "@/lib/capacitor/native-drawers";

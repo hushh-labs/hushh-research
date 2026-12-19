@@ -36,7 +36,7 @@ vi.mock("@/lib/vault/vault-context", () => ({
   }),
 }));
 vi.mock("@capacitor/core", () => ({ Capacitor: { isNativePlatform: () => mock.native } }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({
+vi.mock("@hushh/morphy/ui/morphy", () => ({
   Button: ({ variant: _, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { variant: string }) =>
     <button {...props} />,
 }));

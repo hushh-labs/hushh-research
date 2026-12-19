@@ -11,7 +11,7 @@
 
 "use client";
 
-import { Button as MorphyButton } from "@/lib/morphy-ux/button";
+import { Button as MorphyButton } from "@hushh/morphy/ui/button";
 import {
   SurfaceCard,
   SurfaceCardContent,
@@ -32,7 +32,7 @@ import {
   Activity,
 } from "@/components/icons";
 import { cn } from "@/lib/utils";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Icon } from "@hushh/morphy/ui";
 import {
   kaiAppBodyClassName,
   kaiAppCardBodyClassName,

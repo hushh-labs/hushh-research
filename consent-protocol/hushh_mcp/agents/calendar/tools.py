@@ -17,6 +17,7 @@ from email.utils import getaddresses
 from typing import Any, Awaitable, Callable, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import httpx
 from google.adk.tools.tool_context import ToolContext
 from pydantic import ValidationError
 
@@ -46,6 +47,23 @@ from hushh_mcp.services.owner_time import resolve_calendar_time
 logger = logging.getLogger(__name__)
 
 _CALENDAR_UNAVAILABLE_MESSAGE = "I couldn't reach your calendar just now. Try again in a moment."
+_CALENDAR_RETRY_NEXT_STEP = (
+    "Say in one plain sentence that Google Calendar did not answer just now and offer to "
+    "try again. Do not say Calendar is disconnected and never show a status or reason code."
+)
+_CALENDAR_INTERNAL_FAILURE_MESSAGE = (
+    "Something went wrong on my side while working with your calendar. Try again in a moment."
+)
+# Google answered, but refused to show the calendar: retrying will not help.
+_CALENDAR_UNREADABLE_MESSAGE = (
+    "Google Calendar didn't give me permission to read that calendar. Check that it is "
+    "still shared with your connected account."
+)
+# How far "the earliest available" time looks ahead when no window is given.
+_EARLIEST_SEARCH_DAYS = 7
+_TRANSIENT_CALENDAR_REASONS = frozenset(
+    {"calendar_unavailable", "calendar_timeout", "calendar_rate_limited"}
+)
 _ACCOUNT_UNAVAILABLE_MESSAGE = "I couldn't find that Calendar account. Choose a connected account."
 
 _STATE_USER_ID = "hussh:user_id"
@@ -397,6 +415,13 @@ def _handle_connection_error(
     access_level: str,
     account_id: str = "default",
 ) -> dict[str, Any] | None:
+    if exc.status_code == 401 and exc.reason_code is None:
+        # Google refused the stored login (a revoked or expired refresh token,
+        # or one this OAuth client can no longer use). The connection still
+        # looks connected, so only a reconnect fixes it; never "unreachable".
+        exc = GoogleConnectionError(
+            str(exc), status_code=401, reason_code="calendar_reauthorization_required"
+        )
     if exc.reason_code not in {
         "google_not_connected",
         "calendar_not_connected",
@@ -447,6 +472,53 @@ def _handle_connection_error(
     )
 
 
+def _calendar_failure(exc: BaseException) -> dict[str, Any]:
+    """The truthful result for a Calendar failure no specific branch claimed.
+
+    Only a provider or network failure that can pass says Calendar could not be
+    reached, and it offers a retry. Google refusing to show a calendar names that
+    cause. A failure inside One is never reported as a Calendar outage (UAT-16).
+    """
+    if isinstance(exc, GoogleConnectionError):
+        if exc.reason_code == "calendar_unreadable":
+            return {
+                "status": "failed",
+                "reason_code": exc.reason_code,
+                "retryable": False,
+                "message": _CALENDAR_UNREADABLE_MESSAGE,
+            }
+        if exc.status_code < 500 and exc.reason_code not in _TRANSIENT_CALENDAR_REASONS:
+            return {
+                "status": "failed",
+                "reason_code": exc.reason_code or "calendar_request_refused",
+                "retryable": False,
+                "message": "Google Calendar couldn't complete that request.",
+            }
+        return {
+            "status": "failed",
+            "reason_code": exc.reason_code or "calendar_unavailable",
+            "retryable": True,
+            "message": _CALENDAR_UNAVAILABLE_MESSAGE,
+            "next_step": _CALENDAR_RETRY_NEXT_STEP,
+        }
+    if isinstance(exc, (httpx.HTTPError, OSError)):
+        logger.warning("one_adk_calendar_call_failed error_type=%s", type(exc).__name__)
+        return {
+            "status": "failed",
+            "reason_code": "calendar_unavailable",
+            "retryable": True,
+            "message": _CALENDAR_UNAVAILABLE_MESSAGE,
+            "next_step": _CALENDAR_RETRY_NEXT_STEP,
+        }
+    logger.warning("one_adk_calendar_internal_failure error_type=%s", type(exc).__name__)
+    return {
+        "status": "failed",
+        "reason_code": "calendar_internal_error",
+        "retryable": True,
+        "message": _CALENDAR_INTERNAL_FAILURE_MESSAGE,
+    }
+
+
 async def _serve_via_door(
     tool_context: ToolContext, calendar_read: dict[str, Any] | None = None
 ) -> dict[str, Any] | None:
@@ -469,7 +541,14 @@ async def _serve_via_door(
     options = {"calendar_read": calendar_read} if calendar_read is not None else {}
     payload = await serve_specialist_via_data_door("agent_calendar", tool_context, **options)
     if payload is None:
-        return {"status": "failed", "message": _CALENDAR_UNAVAILABLE_MESSAGE}
+        # The hub broker refused or did not answer this read.
+        return {
+            "status": "failed",
+            "reason_code": "calendar_unavailable",
+            "retryable": True,
+            "message": _CALENDAR_UNAVAILABLE_MESSAGE,
+            "next_step": _CALENDAR_RETRY_NEXT_STEP,
+        }
     if calendar_read is not None:
         return {
             **payload.get("state", {}),
@@ -642,10 +721,9 @@ async def _run_calendar_read(
                 }
                 else "I need a valid Calendar date, time, or selection to check that.",
             }
-        return {"status": "failed", "message": _CALENDAR_UNAVAILABLE_MESSAGE}
+        return _calendar_failure(exc)
     except Exception as exc:  # noqa: BLE001 - keep provider information out of diagnostics
-        logger.warning("one_adk_calendar_call_failed error_type=%s", type(exc).__name__)
-        return {"status": "failed", "message": _CALENDAR_UNAVAILABLE_MESSAGE}
+        return _calendar_failure(exc)
 
 
 def _iso_window(
@@ -1552,11 +1630,33 @@ async def calendar_availability(
     )
 
 
+def _opening_window(
+    start_at: str, end_at: str, tool_context: ToolContext, time_zone: str | None
+) -> tuple[str, str]:
+    """An omitted start is the next whole minute; an omitted end is seven days later."""
+    from hushh_mcp.services.calendar_opening_selection import next_minute
+
+    start = (
+        _calendar_iso(start_at, tool_context, time_zone) if start_at else next_minute().isoformat()
+    )
+    if not end_at:
+        later = datetime.fromisoformat(start) + timedelta(days=_EARLIEST_SEARCH_DAYS)
+        return start, later.isoformat()
+    end = _calendar_iso(end_at, tool_context, time_zone)
+    if datetime.fromisoformat(end) <= datetime.fromisoformat(start):
+        raise GoogleConnectionError(
+            "That search window ends before it starts.",
+            status_code=422,
+            reason_code="calendar_time_invalid",
+        )
+    return start, end
+
+
 async def calendar_free_slots(
     tool_context: ToolContext,
-    start_at: str,
-    end_at: str,
-    duration_minutes: int,
+    start_at: str = "",
+    end_at: str = "",
+    duration_minutes: int = 30,
     limit: int = 3,
     account_id: str | None = None,
     time_zone: str | None = None,
@@ -1564,6 +1664,10 @@ async def calendar_free_slots(
     """Find the earliest 1–20 open slots in an exact time window.
 
     Use this when the person gives a scheduling window and a call duration.
+    For "now", "as soon as possible" or "the earliest available" time, omit
+    start_at and end_at: the search starts at the current minute and covers
+    the next seven days. Never ask for a time first. duration_minutes defaults
+    to 30; say so when the person gave no length.
     It checks the selected account's Board-included calendars; it does not claim invitee
     availability. Once a person chooses a slot, use the normal proposal tool
     so the browser still presents the final explicit confirmation.
@@ -1583,8 +1687,7 @@ async def calendar_free_slots(
 
         before = await _read_binding(service, user_id)
         effective_tz = normalize_time_zone(_declared_time_zone(tool_context, time_zone))
-        start = _calendar_iso(start_at, tool_context, time_zone)
-        end = _calendar_iso(end_at, tool_context, time_zone)
+        start, end = _opening_window(start_at, end_at, tool_context, time_zone)
         include_calendars = not owner_cloud_agent() or await service.connections.has_service_scope(
             user_id=user_id, service="calendar", scope=CALENDAR_LIST_READ_SCOPE
         )
@@ -1696,8 +1799,13 @@ async def calendar_free_slots(
         account_id=account_id,
         calendar_read=lambda: {
             "operation": "openings",
-            "start_at": _calendar_iso(start_at, tool_context, time_zone),
-            "end_at": _calendar_iso(end_at, tool_context, time_zone),
+            **dict(
+                zip(
+                    ("start_at", "end_at"),
+                    _opening_window(start_at, end_at, tool_context, time_zone),
+                    strict=True,
+                )
+            ),
             "duration_minutes": duration_minutes,
             "limit": limit,
         },
@@ -1864,6 +1972,10 @@ async def propose_calendar_event(
     briefly identify the inviter, date, time range, and timezone in the
     description. If the inviter's name is unavailable, do not guess one.
 
+    To invite someone by name, pass the name as said in attendee_names; the
+    server finds them in the owner's connections. Never ask for an email
+    address first: ask only for the people the result says it could not
+    match, or which person when several match.
     Use contact_ordinals only for exact, numbered attendee choices from
     search_my_contacts(for_calendar=true) in this conversation. Pass literal
     addresses the owner supplied separately in attendees. Ask which person
@@ -2021,7 +2133,9 @@ async def propose_calendar_reschedule(
     shows every attendee it adds or removes. An all-day event stays all-day.
     For metadata-only changes, omit BOTH times: the server retains the exact
     current event interval. Use add_attendees for additions without removing any
-    existing guest, or contact_ordinals for verified Contacts choices. Do not mix
+    existing guest, attendee_names to add people by name from the owner's
+    connections (never ask for their email first), or contact_ordinals for
+    verified Contacts choices. Do not mix
     additions and a replacement attendees list. add_reminder_minutes preserves
     effective existing reminders; reminder_minutes explicitly replaces them.
     Set add_meet_link=True to attach a Google Meet video link to an existing event.
@@ -2506,14 +2620,9 @@ async def _propose(
         logger.warning(
             "one_adk_calendar_call_failed status=%s reason=%s", exc.status_code, exc.reason_code
         )
-        return {
-            "status": "failed",
-            "reason_code": exc.reason_code or "calendar_unavailable",
-            "message": _CALENDAR_UNAVAILABLE_MESSAGE,
-        }
-    except Exception:  # noqa: BLE001 - the model must be told something failed, not why internally
-        logger.warning("one_adk_calendar_call_failed reason=unexpected")
-        return {"status": "failed", "message": _CALENDAR_UNAVAILABLE_MESSAGE}
+        return _calendar_failure(exc)
+    except Exception as exc:  # noqa: BLE001 - the model must be told something failed, not why internally
+        return _calendar_failure(exc)
     plan = proposal.get("plan")
     proposal_id = proposal.get("proposal_id")
     expires_at = proposal.get("expires_at")
@@ -2717,6 +2826,9 @@ async def _propose(
             ],
         },
     }
+    move_note = _opening_move_note(payload.get("opening_selection"))
+    if move_note:
+        directive["payload"]["moveNote"] = move_note
     from hushh_mcp.one_adk.scheduled_action_approval import (
         is_scheduled_action_surface,
         park_scheduled_pod_action,
@@ -2753,6 +2865,7 @@ async def _propose(
             "status": "confirmation_required",
             "proposal_id": proposal_id,
             "linked_review": True,
+            "confirm_label": confirm_label,
             "message": "The meeting and threaded Gmail reply are ready for the owner's review.",
         }
     public_plan = {
@@ -2793,27 +2906,52 @@ async def _propose(
     elif action == "create":
         confirmation_message = (
             "The app is showing the meeting details for owner confirmation. "
-            'Tap "Add to Calendar" to confirm.'
+            f'Tap "{confirm_label}" to confirm.'
             + (" A Google Meet link will be added after scheduling." if google_meet else "")
         )
     elif action == "reschedule":
         confirmation_message = (
             "The app is showing the updated event details for owner confirmation. "
-            'Tap "Confirm reschedule" to apply the change.'
+            f'Tap "{confirm_label}" to apply the change.'
         )
     else:
         confirmation_message = (
             "The app is showing the cancellation details for owner confirmation. "
-            'Tap "Confirm cancellation" to remove the event.'
+            f'Tap "{confirm_label}" to remove the event.'
         )
+    if move_note:
+        # Never move a meeting silently: the reply must say why (R207-08).
+        confirmation_message = f"{move_note} Tell the owner this first. {confirmation_message}"
     return {
         "status": "confirmation_required",
         "proposal_id": proposal_id,
         "plan": public_plan,
         "conflicts": conflicts,
         "directive": directive,
+        # One label for the card button and One's reply ("Schedule anyway" on
+        # a conflict); every surface renders this, never its own default.
+        "confirm_label": confirm_label,
         "message": confirmation_message,
+        **({"move_note": move_note} if move_note else {}),
     }
+
+
+def _opening_move_note(selection: object) -> str | None:
+    """Why a chosen opening falls on a later day than the requested window (R207-08)."""
+    if not isinstance(selection, dict) or not isinstance(selection.get("slot"), dict):
+        return None
+    zone = normalize_time_zone(str(selection.get("time_zone") or "UTC"))
+    requested = _parse_local_dt(selection.get("query_start"), zone)
+    chosen = _parse_local_dt(selection["slot"].get("start_at"), zone)
+    if requested is None or chosen is None or chosen.date() <= requested.date():
+        return None
+    label = (chosen.tzname() or zone).strip()
+    minutes = selection.get("duration_minutes")
+    length = f"{_format_duration_label(minutes)} " if isinstance(minutes, int) else ""
+    return (
+        f"Moved to {chosen:%a, %b} {chosen.day} at {_fmt_clock_12h(chosen)} {label} "
+        f"because there was no free {length}slot on {requested:%a, %b} {requested.day}."
+    )
 
 
 def _proposal_summary(

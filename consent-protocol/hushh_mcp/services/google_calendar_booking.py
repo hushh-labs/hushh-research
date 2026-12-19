@@ -940,6 +940,10 @@ async def execute_create(
     else:
         if inserted.get("id") != event_id:
             raise unconfirmed()
+        if link_booking_id is not None and _same_booking(inserted, plan):
+            # Google echoes the stored event from the same call. When it carries the reviewed id and
+            # exactly the reviewed fields, a second read of it adds a round trip and no new proof.
+            return inserted
 
     # Even a successful insert only acknowledges dispatch. Read the reviewed
     # target under the same grant, never a provider-supplied alternative.

@@ -9,7 +9,7 @@ import {
   runCompositorSpring,
   SPRING_PRESETS,
   type SpringDriverHandle,
-} from "@/lib/motion/closed-form-spring";
+} from "@hushh/morphy/physics/closed-form-spring";
 import {
   afterNextPaint,
   claimSurfaceSpring,
@@ -17,7 +17,7 @@ import {
   interruptSurfaceSpring,
   releaseSurfaceSpring,
   surfaceSpringRunning,
-} from "@/lib/motion/gesture-frame";
+} from "@hushh/morphy/physics/gesture-frame";
 import { renderedDrawerOffset } from "./drawer-motion";
 
 type PullMode = "drawer" | "subscreen";

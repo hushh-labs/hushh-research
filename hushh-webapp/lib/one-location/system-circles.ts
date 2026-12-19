@@ -50,3 +50,15 @@ export function isSmsSystemCircle(circle: SmsCircleIdentity): boolean {
 export function isForeignSmsSystemCircle(circle: SmsCircleIdentity): boolean {
   return isSmsSystemCircle(circle) && circle.role !== "owner";
 }
+
+/**
+ * Circles eligible to authorize Location share/ask actions in One Chat & Hub.
+ *
+ * Excludes the `Trusted` system Circle (`systemKind === "trusted"`, which is
+ * deliberately `isSystem: false` and never authorizes location visibility) and
+ * foreign SMS Circles the viewer does not own. Ordinary named Circles (owned or
+ * joined as member) and the viewer's own SMS Circle remain shareable.
+ */
+export function isShareableLocationCircle(circle: SmsCircleIdentity): boolean {
+  return circle.systemKind !== "trusted" && !isForeignSmsSystemCircle(circle);
+}

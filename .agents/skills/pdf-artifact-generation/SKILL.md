@@ -14,7 +14,7 @@ agents read this source directly; edit this file when the shared practice change
 | Concern | Source of truth |
 | --- | --- |
 | Tokens | `hushh-webapp/app/globals.css` |
-| Formatter profiles and print geometry | `hushh-webapp/lib/morphy-ux/pdf-document-formatter.mjs` |
+| Formatter profiles and print geometry | `hushh-webapp/packages/morphy/src/tokens/pdf-document-formatter.mjs` |
 | Markdown, semantic directives, HTML, and PDF export | `hushh-webapp/scripts/reports/export-markdown-pdf.mjs` |
 | Calendar-ready GitHub evidence collection | `.agents/skills/pdf-artifact-generation/scripts/collect_github_month.py` |
 | Source-linked contributor calendar Markdown | `.agents/skills/pdf-artifact-generation/scripts/render_github_month_calendar.py` |

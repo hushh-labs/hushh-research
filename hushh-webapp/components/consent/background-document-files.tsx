@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
 import { BodyText, HelperText, SectionTitle } from "@/components/app-ui/typography";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { OneCopyService, backgroundDocumentUrl } from "@/lib/services/one-copy-service";
 import { type DocumentSession } from "@/lib/services/document-hosting-service";

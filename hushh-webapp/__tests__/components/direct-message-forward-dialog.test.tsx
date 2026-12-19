@@ -100,7 +100,7 @@ describe("forward a People message", () => {
     show();
     await choose();
     fireEvent.click(screen.getByRole("button", { name: "Send", exact: true }));
-    await waitFor(() => expect(DirectMessagesService.sendMessage).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(DirectMessagesService.sendMessage).toHaveBeenCalledTimes(2));
     expect(vi.mocked(DirectMessagesService.sendMessage).mock.calls[1][0].clientMessageId).toBe(first);
     expect([...receipts.values()][0].value).toEqual(expect.objectContaining({ state: "sent", id: first }));
   });

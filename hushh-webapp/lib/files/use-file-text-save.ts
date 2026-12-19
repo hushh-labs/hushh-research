@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback } from "react";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { FilesService, type FileEntry } from "./service";
 
 export const FILE_SAVE_COPY = {

@@ -29,8 +29,8 @@ import {
 } from "@/lib/consent/consent-events";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { buildPersonProfileRoute, ROUTES } from "@/lib/navigation/routes";
-import { Button } from "@/lib/morphy-ux/button";
-import { StatusPill } from "@/lib/morphy-ux/ui/surface-primitives";
+import { Button } from "@hushh/morphy/ui/button";
+import { StatusPill } from "@hushh/morphy/ui/surface-primitives";
 import { parseRequestProgress } from "@/components/agent/consent/request-progress";
 import { useDirectMessageSharedLedger } from "./direct-message-shared-ledger-context";
 

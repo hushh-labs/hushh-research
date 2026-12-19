@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from contextlib import nullcontext
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
@@ -57,6 +58,7 @@ from api.routes.one.calendar_workspace_models import (
     CalendarOpeningWindow as CalendarOpeningWindow,
 )
 from hushh_mcp.services.calendar_directory_portraits import invitation_response_with_portraits
+from hushh_mcp.services.calendar_read_runtime import read_cache_scope
 from hushh_mcp.services.calendar_schedule_brief import BriefFacts
 from hushh_mcp.services.google_connection_service import GoogleConnectionError
 from hushh_mcp.services.owner_placement_guard import (
@@ -473,9 +475,18 @@ async def insights(
 async def meeting_library(
     payload: CalendarMeetingPage,
     response: Response,
+    refresh: bool = False,
     firebase_uid: str = Depends(hub_content_firebase_read_only),
 ):
     response.headers["Cache-Control"] = "private, no-store"
+    # Past meetings, the weekly activity and history search are display-only reads, so identical
+    # Google calls inside the short window are shared. Writes drop the owner's copies.
+    display = payload.mode in {"history", "activity", "archive"}
+    with read_cache_scope(refresh=refresh) if display else nullcontext():
+        return await _meeting_library(payload, firebase_uid)
+
+
+async def _meeting_library(payload: CalendarMeetingPage, firebase_uid: str):
     try:
         service = _insights(payload.account_id)
         if payload.mode == "history":

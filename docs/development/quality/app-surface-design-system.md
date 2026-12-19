@@ -29,7 +29,7 @@ flowchart TB
   end
 
   subgraph primitives["Shared primitives"]
-    surfaces["SurfaceCard, SurfaceStack, SurfaceInset<br/>lib/morphy-ux/surfaces.tsx"]
+    surfaces["SurfaceCard, SurfaceStack, SurfaceInset<br/>packages/morphy/src/ui/surfaces.tsx"]
     control["ShellActionSurface + MaterialRipple<br/>components/app-ui/shell-action-surface.tsx"]
     headers["PageHeader, SectionHeader<br/>components/app-ui/page-sections.tsx"]
     settings["SettingsGroup, SettingsRow, AdaptiveDetailSurface<br/>components/app-ui/settings-ui.tsx"]
@@ -123,7 +123,7 @@ Rules:
 5. Route links from consumer notifications must point to consumer surfaces such as Profile, Personal information, Access Center, or the relevant workspace, not labs or raw explorer tools.
 6. Row-level saves, deletes, refreshes, and short-lived failures must use the shadcn Sonner notification stack. Do not add inline route banners for transient row actions because they shift page layout and create loading bounce.
 7. Destructive actions must use the shadcn AlertDialog confirmation pattern before mutation. Keep the in-flight state inside the dialog or the initiating row action, not as a page-level loader.
-8. Async actionables (deletes, resets, disconnects, sends, and any mutation that waits for a backend ack or status) must surface a single branded loading -> success/error lifecycle through `morphyToast.promise` from `@/lib/morphy-ux/morphy`, tied to the real action promise. The toast stays in its loading state while the promise is pending and morphs in place to success or error once the ack lands. Do not hand-roll a `loading` toast plus a separate `success`/`error` toast, and do not fire a success toast before the promise resolves. Pre-flight guards that are not failures of the action itself (for example a required vault unlock) stay outside the promise as an `info`/`error` toast. Use `variant: "destructive"` for destructive actionables so the toast accent matches the action.
+8. Async actionables (deletes, resets, disconnects, sends, and any mutation that waits for a backend ack or status) must surface a single branded loading -> success/error lifecycle through `morphyToast.promise` from `@hushh/morphy/ui/morphy`, tied to the real action promise. The toast stays in its loading state while the promise is pending and morphs in place to success or error once the ack lands. Do not hand-roll a `loading` toast plus a separate `success`/`error` toast, and do not fire a success toast before the promise resolves. Pre-flight guards that are not failures of the action itself (for example a required vault unlock) stay outside the promise as an `info`/`error` toast. Use `variant: "destructive"` for destructive actionables so the toast accent matches the action.
 9. Email Helper draft previews must not expose raw information structure terms such as `changes`, `entities`, hashes, provenance, parser metadata, or internal ids. Use readable sections, facts, and tables from the approved render model.
 10. Dense email tables, especially portfolios and holdings, should remain complete and readable on mobile through horizontal scrolling. Do not force all table columns to fit the viewport when that creates overlap.
 
@@ -755,7 +755,7 @@ Rules:
 
 ### Task surface anatomy
 
-`lib/morphy-ux/ui/task-surfaces.tsx` composes the stock Sheet, Drawer, Dialog
+`packages/morphy/src/ui/task-surfaces.tsx` composes the stock Sheet, Drawer, Dialog
 and AlertDialog families. Those primitives retain focus, open state, gestures,
 Back handling, native isolation, motion and portal ownership. New task layouts
 use shared header, toolbar, scrolling body and footer regions; features supply
@@ -843,7 +843,7 @@ Rules:
 Rules:
 
 1. Shared app cards must originate from the `surface` card preset, not page-level radius/shadow recipes.
-2. The primitive source of truth lives in `lib/morphy-ux/surfaces.tsx`.
+2. The primitive source of truth lives in `packages/morphy/src/ui/surfaces.tsx`.
 3. App pages should consume `SurfaceCard`, `ChartSurfaceCard`, `FallbackSurfaceCard`, and `SurfaceInset` through `components/app-ui/surfaces.tsx`.
 4. `Card` remains the low-level primitive. App pages should not re-specify:
    - outer radius

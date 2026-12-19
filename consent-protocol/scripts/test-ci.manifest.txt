@@ -325,6 +325,8 @@ tests/test_initial_contacts_migration.py
 tests/services/test_initial_contacts_circle_postgres.py
 tests/test_onboarding_contract.py
 tests/test_one_location_routes.py
+# Location chat QA fixes (UAT-26, #11252): one share per person, carried duration, no 'card below'.
+tests/test_location_chat_agent_e2e_fixes.py
 tests/services/test_one_location_agent_service.py
 tests/services/test_connect_directory_postgres.py
 tests/services/test_calendar_directory_postgres.py
@@ -766,6 +768,8 @@ tests/test_agent_runtime_declarations.py
 tests/test_one_manifest_subagent_prompts.py
 tests/test_nav_a2a_agent.py
 tests/test_one_adk_agent_tree.py
+# Typed-chat schedule review truthfulness (QA #10928): never point at a card that is not there.
+tests/test_one_adk_harness_perf.py
 # One runs owner-requested navigation and chat changes; outside text keeps the card.
 tests/test_one_acts_when_asked.py
 # Finance market tools: providers receive the ticker only, never owner identity.
@@ -1407,6 +1411,8 @@ tests/test_owner_direct_widen_postgres.py
 tests/test_personal_agent_direct_ingress_route.py
 tests/test_phone_verify_resume_runs_in_background.py
 tests/test_pod_action_proposals.py
+tests/test_calendar_insights_memory_fold.py
+tests/test_calendar_pod_booking_fold.py
 tests/test_pod_actions.py
 tests/test_pod_agent_chat_connectors.py
 tests/test_pod_agent_chat_runs.py
@@ -1900,3 +1906,13 @@ tests/test_empty_reply_retry.py
 
 # Booking link tools describe links in plain words.
 tests/test_booking_tool_plain_words.py
+# Regression proofs for defects found outside the manifest on 2026-12-19:
+# provider refusals must not read as "no FINRA/SEC match", investor input
+# list bounds and UTC stamps, the payment-submit refusal in the browser skill,
+# and the progressive-disclosure size budgets for skills.
+tests/test_ria_verification_intelligence.py
+tests/test_investors_tickers_marketplace_bounds_cwe400.py
+tests/test_utc_aware_datetimes.py
+tests/test_plane_c_wallet_checkout_broker_and_autowriter.py
+tests/test_harness_model_agnostic_kernel.py
+tests/test_wave2b_adk_skill_toolset_and_prefix_cache.py

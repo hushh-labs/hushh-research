@@ -36,7 +36,7 @@ test.describe("Profile deletion artwork", () => {
     });
     const { createServer } = await import("vite");
     const server = await createServer({ configFile: false, root: WEBAPP_ROOT,
-      logLevel: "error", appType: "custom", resolve: { alias: { "@": WEBAPP_ROOT } },
+      logLevel: "error", appType: "custom", resolve: { alias: { "@hushh/morphy": WEBAPP_ROOT + "/packages/morphy/src", "@": WEBAPP_ROOT } },
       server: { middlewareMode: true, watch: null, hmr: false, ws: false }, oxc: { jsx: { runtime: "automatic" } } });
     try {
       const { createElement } = await import("react");
@@ -204,7 +204,7 @@ async function withNativeFeatureFixture(run: (fixture: { css: string; modules: s
     try {
       await build({
         configFile: false, logLevel: "error", oxc: { jsx: { runtime: "automatic" } },
-        resolve: { alias: [{ find: "@", replacement: WEBAPP_ROOT }] },
+        resolve: { alias: [{ find: "@hushh/morphy", replacement: WEBAPP_ROOT + "/packages/morphy/src" }, { find: "@", replacement: WEBAPP_ROOT }] },
         define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
         plugins: [{
           name: "feature-page-layout-ports",

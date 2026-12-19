@@ -5,6 +5,7 @@ import {
   type ErrorInfo,
   type ReactNode,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -86,7 +87,7 @@ import {
   SurfaceCardTitle,
 } from "@/components/app-ui/surfaces";
 import { RowDescription, RowLabel } from "@/components/app-ui/typography";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
+import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
 import {
   readA2uiBinding,
   readA2uiString,
@@ -109,7 +110,11 @@ import {
   resolveSurfaceToneClass,
 } from "@/lib/a2ui/theme";
 import { A2uiInstitutionChip, renderA2uiDisplayPrimitive } from "./a2ui-display-primitives";
-import { renderA2uiInputPrimitive, type A2uiInputContext } from "./a2ui-input-primitives";
+import {
+  A2uiFollowUpsRetiredContext,
+  renderA2uiInputPrimitive,
+  type A2uiInputContext,
+} from "./a2ui-input-primitives";
 import {
   isHydratedFinanceSurface,
   useA2uiVaultFinanceHydration,
@@ -672,6 +677,7 @@ export function A2uiSurfaceView({
     defaultFieldValuesForSurface(surface),
   );
   const [pendingIntent, setPendingIntent] = useState<string | null>(null);
+  const followUpsRetired = useContext(A2uiFollowUpsRetiredContext);
   const pendingIntentRef = useRef<string | null>(null);
   const fieldValuesRef = useRef<A2uiSurfaceFieldValues>(fieldValues);
   const mountedRef = useRef(true);
@@ -795,6 +801,7 @@ export function A2uiSurfaceView({
       hasSecretRefValue,
       triggerAction,
       triggerFollowUp: onFollowUpPrompt,
+      followUpsRetired,
     };
     const rootNode = activeSurface.components.get("root");
     if (!rootNode) return null;

@@ -23,10 +23,10 @@ import {
   Hash,
 } from "@/components/icons";
 import { cn } from "@/lib/utils";
-import { Card, CardContent, CardHeader, CardTitle } from "@/lib/morphy-ux/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@hushh/morphy/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Icon } from "@hushh/morphy/ui";
 
 import { formatSavedPortfolioMoney as formatCurrency } from "@/lib/finance/market-value-format";
 // =============================================================================

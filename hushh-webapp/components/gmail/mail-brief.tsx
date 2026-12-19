@@ -41,7 +41,7 @@ import {
 import type { ReceiptPriceUpdate } from "@/lib/mail/receipt-price-update";
 import type { BriefPart } from "@/lib/mail/use-mail-brief";
 import { mailAvatarIdentity, mailReceiverIdentity, type MailboxPortrait } from "@/lib/mail/mail-avatar-identity";
-import connectType from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
+import connectType from "@hushh/morphy/ui/connect-type-scale.module.css";
 import styles from "./mail-brief.module.css";
 import mailStyles from "./mail-workspace.module.css";
 import { MailCardAvatars } from "./mail-card-avatars";

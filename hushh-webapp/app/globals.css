@@ -1,5 +1,7 @@
 @import "tailwindcss";
 @import "tw-animate-css";
+/* Spring easing tokens generated from @hushh/morphy/physics. */
+@import "../packages/morphy/src/tokens/motion-springs.generated.css";
 
 /* Native products and compiler/export output are never UI source. Git ignore
  * discovery is insufficient in some development worktrees: scanning these
@@ -37,8 +39,8 @@
  * this entry the wash and hairline utilities it owns are never emitted and a
  * status pill loses its fill entirely.
  */
-@source "../lib/morphy-ux/tokens/semantic-roles.ts";
-@source "../lib/morphy-ux/tokens/one-typography.ts";
+@source "../packages/morphy/src/tokens/semantic-roles.ts";
+@source "../packages/morphy/src/tokens/one-typography.ts";
 
 /* Portaled connector and shared overlay classes must be present in the first
  * stylesheet, including in ignored development worktrees where automatic
@@ -167,6 +169,10 @@ html.native-keyboard-inset.kb-open
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
+  /* Every bare `transition-*` class runs the Morphy default spring
+   * (critically damped, 150ms, same settled frame as before). */
+  --default-transition-duration: var(--morphy-spring-default-duration);
+  --default-transition-timing-function: var(--morphy-spring-default-ease);
   --radius: 1.5rem;
   --spacing: 0.25rem;
   --transition-duration-fast: 75ms;
@@ -947,6 +953,17 @@ html.native-keyboard-inset.kb-open
    * e2e/app-shell-bottom-clearance.layout.spec.ts.
    */
   --app-page-content-bottom-gap: 16px;
+  /*
+   * The chat "Jump to latest" pill floats in one fixed slot above the dock:
+   * its height plus its lift. The transcript's bottom inset
+   * (`--agent-chat-transcript-bottom-inset`, CHAT_TRANSCRIPT_CLASSNAME) and
+   * every reveal (TRANSCRIPT_JUMP_SLOT_PX = 50) reserve the whole slot, so the
+   * latest answer's choice chips end above the pill and the composer.
+   * Declared on :root because the pill is portalled into the bottom shell.
+   */
+  --agent-chat-jump-height: 2.25rem;
+  --agent-chat-jump-gap: 0.875rem;
+  --agent-chat-jump-slot: calc(var(--agent-chat-jump-height) + var(--agent-chat-jump-gap));
 }
 
 @media (min-width: 640px) {
@@ -1162,7 +1179,7 @@ html.native-keyboard-inset.kb-open
    *
    * The sluggishness had a larger and better-understood cause, now fixed: the
    * page-enter reveal staggered 14ms PER ELEMENT across up to 140 of them,
-   * a ~2s tail. See lib/morphy-ux/hooks/use-page-enter.ts.
+   * a ~2s tail. See packages/morphy/src/ui/hooks/use-page-enter.ts.
    *
    * Retune this only after the passkey coupling is understood. Shipping a
    * duplicate passkey prompt to make screens feel quicker is not a trade worth
@@ -1234,7 +1251,7 @@ html.native-keyboard-inset.kb-open
   --motion-side-pane-enter-ease: var(--motion-curve-enter);
   --motion-side-pane-exit-ease: var(--motion-curve-exit);
 
-  /* Drawer spring: SPRING_PRESETS.drawer in lib/motion/closed-form-spring.ts,
+  /* Drawer spring: SPRING_PRESETS.drawer in packages/morphy/src/physics/closed-form-spring.ts,
    * emitted by springLinearEasing() (critically damped, 0.38 s response).
    * Gesture releases run the same spring in script, seeded with velocity. */
   --motion-spring-drawer-duration: 455ms;
@@ -7553,6 +7570,19 @@ html.native-android .ambient-chrome-mask.ambient-chrome-mask--bottom {
   background-color: var(--app-layout-surface, var(--background));
   box-shadow: none;
 }
+/* Calendar is one surface from the header to the dock: the page canvas, the header strip, the tab bar and the persistent
+ * chrome masks (which the dock sits on) all read #F6F8FB in Light, so the screen never splits into three colour bands.
+ * The page's own base moves, not the chrome alone: --app-layout-surface must stay the grouped background in every theme.
+ * Dark keeps the app's own base, which the page canvas already follows. */
+html:not(.dark) [data-app-shell-root="true"]:has([data-calendar-account-board]) {
+  --app-grouped-background: #f6f8fb;
+  --app-layout-surface: var(--app-grouped-background);
+}
+html:not(.dark):has([data-calendar-account-board]),
+html:not(.dark) body:has([data-calendar-account-board]) {
+  --app-grouped-background: #f6f8fb;
+  background-color: var(--app-grouped-background);
+}
 /* The strip above is the whole header. The dim veil that fades in under the top mask once cards scroll past it would
  * draw a translucent grey band beneath that crisp edge, so Calendar does not draw it. */
 [data-app-shell-root="true"]:has([data-calendar-account-board]) .ambient-chrome-mask--top::after {
@@ -9272,7 +9302,7 @@ svg[data-canonical-icon="true"] {
  * The alarm rings and the breathing core of the SOS hold control. These used to
  * live in an inline <style> block inside sos-panel.tsx, which made the SOS
  * screen the only surface in the app running its own motion engine (see the
- * "one driver per concern" rule in lib/morphy-ux/README.md). They are declared
+ * "one driver per concern" rule in packages/morphy/README.md). They are declared
  * here so the SOS screen shares the app's single motion source, and so the
  * reduced-motion guard below cannot be forgotten by a future edit.
  * ------------------------------------------------------------------------- */
@@ -10159,7 +10189,7 @@ html.native-android [data-app-pane-material="profile"] {
 /* ==========================================================================
  * UNIFORM ROUTE TRANSITION — Native View Transitions + Direction-Aware HIG Motion
  * --------------------------------------------------------------------------
- * The single driver (lib/morphy-ux/hooks/use-route-transition.ts) classifies
+ * The single driver (packages/morphy/src/ui/hooks/use-route-transition.ts) classifies
  * every route switch into a spatial direction on <html> (`data-route-direction`:
  * `tab-forward` | `tab-back` | `push` | `pop` | `crossfade`):
  *

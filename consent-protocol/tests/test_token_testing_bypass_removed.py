@@ -15,6 +15,14 @@ import pytest
 
 from hushh_mcp.consent.token import issue_token, validate_token_with_db
 from hushh_mcp.constants import ConsentScope
+from hushh_mcp.services.account_deletion_lifecycle_service import AccountDeletionLifecycleService
+
+
+@pytest.fixture(autouse=True)
+def _owner_not_tombstoned(monkeypatch):
+    # Admission checks the account tombstone before revocation (e750227868);
+    # without a database that check fails closed before revocation is reached.
+    monkeypatch.setattr(AccountDeletionLifecycleService, "is_tombstoned", lambda _uid: False)
 
 
 class TestTokenRevocationBypassRemoved:

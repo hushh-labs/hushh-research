@@ -161,6 +161,7 @@ from api.middlewares.observability import (  # noqa: E402
     observability_middleware,
 )
 from api.middlewares.rate_limit import limiter, rate_limit_exceeded_handler  # noqa: E402
+from api.middlewares.server_timing import CalendarServerTimingMiddleware  # noqa: E402
 from api.routes import (  # noqa: E402
     account,
     agents,
@@ -203,6 +204,8 @@ app = FastAPI(
 )
 
 app.middleware("http")(observability_middleware)
+# Calendar reads report their hops in Server-Timing and share identical in-flight Google reads.
+app.add_middleware(CalendarServerTimingMiddleware)
 
 # Rate limiting
 app.state.limiter = limiter
@@ -741,6 +744,14 @@ async def startup_pod_lifecycle_listener():
 
 
 app.on_event("shutdown")(shutdown_database_listeners)
+
+
+@app.on_event("shutdown")
+async def shutdown_calendar_http_clients():
+    """Close the keep-alive Google Calendar read clients."""
+    from hushh_mcp.services.calendar_read_runtime import close_calendar_http_clients
+
+    await close_calendar_http_clients()
 
 
 @app.on_event("startup")

@@ -16,7 +16,7 @@ import {
 } from "@/lib/mail/mail-overview-copy";
 import { MailEmailBody, readEmail, type SummaryState } from "./mail-email-body";
 import styles from "./mail-brief.module.css";
-import connectType from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
+import connectType from "@hushh/morphy/ui/connect-type-scale.module.css";
 import mailStyles from "./mail-workspace.module.css";
 
 /** What a card is being asked about: its own words, and the messages behind them. */

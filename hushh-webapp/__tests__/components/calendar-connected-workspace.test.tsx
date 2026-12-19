@@ -1239,15 +1239,16 @@ describe("CalendarConnectedWorkspace", () => {
     }
   });
 
-  it.each(["Today", "Free time"])("forwards deliberate Calendar chat and disconnect actions once in %s", async activeView => {
+  it.each(["Today", "Free time"])("forwards the deliberate disconnect action once in %s and offers no agent button", async activeView => {
     render(workspace());
     await waitFor(() => expect(mocks.today).toHaveBeenCalledOnce());
     if (activeView === "Free time") fireEvent.click(control("Free time"));
 
-    fireEvent.click(screen.getByRole("button", { name: "Try Calendar Agent with One", exact: true }));
+    // The page no longer ends with a "Try Calendar Agent with One" button; only the disconnect action remains.
+    expect(screen.queryByRole("button", { name: "Try Calendar Agent with One" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Disconnect Calendar", exact: true }));
 
-    expect(mocks.onChat).toHaveBeenCalledOnce();
+    expect(mocks.onChat).not.toHaveBeenCalled();
     expect(mocks.onDisconnect).toHaveBeenCalledOnce();
     expect(mocks.onConnect).not.toHaveBeenCalled();
   });

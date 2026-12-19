@@ -4,7 +4,7 @@ import {
 } from "@/lib/auth/session-owner";
 import { DirectMessagesService } from "@/lib/services/direct-messages-service";
 import { DirectMessagesResourceService } from "@/lib/services/direct-messages-resource-service";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 
 type Selection = { conversationId?: string | null; personRef?: string | null };
 

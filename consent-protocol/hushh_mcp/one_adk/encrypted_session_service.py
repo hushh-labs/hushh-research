@@ -16,7 +16,8 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any
 
@@ -255,6 +256,42 @@ def _change_title(session: Session, title: str | None, undo_revision: str | None
     return True
 
 
+class _TurnRead:
+    """One message turn's verified read of its own conversation, before it writes.
+
+    A private chat turn reads its conversation up to three times before the model
+    runs (memory preparation, the existence check, ADK's runner). Measured on Dev
+    2026-12-18: 3 reads (690 ms) and, for a new chat, a separate create (about
+    520 ms) before the user message was saved. The first read is kept here and
+    served as a deep copy to later readers of the same conversation, and a new
+    conversation is created by the user message's own write.
+
+    Every write of this conversation ends reuse first, so a CAS retry and any
+    read after the message is saved go to storage. Anything another writer
+    committed meanwhile changes the revision, so the message's CAS write fails
+    and rebases onto the fresh snapshot exactly as it did before.
+    """
+
+    __slots__ = ("key", "loaded", "open", "session")
+
+    def __init__(self, key: tuple[str, str, str]) -> None:
+        self.key = key
+        self.loaded = False
+        self.open = True
+        self.session: Session | None = None
+
+
+def _turn_copy(session: Session) -> Session:
+    """An independent copy that keeps this store's snapshot-private markers."""
+    copy = session.model_copy(deep=True)
+    for name in ("_hushh_revision", "_hushh_unsaved", "_verified_chat_main"):
+        value = getattr(session, name, None)
+        if value is not None:
+            object.__setattr__(copy, name, value)
+    object.__setattr__(copy, "_hushh_partial_history", False)
+    return copy
+
+
 class EncryptedAdkSessionUnavailableError(RuntimeError):
     """Stable value-free failure for the public AG-UI boundary."""
 
@@ -277,6 +314,7 @@ class EncryptedAdkSessionService(BaseSessionService):
             raise RuntimeError("Private sessions require the injected owner repository.")
         self._cipher = cipher or ChatCipher()
         self._main_chat_request: tuple[str, str] | None = None
+        self._turn_read: _TurnRead | None = None
         # An explicit runtime may supply its repository. Shared defaults retain the
         # existing SQL adapter and value-free database error boundary.
         self._shared_reply_replace: Callable[..., Awaitable[SessionRecordResult]] | None = None
@@ -511,8 +549,14 @@ class EncryptedAdkSessionService(BaseSessionService):
         return projected.model_copy(update={"events": compacted})
 
     @staticmethod
-    def _drop_oldest_invocation(projected: Session) -> tuple[Session, int]:
-        """Pass 2: silently drop the oldest completed invocation while keeping the latest intact."""
+    def _drop_oldest_invocation(
+        projected: Session, *, covered: frozenset[str] = frozenset()
+    ) -> tuple[Session, int]:
+        """Pass 2: silently drop the oldest completed invocation while keeping the latest intact.
+
+        The last turn a rolling summary covers is never dropped: it is where the
+        summary is anchored, and without it everything the summary holds is lost.
+        """
         events = list(projected.events or [])
         if len(events) <= 1:
             return projected, 0
@@ -536,8 +580,11 @@ class EncryptedAdkSessionService(BaseSessionService):
                 if fr is not None and getattr(fr, "id", None):
                     answered_ids.add(str(fr.id))
 
+        anchors = [idx for idx, (inv_id, _) in enumerate(inv_groups) if inv_id in covered]
         drop_idx: int | None = None
         for idx in range(len(inv_groups) - 1):
+            if anchors == [idx]:
+                continue
             _, group_events = inv_groups[idx]
             has_pending_call = False
             for ev in group_events:
@@ -577,10 +624,22 @@ class EncryptedAdkSessionService(BaseSessionService):
         if sealed_len <= max_bytes:
             return encoded
 
+        from hushh_mcp.one_adk.chat_memory import CHECKPOINT_KEY, rebind_summary, summary_coverage
+
+        # Trimming changes the events a rolling summary is bound to; keep it valid.
+        covered = summary_coverage(projected)
+
+        def keep(trimmed: Session) -> Session:
+            rebound: Session = rebind_summary(trimmed, covered)
+            if rebound is not trimmed:
+                session.state[CHECKPOINT_KEY] = rebound.state[CHECKPOINT_KEY]
+            return rebound
+
         target_bytes = int(max_bytes * 0.82)
         # Pass 1: lossless trim of older reasoning thoughts and oversized tool responses.
         compacted = self._compact_historical_events(projected, keep_recent_invocations=4)
         if compacted is not projected:
+            compacted = keep(compacted)
             encoded = self._seal_session(compacted)
             sealed_len = len(json.dumps(encoded).encode())
             if sealed_len <= max_bytes:
@@ -596,10 +655,10 @@ class EncryptedAdkSessionService(BaseSessionService):
         # Pass 2: silently roll off oldest completed invocations in place (same session_id).
         dropped_total = 0
         while sealed_len > target_bytes:
-            next_projected, dropped = self._drop_oldest_invocation(projected)
+            next_projected, dropped = self._drop_oldest_invocation(projected, covered=covered)
             if dropped == 0:
                 break
-            projected = next_projected
+            projected = keep(next_projected)
             dropped_total += dropped
             encoded = self._seal_session(projected)
             sealed_len = len(json.dumps(encoded).encode())
@@ -620,6 +679,7 @@ class EncryptedAdkSessionService(BaseSessionService):
         # Pass 3: single-invocation extreme tool-response backstop.
         last_resort = self._compact_historical_events(projected, keep_recent_invocations=0)
         if last_resort is not projected:
+            last_resort = keep(last_resort)
             encoded = self._seal_session(last_resort)
             sealed_len = len(json.dumps(encoded).encode())
             session.events = list(last_resort.events)
@@ -662,6 +722,7 @@ class EncryptedAdkSessionService(BaseSessionService):
 
     async def commit_complete_snapshot(self, session: Session, *, create: bool) -> bool:
         """Commit a whole completed turn without rebasing it onto concurrent work."""
+        self._end_turn_reuse(session.app_name, session.user_id, session.id)
         if getattr(session, "_hushh_partial_history", False):
             raise ValueError("A complete session is required.")
         values = dict(
@@ -684,6 +745,38 @@ class EncryptedAdkSessionService(BaseSessionService):
     def request_main_chat(self, *, user_id: str, session_id: str) -> None:
         """Bind a creation hint to this request's owner and exact thread only."""
         self._main_chat_request = (user_id, session_id)
+
+    @contextmanager
+    def turn_reads(self, *, app_name: str, user_id: str, session_id: str) -> Iterator[None]:
+        """Reuse one message turn's read of its conversation until the turn writes it.
+
+        Only for a new owner message (never a connector decision, whose resume
+        must see current history). See ``_TurnRead`` for the consistency argument.
+        """
+        if self._turn_read is not None:
+            raise RuntimeError("A turn read is already open for this request.")
+        self._turn_read = _TurnRead((app_name, user_id, session_id))
+        try:
+            yield
+        finally:
+            self._turn_read = None
+
+    def _reusable_turn_read(
+        self, key: tuple[str, str, str], config: GetSessionConfig | None
+    ) -> _TurnRead | None:
+        slot = self._turn_read
+        if slot is None or not slot.open or slot.key != key:
+            return None
+        if config is not None and (config.num_recent_events is not None or config.after_timestamp):
+            return None
+        return slot
+
+    def _end_turn_reuse(self, app_name: str, user_id: str, session_id: str) -> None:
+        """Every write ends reuse: later reads, including CAS retries, go to storage."""
+        slot = self._turn_read
+        if slot is not None and slot.key == (app_name, user_id, session_id):
+            slot.open = False
+            slot.session = None
 
     def _resolve_chat_roles(
         self,
@@ -778,14 +871,11 @@ class EncryptedAdkSessionService(BaseSessionService):
         session = self._decode_timed(row, app_name=app, user_id=owner, session_id=row["session_id"])
         return main_chat_role(session) is True
 
-    async def create_session(
-        self,
-        *,
-        app_name: str,
-        user_id: str,
-        state: dict[str, Any] | None = None,
-        session_id: str | None = None,
+    def _new_session_document(
+        self, *, app_name: str, user_id: str, state: dict[str, Any] | None, session_id: str | None
     ) -> Session:
+        from hushh_mcp.one_adk.pod_adk_session_repository import PodAdkSessionRepository
+
         session = Session(
             id=session_id or uuid.uuid4().hex,
             app_name=app_name,
@@ -794,30 +884,35 @@ class EncryptedAdkSessionService(BaseSessionService):
             events=[],
             last_update_time=time.time(),
         )
+        if app_name == "hussh_one" and isinstance(self._repository, PodAdkSessionRepository):
+            if self._main_chat_request == (user_id, session.id):
+                session.state.update({MAIN_CHAT: True, "hussh:thread_title": "One"})
+            else:
+                session.state.setdefault(MAIN_CHAT, False)
+        return session
+
+    async def _create_record(self, session: Session) -> SessionRecordResult:
+        """Write a conversation's first sealed record; empty when the id is taken."""
         from hushh_mcp.one_adk.pod_adk_session_repository import (
             PodAdkMainChatExists,
             PodAdkSessionRepository,
         )
 
+        app_name, user_id = session.app_name, session.user_id
+        self._end_turn_reuse(app_name, user_id, session.id)
         repository = self._repository
         pod_chat = (
             repository
             if app_name == "hussh_one" and isinstance(repository, PodAdkSessionRepository)
             else None
         )
-        if pod_chat is not None:
-            if self._main_chat_request == (user_id, session.id):
-                session.state.update({MAIN_CHAT: True, "hussh:thread_title": "One"})
-            else:
-                session.state.setdefault(MAIN_CHAT, False)
         persistence_started_at = time.perf_counter()
         try:
             encoded = self._encode(session)
             params = {"app": app_name, "user": user_id, "session": session.id, **encoded}
-            result: SessionRecordResult
             if pod_chat is not None and main_chat_role(session) is True:
                 try:
-                    result = await pod_chat.create(
+                    return await pod_chat.create(
                         **params, main_exists=lambda row: self._main_row(row, app_name, user_id)
                     )
                 except (PodAdkMainChatExists, ChatKeyMismatchError) as exc:
@@ -827,11 +922,32 @@ class EncryptedAdkSessionService(BaseSessionService):
                     logger.warning("adk_session.main_chat_not_claimed kind=%s", type(exc).__name__)
                     session.state[MAIN_CHAT] = False
                     session.state.pop("hussh:thread_title", None)
-                    result = await self._repository.create(**{**params, **self._encode(session)})
-            else:
-                result = await self._repository.create(**params)
+                    return await self._repository.create(**{**params, **self._encode(session)})
+            return await self._repository.create(**params)
         finally:
             self._record_phase("persistence", persistence_started_at)
+
+    async def create_session(
+        self,
+        *,
+        app_name: str,
+        user_id: str,
+        state: dict[str, Any] | None = None,
+        session_id: str | None = None,
+    ) -> Session:
+        session = self._new_session_document(
+            app_name=app_name, user_id=user_id, state=state, session_id=session_id
+        )
+        slot = self._reusable_turn_read((app_name, user_id, session.id), None)
+        if slot is not None and slot.loaded and slot.session is None:
+            # This turn already read the id as absent. The owner message's own
+            # write creates the conversation (``append_event``): one durable
+            # write instead of two, and nothing exists until that message does.
+            self._set_revision(session, 0)
+            object.__setattr__(session, "_hushh_unsaved", True)
+            slot.session = _turn_copy(session)
+            return session
+        result = await self._create_record(session)
         if not result.data:
             existing = await self.get_session(
                 app_name=app_name, user_id=user_id, session_id=session.id
@@ -853,6 +969,25 @@ class EncryptedAdkSessionService(BaseSessionService):
         user_id: str,
         session_id: str,
         config: GetSessionConfig | None = None,
+    ) -> Session | None:
+        slot = self._reusable_turn_read((app_name, user_id, session_id), config)
+        if slot is not None and slot.loaded:
+            return None if slot.session is None else _turn_copy(slot.session)
+        session = await self._read_session(
+            app_name=app_name, user_id=user_id, session_id=session_id, config=config
+        )
+        if slot is not None and slot.open:
+            slot.loaded = True
+            slot.session = None if session is None else _turn_copy(session)
+        return session
+
+    async def _read_session(
+        self,
+        *,
+        app_name: str,
+        user_id: str,
+        session_id: str,
+        config: GetSessionConfig | None,
     ) -> Session | None:
         read_started_at = time.perf_counter()
         try:
@@ -970,6 +1105,7 @@ class EncryptedAdkSessionService(BaseSessionService):
 
     async def delete_owned_session(self, *, app_name: str, user_id: str, session_id: str) -> bool:
         """Delete one current conversation without opening it; no chat key needed."""
+        self._end_turn_reuse(app_name, user_id, session_id)
         result = await self._repository.delete(
             **{
                 "app": app_name,
@@ -1003,6 +1139,7 @@ class EncryptedAdkSessionService(BaseSessionService):
     ) -> Session | None:
         from hushh_mcp.one_adk.pod_adk_session_repository import PodAdkSessionRepository
 
+        self._end_turn_reuse(app_name, user_id, session_id)
         if (
             not generated
             and app_name == "hussh_one"
@@ -1066,6 +1203,7 @@ class EncryptedAdkSessionService(BaseSessionService):
         )
         from hushh_mcp.one_adk.pod_adk_session_repository import PodAdkSessionRepository
 
+        self._end_turn_reuse(app_name, user_id, session_id)
         pod = app_name == "hussh_one" and isinstance(self._repository, PodAdkSessionRepository)
         if undo_title_revision is not None and (not pod or update_category):
             raise ConversationTitleConflict()
@@ -1131,6 +1269,7 @@ class EncryptedAdkSessionService(BaseSessionService):
             self._revision(session)
         if event.partial:
             return event
+        self._end_turn_reuse(session.app_name, session.user_id, session.id)
         # Only creation sets a role. Manual titles and their receipts belong
         # to the encrypted metadata writer, including on event CAS retries.
         if session.app_name == "hussh_one":
@@ -1167,26 +1306,15 @@ class EncryptedAdkSessionService(BaseSessionService):
                 self._record_phase("append", append_started_at)
         session.last_update_time = time.time()
         for _attempt in range(3):
-            revision = self._revision(session)
-            persistence_started_at = time.perf_counter()
-            try:
-                encoded = self._encode(session)
-                params = {
-                    "app": session.app_name,
-                    "user": session.user_id,
-                    "session": session.id,
-                    "revision": revision,
-                    "chat_marker": CHAT_CIPHERTEXT_LIKE,
-                    **encoded,
-                }
-                usage = self._completed_reply_usage(session, event)
-                if usage is not None and self._shared_reply_replace is not None:
-                    result = await self._shared_reply_replace(reply_usage=usage, **params)
-                else:
-                    result = await self._repository.replace(**params)
-            finally:
-                self._record_phase("persistence", persistence_started_at)
+            # A conversation this turn read as absent is created by its first
+            # owner message (``create_session``); the create is the CAS here.
+            creating = getattr(session, "_hushh_unsaved", False) is True
+            if creating:
+                result = await self._create_record(session)
+            else:
+                result = await self._replace_record(session, event)
             if result.data:
+                object.__setattr__(session, "_hushh_unsaved", False)
                 self._set_revision(session, int(result.data[0]["revision"]))
                 return persisted_event
             latest = await self.get_session(
@@ -1195,7 +1323,16 @@ class EncryptedAdkSessionService(BaseSessionService):
                 session_id=session.id,
             )
             if latest is None:
+                if creating:
+                    # The id is held by a conversation sealed before person-key
+                    # history; it is never overwritten here.
+                    raise LegacyAdkSessionError(
+                        "This conversation is no longer available. Start a new chat."
+                    )
                 raise RuntimeError("Encrypted ADK session disappeared.")
+            object.__setattr__(session, "_hushh_unsaved", False)
+            # A resent owner message may have been saved by the concurrent writer.
+            _reuse_saved_user_message(latest.events, event)
             # Invocation-local (``temp:``) values never reach storage, so the
             # stored snapshot lacks them. A CAS retry must not drop them: that
             # would reopen tools after an external read, among other guards.
@@ -1211,6 +1348,25 @@ class EncryptedAdkSessionService(BaseSessionService):
             session.last_update_time = time.time()
             self._set_revision(session, self._revision(latest))
         raise RuntimeError("Encrypted ADK session changed concurrently; retry the run.")
+
+    async def _replace_record(self, session: Session, event: Event) -> SessionRecordResult:
+        persistence_started_at = time.perf_counter()
+        try:
+            encoded = self._encode(session)
+            params = {
+                "app": session.app_name,
+                "user": session.user_id,
+                "session": session.id,
+                "revision": self._revision(session),
+                "chat_marker": CHAT_CIPHERTEXT_LIKE,
+                **encoded,
+            }
+            usage = self._completed_reply_usage(session, event)
+            if usage is not None and self._shared_reply_replace is not None:
+                return await self._shared_reply_replace(reply_usage=usage, **params)
+            return await self._repository.replace(**params)
+        finally:
+            self._record_phase("persistence", persistence_started_at)
 
     async def commit_chat_summary(
         self,
@@ -1228,6 +1384,7 @@ class EncryptedAdkSessionService(BaseSessionService):
         """
         from hushh_mcp.one_adk.chat_memory import CHECKPOINT_KEY, checkpoint_prefix
 
+        self._end_turn_reuse(app_name, user_id, session_id)
         for _attempt in range(4):
             session = await self.get_session(
                 app_name=app_name, user_id=user_id, session_id=session_id
@@ -1269,6 +1426,7 @@ class EncryptedAdkSessionService(BaseSessionService):
         """CAS-append a deterministic presentation event once across concurrent requests."""
         if not event.id or event.content is not None:
             raise ValueError("Presentation receipt requires an id and no model content.")
+        self._end_turn_reuse(app_name, user_id, session_id)
         for _attempt in range(4):
             session = await self.get_session(
                 app_name=app_name, user_id=user_id, session_id=session_id

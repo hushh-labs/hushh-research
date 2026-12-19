@@ -141,7 +141,7 @@ async def test_shared_uat_replaces_an_old_test_session_without_importing_its_bad
     url = "https://verify.stripe.com/start/example"
     session = stripe.identity.VerificationSession.construct_from(
         {
-            "id": "vs_new_live",
+            "id": "vs_NewLive",
             "type": "document",
             "livemode": True,
             "status": "requires_input",
@@ -164,9 +164,7 @@ async def test_shared_uat_replaces_an_old_test_session_without_importing_its_bad
     cfg = IdentityConfig(key="", webhook_secret=None, mode="live", return_url="")
     assert await identity.start_verification("owner", cfg) == url
     sessions.retrieve_async.assert_not_called()
-    save.assert_awaited_once_with(
-        connection, "owner", "vs_new_live", "live", "requires_input", None
-    )
+    save.assert_awaited_once_with(connection, "owner", "vs_NewLive", "live", "requires_input", None)
 
 
 @pytest.mark.asyncio

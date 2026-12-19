@@ -9,7 +9,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { TaskDialogContent, TaskSurfaceBody } from "@/lib/morphy-ux/ui/task-surfaces";
+import { TaskDialogContent, TaskSurfaceBody } from "@hushh/morphy/ui/task-surfaces";
 import {
   AnswerRequestService,
   type OwnerLiveFileGrant,
@@ -178,7 +178,7 @@ export function FilesShareAccessDialog({
             </Button>
             <Button asChild variant="ghost" size="compact">
               <Link href={ROUTES.CONSENTS} onClick={() => onOpenChange(false)}>
-                Open Consent center
+                Open Consent Center
               </Link>
             </Button>
           </div>

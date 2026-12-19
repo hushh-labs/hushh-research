@@ -8,6 +8,8 @@ export type Receipt = Omit<Slot, "date"> & {
   title: string;
   meet?: string;
   manage_token: string;
+  /** `<link code>.<booking code>`, the short private address of this booking. Absent for bookings of older links. */
+  receipt_code?: string;
   receipt_only?: boolean;
   location?: { kind: string; value: string };
 };
@@ -28,6 +30,8 @@ export type Page = {
   cancel_only?: boolean;
 };
 export class BookingConfirmationPending extends Error {}
+/** The owner revoked this link for good. */
+export class BookingRevoked extends Error {}
 /** The host's calendar no longer has the chosen time (another booking or a new meeting took it). */
 export class BookingSlotTaken extends Error {}
 export type Hold = { hold_id: string; expires_at: string };
@@ -94,6 +98,10 @@ export type Workspace = {
 export function bookingUrl(token: string) {
   return window.location.origin + "/calendar/book#" + token;
 }
+/** The private address of a booking: short and first-party when the booking has a receipt code, the full link otherwise. */
+export function bookingReceiptUrl(receipt: Pick<Receipt, "receipt_code" | "manage_token">) {
+  return receipt.receipt_code ? window.location.origin + "/b/r/" + receipt.receipt_code : bookingUrl(receipt.manage_token);
+}
 export function localZone() {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 }
@@ -123,6 +131,7 @@ async function request<T>(
     if (!owner && detail?.code === "calendar_booking_confirmation_pending") {
       throw new BookingConfirmationPending("Google Calendar is still confirming the meeting. Check this booking again.");
     }
+    if (!owner && detail?.code === "booking_revoked") throw new BookingRevoked("This booking link has been revoked.");
     if (!owner && response.status === 409) throw new BookingSlotTaken("That time was just taken.");
     let message = typeof detail === "string" ? detail : "Check the details and try again.";
     if (response.status === 429) message = "Please wait a minute and retry.";

@@ -45,8 +45,8 @@ vi.mock("@/components/icons", async (importOriginal) => ({
   Laptop: () => null,
   LayoutDashboard: () => null,
 }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: { dismiss: vi.fn(), success: vi.fn(), loading: vi.fn(), info: vi.fn() } }));
-vi.mock("@/lib/morphy-ux/button", () => ({ Button: ({ children, onClick, disabled }: { children: ReactNode; onClick?: () => void; disabled?: boolean }) => <button onClick={onClick} disabled={disabled}>{children}</button> }));
+vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: { dismiss: vi.fn(), success: vi.fn(), loading: vi.fn(), info: vi.fn() } }));
+vi.mock("@hushh/morphy/ui/button", () => ({ Button: ({ children, onClick, disabled }: { children: ReactNode; onClick?: () => void; disabled?: boolean }) => <button onClick={onClick} disabled={disabled}>{children}</button> }));
 vi.mock("@/lib/firebase/auth-context", () => ({ useAuth: () => ({ user: { uid: "synthetic-owner" }, userId: "synthetic-owner" }) }));
 vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => ({ vaultKey: "synthetic-key", vaultOwnerToken: "synthetic-token" }) }));
 vi.mock("@/lib/stores/finance-session-store", () => ({ useKaiSession: (select: (s: unknown) => unknown) => select({ analysisParams: state.analysisParams, analysisParamsUpdatedAt: state.analysisParamsUpdatedAt, setAnalysisParams: state.setAnalysisParams, setBusyOperation: state.setBusy }) }));
@@ -80,8 +80,8 @@ vi.mock("@/components/app-ui/surfaces", () => {
   const Box = ({ children }: { children: ReactNode }) => <div>{children}</div>;
   return { SurfaceCard: Box, SurfaceCardContent: Box, SurfaceStack: Box };
 });
-vi.mock("@/lib/morphy-ux/ui", () => ({ Icon: () => null, SegmentedTabs: () => null }));
-vi.mock("@/lib/morphy-ux/ui/swipe-views", () => ({ SwipeViews: ({ activeValue, children }: { activeValue: string; children: ReactNode }) => Children.toArray(children)[["debate", "summary", "detailed"].indexOf(activeValue)] }));
+vi.mock("@hushh/morphy/ui", () => ({ Icon: () => null, SegmentedTabs: () => null }));
+vi.mock("@hushh/morphy/ui/swipe-views", () => ({ SwipeViews: ({ activeValue, children }: { activeValue: string; children: ReactNode }) => Children.toArray(children)[["debate", "summary", "detailed"].indexOf(activeValue)] }));
 vi.mock("@/components/finance/shared/symbol-avatar", () => ({ SymbolAvatar: () => null }));
 vi.mock("@/components/finance/views/round-tabs-card", () => ({ RoundTabsCard: () => null }));
 vi.mock("@/components/finance/views/finance-analysis-preview-view", () => ({ KaiAnalysisPreviewView: () => null }));

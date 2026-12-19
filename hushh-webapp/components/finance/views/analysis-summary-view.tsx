@@ -16,10 +16,10 @@ import {
 } from "@/components/icons";
 import { APP_MEASURE_STYLES } from "@/components/app-ui/app-page-shell";
 
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { SurfaceCard, SurfaceCardContent } from "@/components/app-ui/surfaces";
 import financeStyles from "@/components/finance/shared/finance-workspace.module.css";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Icon } from "@hushh/morphy/ui";
 import type { AnalysisHistoryEntry } from "@/lib/services/finance-history-service";
 import { cn } from "@/lib/utils";
 import { CacheService, CACHE_KEYS } from "@/lib/services/cache-service";

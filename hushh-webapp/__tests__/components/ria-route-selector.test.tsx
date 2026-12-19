@@ -38,7 +38,7 @@ vi.mock("@/lib/interaction/interaction-intent-coordinator", () => ({
   useInteractionIntents: () => [],
 }));
 
-vi.mock("@/lib/morphy-ux/hooks/use-route-transition", () => ({
+vi.mock("@hushh/morphy/ui/hooks/use-route-transition", () => ({
   beginRouteTransition: navigation.begin,
 }));
 

@@ -25,7 +25,7 @@ vi.mock("@/components/connect/network-people-list", () => ({ NetworkPeopleList: 
   return <h2>Network {mode}</h2>;
 } }));
 
-import { ConnectTypeScale } from "@/lib/morphy-ux/ui/connect-type-scale";
+import { ConnectTypeScale } from "@hushh/morphy/ui/connect-type-scale";
 import { PersonProfilePreview } from "@/components/connections/person-profile-preview";
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
 import { PersonSelectionSurface } from "@/components/connections/person-selection-surface";

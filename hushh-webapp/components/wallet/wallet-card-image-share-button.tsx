@@ -2,7 +2,7 @@
 
 import { useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import { ProfilePaneShareIcon } from "@/components/profile/profile-pane-icons";
-import { Button, morphyToast } from "@/lib/morphy-ux/morphy";
+import { Button, morphyToast } from "@hushh/morphy/ui/morphy";
 import { withNativeFeedbackScope } from "@/lib/capacitor/native-feedback-sink";
 import type { NativeWorkspaceChoice } from "@/lib/capacitor/native-workspace";
 import { shareFile } from "@/lib/share/share-file";

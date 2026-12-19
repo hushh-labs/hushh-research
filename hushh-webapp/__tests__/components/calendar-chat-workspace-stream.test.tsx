@@ -11,7 +11,7 @@ import { CalendarInvitationChat } from "@/components/calendar/calendar-invitatio
 import { AgentChatWorkspace } from "@/components/agent/agent-chat-workspace";
 import { AgentDockProvider, AgentDockVoiceBoundary } from "@/components/agent/agent-dock";
 import { AgentBarSurface } from "@/components/agent/agent-bar-surface";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { OwnerPodEnrollmentError } from "@/lib/services/owner-pod-crypto";
 import { ApiService } from "@/lib/services/api-service";
 import { GoogleCalendarService, GoogleCalendarError } from "@/lib/services/google-calendar-service";
@@ -36,6 +36,10 @@ async function chatMemoryPorts() {
     import("@/lib/services/secure-durable-resource-service"),
     import("@/lib/agent/chat-memory-rewrite"),
   ]);
+  // Saves wait until the hosting is known; these cases cover the classic own-cloud document.
+  vi.spyOn(ApiService, "getPersonalAgentStatusForRouting").mockResolvedValue({
+    hostingMode: "byoc", deploymentTarget: "cloud_run", state: "active",
+  } as never);
   let revision = 0;
   let pending: { messages: ChatMemoryMessage[] } | null = null;
   let memory = {
@@ -934,7 +938,9 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
       expect(screen.queryByRole("button", { name: "Add to Calendar" })).toBeNull();
       return;
     }
-    await screen.findByText("Calendar availability changed; review the proposed time again before confirming");
+    // The raw server sentence is never shown; the plain cause is (R207-12).
+    await screen.findByText("Your Calendar changed after this review, so nothing was added. Ask One to prepare the meeting again.");
+    expect(screen.queryByText(/review the proposed time again/)).toBeNull();
     expect(execute).toHaveBeenCalledOnce();
     expect(stream).toHaveBeenCalledOnce();
     expect(screen.queryByRole("button", { name: "Add to Calendar" })).toBeNull();
@@ -953,7 +959,7 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     const confirm = await screen.findByRole("button", { name: "Add to Calendar" }, { timeout: 15000 });
     expect(fetchStream).toHaveBeenCalledOnce();
     expect(screen.getByTestId("agent-calendar-proposal-card")).toHaveTextContent("guest@example.com");
-    expect(screen.getByTestId("agent-calendar-proposal-card")).toHaveTextContent("UTC+05:30 · 30 min");
+    expect(screen.getByTestId("agent-calendar-proposal-card")).toHaveTextContent("2:00 PM - 2:30 PM IST · 30 min");
     expect(screen.queryByRole("button", { name: "Allow Calendar scheduling" })).toBeNull();
     expect(execute).not.toHaveBeenCalled();
     fireEvent.click(confirm); fireEvent.click(confirm);
@@ -1311,7 +1317,7 @@ it.each(["navigation", "vault lock", "owner change", "verification required"])(
 
 it.each(["capture", "read", "locked"] as const)("keeps a background memory %s failure out of the answer unless the vault is locked", async failure => {
   const [{ morphyToast }, observability] = await Promise.all([
-    import("@/lib/morphy-ux/morphy"), import("@/lib/observability/client")]);
+    import("@hushh/morphy/ui/morphy"), import("@/lib/observability/client")]);
   const memory = await chatMemoryPorts();
   const [failureToast, track] = [vi.spyOn(morphyToast, "error"), vi.spyOn(observability, "trackEvent")];
   Object.assign(fixture, { captureReady: true, memoryReadFails: failure !== "capture" });
@@ -1541,7 +1547,7 @@ it("keeps the selected Calendar zone in the wire while the visible request uses 
 
 it("does not retry a restored Calendar day search in the device time zone", async () => {
   const { noteChatKeyAccepted } = await import("@/lib/vault/one-chat-key");
-  const { morphyToast } = await import("@/lib/morphy-ux/morphy");
+  const { morphyToast } = await import("@hushh/morphy/ui/morphy");
   noteChatKeyAccepted();
   const notice = vi.spyOn(morphyToast, "info");
   const { rememberInAppChat } = await import("@/lib/agent/in-app-chat-selection");

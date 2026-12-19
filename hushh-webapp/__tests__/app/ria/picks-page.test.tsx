@@ -275,7 +275,7 @@ vi.mock("@/components/ui/textarea", () => ({
   ),
 }));
 
-vi.mock("@/lib/morphy-ux/button", async () => {
+vi.mock("@hushh/morphy/ui/button", async () => {
   const ReactModule = await import("react");
   return {
     Button: ({

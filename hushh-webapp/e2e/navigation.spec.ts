@@ -87,7 +87,7 @@ test("native Back corrects replaced flow while Forward preserves the revealed ro
       configFile: false,
       logLevel: "error",
       oxc: { jsx: { runtime: "automatic" } },
-      resolve: { alias: { "@": root } },
+      resolve: { alias: { "@hushh/morphy": root + "/packages/morphy/src", "@": root } },
       define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
       plugins: [{
         name: "history-boundary",

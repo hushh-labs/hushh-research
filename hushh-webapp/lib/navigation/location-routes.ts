@@ -6,7 +6,7 @@ import { ROUTES } from "@/lib/navigation/routes";
  * Agent Bar or tab bar mounted lets their fixed layer cover Continue/Send on
  * compact and native-iOS viewports.
  */
-export type FocusedLocationBottomTask = "ask" | "share" | "sos";
+export type FocusedLocationBottomTask = "ask" | "share" | "sos" | "sms";
 
 export function isFocusedLocationBottomTask(
   pathname: string,
@@ -14,7 +14,7 @@ export function isFocusedLocationBottomTask(
 ): action is FocusedLocationBottomTask {
   return (
     pathname === ROUTES.ONE_LOCATION &&
-    (action === "ask" || action === "share" || action === "sos")
+    (action === "ask" || action === "share" || action === "sos" || action === "sms")
   );
 }
 

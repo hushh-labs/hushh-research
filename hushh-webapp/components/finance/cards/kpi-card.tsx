@@ -13,7 +13,7 @@
 
 "use client";
 
-import { Card, CardContent } from "@/lib/morphy-ux/card";
+import { Card, CardContent } from "@hushh/morphy/ui/card";
 import { cn } from "@/lib/utils";
 import { TrendingUp, TrendingDown, Minus } from "@/components/icons";
 

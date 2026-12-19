@@ -344,6 +344,16 @@ there is no partial replacement or client-visible success before storage ACK.
 The platform-aware PKM proxy/native transport and explicit pod allowlists own
 placement; unknown/private owners never fall back to Shared inference.
 
+Confidential Sandbox owners have one long-term memory: the paged `memory.md`
+encrypted in the vault. `PUT /api/one/pod/memory/document` (app role, `pod.config`)
+gives the sandbox a read-only copy for scheduled runs while the vault is locked.
+The body is `{markdown, updatedAt}`; `markdown: null` clears the copy, and an older
+`updatedAt` never replaces a newer one. The reply is `{stored}`. The sandbox
+encrypts the copy, refuses text that looks like a credential (422), and account
+deletion removes it. An agent that supports this advertises `singleMemoryVersion: 1`;
+the app then sends `forwardedProps.singleMemory: true`, and the agent leaves its
+Wiki and separate chat memory out of that chat.
+
 ---
 
 ## Public market quotes
