@@ -28,6 +28,8 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Callable, Iterator, Literal, Optional, TypedDict
 
+from hushh_mcp.services.pod_log_fold import fold_kinds
+
 logger = logging.getLogger(__name__)
 
 RECORD_KIND = "pod_action_proposal_v1"
@@ -51,6 +53,54 @@ class EmailSendStatus(TypedDict):
     proposalId: str
     kind: Literal["gmail_mailbox"]
     state: Literal["prepared", "sent", "expired", "outcome_unknown"]
+
+
+_PROPOSAL_RECORD_KINDS = frozenset({RECORD_KIND, SETTLED_KIND})
+
+
+def _fold_proposals(
+    hushh_id: str,
+) -> Callable[[dict[str, dict[str, Any]], Any], dict[str, dict[str, Any]]]:
+    """Reducer: fold proposal and settlement records, oldest first, into state.
+
+    Returns a new mapping and never mutates ``base`` or its entries, because a
+    folded value is shared by every later reader (``pod_log_fold`` contract).
+    """
+
+    def reduce(base: dict[str, dict[str, Any]], records: Any) -> dict[str, dict[str, Any]]:
+        state = dict(base)
+        for record in records:
+            kind = str((record or {}).get("kind") or "")
+            payload = (record or {}).get("payload") or {}
+            if kind not in _PROPOSAL_RECORD_KINDS or not isinstance(payload, dict):
+                continue
+            if str(payload.get("hushh_id") or "") != hushh_id:
+                continue
+            proposal_id = str(payload.get("proposalId") or "")
+            if kind == RECORD_KIND:
+                if proposal_id and proposal_id not in state:
+                    state[proposal_id] = {"proposal": payload, "status": STATUS_PENDING}
+                continue
+            if proposal_id not in state:
+                continue
+            entry = dict(state[proposal_id])
+            entry["status"] = str(payload.get("status") or "")
+            if payload.get("status") == "executed" and payload.get("checkpoint_occurrence"):
+                entry["checkpoint_occurrence"] = payload["checkpoint_occurrence"]
+            if isinstance(payload.get("calendar_reply"), dict):
+                entry["calendar_reply"] = payload["calendar_reply"]
+            if payload.get("status") == "executed" and isinstance(
+                payload.get("calendar_event_id"), str
+            ):
+                entry["calendar_booking"] = {
+                    "event_id": payload["calendar_event_id"],
+                    "at_ms": payload.get("atMs"),
+                    "sequence": record["seq"],
+                }
+            state[proposal_id] = entry
+        return state
+
+    return reduce
 
 
 class ProposalStoreUnavailable(RuntimeError):
@@ -96,41 +146,28 @@ class PodActionProposalStore:
         return self._explicit_hushh_id or (os.environ.get("HUSSH_ID") or "").strip()
 
     async def _snapshot(self, log: Any) -> tuple[dict[str, dict[str, Any]], int]:
-        """(proposal id -> {payload, status}, last seq) for this agent's owner."""
-        if self._verified_history is None:
-            records = await log.replay()
-            last_seq = int(records[-1]["seq"]) if records else 0
-        else:
+        """(proposal id -> {payload, status}, log head seq) for this agent's owner.
+
+        The value is shared with later callers until a newer record changes it:
+        treat it as read-only and copy anything handed out of this store.
+        """
+        hushh_id = self._hushh_id()
+        if self._verified_history is not None:
             # The global head, not the last proposal, fences concurrent claims.
             records, last_seq = await self._verified_history()
-        hushh_id = self._hushh_id()
-        state: dict[str, dict[str, Any]] = {}
-        for record in records or []:
-            kind = str((record or {}).get("kind") or "")
-            payload = (record or {}).get("payload") or {}
-            if kind not in {RECORD_KIND, SETTLED_KIND} or not isinstance(payload, dict):
-                continue
-            if str(payload.get("hushh_id") or "") != hushh_id:
-                continue
-            proposal_id = str(payload.get("proposalId") or "")
-            if kind == RECORD_KIND:
-                if proposal_id and proposal_id not in state:
-                    state[proposal_id] = {"proposal": payload, "status": STATUS_PENDING}
-            elif proposal_id in state:
-                state[proposal_id]["status"] = str(payload.get("status") or "")
-                if payload.get("status") == "executed" and payload.get("checkpoint_occurrence"):
-                    state[proposal_id]["checkpoint_occurrence"] = payload["checkpoint_occurrence"]
-                if isinstance(payload.get("calendar_reply"), dict):
-                    state[proposal_id]["calendar_reply"] = payload["calendar_reply"]
-                if payload.get("status") == "executed" and isinstance(
-                    payload.get("calendar_event_id"), str
-                ):
-                    state[proposal_id]["calendar_booking"] = {
-                        "event_id": payload["calendar_event_id"],
-                        "at_ms": payload.get("atMs"),
-                        "sequence": record["seq"],
-                    }
-        return state, last_seq
+            return _fold_proposals(hushh_id)({}, records or []), last_seq
+        # Status polls and claims read only records added since the last call
+        # instead of decrypting the whole history each time. The returned head
+        # is the global log head, so append(expected_seq=...) still fences.
+        state: dict[str, dict[str, Any]]
+        state, head_seq = await fold_kinds(
+            log,
+            kinds=_PROPOSAL_RECORD_KINDS,
+            key=("pod_action_proposals", hushh_id),
+            initial={},
+            reducer=_fold_proposals(hushh_id),
+        )
+        return state, head_seq
 
     async def issue(
         self, *, kind: str, owner_id: str, payload: dict[str, Any], ttl_s: int = DEFAULT_TTL_S
@@ -240,7 +277,8 @@ class PodActionProposalStore:
             or int(proposal.get("expiresAtMs") or 0) <= int(self._clock() * 1000)
         ):
             return None
-        return dict(proposal.get("payload") or {})
+        peeked: dict[str, Any] = copy.deepcopy(proposal.get("payload") or {})
+        return peeked
 
     async def claim(self, *, proposal_id: str, owner_id: str, kind: str) -> Optional[dict]:
         """Move a live pending proposal to ``executing``; its payload, or None."""
@@ -267,7 +305,8 @@ class PodActionProposalStore:
                 )
             except PodLogConflict:
                 continue
-            return dict(proposal.get("payload") or {})
+            claimed: dict[str, Any] = copy.deepcopy(proposal.get("payload") or {})
+            return claimed
         return None
 
     async def save_checkpoint_note(
@@ -313,7 +352,8 @@ class PodActionProposalStore:
                 )
             except PodLogConflict:
                 continue
-            return dict(proposal["payload"])
+            saved: dict[str, Any] = copy.deepcopy(proposal["payload"])
+            return saved
         return None
 
     async def saved_chat_note(
@@ -333,8 +373,9 @@ class PodActionProposalStore:
             and proposal["ownerId"] == owner_id
             and proposal["payload"]["binding"] == binding
         ):
-            # The payload belongs to a replay other readers may share; hand out a copy.
-            return copy.deepcopy(proposal["payload"])
+            # The payload belongs to a fold other readers share; hand out a copy.
+            note: dict[str, Any] = copy.deepcopy(proposal["payload"])
+            return note
         return None
 
     async def saved_checkpoint_notes(self, *, owner_id: str, occurrence_id: str) -> list[dict]:
@@ -385,7 +426,7 @@ class PodActionProposalStore:
                 "cancel_reason": reason,
                 "executed": held["status"] == "executed",
             }
-        return list(receipts.values())
+        return copy.deepcopy(list(receipts.values()))
 
     async def settle(
         self, *, proposal_id: str, status: str, calendar_event_id: str | None = None
@@ -429,7 +470,7 @@ class PodActionProposalStore:
             }
         if recent and isinstance(recent["at_ms"], int):
             if 0 <= int(self._clock() * 1000) - recent["at_ms"] <= 300_000:
-                return recent
+                return copy.deepcopy(recent)
         return None
 
     async def record_calendar_reply(

@@ -829,3 +829,32 @@ async def test_provider_consent_is_durable_and_the_record_wins(tmp_path: Path) -
     assert reborn.provider_consent is True
     await reborn.set_provider_consent(False)
     assert (await reborn.memory_status())["provider"]["consent"] == "revoked"
+
+
+async def test_over_budget_memory_reads_hold_only_memory_records_not_the_whole_log(
+    tmp_path, monkeypatch
+):
+    """The largest pods fall back past the cache; that path must not return mail, PKM
+    or config records too, and must still refuse after the erasure fence."""
+    from hushh_mcp.services import pod_memory_replay as replay
+    from hushh_mcp.services.pod_commit_log import PodLogFenced
+    from hushh_mcp.services.pod_memory_service import MEMORY_RECORD_KINDS
+
+    log = _log(tmp_path)
+    seed = build_pod_memory_service(hushh_id=OWNER, pod_key=KEY, log=log)
+    await seed.remember("synthetic violet")
+    for index in range(20):
+        await log.append("pod_mail_receipt_v1", {"index": index, "body": "x" * 200})
+    await seed.remember("synthetic amber")
+    monkeypatch.setattr(replay, "MAX_RECORDS", 1)
+    projection = replay.PodMemoryReplay(owner=OWNER, incarnation=1)
+
+    expected = [r for r in await log.replay() if r.get("kind") in MEMORY_RECORD_KINDS]
+    for _ in range(2):  # the budget trip, then the sticky uncached path
+        got = await projection.replay(log)
+        assert got == expected and len(got) < len(await log.replay())
+        assert projection._uncached and projection._sealed is None
+
+    await log.fence_for_erasure(owner_id=OWNER, attempt_id="synthetic-attempt")
+    with pytest.raises(PodLogFenced):
+        await projection.replay(log)
