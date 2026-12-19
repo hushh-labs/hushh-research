@@ -4,7 +4,7 @@ import { getLocationAccountSettings, LocationAccountSettingsResource } from "@/l
 import { subscribeToOneLocationStateChanges } from "@/lib/one-location/one-location-state-events";
 import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
 import { OneLocationService } from "@/lib/one-location/service";
-import { isForeignSmsSystemCircle } from "@/lib/one-location/system-circles";
+import { isShareableLocationCircle } from "@/lib/one-location/system-circles";
 import {
   clearInflightLocationChatDirectory,
   currentLocationChatDirectoryGeneration,
@@ -62,7 +62,7 @@ export async function loadLocationChatDirectory(
   ])
     .then(([circles, recipientsPage]) => {
       const snapshot: LocationChatDirectorySnapshot = {
-        circles: (circles ?? []).filter((circle) => !isForeignSmsSystemCircle(circle)),
+        circles: (circles ?? []).filter((circle) => isShareableLocationCircle(circle)),
         recipients: (recipientsPage?.items ?? []).filter((person) => person.userId !== ownerId),
         hasMoreRecipients: Boolean(recipientsPage?.hasMore),
         loadedAt: Date.now(),

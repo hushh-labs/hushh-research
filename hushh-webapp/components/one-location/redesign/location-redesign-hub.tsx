@@ -992,6 +992,7 @@ const ACTION_TO_FLOW: Record<string, FlowKind> = {
       flow as FlowKind,
     ]),
   ),
+  sms: "sos",
   [PRIVATE_CHECK_IN_ACTION]: "check-in",
 };
 
@@ -1195,11 +1196,17 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
     ),
   );
   const [flow, setFlow] = useState<FlowKind>(() => {
-    const action = searchParams.get(FLOW_ACTION_PARAM)?.trim() ?? "";
+    const rawAction = searchParams.get(FLOW_ACTION_PARAM)?.trim() ?? "";
+    const action = LEGACY_ACTION_TO_FLOW[rawAction] ?? rawAction;
     const requested = ACTION_TO_FLOW[action];
-    // Notification detail is already known before Next normalizes the URL.
-    // Render it on the first commit, including with a warm presentation cache.
-    return requested === "shared-with-me" || requested === "needs-review"
+    // Notification detail and deep-linked task flows (circle-detail, sos/sms,
+    // settings) are already known before Next normalizes the URL. Render them
+    // on the first commit instead of flashing the hub or a blank frame.
+    return requested === "shared-with-me" ||
+      requested === "needs-review" ||
+      requested === "circle-detail" ||
+      requested === "sos" ||
+      requested === "settings"
       ? requested
       : resolveLocationNotificationFocus(searchParams).detailAction ?? "none";
   });
@@ -1615,6 +1622,14 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
     router.replace(nearbyCheckInReturnHref, { scroll: false });
   }, [nearbyCheckInReturnHref, router, vm]);
 
+  const setShareReviewOpenRef = useRef(vm.setShareReviewOpen);
+  const clearNamedCircleShareContextRef = useRef(vm.clearNamedCircleShareContext);
+  useLayoutEffect(() => {
+    setShareReviewOpenRef.current = vm.setShareReviewOpen;
+    clearNamedCircleShareContextRef.current = vm.clearNamedCircleShareContext;
+  });
+  const searchParamsKey = searchParams.toString();
+
   // Keep the flow view in sync with the URL action param: the chrome/OS back
   // button strips the param, which closes the flow back to the hub. A direct
   // deep-link to `?action=…` opens the matching flow on load. Resetting the
@@ -1714,12 +1729,15 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
     }
     activeFlowRef.current = desired;
     setFlow((current) => (current === desired ? current : desired));
-    setSelectedCircleId(searchParams.get("circleId"));
+    const urlCircleId = searchParams.get("circleId");
+    setSelectedCircleId((current) =>
+      desired === "circle-detail" && !urlCircleId ? current : urlCircleId,
+    );
     setFlowSource(searchParams.get(FLOW_SOURCE_PARAM));
     if (desired === "none") {
       setShareStep("person");
-      vm.setShareReviewOpen(false);
-      vm.clearNamedCircleShareContext();
+      setShareReviewOpenRef.current(false);
+      clearNamedCircleShareContextRef.current();
     }
   }, [
     nearbyCheckInAvailable,
@@ -1727,7 +1745,7 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
     resetShareDraft,
     router,
     searchParams,
-    vm,
+    searchParamsKey,
   ]);
 
   // When a share completes successfully (page bumps shareCompletedTick), close
@@ -1884,7 +1902,7 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
               selectedCircleId || String(searchParams.get("circleId") || "")
             }
             currentUserId={vm.userId}
-            sessionScope={vm.onLoadNamedCircleOverview}
+            sessionScope={vm.circleSessionScope}
             initialCircleSummary={vm.circles.find((circle) => circle.id === (selectedCircleId || String(searchParams.get("circleId") || "")))}
             busy={vm.busy === "namedCircle"}
             onBack={() =>
@@ -3421,9 +3439,10 @@ function LocationSettingsFlow({
   const [scopeSheetOpen, setScopeSheetOpen] = useState(false);
   const [draftScope, setDraftScope] = useState<AutoApproveScope | null>(null);
   const [draftDurationHours, setDraftDurationHours] = useState<number | null>(null);
+  const onLoadAccountSettings = vm.onLoadAccountSettings;
   useEffect(() => {
-    vm.onLoadAccountSettings?.();
-  }, [vm]);
+    onLoadAccountSettings?.();
+  }, [onLoadAccountSettings]);
   const ownedCircles = useMemo(
     () => ownedUserCircleScopeOptions(vm.circles),
     [vm.circles],
@@ -4232,9 +4251,7 @@ function peopleDirectoryStatus(input: {
 }
 
 function personalCircleSummary(circles: readonly OneLocationCircleSummary[]) {
-  const personal = circles.filter(
-    (circle) => circle.systemKind == null && !Boolean(circle.isSystem),
-  );
+  const personal = circles.filter((circle) => !isForeignSmsSystemCircle(circle));
   const created = personal.filter((circle) => circle.role === "owner").length;
   const joined = personal.filter((circle) => circle.role === "member").length;
   return { personal, created, joined };

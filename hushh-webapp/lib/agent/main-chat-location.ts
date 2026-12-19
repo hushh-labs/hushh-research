@@ -1,6 +1,6 @@
 import { apiJson } from "@/lib/services/api-client";
 import { OneLocationService } from "@/lib/one-location/service";
-import { isForeignSmsSystemCircle } from "@/lib/one-location/system-circles";
+import { isShareableLocationCircle } from "@/lib/one-location/system-circles";
 import { settleMainLocationBatch } from "./main-chat-location-batch";
 import type {
   OneLocationAccessRequest, OneLocationCircleSummary, OneLocationEncryptedEnvelope, OneLocationGrant, OneLocationPublicInvite, OneLocationState,
@@ -258,7 +258,7 @@ export async function resolveMainLocationChoices(params: {
       Promise.all(queries.map((query) =>
         OneLocationService.listRecipientsPage({ vaultOwnerToken: token, page: 1, limit: 50, query }))),
     ]);
-    const circleTargets: MainLocationTarget[] = allCircles.filter((circle) => !isForeignSmsSystemCircle(circle))
+    const circleTargets: MainLocationTarget[] = allCircles.filter((circle) => isShareableLocationCircle(circle))
       .map((circle) => ({ label: circle.name, circleId: circle.id, detail: "Circle" }));
     const choices = pages.map((page, index) => {
       const query = queries[index];
