@@ -112,9 +112,9 @@ describe("Hosting choice cards on the cloud step", () => {
     expect(document.body).not.toHaveTextContent(/confidential|zero-knowledge|cannot read|only you hold/i);
   });
 
-  // UAT-04: first run names the Hussh-run home in plain words, keeps the same
-  // facts as the Private Sandbox note, and promises nothing more.
-  it("names the Hussh-run home plainly on first run without widening its promise", () => {
+  // UAT-04: first run keeps the tier name, describes it in plain words, and
+  // states only the Private Sandbox row of hosting.md "Who can read what".
+  it("describes the Private Sandbox plainly on first run without widening its promise", () => {
     const [hosted] = hostingOptionsFor({
       azureSelectable: false,
       hostedUnderMaintenance: false,
@@ -123,11 +123,11 @@ describe("Hosting choice cards on the cloud step", () => {
       firstRun: true,
     });
     expect(hosted?.value).toBe("hosted");
-    expect(hosted?.title).toBe("Hussh Cloud");
+    expect(hosted?.title).toBe("Hussh Private Sandbox");
     expect(hosted?.description).toBe(
-      "Nothing to set up. Agent One gets its own private space. It is encrypted, and every access is checked and logged. Hussh runs it for you.",
+      "Nothing to set up. Agent One gets its own private space. It is encrypted when stored, and access is limited and audited. Hussh runs it for you.",
     );
-    expect(FIRST_RUN_HOSTED_NOTE).not.toMatch(/sandbox|container|confidential|zero-knowledge|cannot read|only you hold|[\u2013\u2014]/i);
+    expect(FIRST_RUN_HOSTED_NOTE).not.toMatch(/container|confidential|zero-knowledge|cannot read|only you hold|every access|[\u2013\u2014]/i);
 
     const [settingsHosted] = hostingOptionsFor({
       azureSelectable: false,

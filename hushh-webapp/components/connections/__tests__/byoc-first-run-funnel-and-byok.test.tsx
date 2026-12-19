@@ -310,7 +310,9 @@ describe("4-step pre-chat setup funnel & pre-vault Claude/OpenAI key staging", (
   // and key-custody jargon, plus an "existing setup" line, and the primary
   // action sat under the bottom talk bar on a 390px phone.
   it("speaks plainly on every first-run step and pins each primary action (UAT-04)", async () => {
-    const JARGON = /sandbox|lockdown|pchp|knock|subscribes|signed receipt|zero trace|api key|existing setup|end-to-end|hussh pods|isolated container/i;
+    // The tier keeps its documented name (Private Sandbox); its description,
+    // the steps and the example card carry no other jargon.
+    const JARGON = /lockdown|pchp|knock|subscribes|signed receipt|zero trace|api key|existing setup|end-to-end|hussh pods|isolated container|in your sandbox|not even hussh/i;
     const expectPlain = (step: string) => {
       const text = document.body.textContent ?? "";
       expect(text, step).not.toMatch(JARGON);
@@ -345,9 +347,9 @@ describe("4-step pre-chat setup funnel & pre-vault Claude/OpenAI key staging", (
 
     const step1Continue = await screen.findByTestId("first-run-step-1-continue");
     expect(screen.getByText("Choose where Agent One works for you.")).toBeVisible();
-    expect(screen.getByRole("radio", { name: /Hussh Cloud/ })).toBeInTheDocument();
-    expect(screen.getByTestId("hussh-pods-connected")).toHaveTextContent(
-      "Hussh Cloud · Built-in AI ready",
+    expect(screen.getByRole("radio", { name: /Hussh Private Sandbox/ })).toBeInTheDocument();
+    expect(screen.getByTestId("cloud-tier-hosted")).toHaveTextContent(
+      "Nothing to set up. Agent One gets its own private space. It is encrypted when stored, and access is limited and audited. Hussh runs it for you.",
     );
     expectPlain("step 1");
     expectPinned("first-run-step-1-continue");
@@ -364,7 +366,7 @@ describe("4-step pre-chat setup funnel & pre-vault Claude/OpenAI key staging", (
     expect(await screen.findByText("Your information, your call")).toBeVisible();
     expect(
       screen.getByText(
-        "Google or Apple signs you in. Your Vault key is the second lock, and only you hold it. Not even Hussh can read what it locks. You also use it to approve requests.",
+        "Google or Apple signs you in. Your Vault key is a second lock on your vault, and only you hold it. Hussh sees only the locked copy. You also use it to approve requests.",
       ),
     ).toBeVisible();
     expect(screen.getByTestId("pchp-live-knock-card")).toHaveTextContent("Example request");
