@@ -405,6 +405,29 @@ export async function connectGoogleConnector(
   return authorize(current);
 }
 
+/**
+ * What an "Add another account" sign-in actually did. Every surface that offers
+ * one reads this, so none of them reports an account as added when the agent
+ * kept only the accounts it already had.
+ */
+export type AddAccountResult =
+  | { status: "added"; accountId?: string }
+  | { status: "handoff"; handoff: PhoneHandoff }
+  /** Nothing was added. `existingAccountId` names the account Google signed in again. */
+  | { status: "not_added"; message: string; existingAccountId?: string };
+
+export function addAccountResult(outcome: ConnectOutcome, connectorName: string): AddAccountResult {
+  if (outcome.ok) return { status: "added", ...(outcome.accountId ? { accountId: outcome.accountId } : {}) };
+  if ("handoff" in outcome) return { status: "handoff", handoff: outcome.handoff };
+  return {
+    status: "not_added",
+    message: connectRefusalMessage(outcome.code, connectorName),
+    ...(outcome.code === "MAIL_ACCOUNT_ALREADY_CONNECTED" && outcome.accountId
+      ? { existingAccountId: outcome.accountId }
+      : {}),
+  };
+}
+
 /** Plain words for every outcome the person can see. */
 export function connectRefusalMessage(code: string, connectorName: string): string {
   switch (code) {
