@@ -24,7 +24,7 @@ const remove = (before: string) => ({ kind: "remove", before });
 beforeEach(() => {
   vi.clearAllMocks();
   edits.propose.mockReset();
-  edits.save.mockReset();
+  edits.save.mockReset().mockResolvedValue({ wiki: true });
   edits.wiki.mockResolvedValue({ uncheckedFiles: 0, unlisted: [] });
 });
 
@@ -54,6 +54,14 @@ describe("EditMemorySheet", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
     expect(await screen.findByText("Okay, nothing changed.")).toBeInTheDocument();
     expect(edits.save).not.toHaveBeenCalled();
+  });
+
+  it("leaves the wiki alone for owners who only have memory.md", async () => {
+    edits.save.mockResolvedValue({ wiki: false });
+    edits.propose.mockResolvedValue(proposal([{ kind: "add", text: "Likes tea", section: "Food" }]));
+    open(); ask("I like tea");
+    expect(await screen.findByText("Added 1 fact.")).toBeInTheDocument();
+    expect(edits.wiki).not.toHaveBeenCalled();
   });
 
   it("says when only memory.md was updated and retries just the wiki", async () => {
