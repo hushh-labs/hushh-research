@@ -2707,11 +2707,10 @@ html.dark .profile-pane-sheet[data-slot="sheet-content"],
   transition-delay: 0s, 0s, var(--motion-side-pane-exit-duration) !important;
 }
 
-/* Native iOS / non-resizing mobile WebView: shrink the history drawer cleanly
-   above the software keyboard so bottom search controls lift in sync with the
-   keyboard (matching the main chat composer) and results stay scrollable. */
-html.native-keyboard-inset [data-agent-history-drawer][data-state="open"],
-html.kb-open:not(.kb-resizes) [data-agent-history-drawer][data-state="open"] {
+/* Native Capacitor iOS / Android: shrink the history drawer cleanly above the
+   software keyboard so bottom search controls lift in sync with the keyboard
+   (matching the main chat composer) and results stay scrollable. */
+html.native-keyboard-inset [data-agent-history-drawer][data-state="open"] {
   --app-side-pane-kb-bottom: max(
     var(--app-side-pane-bottom-inset),
     var(--kb-height, 0px)
@@ -2736,8 +2735,7 @@ html.kb-open:not(.kb-resizes) [data-agent-history-drawer][data-state="open"] {
   transition-delay: 0s, 0s, 0s, 0s, 0s !important;
 }
 
-html.native-keyboard-inset [data-agent-history-drawer][data-state="closed"],
-html.kb-open:not(.kb-resizes) [data-agent-history-drawer][data-state="closed"] {
+html.native-keyboard-inset [data-agent-history-drawer][data-state="closed"] {
   visibility: hidden;
   transition-property: transform, translate, bottom, height, visibility !important;
   transition-duration:
@@ -2753,6 +2751,31 @@ html.kb-open:not(.kb-resizes) [data-agent-history-drawer][data-state="closed"] {
     var(--kb-motion-curve, cubic-bezier(0.38, 0.7, 0.125, 1)),
     linear !important;
   transition-delay: 0s, 0s, 0s, 0s, var(--motion-side-pane-exit-duration) !important;
+}
+
+/* Mobile web (visual-resizing and layout-resizing browsers): size the open
+   history drawer directly against visualViewport's live visible band
+   (--kb-visible-top / --kb-visible-height) so browsers with a bottom URL
+   toolbar (e.g. Android Chrome) never double-subtract the toolbar from 100dvh
+   and leave a blurred dead gap above the keyboard. */
+html.kb-open:not(.native-keyboard-inset) [data-agent-history-drawer][data-state="open"] {
+  top: calc(
+    var(--kb-visible-top, 0px) + var(--app-side-pane-top-inset, 0px)
+  ) !important;
+  bottom: auto !important;
+  height: calc(
+    var(--kb-visible-height, 100dvh) - var(--app-side-pane-top-inset, 0px)
+  ) !important;
+  transition-property: transform, translate, visibility !important;
+  transition-duration:
+    var(--motion-side-pane-enter-duration),
+    var(--motion-side-pane-enter-duration),
+    0s !important;
+  transition-timing-function:
+    var(--motion-side-pane-enter-ease),
+    var(--motion-side-pane-enter-ease),
+    linear !important;
+  transition-delay: 0s, 0s, 0s !important;
 }
 
 /* The drag must override both the closed state and dark theme. Keep the
@@ -10048,13 +10071,19 @@ html.native-full-window-overlays:not([data-native-full-window-covered]) :is(
     padding-left: env(safe-area-inset-left, 0px);
     padding-right: env(safe-area-inset-right, 0px);
   }
-  html.kb-open:not(.kb-resizes) [data-agent-history-sidebar="drawer"] {
+  html.kb-open:not(.kb-resizes) [data-agent-history-sidebar="drawer"],
+  html.kb-open:not(.native-keyboard-inset) [data-agent-history-sidebar="drawer"] {
     padding-bottom: 0;
   }
-  html.kb-open:not(.kb-resizes).native-reserved-chrome.native-full-window-overlays:not([data-session-check-active]) [data-agent-history-drawer][data-state="open"],
-  html.kb-open:not(.kb-resizes):not(.native-reserved-chrome) [data-agent-history-drawer][data-state="open"] {
+  html.native-keyboard-inset.kb-open:not(.kb-resizes).native-reserved-chrome.native-full-window-overlays:not([data-session-check-active]) [data-agent-history-drawer][data-state="open"],
+  html.native-keyboard-inset.kb-open:not(.kb-resizes):not(.native-reserved-chrome) [data-agent-history-drawer][data-state="open"] {
     bottom: var(--kb-height, 0px) !important;
     height: calc(100dvh - var(--kb-height, 0px)) !important;
+  }
+  html.kb-open:not(.native-keyboard-inset):not(.native-reserved-chrome) [data-agent-history-drawer][data-state="open"] {
+    top: var(--kb-visible-top, 0px) !important;
+    bottom: auto !important;
+    height: var(--kb-visible-height, 100dvh) !important;
   }
   html:not(.native-reserved-chrome) [data-agent-history-sidebar="drawer"] [data-agent-history-header],
   html.native-full-window-overlays [data-agent-history-sidebar="drawer"] [data-agent-history-header] {
