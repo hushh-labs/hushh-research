@@ -78,7 +78,9 @@ describe("Calendar Insights page", () => {
   it("shows the new page and none of the old Insights", async () => {
     workspace();
     expect(await screen.findByText("Weekly review")).toBeVisible();
-    expect(screen.getAllByRole("heading", { level: 2 }).map(heading => heading.textContent)).toEqual(["After meetings", "Follow-ups", "Past meetings"]);
+    // The banner headline comes first; the page's own sections follow unchanged.
+    expect(screen.getAllByRole("heading", { level: 2 }).map(heading => heading.textContent)).toEqual([expect.stringMatching(/pending actions?$|all caught up$/), "After meetings", "Follow-ups", "Past meetings"]);
+    expect(screen.getByRole("button", { name: "This week" })).toHaveAttribute("aria-haspopup", "dialog");
     expect(screen.getByRole("button", { name: /^Notes,/ })).toBeVisible();
     expect(screen.getByRole("button", { name: /^Recordings,/ })).toBeVisible();
     expect(screen.getByRole("button", { name: /^This week, 0 missed/ })).toBeVisible();

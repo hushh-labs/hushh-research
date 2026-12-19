@@ -252,7 +252,7 @@ export function MorphyCombobox({
             <ChevronDownIcon
               aria-hidden="true"
               className={cn(
-                "text-muted-foreground pointer-events-none size-4 shrink-0 opacity-65 transition-transform duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                "text-muted-foreground pointer-events-none size-4 shrink-0 opacity-65 transition-transform duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
                 open && "rotate-180",
               )}
             />

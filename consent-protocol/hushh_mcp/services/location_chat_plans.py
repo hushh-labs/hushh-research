@@ -84,10 +84,15 @@ def _not_found(message: str = "Location plan was not found.") -> OneLocationAgen
     return OneLocationAgentError("LOCATION_CHAT_PLAN_NOT_FOUND", message, status_code=404)
 
 
-def _peer_unavailable() -> OneLocationAgentError:
+def _peer_unavailable(*, for_circle: bool = False) -> OneLocationAgentError:
+    message = (
+        "This Circle isn’t available for this location action. Choose another Circle or pick individual connections instead."
+        if for_circle
+        else "This person is unavailable for this location action."
+    )
     return OneLocationAgentError(
         "LOCATION_RECIPIENT_NOT_CONNECTED",
-        "This person is unavailable for this location action.",
+        message,
         status_code=403,
     )
 
@@ -549,7 +554,7 @@ class LocationChatPlanService:
                         source_circle_id=circle_id,
                     )
                     if not eligible and (circle_id or action != "ask_extension"):
-                        raise _peer_unavailable()
+                        raise _peer_unavailable(for_circle=bool(circle_id))
                     circle_id = source
             if not circle_id and request:
                 binding = (_loads_json(request.get("metadata")) or {}).get(
