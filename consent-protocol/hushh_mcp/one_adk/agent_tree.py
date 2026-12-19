@@ -906,6 +906,7 @@ def _one_runtime_instruction(context: Any, *, is_live_audio: bool = False) -> st
     try:
         from hushh_mcp.agents.calendar.read_projection import turn_clock
         from hushh_mcp.one_adk.goal_plan_proposal import goal_conversation_instruction
+        from hushh_mcp.one_adk.pod_schedule_proposal import schedule_review_instruction
 
         invocation_ctx = getattr(context, "_invocation_context", None)
         invocation_id = str(getattr(context, "invocation_id", "") or "").strip()
@@ -925,6 +926,7 @@ def _one_runtime_instruction(context: Any, *, is_live_audio: bool = False) -> st
             rendered = (
                 static_prefix
                 + (goal_conversation_instruction(state_getter) if not is_live_audio else "")
+                + (schedule_review_instruction(state_getter) if not is_live_audio else "")
                 + follow_up_instruction(state_getter)
                 + reaction_instruction(state_getter)
             )
@@ -936,6 +938,7 @@ def _one_runtime_instruction(context: Any, *, is_live_audio: bool = False) -> st
             _compose_one_runtime_instruction(context, is_live_audio=is_live_audio)
             + str(turn_clock(context))
             + (goal_conversation_instruction(state_getter) if not is_live_audio else "")
+            + (schedule_review_instruction(state_getter) if not is_live_audio else "")
             + follow_up_instruction(state_getter)
             + reaction_instruction(state_getter)
         )

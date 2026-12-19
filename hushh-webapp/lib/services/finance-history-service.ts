@@ -48,6 +48,13 @@ export interface AnalysisHistoryEntry {
 
 export type AnalysisHistoryMap = Record<string, AnalysisHistoryEntry[]>;
 
+/** The latest saved analysis outcome for one ticker, as Stocks shows it. */
+export interface SavedAnalysisDecision {
+  decision: string;
+  summary: string;
+  timestamp: string;
+}
+
 type HistoryOwner = { userId: string; vaultKey: string; vaultOwnerToken?: string };
 type DeviceHistory = Record<string, AnalysisHistoryEntry>;
 
@@ -521,6 +528,43 @@ export class KaiHistoryService {
       ];
     }
     return history;
+  }
+
+  /**
+   * Latest saved decision per ticker from this device only: the encrypted
+   * device history and the in-memory legacy snapshot. It never fetches, so a
+   * holding screen can agree with Stocks without a network call on open.
+   */
+  static async getLocalLatestDecisions(
+    params: Pick<HistoryOwner, "userId" | "vaultKey">,
+  ): Promise<Record<string, SavedAnalysisDecision>> {
+    const epoch = snapshotVaultSessionEpoch();
+    const isCurrent = () => isVaultSessionEpochCurrent(epoch);
+    const snapshot = CacheSyncService.getAnalysisHistorySnapshot(params.userId);
+    const legacy = snapshot ? sanitizeHistoryMap(snapshot as unknown as Record<string, unknown>) : {};
+    const stored = await SecureDurableResourceService.read<DeviceHistory>(
+      params.userId, DEVICE_HISTORY_KEY, params.vaultKey, isCurrent,
+    ).catch(() => null);
+    if (!isCurrent()) return {};
+
+    const latest: Record<string, SavedAnalysisDecision> = {};
+    const candidates = [
+      ...Object.values(legacy).flat(),
+      ...Object.values(stored?.value ?? {}),
+    ];
+    for (const candidate of candidates) {
+      const ticker = sanitizeTicker(candidate?.ticker);
+      const decision = typeof candidate?.decision === "string" ? candidate.decision.trim() : "";
+      if (!ticker || !decision) continue;
+      const current = latest[ticker];
+      if (current && (toEpochMs(current.timestamp) ?? 0) > (toEpochMs(candidate.timestamp) ?? 0)) continue;
+      latest[ticker] = {
+        decision,
+        summary: typeof candidate.final_statement === "string" ? candidate.final_statement.trim() : "",
+        timestamp: candidate.timestamp,
+      };
+    }
+    return latest;
   }
 
   private static async getLegacyHistory(params: HistoryOwner): Promise<AnalysisHistoryMap> {
