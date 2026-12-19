@@ -12,6 +12,7 @@ import { ConsentCenterPage } from "@/components/consent/consent-center-page";
 import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 
 const mocks = vi.hoisted(() => ({
+  openProfilePane: vi.fn(),
   replace: vi.fn(),
   pathname: "/consents",
   nativeEnabled: false,
@@ -109,6 +110,17 @@ vi.mock("@/components/consent/scope-commerce-request-panel", () => ({
 // has its own tests; keep this fixture independent of Drive status transport.
 vi.mock("@/components/consent/calendar-meeting-review-card", () => ({
   DocumentRequestReviewRouter: ({ requestId }: { requestId: string }) => <div data-testid="private-document-review">{requestId}</div>,
+}));
+
+vi.mock("@/lib/navigation/profile-pane", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/navigation/profile-pane")>()),
+  openProfilePane: mocks.openProfilePane,
+}));
+
+vi.mock("@/components/consent/exchange-envelope-open-panel", () => ({
+  ExchangeEnvelopeOpenPanel: ({ envelopeId }: { envelopeId: string }) => (
+    <div data-testid="exchange-envelope-panel">{envelopeId}</div>
+  ),
 }));
 
 vi.mock("@/components/consent/answer-request-card", () => ({
@@ -488,7 +500,7 @@ describe("ConsentCenterPage requestId deep links", () => {
     mocks.pathname = "/one/consent";
     mocks.search = "tab=requests&commerceRequestId=one_person_paid";
     render(<ConsentCenterPage />);
-    expect(await screen.findByRole("dialog", { name: "Consent details" })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "Request details" })).toBeInTheDocument();
     expect(screen.queryByTestId("focused-sharing-agreement")).toBeNull();
   });
 
@@ -546,7 +558,7 @@ describe("ConsentCenterPage requestId deep links", () => {
     render(<ConsentCenterPage />);
     expect(await screen.findByText("Kushal Trivedi")).toBeVisible();
     expect(screen.getByRole("button", { name: "Allow" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Don't allow" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Decline" })).toBeVisible();
     expect(mocks.nativeOptions?.active).toBe(false);
   });
 
@@ -802,7 +814,7 @@ describe("ConsentCenterPage requestId deep links", () => {
     expect(screen.queryByTestId("drive-query-card")).toBeNull();
   });
 
-  it("opens an incoming Drive question row in its own card with no generic Allow or Don't allow", async () => {
+  it("opens an incoming Drive question row in its own card with no generic Allow or Decline", async () => {
     const id = "11111111-1111-4111-8111-111111111111";
     const entry = {
       id: `drive_query_request:${id}`,
@@ -839,7 +851,7 @@ describe("ConsentCenterPage requestId deep links", () => {
     expect(card).toHaveTextContent(id);
     expect(card).toHaveAttribute("data-direction", "incoming");
     expect(screen.queryByRole("button", { name: "Allow" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Don't allow" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Decline" })).toBeNull();
     expect(mocks.lookupPendingRequests).not.toHaveBeenCalled();
     expect(mocks.handleApprove).not.toHaveBeenCalled();
     expect(mocks.handleDeny).not.toHaveBeenCalled();
@@ -902,7 +914,7 @@ describe("ConsentCenterPage requestId deep links", () => {
       expect(screen.queryByText("Document request")).toBeNull();
       expect(screen.queryByText("Google Drive")).toBeNull();
       expect(screen.queryByRole("button", { name: "Allow" })).toBeNull();
-      expect(screen.queryByRole("button", { name: "Don't allow" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Decline" })).toBeNull();
       expect(mocks.lookupPendingRequests).not.toHaveBeenCalled();
       expect(mocks.handleApprove).not.toHaveBeenCalled();
       expect(mocks.handleDeny).not.toHaveBeenCalled();
@@ -923,7 +935,7 @@ describe("ConsentCenterPage requestId deep links", () => {
     expect(mocks.lookupPendingRequests).not.toHaveBeenCalled();
     expect(mocks.handleApprove).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Allow" })).toBeNull();
-    // Allow/Don't allow is not this request's decision: the owner approves the
+    // Allow/Decline is not this request's decision: the owner approves the
     // scopes and sets a price inside the card.
     expect(screen.queryByText(/Allow was selected in the notification/)).toBeNull();
     const metadata = vi.mocked(usePublishVoiceSurfaceMetadata).mock.lastCall?.[0];
@@ -1007,7 +1019,7 @@ describe("ConsentCenterPage requestId deep links", () => {
       ),
     ).toBeTruthy();
     expect(screen.getByRole("button", { name: "Allow" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Don't allow" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Decline" })).toBeTruthy();
     expect(screen.queryByText("For")).toBeNull();
     expect(screen.queryByText("Future updates")).toBeNull();
     expect(
@@ -1166,7 +1178,7 @@ describe("ConsentCenterPage requestId deep links", () => {
     ).toBeTruthy();
     expect(screen.queryByText("Your decision")).toBeNull();
     expect(screen.queryByRole("button", { name: "Allow" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Don't allow" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Decline" })).toBeNull();
   });
 
   it("resolves a selected pending request that is not present in the current list page", async () => {
@@ -1187,7 +1199,7 @@ describe("ConsentCenterPage requestId deep links", () => {
     // request and the access it becomes carry one name.
     expect(screen.getByText("Shopping receipts memory")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Allow" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Don't allow" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Decline" })).toBeTruthy();
     expect(screen.getByText("Contact")).toBeTruthy();
     expect(screen.queryByText("Request details")).toBeNull();
     expect(screen.getByLabelText("Close detail panel")).toBeTruthy();
@@ -1244,7 +1256,7 @@ describe("ConsentCenterPage requestId deep links", () => {
     expect(screen.queryByText("Connection request")).toBeNull();
     expect(screen.getByText("Relationship")).toBeTruthy();
     expect(screen.getAllByText("Trusted connection").length).toBeGreaterThan(0);
-    expect(screen.getByRole("button", { name: "Accept" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Allow" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Decline" })).toBeTruthy();
     expect(screen.queryByText("Access duration")).toBeNull();
     expect(screen.queryByText("For")).toBeNull();
@@ -1253,8 +1265,8 @@ describe("ConsentCenterPage requestId deep links", () => {
 
   it.each([
     {
-      action: "Accept",
-      errorMessage: "Could not accept the connection request. Try again.",
+      action: "Allow",
+      errorMessage: "Could not allow the connection request. Try again.",
       mutate: mocks.connectionAccept,
     },
     {
@@ -1420,11 +1432,11 @@ describe("ConsentCenterPage requestId deep links", () => {
     render(<ConsentCenterPage />);
 
     const allowButton = (await screen.findByRole("button", {
-      name: "Allowing...",
+      name: "Allowing…",
     })) as HTMLButtonElement;
     expect(allowButton.disabled).toBe(true);
     expect(
-      (screen.getByRole("button", { name: "Don't allow" }) as HTMLButtonElement)
+      (screen.getByRole("button", { name: "Decline" }) as HTMLButtonElement)
         .disabled,
     ).toBe(true);
   });
@@ -1718,6 +1730,61 @@ describe("ConsentCenterPage requestId deep links", () => {
     );
   });
 
+  // QA 18 Dec C7: Access & sharing was reachable only by link, and its Back
+  // went to Memory. Opened from Consent Center, Back must return here.
+  it("opens Access & sharing over Consent Center with Back returning here", async () => {
+    mocks.pathname = "/one/consent";
+    mocks.search = "tab=requests";
+    mocks.listEntries.mockResolvedValue(emptyListResponse());
+    window.history.replaceState(null, "", "/one/consent?tab=requests");
+
+    render(<ConsentCenterPage />);
+    const sharingRow = await screen.findByTestId("consent-overview-sharing");
+    fireEvent.click(within(sharingRow).getByRole("button", { name: /Access & sharing/ }));
+
+    // The pane opens on Access & sharing over this screen; returnsToOrigin
+    // makes its Back return to Consent Center instead of Memory.
+    expect(mocks.openProfilePane).toHaveBeenCalledWith(
+      "/one/consent",
+      "?tab=requests",
+      { panel: "my-data", detail: "sharing" },
+      { returnsToOrigin: true },
+    );
+    window.history.replaceState(null, "", "/");
+  });
+
+  // QA 18 Dec C16: a resolved request read "<status> request" ("Access ended
+  // request"); it reads as its outcome in the same words as History.
+  it("titles a resolved history entry by its outcome, in the History words", async () => {
+    mocks.getSummary.mockResolvedValue({
+      ...summaryResponse(),
+      counts: { pending: 0, active: 0, previous: 1 },
+    });
+    mocks.listEntries.mockResolvedValue(groupedHistoryListResponse());
+    mocks.search = "tab=history&requestId=identifier:macy";
+
+    render(<ConsentCenterPage />);
+
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByText("Access history");
+    expect(within(dialog).getAllByText("Allowed").length).toBeGreaterThan(0);
+    expect(within(dialog).queryByText(/Approved/)).toBeNull();
+    expect(within(dialog).queryByText(/ request$/)).toBeNull();
+  });
+
+  // QA 18 Dec C16: an open information exchange kept the empty-selection
+  // prompt ("Choose a consent entry from the list...") after it loaded.
+  it("names an open information exchange instead of the empty-selection prompt", async () => {
+    mocks.listEntries.mockResolvedValue(emptyListResponse());
+    mocks.search = "tab=requests&requestId=ie_0123456789abcdef0123";
+
+    render(<ConsentCenterPage />);
+
+    const dialog = await screen.findByRole("dialog", { name: "Shared information" });
+    expect(within(dialog).getByText("Information exchange")).toBeInTheDocument();
+    expect(screen.queryByText(/Choose a (consent entry|request) from the list/)).toBeNull();
+  });
+
   it("does not render a duplicate Consent timeline / history trail for an active_grant entry", async () => {
     // Bug: Active Access shows a single live grant, but its detail panel
     // also rendered the full HandshakeTimeline ("Consent timeline") with
@@ -1890,7 +1957,7 @@ describe("ConsentCenterPage requestId deep links", () => {
     );
     expect(firstRow?.isConnected).toBe(true);
     expect(secondRow?.isConnected).toBe(true);
-    expect(screen.queryByText("Loading consent entries")).toBeNull();
+    expect(screen.queryByText("Loading…")).toBeNull();
     expect(screen.queryByText("No requests need your review.")).toBeNull();
 
     await act(async () => {
@@ -2044,11 +2111,11 @@ describe("ConsentCenterPage requestId deep links", () => {
     ).toBeTruthy();
   });
 
-  it("needs a confirming second tap before Don't allow denies a request", async () => {
+  it("needs a confirming second tap before Decline denies a request", async () => {
     render(<ConsentCenterPage />);
 
     const denyButton = await screen.findByRole("button", {
-      name: "Don't allow",
+      name: "Decline",
     });
     fireEvent.click(denyButton);
 
@@ -2056,7 +2123,7 @@ describe("ConsentCenterPage requestId deep links", () => {
     // appears around the decision, and nothing has been denied yet.
     expect(mocks.handleDeny).not.toHaveBeenCalled();
     expect(denyButton).toHaveTextContent("Sure?");
-    expect(screen.getByRole("button", { name: "Confirm Don't allow" })).toBe(
+    expect(screen.getByRole("button", { name: "Confirm Decline" })).toBe(
       denyButton,
     );
     expect(screen.queryByRole("alertdialog")).toBeNull();
@@ -2066,7 +2133,7 @@ describe("ConsentCenterPage requestId deep links", () => {
 
     expect(mocks.handleDeny).toHaveBeenCalledTimes(1);
     expect(mocks.handleDeny).toHaveBeenCalledWith("req_deep");
-    expect(denyButton).toHaveTextContent("Don't allow");
+    expect(denyButton).toHaveTextContent("Decline");
   });
 
   // Regression (localhost run 2026-09-28): one allowed request showed as one
@@ -2379,7 +2446,7 @@ describe("ConsentCenterPage requestId deep links", () => {
     render(<ConsentCenterPage />);
 
     expect(
-      await screen.findByRole("button", { name: "Don't allow" }),
+      await screen.findByRole("button", { name: "Decline" }),
     ).toBeTruthy();
 
     const published = vi.mocked(usePublishVoiceSurfaceMetadata).mock.calls;
@@ -2462,7 +2529,7 @@ describe("ConsentCenterPage requestId deep links", () => {
     render(<ConsentCenterPage />);
 
     const revokeButton = (await screen.findByRole("button", {
-      name: "Stopping...",
+      name: "Stopping…",
     })) as HTMLButtonElement;
     expect(revokeButton.disabled).toBe(true);
   });
@@ -2533,7 +2600,7 @@ describe("ConsentCenterPage requestId deep links", () => {
       expect(row.tagName).toBe("BUTTON");
       const shell = screen.getByTestId("consent-entry-row");
       const allow = within(shell).getByRole("button", { name: "Allow" });
-      const decline = within(shell).getByRole("button", { name: "Don't allow" });
+      const decline = within(shell).getByRole("button", { name: "Decline" });
       // Never nested in the row's button, so they cannot open the sheet.
       expect(row.contains(allow) || row.contains(decline)).toBe(false);
 
@@ -2604,7 +2671,7 @@ describe("ConsentCenterPage requestId deep links", () => {
       mocks.vaultKey = "vault-key";
       renderFoodRequestRow();
       const shell = await screen.findByTestId("consent-entry-row");
-      fireEvent.click(within(shell).getByRole("button", { name: "Don't allow" }));
+      fireEvent.click(within(shell).getByRole("button", { name: "Decline" }));
 
       await waitFor(() =>
         expect(screen.queryByRole("button", { name: ROW_NAME })).toBeNull(),
@@ -2625,7 +2692,7 @@ describe("ConsentCenterPage requestId deep links", () => {
       mocks.vaultKey = "vault-key";
       const { unmount } = renderFoodRequestRow();
       const shell = await screen.findByTestId("consent-entry-row");
-      fireEvent.click(within(shell).getByRole("button", { name: "Don't allow" }));
+      fireEvent.click(within(shell).getByRole("button", { name: "Decline" }));
       await waitFor(() => expect(mocks.toastShow).toHaveBeenCalledTimes(1));
       expect(mocks.handleDenyBundle).not.toHaveBeenCalled();
 
@@ -2659,7 +2726,7 @@ describe("ConsentCenterPage requestId deep links", () => {
       mocks.handleApproveBundle.mockClear();
       const second = render(<ConsentCenterPage />);
       const again = await screen.findByTestId("consent-bundle-row");
-      fireEvent.click(within(again).getByRole("button", { name: "Don't allow" }));
+      fireEvent.click(within(again).getByRole("button", { name: "Decline" }));
       await waitFor(() => expect(mocks.toastShow).toHaveBeenCalled());
       second.unmount();
       expect(mocks.handleDenyBundle).toHaveBeenCalledWith(
