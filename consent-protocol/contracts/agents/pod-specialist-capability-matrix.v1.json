@@ -38,6 +38,7 @@
           "propose_calendar_schedule"
         ],
         "pod_agent_tool": false,
+        "pod_chat_helper": false,
         "pod_dispatchable": false,
         "pod_memory_helper": false,
         "registered_specialist": false
@@ -66,6 +67,7 @@
         "hub_doors": [],
         "one_tool_names": [],
         "pod_agent_tool": false,
+        "pod_chat_helper": false,
         "pod_dispatchable": false,
         "pod_memory_helper": false,
         "registered_specialist": false
@@ -92,6 +94,7 @@
         "hub_doors": [],
         "one_tool_names": [],
         "pod_agent_tool": false,
+        "pod_chat_helper": false,
         "pod_dispatchable": false,
         "pod_memory_helper": true,
         "registered_specialist": false
@@ -105,10 +108,10 @@
     {
       "a2a_surface": false,
       "declared": {
-        "confirmation_owner": "hub",
-        "executes_in_pod": false,
-        "information_source": "hub",
-        "why": "Tool-free summarization uses the encrypted hub session checkpoint. Pod text turns use in-memory sessions without commit_chat_summary, so the summary scheduler does not run there.",
+        "confirmation_owner": "none",
+        "executes_in_pod": true,
+        "information_source": "none",
+        "why": "Tool-free summarization of the open chat only. In a Confidential Sandbox that runs on the owner's single memory.md, the pod keeps the summary in its own encrypted chat storage; it reads no other information. It is not a dispatchable specialist.",
         "write_scope": "none"
       },
       "derived": {
@@ -118,6 +121,7 @@
         "hub_doors": [],
         "one_tool_names": [],
         "pod_agent_tool": false,
+        "pod_chat_helper": true,
         "pod_dispatchable": false,
         "pod_memory_helper": false,
         "registered_specialist": false
@@ -144,6 +148,7 @@
         "hub_doors": [],
         "one_tool_names": [],
         "pod_agent_tool": false,
+        "pod_chat_helper": false,
         "pod_dispatchable": false,
         "pod_memory_helper": false,
         "registered_specialist": false
@@ -172,6 +177,7 @@
           "ask_connected_systems_agent"
         ],
         "pod_agent_tool": false,
+        "pod_chat_helper": false,
         "pod_dispatchable": true,
         "pod_memory_helper": false,
         "registered_specialist": true
@@ -200,6 +206,7 @@
         "hub_doors": [],
         "one_tool_names": [],
         "pod_agent_tool": false,
+        "pod_chat_helper": false,
         "pod_dispatchable": false,
         "pod_memory_helper": false,
         "registered_specialist": true
@@ -230,6 +237,7 @@
           "ask_documents_agent"
         ],
         "pod_agent_tool": false,
+        "pod_chat_helper": false,
         "pod_dispatchable": false,
         "pod_memory_helper": false,
         "registered_specialist": true
@@ -273,6 +281,7 @@
           "propose_gmail_todo"
         ],
         "pod_agent_tool": false,
+        "pod_chat_helper": false,
         "pod_dispatchable": true,
         "pod_memory_helper": false,
         "registered_specialist": true
@@ -301,6 +310,7 @@
         "hub_doors": [],
         "one_tool_names": [],
         "pod_agent_tool": true,
+        "pod_chat_helper": false,
         "pod_dispatchable": false,
         "pod_memory_helper": false,
         "registered_specialist": false
@@ -332,6 +342,7 @@
           "finance"
         ],
         "pod_agent_tool": false,
+        "pod_chat_helper": false,
         "pod_dispatchable": false,
         "pod_memory_helper": false,
         "registered_specialist": false
@@ -360,6 +371,7 @@
         "hub_doors": [],
         "one_tool_names": [],
         "pod_agent_tool": false,
+        "pod_chat_helper": false,
         "pod_dispatchable": false,
         "pod_memory_helper": false,
         "registered_specialist": false
@@ -386,6 +398,7 @@
         "hub_doors": [],
         "one_tool_names": [],
         "pod_agent_tool": false,
+        "pod_chat_helper": false,
         "pod_dispatchable": false,
         "pod_memory_helper": false,
         "registered_specialist": false
@@ -418,6 +431,7 @@
           "ask_location_agent"
         ],
         "pod_agent_tool": false,
+        "pod_chat_helper": false,
         "pod_dispatchable": true,
         "pod_memory_helper": false,
         "registered_specialist": true
@@ -448,6 +462,7 @@
         "hub_doors": [],
         "one_tool_names": [],
         "pod_agent_tool": false,
+        "pod_chat_helper": false,
         "pod_dispatchable": false,
         "pod_memory_helper": false,
         "registered_specialist": false
@@ -474,6 +489,7 @@
         "hub_doors": [],
         "one_tool_names": [],
         "pod_agent_tool": false,
+        "pod_chat_helper": false,
         "pod_dispatchable": false,
         "pod_memory_helper": false,
         "registered_specialist": false
@@ -500,6 +516,7 @@
         "hub_doors": [],
         "one_tool_names": [],
         "pod_agent_tool": false,
+        "pod_chat_helper": false,
         "pod_dispatchable": false,
         "pod_memory_helper": false,
         "registered_specialist": false
@@ -530,6 +547,7 @@
           "ask_consent_agent"
         ],
         "pod_agent_tool": false,
+        "pod_chat_helper": false,
         "pod_dispatchable": true,
         "pod_memory_helper": false,
         "registered_specialist": true
@@ -558,6 +576,7 @@
         "hub_doors": [],
         "one_tool_names": [],
         "pod_agent_tool": false,
+        "pod_chat_helper": false,
         "pod_dispatchable": false,
         "pod_memory_helper": false,
         "registered_specialist": false
@@ -584,6 +603,7 @@
         "hub_doors": [],
         "one_tool_names": [],
         "pod_agent_tool": false,
+        "pod_chat_helper": false,
         "pod_dispatchable": false,
         "pod_memory_helper": false,
         "registered_specialist": false
@@ -618,6 +638,7 @@
           "ask_memory_agent"
         ],
         "pod_agent_tool": false,
+        "pod_chat_helper": false,
         "pod_dispatchable": true,
         "pod_memory_helper": false,
         "registered_specialist": true
@@ -648,6 +669,7 @@
         "hub_doors": [],
         "one_tool_names": [],
         "pod_agent_tool": false,
+        "pod_chat_helper": false,
         "pod_dispatchable": false,
         "pod_memory_helper": false,
         "registered_specialist": false
@@ -674,6 +696,7 @@
         "hub_doors": [],
         "one_tool_names": [],
         "pod_agent_tool": false,
+        "pod_chat_helper": false,
         "pod_dispatchable": false,
         "pod_memory_helper": false,
         "registered_specialist": false
@@ -703,6 +726,7 @@
         "hub_doors": [],
         "one_tool_names": [],
         "pod_agent_tool": false,
+        "pod_chat_helper": false,
         "pod_dispatchable": false,
         "pod_memory_helper": false,
         "registered_specialist": false

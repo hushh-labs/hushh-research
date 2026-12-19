@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AlertCircleIcon, LinkIcon, UserCircleIcon, UsersThreeIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
@@ -91,6 +91,21 @@ export function DualModeShareChooser({
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (step === "mode") return;
+    const el = containerRef.current;
+    if (!el || typeof el.scrollIntoView !== "function") return;
+    const frame = window.requestAnimationFrame(() => {
+      try {
+        el.scrollIntoView({ block: "nearest", behavior: "auto" });
+      } catch {
+        // Ignore non-browser environments.
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [step]);
 
   useEffect(() => {
     let active = true;
@@ -140,9 +155,10 @@ export function DualModeShareChooser({
 
   return renderInHost(
     <div
+      ref={containerRef}
       data-testid="location-chat-dual-mode-chooser"
       data-step={step}
-      className="mt-2.5 w-full max-w-[min(100%,34rem)] space-y-2.5"
+      className="mt-2.5 w-full max-w-[min(100%,34rem)] space-y-2.5 pb-1"
     >
       {locationPosture !== "on" && !requesting ? (
         <div
@@ -229,6 +245,17 @@ export function DualModeShareChooser({
               <span>Public link</span>
             </Button>
           ) : null}
+
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            disabled={busy}
+            className="min-h-11 rounded-full px-3 text-muted-foreground"
+            onClick={onCancel}
+          >
+            Cancel
+          </Button>
         </div>
       ) : (
         <div className="space-y-2.5 rounded-2xl border border-[color:var(--app-separator)] bg-[color:var(--app-card-surface-default-solid)] p-3.5">
@@ -308,7 +335,7 @@ export function DualModeShareChooser({
           ) : step === "connections" ? (
             people.length ? (
               <div
-                className="max-h-56 space-y-1 overflow-y-auto pr-1"
+                className="max-h-44 space-y-1 overflow-y-auto pr-1"
                 role="list"
                 aria-label="Connections"
               >
@@ -348,7 +375,7 @@ export function DualModeShareChooser({
             )
           ) : circles.length ? (
             <div
-              className="max-h-56 space-y-1 overflow-y-auto pr-1"
+              className="max-h-44 space-y-1 overflow-y-auto pr-1"
               role="list"
               aria-label="Circles"
             >

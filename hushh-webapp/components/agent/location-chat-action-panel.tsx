@@ -17,6 +17,10 @@ import {
   type DualModeShareStep,
 } from "@/components/agent/location-chat-action/location-chat-dual-mode-controls";
 import {
+  isLocationProposalDismissed,
+  markLocationProposalDismissed,
+} from "@/lib/agent/location-chat-cache-store";
+import {
   loadLocationChatDirectory,
   peekLocationChatDirectory,
   warmLocationChatCache,
@@ -230,7 +234,7 @@ export function LocationChatActionPanel(props: PanelProps) {
     "share_private", "share_live", "share_public", "setup_location", "enable_location", "enable_device_location",
     "check_in", "nearby_check_in", "sos_review", "resume_updates",
   ].includes(action) ? props.onFirstUse : undefined;
-  const [checkedSetup, setCheckedSetup] = useState<{ proposal: MainLocationProposal; settings: Awaited<ReturnType<typeof getLocationAccountSettings>>; observedAt: number } | null>(() => {
+  const [checkedSetup, setCheckedSetup] = useState<{ proposalId: string; settings: Awaited<ReturnType<typeof getLocationAccountSettings>>; observedAt: number } | null>(() => {
     if (
       firstUse &&
       !props.paused &&
@@ -243,13 +247,15 @@ export function LocationChatActionPanel(props: PanelProps) {
         peeked?.settings &&
         (peeked.settings.sharing_state === "on" || peeked.settings.sharing_consent_accepted_at)
       ) {
-        return { proposal, settings: peeked.settings, observedAt: Date.now() };
+        return { proposalId: proposal.id, settings: peeked.settings, observedAt: Date.now() };
       }
     }
     return null;
   });
-  const [setupRequiredProposal, setSetupRequiredProposal] = useState<MainLocationProposal | null>(null);
-  const [dismissedSetupProposal, setDismissedSetupProposal] = useState<MainLocationProposal | null>(null);
+  const [setupRequiredProposalId, setSetupRequiredProposalId] = useState<string | null>(null);
+  const [dismissedSetupProposalId, setDismissedSetupProposalId] = useState<string | null>(() =>
+    ownerId && isLocationProposalDismissed(ownerId, proposal.id) ? proposal.id : null,
+  );
   const [followUpSmsAlert, setFollowUpSmsAlert] = useState<{ proposalId: string; note?: string } | null>(null);
   const [setupOpening, setSetupOpening] = useState(false);
   const [setupError, setSetupError] = useState("");
@@ -264,11 +270,11 @@ export function LocationChatActionPanel(props: PanelProps) {
       peeked?.settings &&
       (peeked.settings.sharing_state === "on" || peeked.settings.sharing_consent_accepted_at)
     ) {
-      setSetupRequiredProposal((current) => (current === proposal ? null : current));
+      setSetupRequiredProposalId((current) => (current === proposal.id ? null : current));
       setCheckedSetup((current) =>
-        current?.proposal === proposal
+        current?.proposalId === proposal.id
           ? current
-          : { proposal, settings: peeked.settings!, observedAt: Date.now() },
+          : { proposalId: proposal.id, settings: peeked.settings!, observedAt: Date.now() },
       );
     }
     void getLocationAccountSettings(token).then(settings => {
@@ -296,47 +302,47 @@ export function LocationChatActionPanel(props: PanelProps) {
               if (outcome?.settings) LocationAccountSettingsResource.write(ownerId, outcome.settings);
             })
             .catch(() => undefined);
-          setSetupRequiredProposal((current) => (current === proposal ? null : current));
-          setCheckedSetup({ proposal, settings: syncedSettings, observedAt: Date.now() });
+          setSetupRequiredProposalId((current) => (current === proposal.id ? null : current));
+          setCheckedSetup({ proposalId: proposal.id, settings: syncedSettings, observedAt: Date.now() });
           return;
         }
         // Chat-first: stage setup behind an explicit tap button instead of
         // auto-navigating the owner out of Chat on mount.
-        setSetupRequiredProposal(proposal);
+        setSetupRequiredProposalId(proposal.id);
         return;
       }
-      setSetupRequiredProposal((current) => (current === proposal ? null : current));
-      setCheckedSetup({ proposal, settings, observedAt: Date.now() });
+      setSetupRequiredProposalId((current) => (current === proposal.id ? null : current));
+      setCheckedSetup({ proposalId: proposal.id, settings, observedAt: Date.now() });
     }).catch(() => { if (active) setSetupError("I couldn’t check your Location setup. Please send your request again."); });
     return () => { active = false; };
-  }, [firstUse, props.paused, proposal, ownerId, token]);
+  }, [firstUse, props.paused, proposal.id, ownerId, token]);
   useEffect(() => {
     if (setupError) {
       onConversationText?.(proposal.id, setupError);
     } else if (
       firstUse &&
       token &&
-      setupRequiredProposal === proposal &&
-      dismissedSetupProposal !== proposal
+      setupRequiredProposalId === proposal.id &&
+      dismissedSetupProposalId !== proposal.id
     ) {
       onConversationText?.(proposal.id, "Set up Location before running this action.");
     }
-  }, [dismissedSetupProposal, firstUse, onConversationText, proposal, setupError, setupRequiredProposal, token]);
+  }, [dismissedSetupProposalId, firstUse, onConversationText, proposal.id, setupError, setupRequiredProposalId, token]);
   useEffect(() => {
     if (!props.allowReview || props.paused || !activated) return;
     const el = node.current;
     if (!el || typeof el.scrollIntoView !== "function") return;
     const frame = window.requestAnimationFrame(() => {
       try {
-        el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        el.scrollIntoView({ block: "nearest", behavior: "auto" });
       } catch {
         // Ignore non-browser environments.
       }
     });
     return () => window.cancelAnimationFrame(frame);
   }, [activated, props.allowReview, props.paused, proposal.id]);
-  if (firstUse && props.token && setupRequiredProposal === proposal) {
-    if (dismissedSetupProposal === proposal) return <div ref={node} hidden={props.paused} />;
+  if (firstUse && props.token && setupRequiredProposalId === proposal.id) {
+    if (dismissedSetupProposalId === proposal.id) return <div ref={node} hidden={props.paused} />;
     const canInlineEnableShare = [
       "share_options",
       "share_live",
@@ -369,7 +375,8 @@ export function LocationChatActionPanel(props: PanelProps) {
           busy={setupOpening}
           onRecover={(choice) => {
             if (choice === "cancel") {
-              setDismissedSetupProposal(proposal);
+              markLocationProposalDismissed(ownerId, proposal.id);
+              setDismissedSetupProposalId(proposal.id);
               onConversationText?.(proposal.id, "Cancelled.");
               onReviewFinished?.(proposal.id, true);
               return;
@@ -397,8 +404,8 @@ export function LocationChatActionPanel(props: PanelProps) {
                     return;
                   }
                   LocationAccountSettingsResource.write(ownerId, nextSettings);
-                  setSetupRequiredProposal((current) => (current === proposal ? null : current));
-                  setCheckedSetup({ proposal, settings: nextSettings, observedAt: Date.now() });
+                  setSetupRequiredProposalId((current) => (current === proposal.id ? null : current));
+                  setCheckedSetup({ proposalId: proposal.id, settings: nextSettings, observedAt: Date.now() });
                 } catch {
                   setSetupError("I couldn’t turn on Location sharing. Please try again.");
                 } finally {
@@ -424,7 +431,7 @@ export function LocationChatActionPanel(props: PanelProps) {
       </div>
     );
   }
-  if (firstUse && props.token && checkedSetup?.proposal !== proposal)
+  if (firstUse && props.token && checkedSetup?.proposalId !== proposal.id)
     return (
       <div ref={node} hidden={props.paused}>
         {setupError ? (
@@ -496,7 +503,10 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
   const [plans, setPlans] = useState<MainLocationPlan[] | null>(null);
   const [settled, setSettled] = useState<MainLocationPlan[]>([]);
   const [retryRevision, setRetryRevision] = useState(0);
-  const [stage, setStage] = useState<"loading" | "choose" | "terms" | "review" | "settled" | "cancelled" | "error" | "sharing-off" | "setup-offer" | "setup" | "device-paused" | "device-permission" | "share-menu" | "private-picker" | "public-share" | "workspace" | "links" | "check-in" | "self-location">("loading");
+  const [stage, setStage] = useState<"loading" | "choose" | "terms" | "review" | "settled" | "cancelled" | "error" | "sharing-off" | "setup-offer" | "setup" | "device-paused" | "device-permission" | "share-menu" | "private-picker" | "public-share" | "workspace" | "links" | "check-in" | "self-location">(() =>
+    !conversational && ownerId && isLocationProposalDismissed(ownerId, proposal.id) ? "cancelled" : "loading",
+  );
+  const settledInitKeyRef = useRef<string | null>(null);
   useEffect(() => {
     if (allowReview) onReviewFinished?.(proposal.id, stage === "settled" || stage === "cancelled");
   }, [allowReview, onReviewFinished, proposal.id, stage]);
@@ -544,6 +554,9 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
   const alive = useRef(false);
   const dismiss = () => {
     revision.current += 1;
+    if (!conversational && ownerId && !settled.length) {
+      markLocationProposalDismissed(ownerId, proposal.id);
+    }
     setBusy(false);
     setError(undefined);
     setPermissionIssue(null);
@@ -631,7 +644,19 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
 
   useEffect(() => {
     if (!token || !ownerId) return;
+    const initRunKey = `${ownerId}:${proposal.id}:${proposal.action}:${retryRevision}:${allowReview ? "1" : "0"}:${conversational ? "1" : "0"}`;
+    if (settledInitKeyRef.current === initRunKey) return;
     const version = ++revision.current;
+    const markInitialized = () => {
+      if (alive.current && version === revision.current) {
+        settledInitKeyRef.current = initRunKey;
+      }
+    };
+    if (!conversational && isLocationProposalDismissed(ownerId, proposal.id)) {
+      setStage("cancelled");
+      settledInitKeyRef.current = initRunKey;
+      return;
+    }
     setStage("loading");
     setSettled([]);
     setPlans(null);
@@ -641,46 +666,52 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
     setStandaloneStatus(undefined);
     void (async () => {
       try {
-        if (proposal.action === "view_self") { setStage(allowReview ? "self-location" : "cancelled"); return; }
+        if (proposal.action === "view_self") { setStage(allowReview ? "self-location" : "cancelled"); markInitialized(); return; }
         if (["manage_circles", "manage_places", "manage_ratings", "manage_contacts", "manage_settings", "enable_auto_approve", "disable_auto_approve"].includes(proposal.action)) {
           setStage(allowReview ? "workspace" : "cancelled");
+          markInitialized();
           return;
         }
-        if (proposal.action === "manage_links") { setStage(allowReview ? "links" : "cancelled"); return; }
+        if (proposal.action === "manage_links") { setStage(allowReview ? "links" : "cancelled"); markInitialized(); return; }
         if (proposal.action === "checkout_nearby") {
           setStage(allowReview ? "check-in" : "cancelled");
+          markInitialized();
           return;
         }
         if (proposal.action === "check_in" || proposal.action === "nearby_check_in") {
-          if (!allowReview) { setStage("cancelled"); return; }
+          if (!allowReview) { setStage("cancelled"); markInitialized(); return; }
           if (proposal.action === "nearby_check_in") {
             const settings = await preparationSettings(token).catch(() => null);
             if (!stillCurrent(version)) return;
-            if (settings?.sharing_state === "off") { setStage("sharing-off"); return; }
-            if (settings?.is_paused || readOneLocationControlState(ownerId).paused) { setStage("device-paused"); return; }
+            if (settings?.sharing_state === "off") { setStage("sharing-off"); markInitialized(); return; }
+            if (settings?.is_paused || readOneLocationControlState(ownerId).paused) { setStage("device-paused"); markInitialized(); return; }
             setStage("check-in");
+            markInitialized();
             return;
           }
           const settings = await preparationSettings(token);
           if (!stillCurrent(version)) return;
           setStage(settings.sharing_state === "unset" ? "setup-offer" :
             settings.sharing_state === "off" ? "sharing-off" : "check-in");
+          markInitialized();
           return;
         }
         if (proposal.action === "setup_location" || proposal.action === "enable_location" ||
             proposal.action === "enable_device_location" || proposal.action === "resume_updates") {
-          if (!allowReview) { setStage("cancelled"); return; }
+          if (!allowReview) { setStage("cancelled"); markInitialized(); return; }
           if (proposal.action === "setup_location") {
             const settings = await preparationSettings(token);
             if (!stillCurrent(version)) return;
             if (settings.sharing_state !== "unset" || settings.sharing_consent_accepted_at) {
               setStandaloneStatus("Location setup is complete."); setStage("settled");
             } else { setStage("setup-offer"); }
+            markInitialized();
             return;
           }
-          if (proposal.action === "resume_updates" && conversational) { await reviewResumeState(version); return; }
+          if (proposal.action === "resume_updates" && conversational) { await reviewResumeState(version); markInitialized(); return; }
           if (proposal.action === "enable_device_location" && conversational) {
             setStage("device-permission");
+            markInitialized();
             return;
           }
           const settings = await preparationSettings(token);
@@ -697,6 +728,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
             setStandaloneStatus(proposal.action === "resume_updates" ? "Location updates are already resumed." : "Location sharing is on.");
             setStage("settled");
           }
+          markInitialized();
           return;
         }
         const needsPlanRestore = !isFreshProposal && ![
@@ -720,22 +752,25 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
           setSettled(completed);
           setStage("review");
           refresh();
+          markInitialized();
           return;
         }
         if (completed.length) {
           setSettled(completed);
           setStage("settled");
           refresh();
+          markInitialized();
           return;
         }
-        if (!allowReview) { setStage("cancelled"); return; }
+        if (!allowReview) { setStage("cancelled"); markInitialized(); return; }
         if (proposal.action === "share_pin") {
           setStandaloneStatus("Location sharing is live. To start a live share, tell me who to share with and for how long.");
           setStage("settled");
+          markInitialized();
           return;
         }
-        if (proposal.action === "share_options" && !conversational) { setStage("share-menu"); return; }
-        if (proposal.action === "share_public") { setStage("public-share"); return; }
+        if (proposal.action === "share_options" && !conversational) { setStage("share-menu"); markInitialized(); return; }
+        if (proposal.action === "share_public") { setStage("public-share"); markInitialized(); return; }
         if ((proposal.action === "share_private" && !conversational) ||
             ((proposal.action === "share_options" || proposal.action === "share_private" || isPublish(proposal.action) || proposal.action === "ask") && !proposal.people?.length && !proposal.circles?.length)) {
           setDualShareStep("mode");
@@ -743,6 +778,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
             warmLocationChatCache(ownerId, token);
           }
           setStage("private-picker");
+          markInitialized();
           return;
         }
         const draft = conversational && (proposal.action === "share_private" || proposal.action === "share_options")
@@ -767,6 +803,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
             setSelected(outgoing);
             await withPending(requestVersion => prepare(draft, outgoing, requestVersion));
           }
+          markInitialized();
           return;
         }
         if (direct && direct.current()) {
@@ -774,6 +811,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
           if (exact) {
             setSelected(exact);
             await withPending(requestVersion => prepare(draft, exact, requestVersion, false, direct));
+            markInitialized();
             return;
           }
         }
@@ -787,14 +825,17 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
           // get a task-bound temporary public link instead of a dead-end lookup failure.
           setIntent({ ...draft, action: "share_public" });
           setStage("public-share");
+          markInitialized();
           return;
         }
         setStage(isReadList(proposal.action) ? "settled" : "choose");
         if (isReadList(proposal.action)) refresh();
+        markInitialized();
       } catch (caught) {
         if (!alive.current || version !== revision.current) return;
         setStage("error");
         setError(errorMessage(caught));
+        markInitialized();
       }
     })();
     return () => { revision.current += 1; };

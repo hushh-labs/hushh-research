@@ -12,10 +12,12 @@ import { FilesService, type WikiOverview } from "@/lib/files/service";
 import { useFilesConnection } from "@/lib/files/use-files-connection";
 import { ROUTES } from "@/lib/navigation/routes";
 import {
-  CORE_AGENT_MARKDOWN_IDS,
   CORE_AGENT_MARKDOWN_META,
+  coreAgentMarkdownIds,
   peekCoreAgentMarkdownFile,
 } from "@/lib/pkm/agent-core-markdown-files";
+import { useMemoryFormat } from "@/lib/pkm/use-memory-format";
+import { useMemoryPages } from "@/lib/pkm/use-memory-pages";
 import { useVault } from "@/lib/vault/vault-context";
 
 export function MemoryKnowledgeHub({
@@ -41,6 +43,10 @@ export function MemoryKnowledgeHub({
   const { vaultKey, vaultOwnerToken } = useVault();
   const { hosting } = useFilesConnection(userId ?? undefined, vaultKey, vaultOwnerToken);
   const filesAvailable = Boolean(userId && vaultKey && vaultOwnerToken && hosting);
+  const memoryFormat = useMemoryFormat(userId, Boolean(vaultKey && vaultOwnerToken));
+  const { pages: memoryPages } = useMemoryPages({
+    userId, vaultKey, vaultOwnerToken, enabled: memoryFormat === "v2",
+  });
 
   const [wikiOverview, setWikiOverview] = useState<WikiOverview | null>(() =>
     userId ? peekFilesWikiOverviewCache(userId) : null,
@@ -73,7 +79,7 @@ export function MemoryKnowledgeHub({
   }, [userId, vaultKey]);
 
   useEffect(() => {
-    if (!filesAvailable) {
+    if (!filesAvailable || memoryFormat !== "v1") {
       return;
     }
     if (userId) {
@@ -89,11 +95,12 @@ export function MemoryKnowledgeHub({
         // Keep cached summary when background refresh fails.
       });
     return () => controller.abort();
-  }, [filesAvailable, userId]);
+  }, [filesAvailable, memoryFormat, userId]);
 
-  const pageCount = wikiOverview?.pages.length ?? 0;
-  const pendingCount = wikiOverview?.candidateReceipts.length ?? 0;
-  const wikiDescription = !filesAvailable
+  const classic = memoryFormat === "v1";
+  const pageCount = classic ? (wikiOverview?.pages.length ?? 0) : memoryPages.length;
+  const pendingCount = classic ? (wikiOverview?.candidateReceipts.length ?? 0) : 0;
+  const wikiDescription = classic && !filesAvailable
     ? "Open your Personal wiki folder in Files."
     : pageCount > 0 || pendingCount > 0
       ? [
@@ -118,7 +125,7 @@ export function MemoryKnowledgeHub({
       </SettingsGroup>
 
       <SettingsGroup title="Core files" separatorInset testId="memory-knowledge-files">
-        {CORE_AGENT_MARKDOWN_IDS.map((docId) => {
+        {coreAgentMarkdownIds(memoryFormat).map((docId) => {
           const meta = CORE_AGENT_MARKDOWN_META[docId];
           const warm = peekCoreAgentMarkdownFile(userId, docId);
           const testIdSuffix = docId.replace(".md", "");

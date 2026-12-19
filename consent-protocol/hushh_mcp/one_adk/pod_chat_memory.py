@@ -306,9 +306,61 @@ class PodChatMemory(BaseMemoryService):
         return wrote
 
 
+class PodSingleMemoryChat(PodChatMemory):
+    """A turn whose long-term memory is the app's one ``memory.md``.
+
+    The document arrives whole with the message, so the pod's Wiki and saved chat
+    memory are neither read nor written. Older messages are covered by the rolling
+    summary in ``chat_memory``; a Puppy model keeps its own deterministic digest.
+    """
+
+    def __init__(self, context: Any, *, provider: str) -> None:
+        super().__init__(context, None)
+        self.summarizes = provider != "puppy"
+
+    async def prepare_turn(self, input) -> None:
+        from hushh_mcp.one_adk.agent_tree import STATE_MEMORY_AVAILABLE, STATE_MEMORY_DIGEST
+        from hushh_mcp.one_adk.chat_memory import SHARED_CHAT_KEY
+        from hushh_mcp.one_adk.state_keys import STATE_SINGLE_MEMORY
+        from hushh_mcp.one_adk.wiki_recall_tools import STATE_WIKI_HOT_DIGEST
+
+        await self.context.require_access()
+        input.state.update(
+            {
+                STATE_SINGLE_MEMORY: True,
+                SHARED_CHAT_KEY: self.summarizes,
+                # Saved session state: an earlier turn may have switched these on.
+                STATE_MEMORY_AVAILABLE: False,
+                STATE_MEMORY_DIGEST: "",
+                STATE_WIKI_HOT_DIGEST: "",
+            }
+        )
+
+    async def commit(self, input) -> bool:
+        if not self.summarizes:
+            from hushh_mcp.one_adk.agent_tree import ONE_APP_NAME
+            from hushh_mcp.one_adk.rolling_horizon import persist_rolling_horizon_post_turn
+
+            await self.context.require_access()
+            try:
+                await persist_rolling_horizon_post_turn(
+                    self.context.sessions,
+                    app_name=ONE_APP_NAME,
+                    user_id=self.context.owner,
+                    session_id=input.thread_id,
+                )
+            except Exception as exc:  # noqa: BLE001 - never fails a completed reply
+                logger.warning("pod_chat.rolling_horizon_failed kind=%s", type(exc).__name__)
+        return False
+
+
 async def build_memory_hooks(
-    context: Any, *, owner_model: Any, provider: str, model: str
+    context: Any, *, owner_model: Any, provider: str, model: str, single_memory: bool = False
 ) -> tuple[PodChatMemory | None, Callable[[Any], Awaitable[None]]]:
+    if single_memory:
+        single = PodSingleMemoryChat(context, provider=provider)
+        return single, single.prepare_turn
+
     from hushh_mcp.one_adk.text_runtime import _resolve_pod_memory_service
     from hushh_mcp.services.pod_memory_replay import PodMemoryReplay
 
