@@ -10184,7 +10184,9 @@ export function AgentChatWorkspace({
       // Disable Stop immediately. Only the server receipt can confirm a live
       // turn stopped. The queue also owns the IDs returned by that receipt.
       let turnStreamSettlingOrComplete = false;
-      const STOP_CONFIRMATION_TIMEOUT_MS = 5_000;
+      // Align stop-confirmation wait with queuedInputPorts' 10 s fetch timeout
+      // so slow mobile networks do not flash a false unconfirmed error mid-flight.
+      const STOP_CONFIRMATION_TIMEOUT_MS = 10_000;
       const requestStop = async () => {
         const liveQueue = turnQueue?.hasActiveTurn ? turnQueue : null;
         turnQueue?.stopAccepting();
@@ -10268,7 +10270,7 @@ export function AgentChatWorkspace({
             streamAbortController.abort(liveQueue ? AGENT_TURN_STOP_SENT_REASON : undefined);
           }
         };
-        if (confirmedStopped && !replacingReply) window.setTimeout(closeReader, 1500);
+        if (liveQueue && confirmedStopped && !replacingReply) window.setTimeout(closeReader, 1500);
         else closeReader();
       };
       const stopThisTurn = async (intent?: "replace") => {

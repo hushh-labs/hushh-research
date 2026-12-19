@@ -3267,6 +3267,119 @@ describe("a turn the app stops reading keeps running server-side", () => {
     expect(result.detached).toBe(true);
     expect(isAgentTurnWatched("user-1", "thread-unstarted")).toBe(false);
   });
+
+  it.each([
+    ["stopped:false", () => Promise.resolve(Response.json({ stopped: false, returned: [] }))],
+    ["already_idle", () => Promise.resolve(Response.json({ stopped: true, returned: [], reason: "already_idle" }))],
+    ["network failure", () => Promise.reject(new Error("Pod still waking"))],
+  ])(
+    "treats pre-RUN_STARTED Stop as a clean local abort without false error (%s)",
+    async (_label, stopReply) => {
+      mockTransport.nativeMode = true;
+      const controller = new AbortController();
+      const onError = vi.fn();
+      vi.mocked(ApiService.agentChatRequest).mockReset().mockImplementation((path, init) => {
+        if (path === "/api/one/agent-chat/runs/thread-prestart-stop/stop") {
+          return stopReply();
+        }
+        // Simulate waking / connecting before RUN_STARTED arrives, then user clicks Stop.
+        return new Promise<Response>((_resolve, reject) => {
+          const sig = init?.signal;
+          const onAbort = () => reject(new DOMException("Aborted", "AbortError"));
+          if (sig?.aborted) {
+            onAbort();
+            return;
+          }
+          sig?.addEventListener("abort", onAbort, { once: true });
+          queueMicrotask(() => controller.abort());
+        });
+      });
+
+      try {
+        const result = await streamAgentChat({
+          vaultKey: TEST_VAULT_KEY,
+          userId: "user-1",
+          message: "Wake up and answer",
+          conversationId: "thread-prestart-stop",
+          vaultOwnerToken: "owner-token",
+          signal: controller.signal,
+          handlers: { onError },
+        }).catch((err) => {
+          // Aborting an in-flight fetch before RUN_STARTED may surface AbortError,
+          // but must NEVER surface "Could not confirm that One stopped".
+          if (err instanceof DOMException && err.name === "AbortError") {
+            return { detached: false };
+          }
+          throw err;
+        });
+
+        expect(result.detached).toBe(false);
+        expect(onError).not.toHaveBeenCalled();
+        const stopCalls = vi.mocked(ApiService.agentChatRequest).mock.calls.filter(
+          ([path]) => path === "/api/one/agent-chat/runs/thread-prestart-stop/stop",
+        );
+        expect(stopCalls).toHaveLength(1);
+      } finally {
+        mockTransport.nativeMode = false;
+      }
+    },
+  );
+
+  it("settles mid-stream Stop cleanly when the server cancels the active run", async () => {
+    vi.mocked(ApiService.agentChatRequest)
+      .mockReset()
+      .mockResolvedValueOnce(Response.json({ stopped: true, returned: [], reason: "cancelled" }));
+    const controller = new AbortController();
+    const onError = vi.fn();
+    mockTransport.emitEvents = (subscriber) => {
+      liveTurnEvents(subscriber);
+      controller.abort();
+    };
+
+    const result = await streamAgentChat({
+      vaultKey: TEST_VAULT_KEY,
+      userId: "user-1",
+      message: "Write a long report",
+      conversationId: "thread-midstream-stop",
+      vaultOwnerToken: "owner-token",
+      signal: controller.signal,
+      handlers: { onError },
+    });
+
+    expect(result.detached).toBe(false);
+    expect(onError).not.toHaveBeenCalled();
+    const stopCalls = vi.mocked(ApiService.agentChatRequest).mock.calls.filter(
+      ([path]) => path === "/api/one/agent-chat/runs/thread-midstream-stop/stop",
+    );
+    expect(stopCalls).toHaveLength(1);
+  });
+
+  it("still surfaces stop confirmation error when a started turn fails to confirm stop", async () => {
+    vi.mocked(ApiService.agentChatRequest)
+      .mockReset()
+      .mockResolvedValueOnce(Response.json({ stopped: false, returned: [] }));
+    const controller = new AbortController();
+    const onError = vi.fn();
+    mockTransport.emitEvents = (subscriber) => {
+      liveTurnEvents(subscriber);
+      controller.abort();
+    };
+
+    await expect(
+      streamAgentChat({
+        vaultKey: TEST_VAULT_KEY,
+        userId: "user-1",
+        message: "Write a long report",
+        conversationId: "thread-midstream-unconfirmed",
+        vaultOwnerToken: "owner-token",
+        signal: controller.signal,
+        handlers: { onError },
+      }),
+    ).rejects.toThrow("Could not confirm that One stopped");
+    expect(onError).toHaveBeenCalledWith(
+      "Could not confirm that One stopped. Reconnect before continuing.",
+    );
+  });
 });
 
 // Incident 2026-09-27: the serving instance was OOM-killed 6 s into a turn and
