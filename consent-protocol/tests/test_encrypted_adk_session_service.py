@@ -2069,16 +2069,18 @@ class _TurnStack:
                     content=types.Content(role="model", parts=[types.Part(text="Noted.")]),
                 )
 
-        # Three independent memory reads. Each waits until all three started,
-        # so reads made one after another never finish.
+        # The two Wiki reads each wait until both started, so reads made one
+        # after another never finish.
         started: list[asyncio.Event] = []
+        self.digests = 0
+        self.wiki_hot, self.wiki_state = "", "v1_markdown_only"
 
         async def concurrent_read(value):
             if not require_concurrent_memory_reads:
                 return value
-            gate = started[-1] if started and len(started) % 3 else asyncio.Event()
+            gate = started[-1] if started and len(started) % 2 else asyncio.Event()
             started.append(gate)
-            if len(started) % 3 == 0:
+            if len(started) % 2 == 0:
                 gate.set()
             await asyncio.wait_for(gate.wait(), 2)
             return value
@@ -2088,13 +2090,14 @@ class _TurnStack:
                 return 0
 
             async def digest(self, _max_chars: int) -> str:
-                return await concurrent_read("digest")
+                stack.digests += 1
+                return "digest"
 
         async def hot_digest(**_kwargs) -> str:
-            return await concurrent_read("")
+            return await concurrent_read(self.wiki_hot)
 
         async def migration_state(*_args) -> str:
-            return await concurrent_read("v1_markdown_only")
+            return await concurrent_read(self.wiki_state)
 
         monkeypatch.setenv("HUSSH_POD_MODE", "1")
         monkeypatch.setattr(
@@ -2144,6 +2147,7 @@ class _TurnStack:
 
             async def prepare_memory(turn) -> None:
                 await memory.prepare(turn, model=None, provider="vertex", model_id="fixture")
+                self.memory_state = dict(turn.state)
                 if self.after_memory is not None:
                     await self.after_memory()
 
@@ -2277,3 +2281,94 @@ async def test_a_reused_turn_read_never_hides_a_concurrent_write(tmp_path, monke
         "Second message.",
         "Noted.",
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("wiki_hot", "wiki_state", "digests"),
+    [("Wiki notes.", "wiki_primary", 0), ("", "wiki_primary", 1), ("Wiki notes.", "v1", 1)],
+    ids=["wiki_primary", "wiki_primary_without_digest", "classic_primary"],
+)
+async def test_the_classic_memory_digest_is_read_only_when_the_turn_uses_it(
+    tmp_path, monkeypatch, wiki_hot, wiki_state, digests
+):
+    """A primary Personal Wiki replaces the classic digest; it is never read to be dropped."""
+    from hushh_mcp.one_adk.agent_tree import STATE_MEMORY_AVAILABLE, STATE_MEMORY_DIGEST
+
+    stack = _TurnStack(tmp_path, monkeypatch, require_concurrent_memory_reads=True)
+    stack.wiki_hot, stack.wiki_state = wiki_hot, wiki_state
+
+    assert (await stack.send("run-digest", "Hello."))[-1].startswith(b"event: done")
+
+    assert stack.digests == digests
+    assert stack.memory_state[STATE_MEMORY_AVAILABLE] is bool(digests)
+    assert stack.memory_state[STATE_MEMORY_DIGEST] == ("digest" if digests else "")
+
+
+@pytest.mark.asyncio
+async def test_a_new_chat_on_a_retired_id_ends_with_the_conversation_unavailable_error(
+    tmp_path, monkeypatch, caplog
+):
+    """The id was read as absent, so the message's own write creates the chat.
+
+    A deleted conversation keeps its id. The create is refused, nothing is
+    written, and the app gets the same typed error the existence check gave.
+    """
+    from hushh_mcp.one_adk.encrypted_session_service import LegacyAdkSessionError
+    from hushh_mcp.one_adk.native_chat_stream import _exception_frame
+
+    stack = _TurnStack(tmp_path, monkeypatch, require_concurrent_memory_reads=False)
+    other = stack.service()
+    await other.create_session(
+        app_name=stack.app_name, user_id=stack.owner_id, session_id=stack.thread
+    )
+    assert await other.delete_owned_session(
+        app_name=stack.app_name, user_id=stack.owner_id, session_id=stack.thread
+    )
+    head = (await stack.projection.snapshot())[0]
+
+    frames = await stack.send("run-retired", "Hello again.")
+
+    # The typed error reaches the stream, which ends before any start frame.
+    assert frames == [_exception_frame(LegacyAdkSessionError("unavailable"))]
+    assert "pod_chat.stream_failed err=LegacyAdkSessionError" in caplog.text
+    assert stack.seen == []
+    assert (await stack.projection.snapshot())[0] == head
+    assert (
+        await stack.service().get_session(
+            app_name=stack.app_name, user_id=stack.owner_id, session_id=stack.thread
+        )
+        is None
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_second_main_chat_request_saves_the_new_chat_as_an_ordinary_one(
+    tmp_path, monkeypatch
+):
+    """The app asks for Main before it has seen one; another device already made it."""
+    from hushh_mcp.one_adk.conversation_identity import MAIN_CHAT, main_chat_role
+
+    stack = _TurnStack(tmp_path, monkeypatch, require_concurrent_memory_reads=False)
+    other = stack.service()
+    other.request_main_chat(user_id=stack.owner_id, session_id="main-elsewhere")
+    await other.create_session(
+        app_name=stack.app_name, user_id=stack.owner_id, session_id="main-elsewhere"
+    )
+    stack.owner.sessions.request_main_chat(user_id=stack.owner_id, session_id=stack.thread)
+
+    frames = await stack.send("run-main", "Hello.")
+
+    assert frames[-1].startswith(b"event: done"), frames[-1:]
+    reader = stack.service()
+    stored = await reader.get_session(
+        app_name=stack.app_name, user_id=stack.owner_id, session_id=stack.thread
+    )
+    main = await reader.get_session(
+        app_name=stack.app_name, user_id=stack.owner_id, session_id="main-elsewhere"
+    )
+    assert stored is not None and main is not None
+    assert stored.state[MAIN_CHAT] is False
+    assert "hussh:thread_title" not in stored.state
+    assert main_chat_role(main) is True
+    assert stack.seen[-1] == ["Hello."]
