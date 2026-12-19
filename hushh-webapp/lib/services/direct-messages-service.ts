@@ -30,6 +30,15 @@ export type DirectMessageReplyPreview = {
 export { DIRECT_MESSAGE_MAX_LENGTH } from "@/lib/direct-messages/limits";
 import { DIRECT_MESSAGE_MAX_LENGTH } from "@/lib/direct-messages/limits";
 
+export const FORWARDED_MESSAGE_PREFIX = "hushh-forwarded:v1\n";
+
+export function unwrapForwardedMessageContent(raw: string): { content: string; forwarded: boolean } {
+  if (raw.startsWith(FORWARDED_MESSAGE_PREFIX)) {
+    return { content: raw.slice(FORWARDED_MESSAGE_PREFIX.length), forwarded: true };
+  }
+  return { content: raw, forwarded: false };
+}
+
 export type DirectMessage = {
   id: string;
   conversationId: string;
@@ -47,6 +56,7 @@ export type DirectMessage = {
   reactions?: DirectMessageReaction[];
   kind?: DirectMessageKind;
   attachment?: DirectMessageAttachment | null;
+  forwarded?: boolean;
 };
 
 export type DirectMessageConversation = {
@@ -179,8 +189,9 @@ function parseReplyPreview(value: unknown): DirectMessageReplyPreview | null {
   if (!value || typeof value !== "object") return null;
   const source = value as Record<string, unknown>;
   const id = asTrimmedString(source.id);
-  const content = typeof source.content === "string" ? source.content : null;
-  if (!id || content === null) return null;
+  const rawContent = typeof source.content === "string" ? source.content : null;
+  if (!id || rawContent === null) return null;
+  const { content } = unwrapForwardedMessageContent(rawContent);
   return {
     id,
     content,
@@ -211,16 +222,18 @@ function parseMessage(value: unknown): DirectMessage | null {
   const source = value as Record<string, unknown>;
   const id = asTrimmedString(source.id);
   const conversationId = asTrimmedString(source.conversationId);
-  const content = typeof source.content === "string" ? source.content : null;
+  const rawContent = typeof source.content === "string" ? source.content : null;
   const createdAt = asTrimmedString(source.createdAt);
-  if (!id || !conversationId || content === null || !createdAt) {
+  if (!id || !conversationId || rawContent === null || !createdAt) {
     return null;
   }
+  const parsed = unwrapForwardedMessageContent(rawContent);
+  const forwarded = source.forwarded === true || parsed.forwarded;
   return {
     id,
     conversationId,
     senderIsViewer: source.senderIsViewer === true,
-    content,
+    content: parsed.content,
     createdAt,
     readAt: asTrimmedString(source.readAt),
     deliveredAt: asTrimmedString(source.deliveredAt) ?? asTrimmedString(source.readAt),
@@ -232,6 +245,7 @@ function parseMessage(value: unknown): DirectMessage | null {
     reactions: asTrimmedString(source.deletedForEveryoneAt) ? [] : parseReactions(source.reactions),
     kind: source.kind === "text" ? "text" : undefined,
     attachment: parseAttachment(source.attachment),
+    ...(forwarded ? { forwarded: true } : {}),
   };
 }
 
@@ -444,6 +458,7 @@ export class DirectMessagesService {
     replyToMessageId?: string | null;
     clientMessageId?: string;
     attachment?: File;
+    forwarded?: boolean;
   }): Promise<DirectMessageSendResult> {
     const recipientPersonRef = String(input.recipientPersonRef || "").trim();
     if (!recipientPersonRef) {
@@ -485,11 +500,16 @@ export class DirectMessagesService {
         { code: "DIRECT_MESSAGE_VALIDATION_FAILED", preflight: true },
       );
     }
+    const wireContent =
+      input.forwarded === true &&
+      content.length + FORWARDED_MESSAGE_PREFIX.length <= DIRECT_MESSAGE_MAX_LENGTH
+        ? `${FORWARDED_MESSAGE_PREFIX}${content}`
+        : content;
     const response = await ApiService.apiFetch("/api/one/messages", {
       method: "POST",
       headers: authHeaders(input.idToken),
       body: JSON.stringify({
-        content,
+        content: wireContent,
         recipientPersonRef,
         ...(attachment ? { attachment } : {}),
         ...(input.replyToMessageId?.trim()

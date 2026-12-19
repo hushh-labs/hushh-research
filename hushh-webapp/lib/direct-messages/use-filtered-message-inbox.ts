@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent, subscribeAuthSessionGeneration, type AuthSessionOwnerSnapshot } from "@/lib/auth/session-owner";
+import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent, subscribeAuthSessionGeneration, getAuthSessionGeneration, type AuthSessionOwnerSnapshot } from "@/lib/auth/session-owner";
 import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { DirectMessagesService, type DirectMessage, type DirectMessageConversation, type DirectMessageInboxFilter } from "@/lib/services/direct-messages-service";
 import { subscribeToDirectMessagesUpdated } from "./direct-message-events";
@@ -13,6 +13,7 @@ type View = {
   items: DirectMessageInboxPreview[];
   nextCursor: string | null;
   pending: boolean;
+  hydrated: boolean;
   error: string | null;
 };
 type Lifetime = {
@@ -25,20 +26,48 @@ type Lifetime = {
   refreshQueued: boolean;
 };
 
+type CachedFilterPage = {
+  ownerId: string;
+  credentialScope: object;
+  authGeneration: number | null;
+  epoch: number;
+  items: DirectMessageInboxPreview[];
+  nextCursor: string | null;
+};
+
 /** Separate filtered collections never overwrite All or its warm thread snapshots. */
-export function useFilteredMessageInbox({ ownerId, credentialScope, filter, enabled, getIdToken }: {
+export function useFilteredMessageInbox({ ownerId, credentialScope, filter, enabled, getIdToken, seedItems, seedComplete = false }: {
   ownerId: string | null;
   credentialScope: object;
   filter: DirectMessageInboxFilter;
   enabled: boolean;
   getIdToken: () => Promise<string>;
+  seedItems?: DirectMessageInboxPreview[];
+  seedComplete?: boolean;
 }) {
   const [retryRevision, setRetryRevision] = useState(0);
   const scope = useMemo(() => ({ ownerId, credentialScope, filter, enabled, retryRevision }), [ownerId, credentialScope, filter, enabled, retryRevision]);
   const latestScope = useRef(scope); latestScope.current = scope;
   const token = useRef(getIdToken); token.current = getIdToken;
+  const seedRef = useRef({ items: seedItems, complete: seedComplete });
+  seedRef.current = { items: seedItems, complete: seedComplete };
   const lifetime = useRef<Lifetime | null>(null);
-  const [state, setState] = useState<View>({ scope, items: [], nextCursor: null, pending: enabled, error: null });
+  const warmCache = useRef<Map<DirectMessageInboxFilter, CachedFilterPage>>(new Map());
+  const readWarm = useCallback((targetFilter: DirectMessageInboxFilter): CachedFilterPage | null => {
+    const entry = warmCache.current.get(targetFilter);
+    if (!entry) return null;
+    if (
+      entry.ownerId !== ownerId ||
+      entry.credentialScope !== credentialScope ||
+      entry.authGeneration !== getAuthSessionGeneration() ||
+      entry.epoch !== snapshotVaultSessionEpoch()
+    ) {
+      warmCache.current.delete(targetFilter);
+      return null;
+    }
+    return entry;
+  }, [ownerId, credentialScope]);
+  const [state, setState] = useState<View>({ scope, items: [], nextCursor: null, pending: enabled, hydrated: false, error: null });
   const snapshot = useRef(state); snapshot.current = state;
   const publish = useCallback((value: View) => { snapshot.current = value; setState(value); }, []);
   const request = useCallback(async (more = false): Promise<void> => {
@@ -48,7 +77,13 @@ export function useFilteredMessageInbox({ ownerId, credentialScope, filter, enab
     const admitted = () => lifetime.current === life && life.live && latestScope.current === scope
       && isValidatedAuthSessionOwnerCurrent(life.owner) && isVaultSessionEpochCurrent(life.epoch);
     if (!admitted()) return;
-    const previous = snapshot.current.scope === scope ? snapshot.current : { scope, items: [], nextCursor: null, pending: false, error: null };
+    const warm = !more ? readWarm(filter) : null;
+    const seeded = seedRef.current;
+    const fallbackItems = warm ? warm.items : (seeded.items ?? EMPTY_ITEMS);
+    const fallbackHydrated = Boolean(warm || (seeded.items && (seeded.items.length > 0 || seeded.complete)));
+    const previous = snapshot.current.scope === scope
+      ? snapshot.current
+      : { scope, items: fallbackItems, nextCursor: warm?.nextCursor ?? null, pending: false, hydrated: fallbackHydrated, error: null };
     const cursor = more ? previous.nextCursor : null;
     if (more && !cursor) return;
     const controller = new AbortController(); life.request = controller;
@@ -65,8 +100,19 @@ export function useFilteredMessageInbox({ ownerId, credentialScope, filter, enab
       }
       if (!more) life.cursors.clear();
       if (cursor) life.cursors.add(cursor);
-      publish({ scope, items: more ? [...previous.items, ...page.items.filter(item => !previous.items.some(existing => existing.id === item.id))] : page.items,
-        nextCursor: page.nextCursor, pending: false, error: null });
+      const nextItems = more ? [...previous.items, ...page.items.filter(item => !previous.items.some(existing => existing.id === item.id))] : page.items;
+      if (ownerId) {
+        warmCache.current.set(filter, {
+          ownerId,
+          credentialScope,
+          authGeneration: getAuthSessionGeneration(),
+          epoch: life.epoch,
+          items: nextItems,
+          nextCursor: page.nextCursor,
+        });
+      }
+      publish({ scope, items: nextItems,
+        nextCursor: page.nextCursor, pending: false, hydrated: true, error: null });
     } catch {
       if (current()) publish({ ...previous, pending: false, error: "Chats could not be refreshed. Try again." });
     } finally {
@@ -78,20 +124,22 @@ export function useFilteredMessageInbox({ ownerId, credentialScope, filter, enab
         }
       }
     }
-  }, [scope, filter, publish]);
+  }, [scope, filter, ownerId, credentialScope, readWarm, publish]);
 
   useEffect(() => {
     if (!enabled || filter === "all" || !ownerId) return;
     const owner = snapshotValidatedAuthSessionOwner();
     if (!owner || owner.userId !== ownerId) {
-      publish({ scope, items: [], nextCursor: null, pending: false, error: "Chat list unavailable. Sign in and try again." });
+      warmCache.current.clear();
+      publish({ scope, items: [], nextCursor: null, pending: false, hydrated: false, error: "Chat list unavailable. Sign in and try again." });
       return;
     }
     const life: Lifetime = { scope, owner, epoch: snapshotVaultSessionEpoch(), live: true, request: null, cursors: new Set(), refreshQueued: false };
     lifetime.current = life;
     const retire = () => {
       life.live = false; life.request?.abort(); life.request = null;
-      publish({ scope, items: [], nextCursor: null, pending: false, error: "Chat list unavailable. Unlock and try again." });
+      warmCache.current.clear();
+      publish({ scope, items: [], nextCursor: null, pending: false, hydrated: false, error: "Chat list unavailable. Unlock and try again." });
     };
     const stopAuth = subscribeAuthSessionGeneration(retire);
     const stopVault = subscribeVaultSessionEpoch(retire);
@@ -113,10 +161,24 @@ export function useFilteredMessageInbox({ ownerId, credentialScope, filter, enab
     if (life?.scope === scope && life.live && latestScope.current === scope && previous.scope === scope
         && isValidatedAuthSessionOwnerCurrent(life.owner) && isVaultSessionEpochCurrent(life.epoch)) {
       life.request?.abort(); life.request = null; life.refreshQueued = false;
-      publish({ ...previous, pending: false, error: null, items: change(previous.items) });
+      const nextItems = change(previous.items);
+      if (ownerId) {
+        warmCache.current.set(filter, {
+          ownerId,
+          credentialScope,
+          authGeneration: getAuthSessionGeneration(),
+          epoch: life.epoch,
+          items: nextItems,
+          nextCursor: previous.nextCursor,
+        });
+      }
+      publish({ ...previous, pending: false, hydrated: true, error: null, items: nextItems });
     }
-  }, [scope, publish]);
+  }, [scope, filter, ownerId, credentialScope, publish]);
   const forget = useCallback((id: string) => projectConfirmed(items => items.filter(item => item.id !== id)), [projectConfirmed]);
+  const invalidateFilter = useCallback((target: DirectMessageInboxFilter) => {
+    warmCache.current.delete(target);
+  }, []);
   const markRemoved = useCallback((conversationId: string, messageId: string, replacement: DirectMessage | null) => {
     projectConfirmed(items => items.map(item => item.id === conversationId && item.latestMessage?.id === messageId
       ? { ...item, latestMessage: replacement, latestMessageRemoval: { messageId } } : item));
@@ -133,6 +195,12 @@ export function useFilteredMessageInbox({ ownerId, credentialScope, filter, enab
     return request();
   }, [enabled, filter, ownerId, scope, request]);
   const loadMore = useCallback(() => request(true), [request]);
-  const view = state.scope === scope ? state : { scope, items: EMPTY_ITEMS, nextCursor: null, pending: enabled, error: null };
-  return { ...view, refresh, loadMore, forget, markRemoved };
+  const warmView = state.scope !== scope && enabled && filter !== "all" ? readWarm(filter) : null;
+  const seedHydrated = Boolean(seedItems && (seedItems.length > 0 || seedComplete));
+  const view = state.scope === scope
+    ? state
+    : warmView
+      ? { scope, items: warmView.items, nextCursor: warmView.nextCursor, pending: false, hydrated: true, error: null }
+      : { scope, items: seedItems ?? EMPTY_ITEMS, nextCursor: null, pending: enabled, hydrated: seedHydrated, error: null };
+  return { ...view, refresh, loadMore, forget, invalidateFilter, markRemoved };
 }

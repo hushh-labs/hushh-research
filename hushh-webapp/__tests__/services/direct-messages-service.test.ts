@@ -15,6 +15,7 @@ import {
   DIRECT_MESSAGE_MAX_LENGTH,
   DirectMessagesService,
   DirectMessagesServiceRequestError,
+  FORWARDED_MESSAGE_PREFIX,
   normalizeDirectMessageContent,
 } from "@/lib/services/direct-messages-service";
 import { inspectVoiceMessage } from "@/lib/direct-messages/voice-message";
@@ -501,5 +502,32 @@ describe("preflight sendMessage validation errors", () => {
     });
 
     expect(apiFetch).not.toHaveBeenCalled();
+  });
+
+  it("encodes and unwraps forwarded message markers cleanly", async () => {
+    const wire = `${FORWARDED_MESSAGE_PREFIX}Hello forwarded`;
+    apiFetch.mockResolvedValueOnce(
+      Response.json({
+        conversation: { ...conversation, latestMessage: { ...conversation.latestMessage, content: wire } },
+        message: { ...conversation.latestMessage, senderIsViewer: true, content: wire },
+      }),
+    );
+    const result = await DirectMessagesService.sendMessage({
+      idToken: "firebase-token",
+      recipientPersonRef: "person-public-ref",
+      content: "Hello forwarded",
+      forwarded: true,
+    });
+    expect(apiFetch).toHaveBeenLastCalledWith(
+      "/api/one/messages",
+      expect.objectContaining({
+        method: "POST",
+        body: expect.stringContaining(JSON.stringify(wire)),
+      }),
+    );
+    expect(result.message.content).toBe("Hello forwarded");
+    expect(result.message.forwarded).toBe(true);
+    expect(result.conversation.latestMessage?.content).toBe("Hello forwarded");
+    expect(result.conversation.latestMessage?.forwarded).toBe(true);
   });
 });
