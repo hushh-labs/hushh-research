@@ -1068,7 +1068,25 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
       {draftLimitError ?? messageLengthLabel(text.length, MAX_CHAT_TEXT)}
     </p> : null}
     {text && persistedDraft.status ? <span className="sr-only" role="status">{persistedDraft.status}</span> : null}
-    {pending && !sending ? <p className="text-xs text-muted-foreground">Delivery is unconfirmed. Retry sends the same message safely.</p> : null}
+    {pending && !sending ? (
+      <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        <span>Delivery is unconfirmed. Retry sends the same message safely.</span>
+        <button
+          type="button"
+          className="font-medium text-foreground underline underline-offset-2 hover:opacity-80"
+          onClick={() => {
+            updatePending(null);
+            outgoingRef.current = null;
+            setOutgoing(null);
+            setError(null);
+            persistedDraft.preserve(text);
+            composerEditor.current?.focus();
+          }}
+        >
+          Discard retry
+        </button>
+      </p>
+    ) : null}
     </div>
     </AgentDockPortal>
     <CircleMediaGalleryDialog
