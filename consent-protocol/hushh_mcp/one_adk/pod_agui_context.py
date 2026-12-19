@@ -399,13 +399,20 @@ class PodChatContext:
         )
         from hushh_mcp.one_adk.pod_chat_memory import build_memory_hooks
 
+        # ``native_app_setup`` took about 1 s on Dev (2026-12-18) with no breakdown.
+        # Numbers only, correlated by the edge request number.
+        started = time.monotonic()
         await self._core_files.list_overrides(self.owner)
+        pod_phase("native_head_core_files", started)
+        started = time.monotonic()
         memory, prepare = await build_memory_hooks(
             self, owner_model=owner_model, provider=provider, model=model
         )
+        pod_phase("native_head_memory_hooks", started)
 
         from hushh_mcp.services.pod_consent_read import PodConsentReadPort
 
+        started = time.monotonic()
         with self._browser_scope(), self._terminal_scope():
             head = build_one_text_agent(
                 model=owner_model,
@@ -415,6 +422,7 @@ class PodChatContext:
                 include_client_receipt_tools=include_client_receipt_tools,
                 consent_bundle_lookup=PodConsentReadPort(self).lookup,
             )
+        pod_phase("native_head_agent_build", started)
 
         async def prepare_chat(turn: Any) -> None:
             from hushh_mcp.one_adk.conversation_identity import REQUEST_MAIN_CHAT

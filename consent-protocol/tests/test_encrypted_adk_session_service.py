@@ -2005,3 +2005,275 @@ async def test_a_resent_turn_keeps_one_user_message_across_pods(tmp_path):
     # A connector decision is never matched to an earlier message.
     decision = native_turn_run_config(SimpleNamespace(run_id="run-cccccccc", decision=object()))
     assert not decision.custom_metadata
+
+
+class _TurnStack:
+    """The real pod chat turn path over a commit log that counts storage calls."""
+
+    def __init__(self, tmp_path, monkeypatch, *, require_concurrent_memory_reads: bool) -> None:
+        from contextlib import nullcontext
+        from unittest.mock import AsyncMock
+
+        from google.adk.agents import BaseAgent
+
+        import hushh_mcp.one_adk.wiki_recall_tools as wiki
+        from hushh_mcp.one_adk.agent_tree import ONE_APP_NAME
+        from hushh_mcp.one_adk.agui_turn_timing import TurnTiming, timed_one_before_agent
+        from hushh_mcp.one_adk.chat_adk_app import build_chat_adk_app
+        from hushh_mcp.one_adk.pod_adk_session_repository import (
+            PodAdkSessionProjection,
+        )
+        from hushh_mcp.one_adk.pod_chat_memory import PodChatMemory
+        from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
+
+        stack = self
+        self.calls = 0
+        self.calls_before_agent: list[int] = []
+        self.seen: list[list[str]] = []
+        self.timings: list[TurnTiming] = []
+        self.after_memory = None
+
+        class _Store(LocalObjectStore):
+            """Every call stands for one storage round trip on a deployed pod."""
+
+            async def get_with_generation(self, key):
+                stack.calls += 1
+                return await super().get_with_generation(key)
+
+            async def get(self, key):
+                stack.calls += 1
+                return await super().get(key)
+
+            async def put(self, key, data):
+                stack.calls += 1
+                return await super().put(key, data)
+
+            async def put_if_generation(self, key, data, expected):
+                stack.calls += 1
+                return await super().put_if_generation(key, data, expected)
+
+        class _Answer(BaseAgent):
+            async def _run_async_impl(self, ctx):
+                stack.calls_before_agent.append(stack.calls)
+                stack.seen.append(
+                    [
+                        part.text or ""
+                        for event in ctx.session.events
+                        if event.content is not None
+                        for part in event.content.parts or []
+                    ]
+                )
+                yield Event(
+                    author=self.name,
+                    invocation_id=ctx.invocation_id,
+                    content=types.Content(role="model", parts=[types.Part(text="Noted.")]),
+                )
+
+        # Three independent memory reads. Each waits until all three started,
+        # so reads made one after another never finish.
+        started: list[asyncio.Event] = []
+
+        async def concurrent_read(value):
+            if not require_concurrent_memory_reads:
+                return value
+            gate = started[-1] if started and len(started) % 3 else asyncio.Event()
+            started.append(gate)
+            if len(started) % 3 == 0:
+                gate.set()
+            await asyncio.wait_for(gate.wait(), 2)
+            return value
+
+        class _Memory:
+            def unreviewed_count(self) -> int:
+                return 0
+
+            async def digest(self, _max_chars: int) -> str:
+                return await concurrent_read("digest")
+
+        async def hot_digest(**_kwargs) -> str:
+            return await concurrent_read("")
+
+        async def migration_state(*_args) -> str:
+            return await concurrent_read("v1_markdown_only")
+
+        monkeypatch.setenv("HUSSH_POD_MODE", "1")
+        monkeypatch.setattr(
+            "hushh_mcp.one_adk.pod_custody_mcp.custody_configurations", AsyncMock(return_value=[])
+        )
+        monkeypatch.setattr(wiki, "read_fenced_pod_wiki_hot_digest", hot_digest)
+        monkeypatch.setattr(wiki, "read_pod_wiki_migration_state", migration_state)
+        original_log = TurnTiming.log
+
+        def keep(timing):
+            self.timings.append(timing)
+            return original_log(timing)
+
+        monkeypatch.setattr(TurnTiming, "log", keep)
+
+        self.owner_id, self.thread = "owner-turn-reads", "turn-reads-thread"
+        self.log = PodCommitLog(
+            _Store(str(tmp_path)),
+            b"t" * 32,
+            owner_id="ha1_turn-reads",
+            open_lease_seconds=2.0,
+            cache_immutable_records=True,
+        )
+        self.projection = PodAdkSessionProjection(
+            owner_id=self.owner_id, hushh_id="ha1_turn-reads", log=self.log
+        )
+
+        async def require_access() -> None:
+            await self.log.require_open()
+
+        self.owner = SimpleNamespace(
+            owner=self.owner_id,
+            hushh_id="ha1_turn-reads",
+            runtime_scope=nullcontext,
+            require_access=require_access,
+            _mcp_owner_admission=AsyncMock(return_value=False),
+            sessions=self.service(),
+        )
+        memory = PodChatMemory(self.owner, _Memory())
+        self.app_name = ONE_APP_NAME
+
+        async def prepare():
+            app = build_chat_adk_app(
+                _Answer(name="one", before_agent_callback=timed_one_before_agent),
+                app_name=ONE_APP_NAME,
+            )
+
+            async def prepare_memory(turn) -> None:
+                await memory.prepare(turn, model=None, provider="vertex", model_id="fixture")
+                if self.after_memory is not None:
+                    await self.after_memory()
+
+            return app, memory, prepare_memory
+
+        self.prepare = prepare
+
+    def service(self) -> EncryptedAdkSessionService:
+        from unittest.mock import AsyncMock
+
+        from hushh_mcp.one_adk.pod_adk_session_repository import PodAdkSessionRepository
+
+        return EncryptedAdkSessionService(
+            static_chat_cipher(),
+            repository=PodAdkSessionRepository(
+                projection=self.projection, require_access=AsyncMock()
+            ),
+        )
+
+    async def send(self, run_id: str, text: str) -> list[bytes]:
+        from unittest.mock import AsyncMock
+
+        from hushh_mcp.one_adk.native_pod_chat import AdmittedNativePodTurn, run_native_pod_chat
+        from hushh_mcp.services.pod_upgrade_admission import PodUpgradeAdmission
+
+        state = {"hussh:user_id": self.owner_id, "hussh:conversation_id": self.thread}
+        turn = AdmittedNativePodTurn(self.thread, run_id, state, text)
+        self.calls = 0
+        return [
+            frame
+            async for frame in run_native_pod_chat(
+                self.owner,
+                turn,
+                prepare=self.prepare,
+                settle=AsyncMock(),
+                admission=PodUpgradeAdmission(log_resolver=lambda: self.log),
+                incarnation="turn-reads",
+            )
+        ]
+
+    async def stored_texts(self) -> list[str]:
+        stored = await self.service().get_session(
+            app_name=self.app_name, user_id=self.owner_id, session_id=self.thread
+        )
+        assert stored is not None
+        return [
+            part.text or ""
+            for event in stored.events
+            if event.content is not None
+            for part in event.content.parts or []
+        ]
+
+
+@pytest.mark.asyncio
+async def test_a_private_turn_reads_its_chat_once_and_saves_a_new_chat_in_one_write(
+    tmp_path, monkeypatch
+):
+    """Dev 2026-12-18: 3 reads and 2 writes (4,175 ms) passed before the model call.
+
+    Memory preparation, the existence check and ADK's runner each read the
+    conversation, and a new chat was created by its own write before the
+    message was saved. Each turn now reads it once and saves it once, and the
+    memory reads run together instead of one after another.
+    """
+    stack = _TurnStack(tmp_path, monkeypatch, require_concurrent_memory_reads=True)
+
+    for run_id, text in (("run-new", "First message."), ("run-warm", "Second message.")):
+        frames = await stack.send(run_id, text)
+        assert frames[-1].startswith(b"event: done"), frames[-1:]
+        timing = stack.timings[-1]
+        assert (timing.session_read_count, timing.session_persistence_count) == (1, 1)
+    # The new chat had nothing to open; the warm turn opened it once.
+    assert [timing.session_decrypt_count for timing in stack.timings] == [0, 1]
+    # Storage round trips before the agent ran: the upgrade admission's log
+    # read, one log head read for the conversation, then the four calls of one
+    # conditional log append. The first turn also confirms the log is open.
+    assert stack.calls_before_agent == [7, 6]
+    assert stack.seen[-1] == ["First message.", "Noted.", "Second message."]
+    assert await stack.stored_texts() == [
+        "First message.",
+        "Noted.",
+        "Second message.",
+        "Noted.",
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("existing", [True, False], ids=["warm_chat", "new_chat"])
+async def test_a_reused_turn_read_never_hides_a_concurrent_write(tmp_path, monkeypatch, existing):
+    """Another writer commits between the turn's one read and its first write.
+
+    The turn's write is conditional on the revision it read, so it fails,
+    rereads from storage and keeps both: the model sees the other writer's
+    event and nothing is overwritten. For a new chat the other writer created
+    the conversation first; the turn's message joins it.
+    """
+    stack = _TurnStack(tmp_path, monkeypatch, require_concurrent_memory_reads=False)
+    if existing:
+        assert (await stack.send("run-first", "First message."))[-1].startswith(b"event: done")
+
+    async def other_writer() -> None:
+        stack.after_memory = None
+        other = stack.service()
+        session = await other.get_session(
+            app_name=stack.app_name, user_id=stack.owner_id, session_id=stack.thread
+        )
+        if session is None:
+            session = await other.create_session(
+                app_name=stack.app_name, user_id=stack.owner_id, session_id=stack.thread
+            )
+        await other.append_event(
+            session,
+            Event(
+                author="one",
+                invocation_id="other-device",
+                content=types.Content(
+                    role="model", parts=[types.Part(text="From another device.")]
+                ),
+            ),
+        )
+
+    stack.after_memory = other_writer
+    frames = await stack.send("run-second", "Second message.")
+
+    assert frames[-1].startswith(b"event: done"), frames[-1:]
+    before = ["First message.", "Noted."] if existing else []
+    assert stack.seen[-1] == [*before, "From another device.", "Second message."]
+    assert await stack.stored_texts() == [
+        *before,
+        "From another device.",
+        "Second message.",
+        "Noted.",
+    ]

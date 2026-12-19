@@ -201,11 +201,19 @@ class PodChatMemory(BaseMemoryService):
             read_pod_wiki_migration_state,
         )
 
+        async def wiki_hot_digest() -> str:
+            digest = await read_fenced_pod_wiki_hot_digest()
+            if not digest and self.wiki_library is not None:
+                try:
+                    digest = await build_wiki_hot_digest_context(self.wiki_library)
+                except Exception as exc:
+                    logger.warning("pod_chat.wiki_digest_failed kind=%s", type(exc).__name__)
+            return digest
+
+        async def classic_digest() -> str:
+            return await _memory_digest(self.service) if self.service is not None else ""
+
         await self.context.require_access()
-        previous = await self.context.sessions.get_session(
-            app_name=ONE_APP_NAME, user_id=self.context.owner, session_id=input.thread_id
-        )
-        self._prior_event_ids = {event.id for event in previous.events} if previous else set()
         if self.service is not None:
             # Schedule catch-up review asynchronously off the pre-turn critical path so
             # first-token latency is never blocked waiting on background memory review.
@@ -214,19 +222,34 @@ class PodChatMemory(BaseMemoryService):
                 provider=provider,
                 model_id=model_id,
             )
-
-        wiki_hot = await read_fenced_pod_wiki_hot_digest()
-        if not wiki_hot and self.wiki_library is not None:
-            try:
-                wiki_hot = await build_wiki_hot_digest_context(self.wiki_library)
-            except Exception as exc:
-                logger.warning("pod_chat.wiki_digest_failed kind=%s", type(exc).__name__)
-        migration_state = await read_pod_wiki_migration_state(self.wiki_library)
-        suppress_classic = bool(wiki_hot) and is_wiki_serving_primary(migration_state)
+        # Four independent owner reads, each a storage round trip or more. Run
+        # together, the turn waits for the slowest instead of their sum (Dev
+        # 2026-12-18: this phase took 1,975 ms in sequence). The digests fail
+        # closed to empty; a session read failure cancels the rest.
+        try:
+            async with asyncio.TaskGroup() as reads:
+                previous_read = reads.create_task(
+                    self.context.sessions.get_session(
+                        app_name=ONE_APP_NAME,
+                        user_id=self.context.owner,
+                        session_id=input.thread_id,
+                    )
+                )
+                wiki_hot_read = reads.create_task(wiki_hot_digest())
+                migration_read = reads.create_task(read_pod_wiki_migration_state(self.wiki_library))
+                classic_read = reads.create_task(classic_digest())
+        except BaseExceptionGroup as failed:
+            # Keep the caller's contract: the original refusal, never a group.
+            error = failed.exceptions[0]
+            raise error from error.__cause__
+        previous = previous_read.result()
+        self._prior_event_ids = {event.id for event in previous.events} if previous else set()
+        wiki_hot = wiki_hot_read.result()
+        suppress_classic = bool(wiki_hot) and is_wiki_serving_primary(migration_read.result())
 
         if self.service is not None and not suppress_classic:
             input.state[STATE_MEMORY_AVAILABLE] = True
-            input.state[STATE_MEMORY_DIGEST] = await _memory_digest(self.service)
+            input.state[STATE_MEMORY_DIGEST] = classic_read.result()
         else:
             input.state[STATE_MEMORY_AVAILABLE] = False
             input.state[STATE_MEMORY_DIGEST] = ""
