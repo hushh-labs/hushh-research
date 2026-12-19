@@ -3695,4 +3695,21 @@ describe("deleteAgentChatConversation receipt", () => {
     ));
     await expect(deleteAgentChatConversation(input)).resolves.toEqual({ conversation_id: input.conversationId, deleted: true });
   });
+
+  it("keeps every chat-delete failure toast title within the 86-character two-line phone ceiling", () => {
+    const errors: unknown[] = [
+      new ChatKeyRefusalError("CHAT_KEY_REQUIRED", "unlock"),
+      new TypeError("Failed to fetch"),
+      new AgentChatDeleteError({ message: "unauthorized", status: 401 }),
+      new AgentChatDeleteError({ message: "forbidden", status: 403 }),
+      new AgentChatDeleteError({ message: "missing", status: 404 }),
+      new AgentChatDeleteError({ message: "protected", status: 409 }),
+      new AgentChatDeleteError({ message: "unavailable", status: 503 }),
+      new AgentChatDeleteError({ message: "bad request", status: 400 }),
+    ];
+    for (const error of errors) {
+      const title = `Could not delete chat. ${chatDeleteFailureCause(error)}`;
+      expect(title.length, title).toBeLessThanOrEqual(86);
+    }
+  });
 });
