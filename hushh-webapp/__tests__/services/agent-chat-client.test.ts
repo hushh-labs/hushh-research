@@ -35,6 +35,7 @@ vi.mock("@ag-ui/client", async () => {
 vi.mock("@/lib/services/api-service", () => ({
   ApiService: {
     getPersonalAgentStatus: vi.fn().mockResolvedValue({ hostingMode: "byoc" }),
+    getPersonalAgentStatusForRouting: vi.fn().mockResolvedValue({ hostingMode: "byoc", deploymentTarget: "gcp" }),
     apiFetch: vi.fn(),
     apiFetchStream: vi.fn(),
     agentChatRequest: vi.fn(),
@@ -68,6 +69,9 @@ import {
   AGENT_CHAT_STREAM_LOST_ERROR,
   AGENT_CHAT_STREAM_IDLE_MS,
   AgentChatStreamLostError,
+  AgentChatDeleteError,
+  chatDeleteFailureCause,
+  deleteAgentChatConversation,
   formatAgentChatErrorMessage,
   findInformationRequestConversation,
   parseRestoredTurnActivity,
@@ -656,6 +660,25 @@ describe("native Cloud chat", () => {
     expect(onNativeOutput.mock.lastCall?.[0].surfaces.get("holdings").components.get("root"))
       .toMatchObject({ component: "SavedPortfolio", section: "holdings" });
     expect(mockTransport.runAgent).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { name: "a sandbox agent that supports it", target: "ace", supported: 1, sent: true },
+    { name: "an older sandbox agent", target: "ace", supported: undefined, sent: undefined },
+    { name: "an own-cloud agent", target: "gcp", supported: 1, sent: undefined },
+  ])("sends the one-memory flag only to $name", async ({ target, supported, sent }) => {
+    advanceVaultSessionEpoch();
+    const status = vi.mocked(ApiService.getPersonalAgentStatusForRouting).mockResolvedValue(
+      { hostingMode: target === "ace" ? "hussh_pods" : "byoc", deploymentTarget: target } as never);
+    const pod = vi.mocked(ApiService.ownerPodRequest).mockReset()
+      .mockResolvedValueOnce(Response.json({ nativeAdkChatVersion: 1, singleMemoryVersion: supported }))
+      .mockResolvedValueOnce(stream(`${start}event: done\ndata: {}\n\n`));
+    await streamAgentChat(input).catch(() => undefined);
+    status.mockResolvedValue({ hostingMode: "byoc", deploymentTarget: "gcp" } as never);
+    advanceVaultSessionEpoch();
+    const { forwardedProps } = JSON.parse(String(pod.mock.calls[1]![1]?.body));
+    expect(forwardedProps.timezone).toBeTruthy();
+    expect(forwardedProps.singleMemory).toBe(sent);
   });
 
   it.each(["owner", "vault", "stop"] as const)("discards a native Browser receipt after %s retirement", async retirement => {
@@ -3622,4 +3645,32 @@ it.each([404, 405, 403])("distinguishes unavailable message search from authoriz
   const failure = await searchAgentChatHistory({ query: "synthetic", vaultKey: TEST_VAULT_KEY, vaultOwnerToken: "owner-token" }).catch(error => error);
   expect(failure instanceof AgentChatSearchUnavailableError).toBe(status === 404 || status === 405);
   publishValidatedAuthSessionOwner(null);
+});
+
+describe("deleteAgentChatConversation receipt", () => {
+  const input = { conversationId: "chat-delete-1", vaultOwnerToken: "synthetic-token", vaultKey: "a".repeat(64) };
+
+  it("rejects an unavailable agent with its status and request id, and a plain cause", async () => {
+    vi.mocked(ApiService.deleteAgentChatConversation).mockResolvedValueOnce(new Response(
+      JSON.stringify({ detail: "upstream connect error" }),
+      { status: 503, headers: { "content-type": "application/json", "x-request-id": "req-delete-503" } },
+    ));
+    const failure = await deleteAgentChatConversation(input).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(AgentChatDeleteError);
+    expect(failure).toMatchObject({ status: 503, requestId: "req-delete-503" });
+    const cause = chatDeleteFailureCause(failure);
+    expect(cause).toBe("Your private agent did not answer. Try again in a moment.");
+    expect(cause).not.toMatch(/upstream|503|[A-Z]{3,}_[A-Z]/);
+  });
+
+  it("never treats a receipt for another chat as deleted", async () => {
+    vi.mocked(ApiService.deleteAgentChatConversation).mockResolvedValueOnce(new Response(
+      JSON.stringify({ conversation_id: "another-chat", deleted: true }), { status: 200 },
+    ));
+    await expect(deleteAgentChatConversation(input)).rejects.toBeInstanceOf(AgentChatDeleteError);
+    vi.mocked(ApiService.deleteAgentChatConversation).mockResolvedValueOnce(new Response(
+      JSON.stringify({ conversation_id: input.conversationId, deleted: true }), { status: 200 },
+    ));
+    await expect(deleteAgentChatConversation(input)).resolves.toEqual({ conversation_id: input.conversationId, deleted: true });
+  });
 });
