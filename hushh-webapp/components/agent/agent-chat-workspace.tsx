@@ -7273,7 +7273,7 @@ export function AgentChatWorkspace({
           requestId: error instanceof AgentChatDeleteError ? error.requestId : null,
         });
         if (stillCurrent()) {
-          toast.error("Could not delete chat.", { description: chatDeleteFailureCause(error) });
+          toast.error(`Could not delete chat. ${chatDeleteFailureCause(error)}`);
         }
         throw new Error("CHAT_DELETE_FAILED");
       } finally {
