@@ -962,7 +962,7 @@ export function OneSetupHub() {
                       : cloudSetupRunning
                         ? "Setup continues in the background."
                         : isPooledSandboxSwitchAvailable()
-                          ? "Choose Hussh Private Sandbox or your own cloud."
+                          ? "Choose where Agent One works for you."
                           : "Choose where One runs."
                   }
                   href={buildOneSetupCloudRoute(returnTo)}

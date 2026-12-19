@@ -13,6 +13,9 @@ import {
 
 registerCalendarConnectedFixture();
 
+/** The Invitations hero's headline: the count and what it asks, or the all-clear. It is on screen before any read lands. */
+const invitationsHeadline = (page: Page) => page.locator('[data-calendar-hero-banner="invitations"]').getByRole("heading", { level: 2, name: /needs? your reply$|^All invitations handled$/ });
+
 /** Move the Schedule to a day the way a person does: the month opens the Choose date dialog, and a day in its grid is the choice. */
 async function chooseDay(page: Page, day: string) {
   await page.getByRole("heading", { level: 2, name: /^[A-Z][a-z]+ \d{4}$/ }).getByRole("button").click();
@@ -77,7 +80,7 @@ test("@presentation Calendar account pickers show verified portraits and readabl
     const picker = page.getByTestId("calendar-account-chip");
     await expect(page.getByRole("button", { name: /^Calendar account:/ })).toHaveCount(0);
     // One page heading over every account's board; each card names its own account in a pill.
-    if (section === "Invitations") await expect(page.getByRole("heading", { name: "Needs your reply" })).toHaveCount(1);
+    if (section === "Invitations") await expect(invitationsHeadline(page)).toHaveCount(1);
     await picker.press("Enter");
     await expect(picker).toHaveAttribute("aria-expanded", "true");
     const owner = page.getByRole("menuitemradio", { name: /qa-owner@example.com/ });

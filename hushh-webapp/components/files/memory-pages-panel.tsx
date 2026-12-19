@@ -268,7 +268,7 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
           <Button type="button" variant="outline" size="compact" disabled={disabled} aria-haspopup="dialog"
             onClick={() => { setTarget(null); setEditing(true); }}>
             <Pencil className="mr-1.5 size-3.5" aria-hidden="true" />
-            Edit memory
+            Update with One
           </Button>
           <Button type="button" variant="outline" size="compact" disabled={disabled} onClick={() => fileInput.current?.click()}>
             <Upload className="mr-1.5 size-3.5" aria-hidden="true" />

@@ -626,7 +626,7 @@ export function PersonalWikiPanel({
                 }}
               >
                 <Pencil className="mr-1.5 size-3.5" aria-hidden="true" />
-                Edit memory
+                Update with One
               </Button>
               <Button
                 type="button"

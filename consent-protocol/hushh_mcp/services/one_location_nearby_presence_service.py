@@ -359,70 +359,80 @@ class PostgresNearbyPresenceStore:
     ) -> dict[str, Any]:
         self._expire_due()
         sql = """
-            INSERT INTO one_location_nearby_presences (
-              owner_user_id,
-              participant_alias,
-              status,
-              audience,
-              allow_connection_requests,
-              consent_version,
-              radius_meters,
-              anchor_ciphertext,
-              anchor_iv,
-              anchor_tag,
-              anchor_algorithm,
-              anchor_key_id,
-              anchor_cell_epoch,
-              anchor_cell_token,
-              checked_in_at,
-              expires_at,
-              checked_out_at,
-              version,
-              created_at,
-              updated_at
+            WITH prev AS MATERIALIZED (
+              SELECT id, rating_visit_id
+              FROM one_location_nearby_presences
+              WHERE owner_user_id = :user_id
+            ),
+            upserted AS (
+              INSERT INTO one_location_nearby_presences (
+                owner_user_id,
+                participant_alias,
+                status,
+                audience,
+                allow_connection_requests,
+                consent_version,
+                radius_meters,
+                anchor_ciphertext,
+                anchor_iv,
+                anchor_tag,
+                anchor_algorithm,
+                anchor_key_id,
+                anchor_cell_epoch,
+                anchor_cell_token,
+                checked_in_at,
+                expires_at,
+                checked_out_at,
+                version,
+                created_at,
+                updated_at
+              )
+              VALUES (
+                :user_id,
+                gen_random_uuid(),
+                'active',
+                'all_opted_in',
+                :allow_connection_requests,
+                :consent_version,
+                :radius_meters,
+                :anchor_ciphertext,
+                :anchor_iv,
+                :anchor_tag,
+                :anchor_algorithm,
+                :anchor_key_id,
+                :anchor_cell_epoch,
+                :anchor_cell_token,
+                NOW(),
+                NOW() + (:duration_minutes * INTERVAL '1 minute'),
+                NULL,
+                1,
+                NOW(),
+                NOW()
+              )
+              ON CONFLICT (owner_user_id) DO UPDATE SET
+                participant_alias = gen_random_uuid(),
+                status = 'active',
+                audience = 'all_opted_in',
+                allow_connection_requests = EXCLUDED.allow_connection_requests,
+                consent_version = EXCLUDED.consent_version,
+                radius_meters = EXCLUDED.radius_meters,
+                anchor_ciphertext = EXCLUDED.anchor_ciphertext,
+                anchor_iv = EXCLUDED.anchor_iv,
+                anchor_tag = EXCLUDED.anchor_tag,
+                anchor_algorithm = EXCLUDED.anchor_algorithm,
+                anchor_key_id = EXCLUDED.anchor_key_id,
+                anchor_cell_epoch = EXCLUDED.anchor_cell_epoch,
+                anchor_cell_token = EXCLUDED.anchor_cell_token,
+                checked_in_at = NOW(),
+                expires_at = NOW() + (:duration_minutes * INTERVAL '1 minute'),
+                checked_out_at = NULL,
+                version = one_location_nearby_presences.version + 1,
+                updated_at = NOW()
+              RETURNING *
             )
-            VALUES (
-              :user_id,
-              gen_random_uuid(),
-              'active',
-              'all_opted_in',
-              :allow_connection_requests,
-              :consent_version,
-              :radius_meters,
-              :anchor_ciphertext,
-              :anchor_iv,
-              :anchor_tag,
-              :anchor_algorithm,
-              :anchor_key_id,
-              :anchor_cell_epoch,
-              :anchor_cell_token,
-              NOW(),
-              NOW() + (:duration_minutes * INTERVAL '1 minute'),
-              NULL,
-              1,
-              NOW(),
-              NOW()
-            )
-            ON CONFLICT (owner_user_id) DO UPDATE SET
-              participant_alias = gen_random_uuid(),
-              status = 'active',
-              audience = 'all_opted_in',
-              allow_connection_requests = EXCLUDED.allow_connection_requests,
-              consent_version = EXCLUDED.consent_version,
-              radius_meters = EXCLUDED.radius_meters,
-              anchor_ciphertext = EXCLUDED.anchor_ciphertext,
-              anchor_iv = EXCLUDED.anchor_iv,
-              anchor_tag = EXCLUDED.anchor_tag,
-              anchor_algorithm = EXCLUDED.anchor_algorithm,
-              anchor_key_id = EXCLUDED.anchor_key_id,
-              anchor_cell_epoch = EXCLUDED.anchor_cell_epoch,
-              anchor_cell_token = EXCLUDED.anchor_cell_token,
-              checked_in_at = NOW(),
-              expires_at = NOW() + (:duration_minutes * INTERVAL '1 minute'),
-              checked_out_at = NULL,
-              version = one_location_nearby_presences.version + 1,
-              updated_at = NOW()
-            RETURNING *
+            SELECT upserted.*, prev.rating_visit_id AS prev_rating_visit_id
+            FROM upserted
+            LEFT JOIN prev ON prev.id = upserted.id
             """
         params = {
             "user_id": user_id,
@@ -461,7 +471,10 @@ class PostgresNearbyPresenceStore:
                 prior = receipt.claim()
                 if prior:
                     return {"_command_receipt": prior, "_command_replayed": True}
-            row = connection.execute(text(sql), params).mappings().first()
+            raw_row = connection.execute(text(sql), params).mappings().first()
+            row = dict(raw_row) if raw_row else None
+            prev_visit_id = row.pop("prev_rating_visit_id", None) if row else None
+            new_visit_id = None
             if row and prepared_rating_visit is not None:
                 try:
                     with _optional_rating_write(connection):
@@ -483,13 +496,33 @@ class PostgresNearbyPresenceStore:
                         )
                         if not saved_visit:
                             raise ValueError("The visit writer returned no identity.")
+                        new_visit_id = saved_visit["id"]
                         connection.execute(
                             text("""UPDATE one_location_nearby_presences SET rating_visit_id=:visit
                             WHERE id=:presence AND owner_user_id=:owner"""),
-                            {"visit": saved_visit["id"], "presence": row["id"], "owner": user_id},
+                            {"visit": new_visit_id, "presence": row["id"], "owner": user_id},
                         )
                 except Exception:
                     logger.warning("nearby_presence.record_visit_failed", exc_info=False)
+            if (
+                row
+                and prev_visit_id is not None
+                and (new_visit_id is None or str(prev_visit_id) != str(new_visit_id))
+            ):
+                try:
+                    with _optional_rating_write(connection):
+                        from hushh_mcp.services.one_location_place_rating_service import (
+                            PostgresPlaceRatingStore,
+                        )
+
+                        PostgresPlaceRatingStore().end_exact_visit(
+                            connection=connection,
+                            user_id=user_id,
+                            visit_id=str(prev_visit_id),
+                            ended_at=row["checked_in_at"],
+                        )
+                except Exception:
+                    logger.warning("nearby_presence.close_superseded_visit_failed", exc_info=False)
             if row and receipt is not None:
                 receipt_value = receipt.save(
                     {

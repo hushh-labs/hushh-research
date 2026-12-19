@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { createContext, useState } from "react";
 import { format, isValid, parseISO } from "date-fns";
 
 import { FilterChip, FilterChipRow } from "@hushh/morphy/ui/filter-chip";
@@ -60,7 +60,19 @@ export interface A2uiInputContext {
   hasSecretRefValue: (secretRef: string) => boolean;
   triggerAction: (intent: string) => void;
   triggerFollowUp?: (prompt: string) => void;
+  /**
+   * The message holding this surface is no longer the latest one. Its
+   * follow-up chips ("Read thread 1", "Draft a reply to email 1") point at
+   * that turn's results, so they are hidden instead of left as a dead bar.
+   */
+  followUpsRetired?: boolean;
 }
+
+/**
+ * True for surfaces inside a chat message that a newer message has replaced.
+ * Provided by the chat transcript; every other host leaves it false.
+ */
+export const A2uiFollowUpsRetiredContext = createContext(false);
 
 function renderActionButton(
   action: A2uiActionItem,
@@ -469,6 +481,9 @@ export function renderA2uiInputPrimitive(
         </div>
       );
     case "FollowUpChips":
+      // A retired message's chips can never run again, so none are drawn. The
+      // latest message keeps them, disabled only while a turn is in flight.
+      if (ctx.followUpsRetired) return null;
       return (
         <FilterChipRow data-slot="a2ui-follow-up-chips" className="gap-2 pt-0.5">
           {node.chips.map((chip, index) => (
