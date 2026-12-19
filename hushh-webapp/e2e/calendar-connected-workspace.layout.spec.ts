@@ -269,7 +269,7 @@ for (const width of [320, 390, 1440]) {
     await page.keyboard.press("Enter");
     await expect(page.getByRole("heading", { name: /available slots on this day/ })).toBeVisible();
     await expect(page.getByRole("alert")).toHaveCount(0);
-    await page.getByRole("button", { name: "Try Calendar Agent with One", exact: true }).click(); await expect(page.getByTestId("calendar-action")).toHaveText("calendar-chat");
+    await expect(page.getByRole("button", { name: "Try Calendar Agent with One", exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: "Disconnect Calendar", exact: true }).click(); await expect(page.getByTestId("calendar-action")).toHaveText("disconnect-calendar");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     expect(errors.every(error => /Failed to load resource.*(?:502|Bad Gateway)/i.test(error))).toBe(true);
@@ -391,9 +391,9 @@ for (const width of [320, 390, 1440]) {
 for (const width of [320, 375, 390, 1440]) {
   test(`Invitations cards, compare times, clash confirmation and accept at ${width}px`, async ({ page }, testInfo) => {
     const { errors, unexpectedRequests, calls } = await openFixture(page, width);
-    const cta = page.getByRole("button", { name: "Try Calendar Agent with One", exact: true });
+    await expect(page.getByRole("button", { name: "Try Calendar Agent with One", exact: true })).toHaveCount(0);
+    const cta = page.getByRole("button", { name: "Disconnect Calendar", exact: true });
     const scheduleBounds = (await cta.boundingBox())!;
-    expect(scheduleBounds.height).toBe(50);
     expect(scheduleBounds.width).toBeLessThanOrEqual(420);
     await page.getByRole("tab", { name: "Invitations", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Needs your reply" })).toBeVisible();

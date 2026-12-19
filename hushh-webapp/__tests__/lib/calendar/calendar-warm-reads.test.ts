@@ -47,4 +47,18 @@ describe("Calendar warm reads", () => {
     expect(calendarReadQuery("insights")).toBe("");
     later.mockRestore();
   });
+
+  it("remembers a whole activity page but never a partial one, so a warning is not shown again on reopening", async () => {
+    const page = (userId: string) => activityPageKey({ userId, accountId: "acct-1", mode: "history", today, zone, ownerGeneration: 1, epoch: 1, grant: "g" });
+    const request = (userId: string) => ({ key: page(userId), accountId: "acct-1", accountEmail: null, today, zone, mode: "history" as const, getIdToken: async () => "token", signal: new AbortController().signal });
+    reads.activity.mockResolvedValueOnce({ activity: [], history: [], complete: false });
+    await readActivityPage(request("owner-1"));
+    expect(rememberedActivityPage(page("owner-1"))).toBeNull();
+    reads.activity.mockResolvedValueOnce({ activity: [], history: [], complete: true, memory_complete: false });
+    await readActivityPage(request("owner-2"));
+    expect(rememberedActivityPage(page("owner-2"))).toBeNull();
+    reads.activity.mockResolvedValueOnce({ activity: [], history: [], complete: true, memory_complete: true });
+    await readActivityPage(request("owner-3"));
+    expect(rememberedActivityPage(page("owner-3"))).not.toBeNull();
+  });
 });

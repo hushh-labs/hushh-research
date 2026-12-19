@@ -3,6 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import { SurfaceCard } from "@/components/app-ui/surfaces";
 import { Check, Link2, MoreHorizontal, Plus, Share2 } from "@/components/icons";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import {
@@ -43,6 +46,7 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
   const [creating, setCreating] = useState(false);
   const [readyLink, setReadyLink] = useState<Link>();
   const [sharingExisting, setSharingExisting] = useState(false);
+  const [revoking, setRevoking] = useState<Link>();
   const trigger = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState("");
@@ -136,12 +140,26 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
   const copyExisting = (link: Link) => perform(async () => {
     if (await copyWhenReady(Promise.resolve(linkAddress(link)))) setCopied(link.id); else setNotice("Your browser blocked copying. Open the link instead.");
   });
-  const toggle = (link: Link) => perform(async () => replaced(await saveLink({ id: link.id, event: { is_active: !link.event.is_active } })));
+  // Revoking is permanent: the link and the grant behind it stop working for guests, and it can never be reopened.
+  const revoke = (link: Link) => perform(async () => replaced(await saveLink({ id: link.id, event: { is_active: false } })));
   const singleUse = (link: Link) => perform(() => copySingleUse({ ...link.event, is_active: true, max_uses: 1 }));
   const answer = (id: string, action: "approve" | "decline") => perform(async () => {
     await ownerRequest(await getToken.current(), { action, id });
     setRevision(value => value + 1);
   });
+
+  const revokeDialog = <AlertDialog open={Boolean(revoking)} onOpenChange={open => { if (!open) setRevoking(undefined); }}>
+    <AlertDialogContent size="sm" data-one-type-scale="16-14-12">
+      <AlertDialogHeader>
+        <AlertDialogTitle>Revoke this link?</AlertDialogTitle>
+        <AlertDialogDescription>Guests will no longer be able to book with it.</AlertDialogDescription>
+      </AlertDialogHeader>
+      <AlertDialogFooter>
+        <AlertDialogCancel size="standard">Keep link</AlertDialogCancel>
+        <AlertDialogAction size="standard" variant="destructive" onClick={() => { const link = revoking; setRevoking(undefined); if (link) void revoke(link); }}>Revoke link</AlertDialogAction>
+      </AlertDialogFooter>
+    </AlertDialogContent>
+  </AlertDialog>;
 
   const closeDialog = () => {
     setCreating(false);
@@ -159,7 +177,7 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
       {links.map(link => {
         const shareable = linkIsShareable(link);
         const limit = link.event.max_uses;
-        const state = !link.event.is_active ? "Paused"
+        const state = !link.event.is_active ? "Revoked"
           : link.event.expires_at && Date.parse(link.event.expires_at) <= Date.now() ? "Expired"
           : limit && link.uses >= limit ? "Used"
           : limit === 1 ? "Single use" : "";
@@ -178,14 +196,14 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
             onClick={event => { trigger.current = event.currentTarget; setSharingExisting(true); setReadyLink(link); }}>
             <Share2 aria-hidden="true" />Share
           </Button> : null}
-          <DropdownMenu>
+          {link.event.is_active ? <DropdownMenu>
             <DropdownMenuTrigger asChild><Button variant="ghost" size="icon-touch" disabled={busy} aria-label={`More actions for ${link.event.title}`}><MoreHorizontal aria-hidden="true" className="size-5" /></Button></DropdownMenuTrigger>
             <DropdownMenuContent align="end" data-one-type-scale="16-14-12">
               {shareable ? <DropdownMenuItem asChild><a href={linkAddress(link)} target="_blank" rel="noopener noreferrer">Open guest page</a></DropdownMenuItem> : null}
               {shareable ? <DropdownMenuItem onSelect={() => void singleUse(link)}>Copy single-use link</DropdownMenuItem> : null}
-              <DropdownMenuItem onSelect={() => void toggle(link)}>{link.event.is_active ? "Pause link" : "Resume link"}</DropdownMenuItem>
+              <DropdownMenuItem className="text-[#C81E3A] focus:text-[#C81E3A] dark:text-[#ff7a8c] dark:focus:text-[#ff7a8c]" onSelect={() => setRevoking(link)}>Revoke link</DropdownMenuItem>
             </DropdownMenuContent>
-          </DropdownMenu>
+          </DropdownMenu> : null}
         </li>;
       })}
     </ul> : null}
@@ -221,6 +239,7 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
     </button>
     <span className="sr-only" role="status">{copied ? "Link copied" : ""}</span>
     {dialog}
+    {revokeDialog}
   </>;
 
   return <SurfaceCard className={BOOKING_CARD_CLASS} data-booking-links>
@@ -235,5 +254,6 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
     </div>
     {manageBody}
     {dialog}
+    {revokeDialog}
   </SurfaceCard>;
 }
