@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
 from hushh_mcp.services.calendar_booking_store import BookingStore, Seal
 from hushh_mcp.services.google_connection_contract import GoogleConnectionError
+from hushh_mcp.services.pod_log_fold import fold_kinds
 
 _POD_KIND = "calendar.insights.v1"
+_POD_KINDS = frozenset({_POD_KIND})
 CHANGE_PROPERTY = "husshInsightsChange"
 FOCUS_PROPERTY = "husshFocusBlock"
 
@@ -67,19 +71,35 @@ class CalendarInsightsMemory:
     async def read(self) -> list[dict[str, Any]]:
         prefix = self._prefix
         if self.private:
-            entries = {}
-            for record in await self._pod_log().replay():
-                if record.get("kind") != _POD_KIND:
-                    continue
-                value = record.get("payload") or {}
-                key = value.get("id")
-                if (
-                    value.get("owner") == self.owner
-                    and isinstance(key, str)
-                    and key.startswith(prefix)
-                ):
-                    entries[key] = value
-            return list(entries.values())
+            # Fold only records added since the last read instead of decrypting
+            # the whole history on every Calendar activity request.
+            owner = self.owner
+
+            def reduce(
+                base: dict[str, dict[str, Any]], records: Sequence[dict[str, Any]]
+            ) -> dict[str, dict[str, Any]]:
+                entries = dict(base)
+                for record in records:
+                    value = record.get("payload") or {}
+                    key = value.get("id")
+                    if (
+                        value.get("owner") == owner
+                        and isinstance(key, str)
+                        and key.startswith(prefix)
+                    ):
+                        entries[key] = value
+                return entries
+
+            folded: dict[str, dict[str, Any]]
+            folded, _ = await fold_kinds(
+                self._pod_log(),
+                kinds=_POD_KINDS,
+                key=("calendar_insights_memory", owner, prefix),
+                initial={},
+                reducer=reduce,
+            )
+            # The fold is shared with later readers; hand out copies.
+            return copy.deepcopy(list(folded.values()))
         async with BookingStore().session(self.owner) as records:
             rows = await records.conn.fetch(
                 """SELECT record_id, sealed FROM calendar_booking_records

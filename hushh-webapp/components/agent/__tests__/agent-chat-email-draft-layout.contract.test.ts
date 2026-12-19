@@ -215,9 +215,9 @@ describe("History caller authority", () => {
     await expect(callbacks.handleDeleteConversation("selected-chat")).rejects.toThrow("CHAT_DELETE_FAILED");
     // A refused delete keeps the chat and its memory: nothing is withdrawn.
     expect(deps.chatMemory.withdrawConversation).not.toHaveBeenCalled();
-    expect(deps.toast.error).toHaveBeenCalledExactlyOnceWith("Could not delete chat.", {
-      description: "Your private agent did not answer. Try again in a moment.",
-    });
+    expect(deps.toast.error).toHaveBeenCalledExactlyOnceWith(
+      "Could not delete chat. Your private agent did not answer. Try again in a moment.",
+    );
     expect(warn).toHaveBeenCalledWith("[one-chat] chat delete failed", { status: 503, requestId: "req-synthetic-503" });
     warn.mockRestore();
     expect(deps.currentDraftRef.current).toEqual(draft);

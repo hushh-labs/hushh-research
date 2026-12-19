@@ -581,3 +581,34 @@ def test_a_bool_is_not_a_rating():
     # isinstance(True, int) is True in Python, so this needs its own guard.
     with pytest.raises(ValueError):
         normalize_rating(True)
+
+
+def test_postgres_insert_visit_closes_stale_open_visit_before_inserting(monkeypatch):
+    from hushh_mcp.services.one_location_place_rating_service import PostgresPlaceRatingStore
+
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    def _fake_execute_bound(self, _connection, sql: str, params: dict[str, Any]):
+        calls.append((" ".join(sql.split()).lower(), dict(params)))
+        if sql.lstrip().upper().startswith("INSERT"):
+            return {"id": "visit-fresh"}
+        return None
+
+    monkeypatch.setattr(PostgresPlaceRatingStore, "_execute_bound", _fake_execute_bound)
+
+    now = datetime(2026, 12, 19, 12, 0, tzinfo=timezone.utc)
+    store = PostgresPlaceRatingStore()
+    saved = store.insert_visit(
+        user_id="owner-1",
+        envelope={"ciphertext": "c", "iv": "i", "tag": "t", "algorithm": "a", "key_id": "k"},
+        place_token_value="tok-cafe",  # noqa: S106
+        checked_in_at=now,
+        expires_at=now + timedelta(days=7),
+    )
+
+    assert saved == {"id": "visit-fresh"}
+    assert len(calls) == 2
+    assert calls[0][0].startswith("update one_location_nearby_visits set ended_at")
+    assert "ended_at is null and checked_in_at < :stale_cutoff" in calls[0][0]
+    assert calls[0][1]["stale_cutoff"] == now - timedelta(hours=24)
+    assert calls[1][0].startswith("insert into one_location_nearby_visits")

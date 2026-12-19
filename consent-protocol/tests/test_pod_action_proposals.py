@@ -118,3 +118,79 @@ async def test_email_receipts_are_owner_scoped_read_only_and_recoverable(log, mo
     ] == "expired"
     monkeypatch.setenv("HUSSH_ID", "foreign_pod")
     assert await read() is None
+
+
+class _CountingStore(LocalObjectStore):
+    """Counts sealed record reads, so a test can tell a fold from a full replay."""
+
+    def __init__(self, root: str) -> None:
+        super().__init__(root)
+        self.record_reads = 0
+
+    async def get(self, key: str):
+        if key.startswith("records/"):
+            self.record_reads += 1
+        return await super().get(key)
+
+
+async def test_status_polls_read_only_new_records_not_the_whole_history(monkeypatch, tmp_path):
+    """The email status card polls every 30 s; each poll must not decrypt the history."""
+    monkeypatch.setenv("HUSSH_ID", OWNER)
+    store = _CountingStore(str(tmp_path / "s"))
+    log = PodCommitLog(store, b"\x21" * 32, owner_id=OWNER)
+    book = PodActionProposalStore(log_resolver=lambda: log)
+    for index in range(40):
+        await log.append("unrelated_noise_v1", {"index": index})
+    issued = await book.issue(
+        kind="gmail_mailbox", owner_id="uid", payload={"action": "send_email", "to": ["a"]}
+    )
+    proposal_id = issued["proposal_id"]
+    first = await book.email_send_status(proposal_id=proposal_id, owner_id="uid")
+    assert first is not None and first["state"] == "prepared"
+
+    # A warm poll with nothing new reads no sealed record at all.
+    store.record_reads = 0
+    for _ in range(10):
+        assert await book.email_send_status(proposal_id=proposal_id, owner_id="uid") == first
+    assert store.record_reads == 0
+
+    # A new commit costs the next poll that one record, never the 41 before it.
+    await log.append("unrelated_noise_v1", {"index": 99})
+    store.record_reads = 0
+    await book.email_send_status(proposal_id=proposal_id, owner_id="uid")
+    assert store.record_reads == 1
+
+    # The folded state still follows settlement exactly like a full replay.
+    claimed = await book.claim(proposal_id=proposal_id, owner_id="uid", kind="gmail_mailbox")
+    assert claimed == {"action": "send_email", "to": ["a"]}
+    assert await book.claim(proposal_id=proposal_id, owner_id="uid", kind="gmail_mailbox") is None
+    await book.settle(proposal_id=proposal_id, status="executed")
+    sent = await book.email_send_status(proposal_id=proposal_id, owner_id="uid")
+    assert sent is not None and sent["state"] == "sent"
+
+
+async def test_handed_out_payloads_never_change_the_shared_fold(log):
+    book = PodActionProposalStore(log_resolver=lambda: log)
+    issued = await book.issue(
+        kind="calendar", owner_id="uid", payload={"plan": {"attendees": ["a@example.com"]}}
+    )
+    peeked = await book.peek(proposal_id=issued["proposal_id"], owner_id="uid", kind="calendar")
+    assert peeked is not None
+    peeked["plan"]["attendees"].append("intruder@example.com")
+
+    claimed = await book.claim(proposal_id=issued["proposal_id"], owner_id="uid", kind="calendar")
+    assert claimed == {"plan": {"attendees": ["a@example.com"]}}
+
+
+async def test_a_cached_fold_never_answers_after_the_erasure_fence(log):
+    from hushh_mcp.services import pod_log_fold  # noqa: PLC0415
+    from hushh_mcp.services.pod_commit_log import PodLogFenced  # noqa: PLC0415
+
+    book = PodActionProposalStore(log_resolver=lambda: log)
+    issued = await book.issue(kind="calendar", owner_id="uid", payload={"plan": {"a": 1}})
+    assert await book.peek(proposal_id=issued["proposal_id"], owner_id="uid", kind="calendar")
+
+    await log.fence_for_erasure(owner_id=OWNER, attempt_id="synthetic-attempt")
+    assert not pod_log_fold._CACHE.get(log)
+    with pytest.raises(PodLogFenced):
+        await book.peek(proposal_id=issued["proposal_id"], owner_id="uid", kind="calendar")

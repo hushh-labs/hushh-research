@@ -1962,8 +1962,10 @@ export function CircleDetailFlow({
       }
       return nextCircle;
     } catch (error) {
-      if (requestId !== loadRequestRef.current || memberRequestId !== memberRequestRef.current) return null;
-      setMembersLoading(false);
+      if (requestId !== loadRequestRef.current) return null;
+      if (memberRequestId === memberRequestRef.current) {
+        setMembersLoading(false);
+      }
       if (nameRevision !== overviewMetadataRevisionRef.current) return null;
       setLoadError(
         error instanceof Error ? error.message : "Could not load this Circle.",
