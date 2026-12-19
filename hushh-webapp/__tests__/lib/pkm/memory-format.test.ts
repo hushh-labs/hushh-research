@@ -5,7 +5,13 @@ const vault = vi.hoisted(() => ({ epoch: 1 }));
 vi.mock("@/lib/services/api-service", () => ({ ApiService: { getPersonalAgentStatusForRouting: status } }));
 vi.mock("@/lib/vault/session-epoch", () => ({ snapshotVaultSessionEpoch: () => vault.epoch }));
 
-import { noteStoredMemoryV2, peekMemoryFormat, resolveMemoryFormat, resolveMemoryFormatForSaving } from "@/lib/pkm/memory-format";
+import {
+  clearStickyMemoryV2,
+  noteStoredMemoryV2,
+  peekMemoryFormat,
+  resolveMemoryFormat,
+  resolveMemoryFormatForSaving,
+} from "@/lib/pkm/memory-format";
 
 const sandbox = { hostingMode: "hussh_pods", deploymentTarget: "ace" };
 
@@ -53,5 +59,24 @@ describe("which memory an owner uses", () => {
     expect(await resolveMemoryFormatForSaving("owner")).toBe("v1");
     status.mockResolvedValueOnce({ hostingMode: "byoc", deploymentTarget: "gcp" });
     expect(await resolveMemoryFormatForSaving("owner")).toBe("v1");
+  });
+
+  it("keeps v2 sticky across transient pod-restart errors after ACE settlement or stored v2 observation", async () => {
+    clearStickyMemoryV2("sticky-owner");
+    status.mockResolvedValueOnce(sandbox);
+    expect(await resolveMemoryFormat("sticky-owner")).toBe("v2");
+
+    // Simulate a new unlock epoch while the pod is restarting and status lookup fails.
+    vault.epoch += 1;
+    status.mockRejectedValueOnce(new Error("503 pod restarting"));
+    expect(await resolveMemoryFormat("sticky-owner")).toBe("v2");
+
+    // Authoritative BYOC settlement clears sticky v2 cleanly.
+    vault.epoch += 1;
+    status.mockResolvedValueOnce({ hostingMode: "byoc", deploymentTarget: "gcp" });
+    expect(await resolveMemoryFormat("sticky-owner")).toBe("v1");
+    vault.epoch += 1;
+    status.mockRejectedValueOnce(new Error("offline"));
+    expect(await resolveMemoryFormat("sticky-owner")).toBe("v1");
   });
 });

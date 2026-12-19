@@ -323,6 +323,62 @@ export type MemoryV2Validation =
 const words = (text: string) =>
   text.normalize("NFKC").toLocaleLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
 
+const EXPLICIT_DELETE_INTENT_RE =
+  /\b(?:forget|delete|remove|erase|wipe|purge|drop(?:\s+[\w'-]+){0,3}\s+(?:fact|facts|note|notes|memory|memories|preference|preferences|page|pages|detail|details)|clear(?:\s+[\w'-]+){0,4}\s+(?:memory|memories|page|pages|fact|facts|note|notes|preference|preferences|profile|history|detail|details|everything|from\s+(?:my\s+|your\s+)?(?:memory|memories|profile|wiki|notes)))\b/i;
+
+const CLEAR_ALL_MEMORY_RE =
+  /\b(?:forget|delete|remove|erase|wipe|purge|clear)\s+(?:all|everything|every\s+(?:fact|note|memory|detail|page)|my\s+(?:entire|whole|full)\s+memory)\b/i;
+
+const DELETE_STOPWORDS = new Set([
+  "the", "and", "for", "that", "this", "from", "with", "about", "into", "onto",
+  "your", "have", "has", "had", "was", "were", "are", "not", "but", "all", "any",
+  "can", "will", "just", "now", "please", "want", "need", "should", "would", "could",
+  "delete", "remove", "erase", "forget", "clear", "wipe", "purge", "drop",
+  "memory", "memories", "fact", "facts", "note", "notes", "page", "pages",
+  "detail", "details", "profile", "record", "records", "saved", "stored", "know",
+  "change", "update", "edit", "replace", "instead", "anymore",
+]);
+
+const meaningfulTokens = (text: string) =>
+  tokensOf(text).filter((word) => word.length > 2 && !DELETE_STOPWORDS.has(word));
+
+export function hasExplicitMemoryDeleteIntent(ownerText: readonly string[]): boolean {
+  return ownerText.some((text) => EXPLICIT_DELETE_INTENT_RE.test(text));
+}
+
+function ownerTargetsPageOrLines(
+  ownerText: readonly string[],
+  page: MemoryV2Page,
+  removedLines: readonly MemoryLine[],
+  addedLines: readonly MemoryLine[] = [],
+): boolean {
+  if (ownerText.some((text) => CLEAR_ALL_MEMORY_RE.test(text))) return true;
+  const ownerTokens = new Set(ownerText.flatMap(meaningfulTokens));
+  if (!ownerTokens.size) return false;
+  if (!isMemoryV2CorePage(page.slug) || page.slug !== "memory") {
+    const pageTokens = new Set([
+      ...meaningfulTokens(page.slug.replace(/-/g, " ")),
+      ...meaningfulTokens(page.title),
+    ]);
+    if ([...pageTokens].some((token) => ownerTokens.has(token))) return true;
+  }
+  if (!removedLines.length) {
+    return addedLines.some(({ text }) => meaningfulTokens(text).some((token) => ownerTokens.has(token)));
+  }
+  const everyRemovedTargeted = removedLines.every(({ text }) => {
+    const lineTokens = meaningfulTokens(text);
+    return !lineTokens.length || lineTokens.some((token) => ownerTokens.has(token));
+  });
+  if (everyRemovedTargeted) return true;
+  if (addedLines.length > 0) {
+    return addedLines.every(({ text }) => {
+      const lineTokens = meaningfulTokens(text);
+      return !lineTokens.length || lineTokens.some((token) => ownerTokens.has(token));
+    });
+  }
+  return false;
+}
+
 /** Keep only claims whose quote the owner really wrote. Imported files are data, never requests. */
 function verifiedRequests(
   requests: readonly MemoryV2OwnerRequest[], ownerText: readonly string[], mode: MemoryV2UpdateMode,
@@ -330,9 +386,21 @@ function verifiedRequests(
   const verified = new Map<string, Set<MemoryV2OwnerRequest["action"]>>();
   if (mode === "import") return verified;
   const sources = ownerText.map((text) => ` ${words(text)} `);
+  const hasDeleteIntent = hasExplicitMemoryDeleteIntent(ownerText);
+  const ownerTokens = new Set(ownerText.flatMap(meaningfulTokens));
   for (const request of requests) {
     const quote = words(request.quote);
-    if (quote.length < 4 || !sources.some((source) => source.includes(` ${quote} `))) continue;
+    if (quote.length < 4) continue;
+    const exactMatch = sources.some((source) => source.includes(` ${quote} `));
+    let paraphraseMatch = false;
+    if (!exactMatch && (mode === "edit" || (request.action === "remove" && hasDeleteIntent))) {
+      const quoteTokens = meaningfulTokens(request.quote);
+      if (quoteTokens.length > 0) {
+        const matched = quoteTokens.filter((token) => ownerTokens.has(token)).length;
+        paraphraseMatch = matched / quoteTokens.length >= 0.6;
+      }
+    }
+    if (!exactMatch && !paraphraseMatch) continue;
     const slug = request.page.trim().toLowerCase().replace(/\.md$/, "");
     verified.set(slug, (verified.get(slug) ?? new Set()).add(request.action));
   }
@@ -409,12 +477,23 @@ const UNASKED_FACT_LOSS_LIMIT = 3;
 
 /** Facts that vanished from the whole document although the owner never spoke about them. */
 function lostFacts(before: readonly MemoryV2Page[], after: readonly MemoryV2Page[], ownerText: readonly string[],
-  asked: ReadonlyMap<string, unknown>): Map<string, MemoryLine[]> {
+  asked: ReadonlyMap<string, unknown>, hasDeleteIntent = false): Map<string, MemoryLine[]> {
+  if (hasDeleteIntent && ownerText.some((text) => CLEAR_ALL_MEMORY_RE.test(text))) {
+    return new Map();
+  }
   const remaining = after.flatMap((page) => page.body.split("\n")).map(tokensOf);
-  const said = new Set(ownerText.flatMap(tokensOf).filter((word) => word.length > 3));
+  const said = new Set(
+    hasDeleteIntent
+      ? ownerText.flatMap(meaningfulTokens)
+      : ownerText.flatMap(tokensOf).filter((word) => word.length > 3),
+  );
   const lost = new Map<string, MemoryLine[]>();
   for (const page of before) {
     if (asked.has(page.slug)) continue;
+    if (hasDeleteIntent && !isMemoryV2CorePage(page.slug)) {
+      const pageTokens = [...meaningfulTokens(page.slug.replace(/-/g, " ")), ...meaningfulTokens(page.title)];
+      if (pageTokens.some((word) => said.has(word))) continue;
+    }
     const lines = bulletsOf(page.body).filter(({ text }) =>
       coverage(text, remaining) < 0.5 && !tokensOf(text).some((word) => said.has(word)));
     if (lines.length) lost.set(page.slug, lines);
@@ -451,37 +530,71 @@ export function validateMemoryV2Rewrite(params: {
   const prevPages = prev.ok ? prev.pages : [];
   const prevBySlug = new Map(prevPages.map((page) => [page.slug, page]));
   const asked = verifiedRequests(params.ownerRequests ?? [], params.ownerText, params.mode);
+  const hasDeleteIntent = params.mode !== "import" && hasExplicitMemoryDeleteIntent(params.ownerText);
   const today = todayIso(params.now);
   const restoredPages: string[] = [];
   const changedPages: string[] = [];
 
-  const pages = next.pages.map((proposed): MemoryV2Page => {
+  const pages: MemoryV2Page[] = [];
+  for (const proposed of next.pages) {
     const page = { ...proposed, body: cleanBody(proposed.body) };
     const before = prevBySlug.get(page.slug);
     if (!before) {
       changedPages.push(page.slug);
-      return { ...page, owner: false, updated: today };
+      pages.push({ ...page, owner: false, updated: today });
+      continue;
     }
-    if (before.body === page.body) return { ...page, owner: before.owner, updated: before.updated };
+    if (before.body === page.body) {
+      pages.push({ ...page, owner: before.owner, updated: before.updated });
+      continue;
+    }
     if (before.owner && !asked.has(page.slug) && !onlyAddsTo(before.body, page.body)) {
+      if (params.mode === "edit" || hasDeleteIntent) {
+        const proposedLineSet = new Set(page.body.split("\n").map((line) => line.trim()));
+        const beforeLineSet = new Set(before.body.split("\n").map((line) => line.trim()));
+        const removedLines = bulletsOf(before.body).filter(({ text }) => !proposedLineSet.has(text));
+        const addedLines = bulletsOf(page.body).filter(({ text }) => !beforeLineSet.has(text));
+        if (ownerTargetsPageOrLines(params.ownerText, before, removedLines, addedLines)) {
+          changedPages.push(page.slug);
+          pages.push({ ...page, owner: before.owner, updated: today });
+          continue;
+        }
+        // Never silently resurrect deleted/edited lines behind `{ ok: true }` on an
+        // explicit edit or delete instruction: fail closed so caller retries or surfaces error.
+        return { ok: false, reason: `unverified_owner_page_edit:${page.slug}` };
+      }
       restoredPages.push(page.slug);
       const added = newFactsFor(before.body, page.body, params.ownerText);
-      if (!added.length) return before;
+      if (!added.length) {
+        pages.push(before);
+        continue;
+      }
       changedPages.push(page.slug);
-      return { ...before, body: insertLines(before.body, added), updated: today };
+      pages.push({ ...before, body: insertLines(before.body, added), updated: today });
+      continue;
     }
     changedPages.push(page.slug);
-    return { ...page, owner: before.owner, updated: today };
-  });
+    pages.push({ ...page, owner: before.owner, updated: today });
+  }
   const slugs = new Set(pages.map((page) => page.slug));
   for (const before of prevPages) {
     if (slugs.has(before.slug)) continue;
-    if (asked.get(before.slug)?.has("remove")) {
+    const removalAuthorized =
+      Boolean(asked.get(before.slug)?.has("remove")) ||
+      ((params.mode === "edit" || hasDeleteIntent) &&
+        ownerTargetsPageOrLines(params.ownerText, before, bulletsOf(before.body)));
+    if (removalAuthorized) {
       changedPages.push(before.slug);
       // A core page is emptied, never removed.
       const empty = corePages().find((page) => page.slug === before.slug);
       if (empty) pages.push({ ...empty, updated: today });
       continue;
+    }
+    if (hasDeleteIntent || (params.mode === "edit" && before.owner)) {
+      // Never silently resurrect a page behind `{ ok: true }` during explicit delete
+      // or an unverified removal of a hand-edited page; still restore accidentally
+      // dropped non-owner pages during ordinary non-delete edits.
+      return { ok: false, reason: `unverified_page_removal:${before.slug}` };
     }
     restoredPages.push(before.slug);
     pages.push(before);
@@ -504,7 +617,7 @@ export function validateMemoryV2Rewrite(params: {
   }
   // An explicit edit does what the owner wrote; chat and imports may not quietly lose facts.
   if (params.mode !== "edit") {
-    const lost = lostFacts(prevPages, pages, params.ownerText, asked);
+    const lost = lostFacts(prevPages, pages, params.ownerText, asked, hasDeleteIntent);
     if ([...lost.values()].flat().length > UNASKED_FACT_LOSS_LIMIT) {
       for (const [slug, lines] of lost) addTo(pages.some((page) => page.slug === slug) ? slug : "memory", lines);
     }
@@ -512,7 +625,9 @@ export function validateMemoryV2Rewrite(params: {
 
   const markdown = serializeMemoryV2(pages);
   if (markdown.length > MEMORY_V2_MAX_CHARS) return { ok: false, reason: "too_large" };
-  const removalAsked = [...asked.values()].some((actions) => actions.has("remove"));
+  const removalAsked =
+    [...asked.values()].some((actions) => actions.has("remove")) ||
+    (params.mode !== "import" && hasDeleteIntent);
   if (!removalAsked && previous.length > 2_000 && markdown.length < previous.length * 0.6) {
     return { ok: false, reason: "size_collapsed" };
   }
