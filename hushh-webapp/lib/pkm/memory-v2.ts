@@ -590,8 +590,10 @@ export function validateMemoryV2Rewrite(params: {
       if (empty) pages.push({ ...empty, updated: today });
       continue;
     }
-    if (params.mode === "edit" || hasDeleteIntent) {
-      // Never silently resurrect a page behind `{ ok: true }` during explicit edit/delete.
+    if (hasDeleteIntent || (params.mode === "edit" && before.owner)) {
+      // Never silently resurrect a page behind `{ ok: true }` during explicit delete
+      // or an unverified removal of a hand-edited page; still restore accidentally
+      // dropped non-owner pages during ordinary non-delete edits.
       return { ok: false, reason: `unverified_page_removal:${before.slug}` };
     }
     restoredPages.push(before.slug);
