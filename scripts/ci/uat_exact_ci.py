@@ -168,7 +168,8 @@ REQUIRED_JOBS = (
     | {f"Protocol (Python) ({index}/3)" for index in (2, 3)}
     | {f"Protocol Database ({index}/4)" for index in (1, 2, 3, 4)}
 )
-OPTIONAL_NATIVE = {"iOS Native (Xcode)", "Android Native (Gradle)"}
+IOS_WEB_EXPORT_JOB = "iOS Web Export (Linux)"
+OPTIONAL_NATIVE = {IOS_WEB_EXPORT_JOB, "iOS Native (Xcode)", "Android Native (Gradle)"}
 AGGREGATE_JOBS = {"Preflight Gate", "Branch Validation Gate"}
 
 
@@ -511,6 +512,10 @@ def _verify_run_jobs(api, run, candidate, base, run_id, attempt, *, current=True
         else PRE_SHARDED_PROTOCOL_JOBS if historical_two_shard_db
         else REQUIRED_JOBS
     )
+    # Runs from before the iOS web export had its own Linux job built it inside
+    # iOS Native. GitHub lists skipped jobs too, so a run that has the job shows it.
+    if any(job.get("name") == IOS_WEB_EXPORT_JOB for job in jobs):
+        required_jobs = required_jobs | {IOS_WEB_EXPORT_JOB}
     for name in required_jobs:
         if name == UNIT_JOB:
             unit_jobs = [job for job in jobs if job.get("name") == UNIT_JOB
