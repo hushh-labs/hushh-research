@@ -211,7 +211,8 @@ describe("Invitations for a private agent's own login", () => {
     mock.readInvitationCheck.mockReturnValue(new Promise<InvitationCheck>(resolve => { answer = resolve; }));
     board();
     expect(await screen.findByRole("button", { name: "Accept" })).toBeDisabled();
-    expect(screen.getByText("Checking your calendars…")).toBeInTheDocument();
+    // The check runs without a "Checking…" line that would appear and vanish inside the card.
+    expect(screen.queryByText("Checking your calendars…")).not.toBeInTheDocument();
     answer(free);
     await waitFor(() => expect(screen.getByRole("button", { name: "Accept" })).toBeEnabled());
     expect(mock.answerPrivately).not.toHaveBeenCalled();

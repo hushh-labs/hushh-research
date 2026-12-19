@@ -359,7 +359,7 @@ export async function openFixture(page: Page, width: number, locked = false, var
 export async function assertActionsClearChrome(page: Page, width: number, suffix: string) {
   await page.getByTestId("calendar-scroll-root").evaluate(element => { element.scrollTop = element.scrollHeight; });
   const fixed = (await page.getByTestId("reserved-bottom-chrome").boundingBox())!;
-  for (const name of ["Try Calendar Agent with One", "Disconnect Calendar"]) {
+  for (const name of ["Disconnect Calendar"]) {
     const bounds = (await page.getByRole("button", { name, exact: true }).boundingBox())!;
     expect(bounds.y + bounds.height).toBeLessThanOrEqual(fixed.y);
   }

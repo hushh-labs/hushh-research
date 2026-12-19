@@ -792,3 +792,92 @@ it("opens from the compact Booking pill, asks for single use, and keeps links an
   expect(within(ready).getByLabelText("Your booking links")).toBeTruthy();
   expect(within(ready).getByRole("button", { name: "Copy link for Quick chat" })).toBeTruthy();
 });
+
+async function openMenu() {
+  const more = await screen.findByRole("button", { name: "More actions for Quick chat" });
+  fireEvent.keyDown(more, { key: "Enter" });
+}
+it("offers Revoke link, never Pause link, and revokes only after the owner confirms", async () => {
+  const revoked = { ...stored, event: { ...event, is_active: false } };
+  fetchMock
+    .mockResolvedValueOnce(listed())
+    .mockResolvedValueOnce(response({ id: "review", accounts, event: { ...event, is_active: false } }))
+    .mockResolvedValueOnce(response(revoked))
+    .mockResolvedValue(response({ ...empty, links: [revoked] }));
+  render(<BookingWorkspace getIdToken={async () => "firebase"} />);
+  await openMenu();
+  expect(await screen.findByRole("menuitem", { name: "Open guest page" })).toBeTruthy();
+  expect(screen.getByRole("menuitem", { name: "Copy single-use link" })).toBeTruthy();
+  expect(screen.queryByRole("menuitem", { name: /Pause link|Resume link/ })).toBeNull();
+  fireEvent.click(screen.getByRole("menuitem", { name: "Revoke link" }));
+  const confirm = await screen.findByRole("alertdialog");
+  expect(within(confirm).getByText("Revoke this link?")).toBeTruthy();
+  expect(within(confirm).getByText("Guests will no longer be able to book with it.")).toBeTruthy();
+  // Negative control: opening the question changes nothing. Only the workspace read has been sent.
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  fireEvent.click(within(confirm).getByRole("button", { name: "Revoke link" }));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+  expect(sentBody(1)).toMatchObject({ action: "review", id: "abc", event: { is_active: false } });
+  expect(sentBody(2)).toMatchObject({ action: "confirm", id: "review" });
+  // A revoked link is labelled and has no way to copy, share, open or revoke again.
+  const row = await waitFor(() => {
+    const item = document.querySelector<HTMLElement>("[data-booking-link='abc']");
+    if (!item || !within(item).queryByText("Revoked")) throw new Error("not revoked yet");
+    return item;
+  });
+  expect(within(row).queryByRole("button")).toBeNull();
+});
+it("sends nothing when the owner keeps the link", async () => {
+  fetchMock.mockResolvedValue(listed());
+  render(<BookingWorkspace getIdToken={async () => "firebase"} />);
+  await openMenu();
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Revoke link" }));
+  fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Keep link" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText("Revoked")).toBeNull();
+});
+it("lists an older paused link as revoked and offers it no actions", async () => {
+  fetchMock.mockResolvedValue(response({ ...empty, links: [{ ...stored, event: { ...event, is_active: false } }] }));
+  render(<BookingWorkspace getIdToken={async () => "firebase"} />);
+  expect(await screen.findByText("Revoked")).toBeTruthy();
+  expect(screen.queryByText("Paused")).toBeNull();
+  expect(screen.queryByRole("button", { name: /Copy link|Share link|More actions/ })).toBeNull();
+});
+
+async function confirmedReceipt(extra: object) {
+  fetchMock
+    .mockResolvedValueOnce(response(page))
+    .mockResolvedValueOnce(response({ hold_id: "held", expires_at: new Date(Date.now() + 600000).toISOString() }))
+    .mockResolvedValueOnce(response({ ...slot, status: "confirmed", title: event.title, manage_token: "manage", ...extra }));
+  render(<CalendarBooker />);
+  const label = new Date(slot.start_at).toLocaleString(undefined, { hour: "numeric", minute: "2-digit", hour12: true });
+  fireEvent.click(await screen.findByRole("button", { name: label }));
+  await screen.findByText(/Held for 10 minutes/);
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Sam" } });
+  fireEvent.change(screen.getByLabelText("Email"), { target: { value: "sam@example.com" } });
+  fireEvent.click(screen.getByRole("button", { name: "Book Meeting" }));
+  await screen.findByText("Meeting confirmed");
+}
+it("shows and copies a short private receipt address when the booking has one", async () => {
+  await confirmedReceipt({ receipt_code: "AbCdEf12_-.Zy9xWv87_-" });
+  const address = window.location.origin.replace(/^https?:\/\//, "") + "/b/r/AbCdEf12_-.Zy9xWv87_-";
+  expect(screen.getByText("Private booking receipt")).toBeTruthy();
+  expect(document.querySelector("[data-receipt-address]")?.textContent).toBe(address);
+  fireEvent.click(screen.getByRole("button", { name: "Copy receipt link" }));
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith(window.location.origin + "/b/r/AbCdEf12_-.Zy9xWv87_-"));
+  expect(await screen.findByRole("button", { name: "Copied ✓" })).toBeTruthy();
+});
+it("keeps the full receipt link for a booking that has no receipt code", async () => {
+  await confirmedReceipt({});
+  fireEvent.click(screen.getByRole("button", { name: "Copy receipt link" }));
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith(window.location.origin + "/calendar/book#manage"));
+  expect(writeText).not.toHaveBeenCalledWith(expect.stringContaining("/b/r/"));
+});
+it("tells a guest the link was revoked, with no way to retry it", async () => {
+  fetchMock.mockResolvedValueOnce({ ok: false, status: 410, json: async () => ({ detail: { code: "booking_revoked", message: "This booking link has been revoked." } }) });
+  render(<CalendarBooker />);
+  expect(await screen.findByText("This booking link has been revoked.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Book Meeting" })).toBeNull();
+});

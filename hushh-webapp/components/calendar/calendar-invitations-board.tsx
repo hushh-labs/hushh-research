@@ -38,7 +38,7 @@ import { availabilityFor, type Availability } from "@/lib/calendar/calendar-invi
 import type { InvitationDayView } from "@/lib/calendar/calendar-invitation-day";
 
 /** What one account's board says about the day on screen, for the page's hero banner. */
-export type InvitationSummary = { accountId: string; date: string; needs: number; overlaps: number; ready: boolean };
+export type InvitationSummary = { accountId: string; date: string; needs: number; overlaps: number; ready: boolean; /** The day could not be read, so it is not known to be empty. */ failed: boolean; /** Everything this account lists for the day: replies needed, waiting, responded and email suggestions. */ total: number };
 
 type Props = {
   userId: string; accountId?: string; accountEmail?: string | null; zone: string; now: number; getIdToken: () => Promise<string>;
@@ -235,7 +235,8 @@ export function CalendarInvitationsBoard(props: Props) {
   // A revalidation of data already on screen is not "checking": the figures stay.
   const summaryReady = Boolean(error) || !reading;
   const needsCount = needs.length;
-  useEffect(() => { onSummary?.({ accountId, date, needs: needsCount, overlaps: overlapCount, ready: summaryReady }); }, [onSummary, accountId, date, needsCount, overlapCount, summaryReady]);
+  const listedCount = new Set([...dayRows, ...waiting]).size + dayEmail.length;
+  useEffect(() => { onSummary?.({ accountId, date, needs: needsCount, overlaps: overlapCount, ready: summaryReady, failed: Boolean(error), total: listedCount }); }, [onSummary, accountId, date, needsCount, overlapCount, summaryReady, error, listedCount]);
 
   const reply = useMemo<(event: CalendarInvitation) => ReplyContext>(() => (event) => ({
     event, custody: data?.custody ?? "shared", zone, startAt: data?.window.startAt ?? window_.startAt, endAt: data?.window.endAt ?? window_.endAt,
@@ -381,7 +382,8 @@ export function CalendarInvitationsBoard(props: Props) {
       {!props.sharedDate ? <div className={styles.dateNav}><CalendarDateField date={date} today={today} disabled={working || Boolean(busy)} onChange={setDate} /></div> : null}
       {!data || reading ? <CalendarLoading label="Invitations loading" /> : <>
         {data.unreadable_calendars.length ? <p className={styles.notice}>Some calendars allow only free/busy access. Their invitation details and conflicts could not be checked.</p> : null}
-        {!dayRows.length && !waiting.length && !dayEmail.length ? <p className={styles.empty}>No invitations {date === today ? "today" : "on this day"}.</p> : null}
+        {/* Under the page's shared date the page says "No invitations" once, for every account together. */}
+        {!props.sharedDate && !dayRows.length && !waiting.length && !dayEmail.length ? <p className={styles.empty}>No invitations {date === today ? "today" : "on this day"}.</p> : null}
         {group("Needs your reply", needs)}
         {group(waitingTitle, waiting)}
         {group("Responded", responded.slice(0, shown), responded.length > shown ? <button type="button" className={styles.more} onClick={() => setShown(value => value + RESPONDED_PAGE)}>Show more</button> : null)}

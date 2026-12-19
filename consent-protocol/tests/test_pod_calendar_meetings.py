@@ -7,6 +7,7 @@ import pytest
 
 from api.middlewares.pod_ingress import is_app_surface
 from api.routes.one import pod_calendar_meetings, pod_calendar_schedule
+from hushh_mcp.services.calendar_read_runtime import read_flights
 from tests import pod_connector_harness as h
 from tests.test_pod_calendar_schedule import (
     DAY,
@@ -23,6 +24,15 @@ from tests.test_pod_calendar_schedule import (
 from tests.test_pod_calendar_schedule import (
     two_accounts as two_accounts,
 )
+
+
+@pytest.fixture(autouse=True)
+def _fresh_read_cache():
+    """The short display-read copy is process-wide; every test starts without one."""
+    read_flights().clear()
+    yield
+    read_flights().clear()
+
 
 INSIGHTS = "/api/one/pod/calendar/insights"
 LIBRARY = "/api/one/pod/calendar/meetings/library"

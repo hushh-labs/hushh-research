@@ -56,7 +56,7 @@ vi.mock("@/components/calendar/calendar-insights", () => ({
   },
 }));
 
-import { CalendarAccountBoard } from "@/components/calendar/calendar-account-board";
+import { CalendarAccountBoard, invitationsEmpty } from "@/components/calendar/calendar-account-board";
 import type { CalendarBoardDay, GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
 import { markCalendarMeetingOAuthReturn } from "@/lib/calendar/calendar-oauth-journey";
 import { notifyCalendarChanged } from "@/lib/calendar/calendar-refresh";
@@ -113,6 +113,26 @@ const chooseDate = async (day: string) => {
 };
 const firstSlot = (free: ReturnType<typeof within>) => free.getAllByRole("button").find(button => button.hasAttribute("data-opening"))!;
 const openMenu = (name: RegExp) => { fireEvent.keyDown(screen.getByRole("button", { name }), { key: "Enter" }); };
+
+describe("the one empty message for Invitations", () => {
+  const accountsOn = [{ account_id: "a" }, { account_id: "b" }] as Parameters<typeof invitationsEmpty>[0];
+  const summary = (accountId: string, over: Partial<{ ready: boolean; failed: boolean; total: number; date: string }> = {}) =>
+    ({ accountId, date, needs: 0, overlaps: 0, ready: true, failed: false, total: 0, ...over });
+
+  it("says nothing is left only when every account has read the day and none lists anything", () => {
+    const all = (a = {}, b = {}) => ({ a: summary("a", a), b: summary("b", b) });
+    expect(invitationsEmpty(accountsOn, date, all())).toBe(true);
+    // One account with a single invitation means the day is not empty, whichever account it is.
+    expect(invitationsEmpty(accountsOn, date, all({ total: 1 }))).toBe(false);
+    expect(invitationsEmpty(accountsOn, date, all({}, { total: 2 }))).toBe(false);
+    // Still reading, failed to read, or read for another day: not known to be empty.
+    expect(invitationsEmpty(accountsOn, date, all({ ready: false }))).toBe(false);
+    expect(invitationsEmpty(accountsOn, date, all({}, { failed: true }))).toBe(false);
+    expect(invitationsEmpty(accountsOn, date, all({ date: "2026-10-22" }))).toBe(false);
+    expect(invitationsEmpty(accountsOn, date, { a: summary("a") })).toBe(false);
+    expect(invitationsEmpty([], date, {})).toBe(false);
+  });
+});
 
 describe("three-account Calendar board", () => {
   afterEach(() => vi.useRealTimers());
