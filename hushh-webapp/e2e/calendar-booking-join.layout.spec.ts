@@ -88,7 +88,8 @@ test("Schedule books account B in one click and refreshes its event and free tim
   let created: Record<string, unknown> | null = null;
   let reviewed: Record<string, unknown> | null = null;
   let execution: Record<string, unknown> | null = null;
-  await page.route("**/api/one/calendar/board/day", route => {
+  // A read right after a change asks the hub for a fresh copy (`?refresh=1`), so the route accepts a query.
+  await page.route(/\/api\/one\/calendar\/board\/day(\?.*)?$/, route => {
     const body = route.request().postDataJSON() as Record<string, unknown>;
     const board = calendarBoardDayFixture({
       day: String(body.date), zone: String(body.time_zone), durationMinutes: Number(body.duration_minutes),

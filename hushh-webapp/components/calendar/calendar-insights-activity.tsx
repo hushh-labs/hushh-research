@@ -19,6 +19,7 @@ import { shiftDate } from "@/lib/calendar/calendar-schedule-model";
 import type { FollowupTask, ScheduleTaskActions } from "@/lib/calendar/use-schedule-tasks";
 import { CalendarFollowupsService } from "@/lib/services/calendar-followups-service";
 import { readCalendarActivity, saveCalendarOutcome } from "@/lib/services/calendar-insights-activity-service";
+import { activityPageKey, readActivityPage, rememberedActivityPage, type ActivityPage } from "@/lib/calendar/calendar-warm-reads";
 import type { GoogleCalendarAccount } from "@/lib/services/google-calendar-service";
 import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
 import { CalendarInsightsView, PAST_PREVIEW, type NextStep } from "./calendar-insights-view";
@@ -45,6 +46,11 @@ type Sheet =
   | { kind: "meeting"; key: string; focus: "notes" | "recording" | null; from: "notes" | "recordings" | null };
 
 const emptyState: State = {};
+/** One page of activity as the slice the Insights page keeps for an account and mode. */
+const sliceOf = (value: ActivityPage): ReadSlice => ({
+  events: value.events, complete: value.complete, memoryComplete: value.memory_complete !== false,
+  next: value.next_offset, loaded: true, updateRequired: value.schedule_only === true,
+});
 const label = (item: Pick<Account, "google_email">) => item.google_email || "Google Calendar";
 const dueWords = (due: string | null, today: string) => !due ? "" : due === today ? "Due today" : due === shiftDate(today, 1) ? "Due tomorrow"
   : due < today ? "Overdue" : `Due ${new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(`${due}T12:00:00Z`))}`;
@@ -88,7 +94,24 @@ export function CalendarInsightsActivity({
   const [reload, setReload] = useState(0);
   const [historyBusy, setHistoryBusy] = useState(false);
   const [mail, setMail] = useState<{ key: string; connected: boolean }>({ key: "", connected: false });
-  const data = result.key === identity ? result.data : emptyState;
+  // The first page of each account's activity and history is remembered (and warmed in the background), so
+  // opening Insights again, or for the first time after Schedule, shows what was read a moment ago while the
+  // read below re-checks it. Only an account never read yet shows the loading state.
+  const pageKey = (account: Account, mode: ReadMode) => activityPageKey({
+    userId, accountId: account.account_id, mode, today, zone, ownerGeneration: authOwner?.generation, epoch, grant: [account.grant_generation, account.provider_subject_sha256],
+  });
+  const pageKeyOf = useRef(pageKey); pageKeyOf.current = pageKey;
+  const remembered = useMemo<State>(() => {
+    if (result.key === identity) return emptyState;
+    const state: State = {};
+    for (const account of accountList) for (const mode of readModes) {
+      const page = rememberedActivityPage(pageKeyOf.current(account, mode));
+      if (page && account.connected) state[account.account_id] = { ...state[account.account_id], [mode]: sliceOf(page) };
+    }
+    return state;
+  }, [result.key, identity, accountList]);
+  const rememberedRef = useRef(remembered); rememberedRef.current = remembered;
+  const data = result.key === identity ? result.data : remembered;
   const read = useRef<AbortController | null>(null);
   const retryRead = useRef<((account: Account, modes: readonly ReadMode[]) => void) | null>(null);
 
@@ -106,14 +129,11 @@ export function CalendarInsightsActivity({
       inFlight.add(key);
       let slice = failedRead;
       try {
-        const value = await readCalendarActivity({
-          accountId, accountEmail: account.google_email, today, timeZone: zone,
-          getIdToken: inputs.current.getIdToken, signal: controller.signal, mode,
+        const value = await readActivityPage({
+          key: pageKeyOf.current(account, mode), accountId, accountEmail: account.google_email, today, zone, mode,
+          getIdToken: inputs.current.getIdToken, signal: controller.signal,
         });
-        slice = {
-          events: value.events, complete: value.complete, memoryComplete: value.memory_complete !== false,
-          next: value.next_offset, loaded: true, updateRequired: value.schedule_only === true,
-        };
+        slice = sliceOf(value);
       } catch (error) {
         if (error instanceof GoogleCalendarError && error.reasonCode === "calendar_insights_update_required") {
           slice = { ...failedRead, updateRequired: true };
@@ -123,7 +143,7 @@ export function CalendarInsightsActivity({
       }
       if (!isCurrent()) return;
       setResult(previous => {
-        const old = previous.key === identity ? previous.data : emptyState;
+        const old = previous.key === identity ? previous.data : rememberedRef.current;
         return { key: identity, data: { ...old, [accountId]: { ...old[accountId], [mode]: slice } } };
       });
     }
@@ -171,6 +191,8 @@ export function CalendarInsightsActivity({
   const open = useMemo(() => actions.filter(action => !action.done)
     .sort((a, b) => (a.due ?? "9999").localeCompare(b.due ?? "9999") || b.meetingDate.localeCompare(a.meetingDate)), [actions]);
   const titles = useMemo(() => new Map(rows.flatMap(row => row.actions.map(action => [action.id, row.event.title] as const))), [rows]);
+  // Steps due today count with those already past due: both are waiting on the owner now.
+  const dueToday = open.filter(action => action.due !== null && action.due <= today).length;
   const top = open[0];
   const next: NextStep | null = top ? { id: top.id, title: top.title, detail: [titles.get(top.id), dueWords(top.due, today)].filter(Boolean).join(" · ") || "Follow-up" } : null;
 
@@ -309,7 +331,7 @@ export function CalendarInsightsActivity({
   </>;
 
   return <>
-    <CalendarInsightsView zone={zone} next={next} nextBusy={busy === top?.id} followupsChecking={!followupsSettled} openCount={open.length}
+    <CalendarInsightsView zone={zone} next={next} nextBusy={busy === top?.id} followupsChecking={!followupsSettled} openCount={open.length} dueToday={dueToday}
       notesCount={rowsWith(rows, "notes").length} recordingsCount={rowsWith(rows, "recording").length} filesChecking={fileIndex.state === "loading"}
       week={week} groups={groups} shown={visible.length} total={filtered.length} query={query} expanded={expanded}
       historyChecking={historyLoading} canLoadEarlier={hasOlder} earlierBusy={historyBusy}
