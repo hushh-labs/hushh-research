@@ -6910,3 +6910,17 @@ async def test_location_add_to_circle_direct_helper_reports_skipped_and_zero_add
     assert partial_subj == {"name": "Priya Singh"}
     assert none_msg == "Couldn't add Priya Singh to Family right now."
     assert none_subj == {"name": "Priya Singh"}
+
+
+def test_owner_initiated_information_sharing_answers_without_searching_actions() -> None:
+    # QA R207-19: "share my preferences with <connection>" stalled while One
+    # searched for an action that does not exist. Owner-initiated sharing of
+    # stored information has no chat primitive; One answers at once instead.
+    from hushh_mcp.one_adk.skill_toolset import load_one_domain_skills
+
+    conn = next(
+        s.instructions for s in load_one_domain_skills() if s.name == "consent-and-connections"
+    )
+    assert "Owner-initiated sharing of their own stored information" in conn
+    assert "Do not search app actions" in conn
+    assert "propose_drive_share" in conn
