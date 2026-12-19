@@ -3,16 +3,16 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { CheckIcon, ChevronDownIcon } from "@/components/icons";
 import {
-  AndroidVaultRowIcon,
-  AppleVaultRowIcon,
   BrowserPasskeyRowIcon,
   FaceIdRowIcon,
   FingerprintProfileIcon,
   OtherDevicesRowIcon,
   PassphraseRowIcon,
   VaultRowIcon,
+  type AgentIconProps,
 } from "@/components/icons/agents";
 import { SettingsGroup, SettingsRow, SettingsDetailPanel } from "@/components/app-ui/settings-ui";
+import { AndroidIcon, AppleIcon } from "@/lib/morphy-ux/social-icons";
 import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
 import { cn } from "@/lib/utils";
 import type { VaultMethod, VaultWrapper } from "@/lib/services/vault-service";
@@ -23,6 +23,26 @@ import {
   type VaultMethodPlatform,
 } from "./vault-method-presentation";
 export { vaultMethodLabel } from "./vault-method-presentation";
+
+function AppleVaultRowIcon({ size = "1em", className, style }: AgentIconProps) {
+  const numericSize = typeof size === "number" ? size : 18;
+  return (
+    <AppleIcon
+      size={numericSize}
+      className={className ? `text-foreground ${className}` : "text-foreground"}
+      {...(style ? { style } : {})}
+    />
+  );
+}
+
+function AndroidVaultRowIcon({
+  size = "1em",
+  className,
+  color = "#3DDC84",
+}: AgentIconProps) {
+  const numericSize = typeof size === "number" ? size : 18;
+  return <AndroidIcon size={numericSize} color={color} className={className} />;
+}
 
 function resolveBrandRowIcon(brand: VaultMethodBrand) {
   switch (brand) {

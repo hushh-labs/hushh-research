@@ -28,6 +28,7 @@ import {
   PencilSimple,
   Phone,
   Play,
+  ScanSmiley,
   SealCheck,
   Siren,
   Tray,
@@ -38,7 +39,6 @@ import {
   type Icon,
 } from "@phosphor-icons/react";
 
-import { AndroidIcon, AppleIcon } from "@/lib/morphy-ux/social-icons";
 import { AccentedKeyIcon } from "../ui/accented-key-icon";
 import { AccentedShareNetworkIcon } from "../ui/accented-share-network-icon";
 
@@ -103,60 +103,7 @@ export const KeyRowIcon = AccentedKeyIcon;
 export const LockedRowIcon = createRowIcon(LockKey, ROW_TONE.indigo, "LockedRowIcon");
 export const BrowserPasskeyRowIcon = createRowIcon(Globe, ROW_TONE.sky, "BrowserPasskeyRowIcon");
 export const OtherDevicesRowIcon = createRowIcon(Devices, ROW_TONE.indigo, "OtherDevicesRowIcon");
-
-export function AppleVaultRowIcon({
-  size = "1em",
-  className,
-  style,
-}: AgentIconProps) {
-  const numericSize = typeof size === "number" ? size : 18;
-  return (
-    <AppleIcon
-      size={numericSize}
-      className={className ? `text-foreground ${className}` : "text-foreground"}
-      {...(style ? { style } : {})}
-    />
-  );
-}
-AppleVaultRowIcon.displayName = "AppleVaultRowIcon";
-
-export function AndroidVaultRowIcon({
-  size = "1em",
-  className,
-  color = "#3DDC84",
-}: AgentIconProps) {
-  const numericSize = typeof size === "number" ? size : 18;
-  return <AndroidIcon size={numericSize} color={color} className={className} />;
-}
-AndroidVaultRowIcon.displayName = "AndroidVaultRowIcon";
-
-export function FaceIdRowIcon({
-  size = "1em",
-  color = ROW_TONE.cobalt,
-  className,
-  ...props
-}: AgentIconProps) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke={color}
-      strokeWidth={1.85}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      aria-hidden="true"
-      focusable="false"
-      {...props}
-    >
-      <path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M4 16v2a2 2 0 0 0 2 2h2M16 20h2a2 2 0 0 0 2-2v-2" />
-      <path d="M9 10v1M15 10v1M12 10v3h-1M9.5 15.5a3.5 3.5 0 0 0 5 0" />
-    </svg>
-  );
-}
-FaceIdRowIcon.displayName = "FaceIdRowIcon";
+export const FaceIdRowIcon = createRowIcon(ScanSmiley, ROW_TONE.cobalt, "FaceIdRowIcon");
 
 // Sync, status and lifecycle
 export const SyncRowIcon = createRowIcon(ArrowsClockwise, ROW_TONE.sky, "SyncRowIcon");
