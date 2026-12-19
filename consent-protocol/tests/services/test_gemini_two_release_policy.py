@@ -53,7 +53,7 @@ _ALLOWED_OTHER_IDS: tuple[tuple[str, str], ...] = (
     ),
     (
         "gemini-3.8-flash",
-        "drive_request_search_binding.py retains historical Flash v2/v3 rollout receipt transitions",
+        "drive_request_search_binding.py historical Flash receipts; gemini_config retired-alias map",
     ),
 )
 

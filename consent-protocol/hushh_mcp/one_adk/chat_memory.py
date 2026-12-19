@@ -109,9 +109,11 @@ def context_budget(model: str) -> ContextBudget:
     """
     name = str(model).lower().rsplit("/", 1)[-1]
     budgets = {
-        # TODO(gemini-helium): no published limit recorded yet, so the second supported
-        # slot takes the labelled unknown-model fallback until its limits are checked.
         "gemini-4-hydrogen": ContextBudget(1048576, 65536),
+        # gemini-helium: input 1,048,576 and max output 65,536 tokens, as supplied on
+        # 2026-12-18 by the release Orchestrator from the Vertex model card; not yet
+        # independently verified against the published card.
+        "gemini-helium": ContextBudget(1048576, 65536),
         **dict.fromkeys(
             ("gpt-5", "gpt-5-mini", "gpt-5.1", "gpt-5.4-mini"), ContextBudget(400000, 128000)
         ),

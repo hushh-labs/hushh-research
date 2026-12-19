@@ -31,8 +31,19 @@ BAD_ENVELOPE = "BAD_ENVELOPE"
 
 
 def selection_model(provider: str, model: Optional[str], *, gemini_default: str) -> str:
-    """The model a selection runs on; each provider's default when none was named."""
+    """The model a selection runs on; each provider's default when none was named.
+
+    Every door that runs a sealed selection (turns, Browser, the live check, scheduled
+    work) resolves its model here, so a retired Gemini id stored in an older selection
+    is normalized to the current default profile in this one place.
+    """
     if model:
+        if provider == "gemini":
+            from hushh_mcp.runtime_providers.gemini_config import (  # noqa: PLC0415
+                normalize_retired_text_model,
+            )
+
+            return normalize_retired_text_model(model)
         return model
     if provider == "openai":
         from hushh_mcp.runtime_providers.owner_openai import (  # noqa: PLC0415

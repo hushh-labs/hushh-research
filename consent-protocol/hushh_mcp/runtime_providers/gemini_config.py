@@ -13,7 +13,11 @@ Unknown model ids pass through without acquiring this compatibility policy.
 
 from __future__ import annotations
 
+import logging
+import threading
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 # Default first, then the second slot. Exactly two ids; the policy test enforces it.
 SUPPORTED_GEMINI_TEXT_MODELS: tuple[str, ...] = ("gemini-4-hydrogen", "gemini-helium")
@@ -40,6 +44,35 @@ def _normalize_model(model: str | None) -> str:
 def is_supported_gemini_text_model(model: str | None) -> bool:
     """True only for the two supported releases (bare or ``models/``-prefixed)."""
     return _normalize_model(model) in _SUPPORTED_MODEL_NAMES
+
+
+# Retired text ids a stored owner configuration may still name, mapped to the current
+# default profile. A retired id maps to the default, never to the newer second slot:
+# gemini-helium is unbenchmarked and must not reach people through normalization.
+RETIRED_GEMINI_TEXT_MODEL_ALIASES: dict[str, str] = {
+    "gemini-3.8-flash": "gemini-4-hydrogen",
+}
+_NORMALIZATIONS_LOGGED: set[tuple[str, str]] = set()
+_NORMALIZATIONS_LOCK = threading.Lock()
+
+
+def normalize_retired_text_model(model: str) -> str:
+    """Map a retired Gemini text id (bare or ``models/``) to the default; else unchanged.
+
+    Logged once per process for each retired id, with only the old and new model ids.
+    """
+    replacement = RETIRED_GEMINI_TEXT_MODEL_ALIASES.get(
+        _normalize_model(model).removeprefix("models/")
+    )
+    if replacement is None:
+        return model
+    key = (_normalize_model(model), replacement)
+    with _NORMALIZATIONS_LOCK:
+        first = key not in _NORMALIZATIONS_LOGGED
+        _NORMALIZATIONS_LOGGED.add(key)
+    if first:
+        logger.warning("gemini_config.retired_model_normalized from=%s to=%s", key[0], replacement)
+    return replacement
 
 
 # Deprecated alias, kept for tests/test_fleet_text_model_switch.py (outside this change's
