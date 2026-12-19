@@ -53,13 +53,20 @@ const PURE_EPHEMERAL_ACK_RE =
 const TRANSIENT_CONNECTOR_OR_BROWSER_QUERY_RE =
   /^(?:what(?:'s|\s+is)\s+on\s+my\s+calendar|check\s+my\s+(?:calendar|mail|email|gmail|drive|schedule|inbox)|show\s+(?:me\s+)?my\s+(?:calendar|schedule|emails?|inbox)|is\s+(?:my\s+|our\s+)?(?:gmail|calendar|drive|plaid|stripe)\s+connected|can\s+i\s+add\s+(?:one\s+more|another)\s+account|(?:let'?s\s+)?connect\s+(?:to\s+)?(?:gmail|calendar|drive|plaid|stripe)|(?:let'?s\s+)?(?:open|go\s+to)\s+[a-z0-9.-]+\.[a-z]{2,})[?.!\s]*$/i;
 
+export const EXPLICIT_MEMORY_DELETE_CUE_RE =
+  /\b(?:forget|(?:delete|remove|erase)(?: [\w'-]+){0,6} (?:from (?:my |your )?(?:memory|memories|wiki|notes|profile)|(?:memory|memories|fact|facts|note|notes|preference|preferences|detail|details|profile|wiki|record|records|entry|entries)|that i |what you (?:know|saved|remember))|(?:delete|remove|erase) (?:that|this|it|my (?:saved |stored )?[\w'-]+)|clear(?: [\w'-]+){0,4} (?:memory|memories|saved|stored|fact|facts|note|notes|preference|preferences|profile|wiki|history|everything|from (?:my |your )?(?:memory|memories|profile|wiki|notes)))\b/i;
+
+export function hasExplicitMemoryOrDeleteAsk(text: string): boolean {
+  return hasExplicitMemoryAsk(text) || EXPLICIT_MEMORY_DELETE_CUE_RE.test(text);
+}
+
 function isEphemeralZeroFactBatch(messages: readonly ChatMemoryMessage[]): boolean {
   const userMessages = messages.filter((m) => m.role === "user");
   if (userMessages.length === 0) return true;
   return userMessages.every((msg) => {
     const text = msg.content.trim();
     if (!text) return true;
-    if (hasExplicitMemoryAsk(text)) return false;
+    if (hasExplicitMemoryOrDeleteAsk(text)) return false;
     if (PURE_EPHEMERAL_ACK_RE.test(text)) return true;
     if (text.length <= 96 && TRANSIENT_CONNECTOR_OR_BROWSER_QUERY_RE.test(text)) return true;
     return false;
@@ -198,7 +205,14 @@ export function createChatMemoryRuntime(deps: {
     } else version = await SecureDurableResourceService.version(session.userId, RESOURCE);
     loaded = true;
     if (pending.messages.length > 0 && !timer && !running) {
-      scheduleIdle();
+      const hasExplicit = pending.messages.some(
+        (message) => message.role === "user" && !message.consentDerived && hasExplicitMemoryOrDeleteAsk(message.content),
+      );
+      if (hasExplicit) {
+        void trigger("remember").catch(() => undefined);
+      } else {
+        scheduleIdle();
+      }
     }
   };
   const loadMemory = async (forceRefresh = false) => {
@@ -268,14 +282,14 @@ export function createChatMemoryRuntime(deps: {
         (message) =>
           message.role === "user" &&
           !message.consentDerived &&
-          hasExplicitMemoryAsk(message.content),
+          hasExplicitMemoryOrDeleteAsk(message.content),
       );
       if (explicitAsk) {
         if (timer) {
           clearTimeout(timer);
           timer = undefined;
         }
-        void trigger("idle").catch(() => undefined);
+        void trigger("remember").catch(() => undefined);
       } else {
         scheduleIdle();
         if (tokenCount(await resolveFormat()) >= (deps.tokenThreshold ?? CHAT_MEMORY_TOKEN_THRESHOLD)) void trigger("tokens").catch(() => undefined);
@@ -599,6 +613,35 @@ export function createChatMemoryRuntime(deps: {
     return running;
   }
 
+  async function hydrateAndFlush(): Promise<boolean> {
+    if (disposed) return false;
+    await enqueue(initialize);
+    if (!current() || pending.messages.length === 0) return false;
+    const hasExplicit = pending.messages.some(
+      (message) => message.role === "user" && !message.consentDerived && hasExplicitMemoryOrDeleteAsk(message.content),
+    );
+    return trigger(hasExplicit ? "remember" : "switch");
+  }
+
+  async function flush(reason: ChatMemoryTrigger = "remember"): Promise<boolean> {
+    if (disposed) return false;
+    await serial.catch(() => undefined);
+    if (running) {
+      await running.catch(() => undefined);
+    }
+    if (!current()) return false;
+    if (pending.messages.length === 0) return false;
+    return trigger(reason);
+  }
+
+  async function waitForCommit(): Promise<void> {
+    await serial.catch(() => undefined);
+    while (running) {
+      await running.catch(() => undefined);
+      await serial.catch(() => undefined);
+    }
+  }
+
   function clear(): void {
     disposed = true;
     rewriteAbort?.abort(); rewriteAbort = null;
@@ -609,5 +652,5 @@ export function createChatMemoryRuntime(deps: {
     timer = undefined; bound = null; loaded = false; pending = emptyPending(); rerun = false; pendingReason = "idle";
   }
   return { registerSnapshot, withdrawConversation, peekPendingMessages, recordUsage, trigger, activity: () => scheduleIdle(), clear,
-    applyOwnerInstruction };
+    applyOwnerInstruction, hydrateAndFlush, flush, waitForCommit };
 }

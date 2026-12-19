@@ -75,4 +75,68 @@ describe("the sandbox's copy of memory.md", () => {
     await first;
     expect(ownerPodRequest).toHaveBeenCalledOnce();
   });
+
+  it("retries transient 502/503/504 and network failures with exponential backoff until the restarted pod accepts the write", async () => {
+    vi.useFakeTimers();
+    try {
+      ownerPodRequest
+        .mockRejectedValueOnce(new Error("network reset"))
+        .mockResolvedValueOnce(reply(502))
+        .mockResolvedValueOnce(reply(504))
+        .mockResolvedValueOnce(reply(200));
+
+      const pending = save("after-delete");
+      await vi.runAllTimersAsync();
+      await pending;
+
+      expect(ownerPodRequest).toHaveBeenCalledTimes(4);
+      // Now stored: identical text does not resend.
+      await save("after-delete");
+      expect(ownerPodRequest).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("re-enqueues via deferred retry when a pod restart outlasts immediate attempts", async () => {
+    vi.useFakeTimers();
+    try {
+      ownerPodRequest
+        .mockResolvedValueOnce(reply(503))
+        .mockResolvedValueOnce(reply(503))
+        .mockResolvedValueOnce(reply(503))
+        .mockResolvedValueOnce(reply(503))
+        .mockResolvedValueOnce(reply(200));
+
+      const initial = save("durable-after-restart");
+      await vi.advanceTimersByTimeAsync(3_000);
+      await initial;
+      expect(ownerPodRequest).toHaveBeenCalledTimes(4);
+
+      // Deferred retry fires once pod finishes restarting and converges the write.
+      await vi.advanceTimersByTimeAsync(15_500);
+      expect(ownerPodRequest).toHaveBeenCalledTimes(5);
+      await save("durable-after-restart");
+      expect(ownerPodRequest).toHaveBeenCalledTimes(5);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("immediately wakes retry backoff when a newer delete or save supersedes an older failing copy", async () => {
+    vi.useFakeTimers();
+    try {
+      ownerPodRequest
+        .mockResolvedValueOnce(reply(503))
+        .mockResolvedValueOnce(reply(200));
+
+      const first = save("old-fact");
+      await vi.waitFor(() => expect(ownerPodRequest).toHaveBeenCalledTimes(1));
+      const second = save("fact-deleted");
+      await Promise.all([first, second]);
+      expect(sent().map(([, , body]) => body.markdown)).toEqual(["old-fact", "fact-deleted"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

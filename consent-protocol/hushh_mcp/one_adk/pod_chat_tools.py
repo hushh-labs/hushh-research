@@ -263,6 +263,33 @@ async def list_chats(
     }
 
 
+async def _resolve_deletion_fence(owner_id: str) -> Any:
+    """Resolve the owner's memory deletion fence so search_chats never resurrects deleted facts."""
+    import asyncio
+    import os
+
+    from hushh_mcp.services.pod_memory_document import (
+        get_cached_deletion_fence,
+        load_memory_deletion_fence,
+    )
+
+    cached = get_cached_deletion_fence(owner_user_id=owner_id)
+    if cached is not None:
+        return cached
+    hushh_id = (os.environ.get("HUSSH_ID") or "").strip()
+    if not hushh_id:
+        return None
+    try:
+        from hushh_mcp.services.pod_memory_service import _resolve_log
+
+        log = await asyncio.to_thread(_resolve_log)
+        if log is None:
+            return None
+        return await load_memory_deletion_fence(log, hushh_id=hushh_id, owner_user_id=owner_id)
+    except Exception:  # noqa: BLE001 - fence load failure never breaks search when no pod log exists
+        return None
+
+
 async def search_chats(
     query: str,
     tool_context: ToolContext,
@@ -282,6 +309,7 @@ async def search_chats(
     bounded_limit = max(1, min(int(limit or 10), 20))
     folded = clean_query.casefold()
     current_id = str(tool_context.state.get("hussh:conversation_id") or "")
+    deletion_fence = await _resolve_deletion_fence(access.owner_id)
 
     response = await access.sessions.list_sessions(app_name=_ONE_APP_NAME, user_id=access.owner_id)
     sessions = sorted(
@@ -293,7 +321,12 @@ async def search_chats(
     for session in sessions:
         if len(matches) >= bounded_limit:
             break
-        rows = _visible_chat_rows(session, session.events)
+        raw_rows = _visible_chat_rows(session, session.events)
+        rows = (
+            [row for row in raw_rows if not deletion_fence.matches_text(row["text"])]
+            if deletion_fence is not None
+            else raw_rows
+        )
         summary = _session_summary(session, current_id=current_id, access=access, rows=rows)
         matched_excerpt = ""
         matched_message_id: str | None = None
@@ -303,8 +336,14 @@ async def search_chats(
                 matched_excerpt = _excerpt(text, clean_query)
                 matched_message_id = row["id"]
                 break
-        title_hit = folded in str(summary["title"]).casefold()
-        category_hit = folded in str(summary["category"]).casefold()
+        title_text = str(summary["title"] or "")
+        category_text = str(summary["category"] or "")
+        title_hit = folded in title_text.casefold() and (
+            deletion_fence is None or not deletion_fence.matches_text(title_text)
+        )
+        category_hit = folded in category_text.casefold() and (
+            deletion_fence is None or not deletion_fence.matches_text(category_text)
+        )
         if matched_excerpt or title_hit or category_hit:
             matches.append(
                 {

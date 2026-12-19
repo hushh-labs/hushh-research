@@ -13,11 +13,47 @@ import { ApiService } from "@/lib/services/api-service";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 const TIMEOUT_MS = 10_000;
+const RETRY_DELAYS_MS = [200, 600, 1_400] as const;
+const DEFERRED_RETRY_MS = 15_000;
 
 type Copy = { markdown: string; updatedAt: string };
-type Sync = { current: () => boolean; running: Promise<void> | null; wanted: Copy | null; stored: string | null };
+type Sync = {
+  current: () => boolean;
+  running: Promise<void> | null;
+  wanted: Copy | null;
+  stored: string | null;
+  retryTimer: ReturnType<typeof setTimeout> | null;
+  wakeSleep: (() => void) | null;
+};
 // Only one signed-in owner can save in this browser context.
 let sync: (Sync & { userId: string }) | null = null;
+
+function isRetryableFailure(response: Response | null): boolean {
+  if (!response) return true;
+  return response.status === 408 || response.status === 429 || response.status >= 500;
+}
+
+function clearDeferredRetry(state: Sync): void {
+  if (state.retryTimer !== null) {
+    clearTimeout(state.retryTimer);
+    state.retryTimer = null;
+  }
+}
+
+function interruptibleSleep(state: Sync, ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (state.wakeSleep === finish) state.wakeSleep = null;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    state.wakeSleep = finish;
+  });
+}
 
 async function put(state: Sync, body: { markdown: string | null; updatedAt: string }): Promise<Response> {
   return ApiService.ownerPodRequest("memory/document", {
@@ -28,22 +64,71 @@ async function put(state: Sync, body: { markdown: string | null; updatedAt: stri
   }, false, undefined, undefined, state.current);
 }
 
+async function putWithRetry(
+  state: Sync,
+  body: { markdown: string | null; updatedAt: string },
+  options: { stopOnSupersede?: boolean } = {},
+): Promise<{ response: Response | null; superseded: boolean }> {
+  let response: Response | null = null;
+  for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
+    if (!state.current()) return { response: null, superseded: false };
+    if (options.stopOnSupersede && state.wanted !== null) {
+      return { response: null, superseded: true };
+    }
+    response = await put(state, body).catch(() => null);
+    if (response?.ok || !isRetryableFailure(response)) {
+      return { response, superseded: false };
+    }
+    if (attempt < RETRY_DELAYS_MS.length && state.current()) {
+      if (options.stopOnSupersede && state.wanted !== null) {
+        return { response: null, superseded: true };
+      }
+      await interruptibleSleep(state, RETRY_DELAYS_MS[attempt]!);
+      if (options.stopOnSupersede && state.wanted !== null) {
+        return { response: null, superseded: true };
+      }
+    }
+  }
+  return { response, superseded: false };
+}
+
+function scheduleDeferredRetry(state: Sync, copy: Copy): void {
+  clearDeferredRetry(state);
+  if (!state.current()) return;
+  if (!state.wanted) state.wanted = copy;
+  state.retryTimer = setTimeout(() => {
+    state.retryTimer = null;
+    if (!state.current() || !state.wanted) return;
+    state.running ??= drain(state).finally(() => { state.running = null; });
+  }, DEFERRED_RETRY_MS);
+}
+
 async function drain(state: Sync): Promise<void> {
+  clearDeferredRetry(state);
   while (state.wanted && state.current()) {
     const copy = state.wanted;
     state.wanted = null;
     if (copy.markdown === state.stored) continue;
-    const response = await put(state, copy).catch(() => null);
+    const { response, superseded } = await putWithRetry(state, copy, { stopOnSupersede: true });
+    if (superseded) continue;
     if (response?.ok) {
       // A newer copy is already there: not this text, so a later save still sends it.
       const answer = await response.json().catch(() => null) as { stored?: unknown } | null;
       if (answer?.stored !== false) state.stored = copy.markdown;
+    } else if (response?.status === 422 && state.current()) {
+      // The sandbox refused this text (it looks like it holds a secret). An older
+      // copy could still name something the owner has removed, so clear it with retries.
+      await putWithRetry(state, { markdown: null, updatedAt: copy.updatedAt });
+    } else if (isRetryableFailure(response) && state.current()) {
+      // Pod stayed unavailable across bounded retries (e.g. cold restart): re-enqueue
+      // so the latest save or delete durably converges once the pod comes back.
+      if (!state.wanted) {
+        scheduleDeferredRetry(state, copy);
+        return;
+      }
     }
-    // The sandbox refused this text (it looks like it holds a secret). An older
-    // copy could still name something the owner has removed, so clear it.
-    else if (response?.status === 422 && state.current())
-      await put(state, { markdown: null, updatedAt: copy.updatedAt }).catch(() => null);
-    // Anything else (asleep, an older agent): the next save or chat sends it again.
+    // Non-retryable client refusal (e.g. 404 on older agent): leave stored unset so
+    // a future save/chat can try again without spinning.
   }
 }
 
@@ -51,16 +136,23 @@ export function syncMemoryDocumentToPod(input: { userId: string; markdown: strin
   const principal = snapshotValidatedAuthSessionPrincipal();
   if (!principal || principal.ownerId !== input.userId) return Promise.resolve();
   if (sync?.userId !== input.userId || !sync.current()) {
+    if (sync) {
+      clearDeferredRetry(sync);
+      sync.wakeSleep?.();
+    }
     const epoch = snapshotVaultSessionEpoch();
     sync = {
-      userId: input.userId, running: null, wanted: null, stored: null,
+      userId: input.userId, running: null, wanted: null, stored: null, retryTimer: null, wakeSleep: null,
       current: () => isFirebaseSessionOwnerCurrent(principal) && isVaultSessionEpochCurrent(epoch),
     };
   }
   const state = sync;
   if (!state.current()) return Promise.resolve();
+  clearDeferredRetry(state);
   // A memory never saved yet has no date: any later save must win over it.
   state.wanted = { markdown: input.markdown, updatedAt: input.updatedAt ?? new Date(0).toISOString() };
+  // Wake any in-flight retry backoff immediately so the newer save/delete takes over.
+  state.wakeSleep?.();
   state.running ??= drain(state).finally(() => { state.running = null; });
   return state.running;
 }

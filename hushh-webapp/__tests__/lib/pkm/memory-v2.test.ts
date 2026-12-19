@@ -159,4 +159,57 @@ describe("rewrite safety check", () => {
       "family", "# Family\n\n- Date of birth: 2005-09-09", { folder: "relationships" });
     expect(readLabelledSoulFacts(doc).get("date of birth")?.value).toBe("1999-02-03");
   });
+
+  it("honors explicit delete instructions on hand-edited pages even without verbatim ownerRequests", () => {
+    const removedMumbai = base().replace("\n- Lives in Mumbai", "");
+    const verdict = validateMemoryV2Rewrite({
+      previous: base(),
+      proposed: removedMumbai,
+      mode: "chat",
+      ownerText: ["Please delete that I live in Mumbai from my memory."],
+      ownerRequests: [{ page: "career", action: "remove", quote: "delete mumbai from memory" }],
+      now,
+    });
+    expect(verdict.ok).toBe(true);
+    if (!verdict.ok) return;
+    expect(verdict.restoredPages).toEqual([]);
+    expect(verdict.changedPages).toContain("career");
+    expect(verdict.markdown).not.toContain("Lives in Mumbai");
+    expect(verdict.markdown).toContain("Wants to build AI tools");
+  });
+
+  it("fails closed instead of silently resurrecting lines when explicit edit or delete targets an unverified hand-edited page", () => {
+    const removedMumbai = base().replace("\n- Lives in Mumbai", "");
+    const chatUnverified = validateMemoryV2Rewrite({
+      previous: base(),
+      proposed: removedMumbai,
+      mode: "chat",
+      ownerText: ["Please delete my favorite snack from memory"],
+      now,
+    });
+    expect(chatUnverified).toEqual({ ok: false, reason: "unverified_owner_page_edit:career" });
+
+    const editUnverified = validateMemoryV2Rewrite({
+      previous: base(),
+      proposed: withoutCareer(),
+      mode: "edit",
+      ownerText: ["Update my swimming routine"],
+      now,
+    });
+    expect(editUnverified).toEqual({ ok: false, reason: "unverified_page_removal:career" });
+  });
+
+  it("allows explicit clear/delete requests to shrink a large document without size_collapsed", () => {
+    const large = base().replace("- Runs daily", Array.from({ length: 120 }, (_, i) => `- Health log item ${i}: steady progress`).join("\n"));
+    const verdict = validateMemoryV2Rewrite({
+      previous: large,
+      proposed: base(),
+      mode: "chat",
+      ownerText: ["Please clear all my health notes from memory."],
+      now,
+    });
+    expect(verdict.ok).toBe(true);
+    if (!verdict.ok) return;
+    expect(verdict.markdown).not.toContain("Health log item 0");
+  });
 });

@@ -11,6 +11,7 @@ import os
 import secrets
 import socket
 import threading
+import time
 from collections.abc import Generator
 from pathlib import Path
 from typing import Any
@@ -45,6 +46,30 @@ def _free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", 0))
         return int(sock.getsockname()[1])
+
+
+def _edge_bearer(owner: str, *, role: str = "app") -> str:
+    claims = {
+        "sid": f"pss_{owner}",
+        "hushh_id": owner,
+        "user_id": f"uid_{owner}",
+        "subject_id": "tdv_1",
+        "role": role,
+        "scopes": ["pkm.read"],
+        "version": 1,
+        "epoch": 1,
+        "iat": int(time.time()),
+        "exp": int(time.time()) + 3600,
+    }
+    body = (
+        base64.urlsafe_b64encode(
+            json.dumps(claims, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        )
+        .decode("ascii")
+        .rstrip("=")
+    )
+    mac = base64.urlsafe_b64encode(b"\xaa" * 32).decode("ascii").rstrip("=")
+    return f"Bearer pst1.{body}.{mac}"
 
 
 @pytest.fixture(autouse=True)
@@ -431,7 +456,7 @@ async def test_edge_gateway_http_ws_continuity_internal_block_and_reaper(
             async with websockets.connect(
                 ws_uri,
                 open_timeout=5.0,
-                additional_headers={"Authorization": "Bearer pst1.synthetic.test"},
+                additional_headers={"Authorization": _edge_bearer("owner_alice", role="device")},
             ) as ws:
                 await ws.send("ping-from-puppy")
                 echoed = json.loads(await ws.recv())
@@ -611,7 +636,7 @@ async def test_edge_gateway_refuses_private_meeting_file_doors_for_every_pod_whi
         await _wait_for_gateway_start(gw_server)
         async with httpx.AsyncClient(timeout=10.0) as client:
             # On: the request reaches the owner's pod, which is claimed for it.
-            await client.post(door, json={})
+            await client.post(door, json={}, headers={"Authorization": _edge_bearer("owner_flag")})
             assert claim_client.counter == 1
             # Off at the gateway: the same, already active pod is no longer reachable on these doors.
             manager.private_meeting_files_enabled = False
@@ -804,7 +829,10 @@ async def test_edge_gateway_cors_sse_sentinel_storage_activation_and_waking(
             # 3. SSE streams cleanly
             sse = await client.post(
                 f"{base_http}/u/owner_cors/api/one/turn/stream",
-                headers={"Origin": "https://dev.one.hussh.ai"},
+                headers={
+                    "Origin": "https://dev.one.hussh.ai",
+                    "Authorization": _edge_bearer("owner_cors"),
+                },
             )
             assert sse.status_code == 200
             assert "event: token" in sse.text and "event: done" in sse.text

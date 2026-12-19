@@ -104,8 +104,8 @@ from hushh_mcp.one_adk.pod_chat_tool_admission import (
 )
 from hushh_mcp.one_adk.pod_chat_transport import (
     attach_pod_chat_frames,
-    mark_turn_stopping,
-    stop_preparing_turn,
+    conversation_owned_by_other,
+    stop_active_turn,
     subscribe_owner_run_events,
     turn_is_preparing,
 )
@@ -1134,15 +1134,26 @@ async def attach_agent_turn_stream(
 
 @router.post("/runs/{conversation_id}/stop")
 async def stop_agent_turn(conversation_id: str, owner: PodChatContext = Depends(owner_context)):
-    """End the running turn at its next step; queued messages come back unsent."""
+    """Cancel an active running or preparing turn and settle it promptly; idempotent when idle."""
     settlement = queued_input_registry.request_stop(owner.owner, conversation_id)
-    if settlement is None:
-        stopped = stop_preparing_turn(
-            owner.owner, conversation_id
-        ) or queued_input_registry.has_settled_conversation(owner.owner, conversation_id)
-        return {"stopped": stopped, "returned": []}
-    mark_turn_stopping(owner.owner, conversation_id)
-    return {"stopped": True, "returned": list(settlement.returned)}
+    if settlement is not None:
+        transport_status = await stop_active_turn(owner.owner, conversation_id, cancel_active=True)
+        reason = "settling" if transport_status == "settling" else "cancelled"
+        return {
+            "stopped": True,
+            "returned": list(settlement.returned),
+            "reason": reason,
+        }
+    transport_status = await stop_active_turn(owner.owner, conversation_id, cancel_active=False)
+    if transport_status in ("cancelled", "settling"):
+        return {"stopped": True, "returned": [], "reason": transport_status}
+    if queued_input_registry.has_settled_conversation(owner.owner, conversation_id):
+        return {"stopped": True, "returned": [], "reason": "already_idle"}
+    if conversation_owned_by_other(
+        owner.owner, conversation_id
+    ) or queued_input_registry.has_other_owner_conversation(owner.owner, conversation_id):
+        return {"stopped": False, "returned": [], "reason": "not_owner"}
+    return {"stopped": True, "returned": [], "reason": "already_idle"}
 
 
 # ── Ratings: ids and two closed enums, stored in this pod (pod_message_feedback) ──
