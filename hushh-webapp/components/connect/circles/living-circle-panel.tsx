@@ -135,21 +135,21 @@ export function LivingCirclePanel({
           tabSetId={peopleViewId} options={[{ value: "all", label: "All connections" }, { value: "selected", label: `Selected (${selectedUserIds.size})` }]} />
       </TaskSurfaceToolbar>
       <TaskSurfaceBody role="tabpanel" id={`top-shell-${peopleViewId}-panel-${peopleView}`} aria-labelledby={`top-shell-${peopleViewId}-tab-${peopleView}`}>
-        {error ? <div className="flex items-center justify-between gap-3 py-3" role="status"><p className="text-sm text-muted-foreground">{error}</p><Button type="button" variant="text" size="compact" onClick={onRetry}>Retry</Button></div> : null}
-        {loading && !candidates.length && peopleView === "all" ? <p className="py-4 text-sm text-muted-foreground">Loading connections…</p>
-          : remainingCapacity <= 0 ? <p className="py-4 text-sm text-muted-foreground">This circle is full.</p>
+        {error ? <div className="flex items-center justify-between gap-3 py-3" role="status"><p className="text-[12px] text-muted-foreground">{error}</p><Button type="button" variant="text" size="compact" className="min-h-11" onClick={onRetry}>Retry</Button></div> : null}
+        {loading && !candidates.length && peopleView === "all" ? <p className="py-4 text-[12px] text-muted-foreground">Loading connections…</p>
+          : remainingCapacity <= 0 ? <p className="py-4 text-[12px] text-muted-foreground">This circle is full.</p>
           : visiblePeople.length ? visiblePeople.map(person => <SheetPersonRow key={person.userId}
             avatar={<ConnectionPersonAvatar userId={person.userId} size="compact" className="!size-9" photoUrl={person.photoUrl} label={connectPersonName(person)} verified={person.isRia} fromContacts={person.connectedFromContacts} />}
             name={connectPersonName(person)} detail={<CirclePersonSelectionDetail person={person} />} checked={selectedUserIds.has(person.userId)}
             onCheckedChange={() => onAdd(person.userId)}
             disabled={submitting || (!selectedUserIds.has(person.userId) && selectedUserIds.size >= selectionLimit)}
             label={`Add ${connectPersonName(person)} to ${circleName}`} />)
-          : !error ? <p className="py-4 text-sm text-muted-foreground">{peopleView === "selected" ? "No people selected." : searchQuery.trim() ? "No matching connections." : "No connections available to add."}</p> : null}
-        {peopleView === "all" && hasMore && !loading && !error && remainingCapacity > 0 ? <Button type="button" variant="text" size="compact" className="my-3 w-full" disabled={loadingMore} onClick={onLoadMore}>{loadingMore ? "Loading…" : "Load more connections"}</Button> : null}
+          : !error ? <p className="py-4 text-[12px] text-muted-foreground">{peopleView === "selected" ? "No people selected." : searchQuery.trim() ? "No matching connections." : "No connections available to add."}</p> : null}
+        {peopleView === "all" && hasMore && !loading && !error && remainingCapacity > 0 ? <Button type="button" variant="text" size="compact" className="my-3 min-h-11 w-full" disabled={loadingMore} onClick={onLoadMore}>{loadingMore ? "Loading…" : "Load more connections"}</Button> : null}
       </TaskSurfaceBody>
       <TaskSurfaceFooter>
         <SheetCount>{selectedUserIds.size} selected</SheetCount>
-        <Button type="button" size="compact" onClick={onSubmit} disabled={submitting || Boolean(error) || !selectedUserIds.size || selectedUserIds.size > selectionLimit}>{submitting ? "Adding people…" : "Add people"}</Button>
+        <Button type="button" size="compact" className="min-h-11" onClick={onSubmit} disabled={submitting || Boolean(error) || !selectedUserIds.size || selectedUserIds.size > selectionLimit}>{submitting ? "Adding people…" : "Add people"}</Button>
       </TaskSurfaceFooter>
     </section>
   );
@@ -281,7 +281,7 @@ export function LivingCirclePanel({
           {draggingMemberId || overRemoveZone ? (
             <div
               data-testid="connect-circle-remove-banner"
-              className="mb-4 flex items-center justify-center gap-2 rounded-[var(--app-card-radius-compact)] border border-dashed border-[color:var(--app-destructive-border)] bg-[color:var(--app-destructive-tint)] px-4 py-3 text-sm font-medium text-destructive transition-[background-color,border-color] duration-150"
+              className="mb-4 flex items-center justify-center gap-2 rounded-[var(--app-card-radius-compact)] border border-dashed border-[color:var(--app-destructive-border)] bg-[color:var(--app-destructive-tint)] px-4 py-3 text-[12px] font-medium text-destructive transition-[background-color,border-color] duration-150"
             >
               <Trash2 inheritColor className="size-4 shrink-0" aria-hidden="true" />
               <span>{overRemoveZone ? "Release to remove from circle" : "Drag down here to remove from circle"}</span>
@@ -302,6 +302,7 @@ export function LivingCirclePanel({
                     type="button"
                     variant="text"
                     size="compact"
+                    className="min-h-11"
                     onClick={() => {
                       if (expanded) onSearchChange("");
                       setExpanded(!expanded);
@@ -326,7 +327,7 @@ export function LivingCirclePanel({
               {error ? (
                 <div className="mt-4 flex items-center gap-3" role="status">
                   <p data-profile-role="description" className="ui-text-row-description text-[color:var(--app-secondary-label)]">{error}</p>
-                  <Button type="button" variant="outline" size="compact" onClick={onRetry}>Retry</Button>
+                  <Button type="button" variant="outline" size="compact" className="min-h-11" onClick={onRetry}>Retry</Button>
                 </div>
               ) : null}
               {loading && !candidates.length ? (
@@ -353,7 +354,7 @@ export function LivingCirclePanel({
                       </span>
                       <button
                         type="button"
-                        className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1 rounded-full px-2 text-sm font-semibold text-[color:var(--app-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] disabled:opacity-50"
+                        className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1 rounded-full px-2 text-[12px] font-semibold text-[color:var(--app-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] disabled:opacity-50"
                         onClick={() => onAdd(person.userId)}
                         disabled={submitting || (!selectedUserIds.has(person.userId) && selectedUserIds.size >= selectionLimit)}
                         aria-pressed={selectedUserIds.has(person.userId)}

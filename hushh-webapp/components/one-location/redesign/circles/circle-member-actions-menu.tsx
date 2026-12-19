@@ -147,7 +147,7 @@ export const MEMBER_ACTIONS_MENU_ITEM_CLASSNAME =
 /** Optional profile/message actions fill the sheet's padded width; Cancel and
  *  the removal confirmation retain their existing 244px measure. */
 export const MEMBER_ACTIONS_SHEET_ITEM_CLASSNAME =
-  "flex min-h-[52px] w-full items-center gap-3 px-4 py-3 text-left text-[17px] font-normal leading-[22px] transition-colors hover:bg-[color:var(--app-neutral-fill)] focus-visible:bg-[color:var(--app-neutral-fill)] active:bg-[color:var(--app-neutral-fill)] disabled:opacity-60";
+  "flex min-h-[52px] w-full items-center gap-3 px-4 py-3 text-left text-[14px] font-normal leading-[20px] transition-colors hover:bg-[color:var(--app-neutral-fill)] focus-visible:bg-[color:var(--app-neutral-fill)] active:bg-[color:var(--app-neutral-fill)] disabled:opacity-60";
 
 export const MEMBER_ACTIONS_SHEET_CTA_CLASSNAME =
   "mx-auto w-full max-w-[244px]";
@@ -319,10 +319,10 @@ export function CircleMemberActionsMenu({
 
             {sheetConfirmingRemove ? (
               <div className="px-4 pt-2">
-                <DrawerTitle className="text-[17px] leading-[22px]">
+                <DrawerTitle className="text-[16px] leading-[22px]">
                   {memberRemoveConfirmTitle(displayName)}
                 </DrawerTitle>
-                <DrawerDescription className="mt-1 text-[15px] leading-5 text-[color:var(--app-secondary-label)]">
+                <DrawerDescription className="mt-1 text-[12px] leading-[18px] text-[color:var(--app-secondary-label)]">
                   {memberRemoveConfirmDescription(displayName)}
                 </DrawerDescription>
                 <div

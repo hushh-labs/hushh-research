@@ -86,7 +86,7 @@ export function CircleDiscoveryCardBody({ model }: { model: CircleDiscoveryCardM
             type="button"
             variant="plain"
             size="compact"
-            className={styles.quietAction}
+            className={`min-h-11 ${styles.quietAction}`}
             onClick={restore}
           >
             Restore hidden

@@ -163,8 +163,8 @@ export function ImageAttachmentPreview({ file, disabled, onRemove, onValidity, o
     <div className="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-muted">
       {preview?.file === file && !failed ? <img src={preview.url} alt="Image ready to send" className="h-full w-full object-cover" onLoad={(event) => { onThumbnail?.(file, createChatImageThumbnail(event.currentTarget)); onValidity(file, true); }} onError={() => { setFailed(true); onValidity(file, false); }} /> : <ImageIcon className="size-5 text-muted-foreground" aria-hidden="true" />}
     </div>
-    <div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{file.name}</p>
-      <p className="mt-0.5 text-xs text-muted-foreground">{failed ? "Choose another image" : "Image ready to send"}</p></div>
+    <div className="min-w-0 flex-1"><p className="truncate text-[14px] font-medium">{file.name}</p>
+      <p className="mt-0.5 text-[12px] text-muted-foreground">{failed ? "Choose another image" : "Image ready to send"}</p></div>
     <ShellActionSurface className="size-11" aria-label="Remove attached image" disabled={disabled} onClick={onRemove}><X className="size-4" /></ShellActionSurface>
   </div>;
 }
@@ -172,7 +172,7 @@ export function ImageAttachmentPreview({ file, disabled, onRemove, onValidity, o
 export function FileAttachmentPreview({ file, disabled, onRemove }: { file: File; disabled: boolean; onRemove: () => void }) {
   return <div aria-label="Attached file preview" className="flex min-w-0 items-center gap-3 pb-3">
     <div className="flex size-14 shrink-0 items-center justify-center rounded-xl bg-muted"><FileText aria-hidden="true" className="size-6" /></div>
-    <div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{file.name}</p><p className="text-xs text-muted-foreground">{file.type.startsWith("video/") ? "Video" : "Document"} ready to send</p></div>
+    <div className="min-w-0 flex-1"><p className="truncate text-[14px] font-medium">{file.name}</p><p className="text-[12px] text-muted-foreground">{file.type.startsWith("video/") ? "Video" : "Document"} ready to send</p></div>
     <ShellActionSurface className="size-11" aria-label="Remove attached file" disabled={disabled} onClick={onRemove}><X className="size-4" /></ShellActionSurface>
   </div>;
 }
@@ -213,9 +213,9 @@ export function ChatSharedFile({ session, message, type, name, onError }: {
     finally { if (!abort.signal.aborted) { request.current = null; setLoading(false); } }
   };
   return <div className="max-w-full rounded-xl bg-muted/70 p-3">
-    <div className="flex min-w-0 items-center gap-2"><FileText aria-hidden="true" className="size-5 shrink-0" /><span className="min-w-0 flex-1 truncate text-sm">{name}</span></div>
+    <div className="flex min-w-0 items-center gap-2"><FileText aria-hidden="true" className="size-5 shrink-0" /><span className="min-w-0 flex-1 truncate text-[14px]">{name}</span></div>
     {type.startsWith("video/") && url ? <video ref={video} controls preload="metadata" src={url} className="mt-2 max-h-64 w-full rounded-lg" /> : null}
-    <button type="button" onClick={() => void open()} disabled={loading} className="mt-2 flex min-h-10 items-center gap-1 text-sm font-semibold text-[color:var(--chat-accent,var(--app-accent))]">
+    <button type="button" onClick={() => void open()} disabled={loading} className="mt-2 flex min-h-11 items-center gap-1 text-[12px] font-semibold text-[color:var(--chat-accent,var(--app-accent))]">
       {loading ? <Loader2 aria-hidden="true" className="size-4 animate-spin" /> : <Download aria-hidden="true" className="size-4" />}
       {type.startsWith("video/") ? url ? "Reload video" : "Open video" : "Download document"}
     </button>

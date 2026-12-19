@@ -7,7 +7,7 @@
     margin: 0;
     color: var(--chat-text);
     font-family: var(--font-app-heading);
-    font-size: 17px !important;
+    font-size: 16px !important;
     font-weight: 600 !important;
     line-height: 22px !important;
     letter-spacing: -.02em !important;
@@ -35,12 +35,12 @@
 
 .thread > :global([data-one-chat-surface]) { min-height: 0; flex: 1; }
 .back { display: grid; }
-.placeholder, .empty { display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 8px; color: var(--chat-muted); font-size: 13px; text-align: center; }
+.placeholder, .empty { display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 8px; color: var(--chat-muted); font-size: 12px; text-align: center; }
 .placeholder { height: 100%; }
 .empty { padding: 40px 20px; }
 .emptyActions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; margin-top: 4px; }
 .empty a { color: var(--chat-accent); }
-.notice { padding: 20px; font-size: 13px; color: var(--chat-muted); }
+.notice { padding: 20px; font-size: 12px; color: var(--chat-muted); }
 @media (min-width: 768px) and (min-height: 500px), (min-width: 1024px) {
   .list,
   .thread {
@@ -62,5 +62,5 @@
 
 .searchInput { font-weight: 400; }
 
-.pane :is(.notice, .placeholder, .empty) { font-size: 13px; line-height: 18px; font-weight: 400; }
-.pane .listHeader { font-size: 17px; line-height: 22px; }
+.pane :is(.notice, .placeholder, .empty) { font-size: 12px; line-height: 18px; font-weight: 400; }
+.pane .listHeader { font-size: 16px; line-height: 22px; }

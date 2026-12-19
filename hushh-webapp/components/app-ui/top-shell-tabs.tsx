@@ -286,7 +286,9 @@ function TopShellTabsBody({
               // side by side.
               tabSet.id === "wallet"
                 ? "h-9 w-full max-w-[1080px] rounded-[10px] bg-[color:var(--app-neutral-fill)] p-0.5"
-                : "h-9 w-full max-w-[calc(var(--app-shell-agent)-2*var(--page-inline-gutter-standard))] rounded-[10px] bg-[color:var(--app-neutral-fill)] p-0.5"
+                : tabSet.id === "connect-views"
+                  ? "h-11 w-full max-w-[calc(var(--app-shell-agent)-2*var(--page-inline-gutter-standard))] rounded-[10px] bg-[color:var(--app-neutral-fill)] p-0.5"
+                  : "h-9 w-full max-w-[calc(var(--app-shell-agent)-2*var(--page-inline-gutter-standard))] rounded-[10px] bg-[color:var(--app-neutral-fill)] p-0.5"
             : "h-full w-full",
         )}
         role="tablist"
@@ -317,7 +319,7 @@ function TopShellTabsBody({
                 usesCompactLabels && "px-0.5 sm:px-3",
                 tabSet.id === "consent" && "px-0.5 sm:px-3",
                 tabSet.id === "calendar" && "px-1 sm:px-3",
-                tabSet.id === "connect-views" && "px-1 text-[11.5px] tracking-[-0.015em] sm:px-3 sm:text-[13px] sm:tracking-normal",
+                tabSet.id === "connect-views" && "px-1 text-[12px] tracking-[-0.01em] [--type-agent-tab-label-size:12px] sm:px-3 sm:text-[14px] sm:tracking-normal sm:[--type-agent-tab-label-size:14px]",
               )}
               onPointerDown={(event) => {
                 if (disabled || event.button !== 0 || (event.pointerType && !event.isPrimary)) {

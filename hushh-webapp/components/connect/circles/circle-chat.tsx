@@ -194,7 +194,7 @@ export function CircleChat({ session, circleName, initialOpen = false, onOpenInt
       document.removeEventListener("visibilitychange", refresh); };
   }, [session, revision, discardDraft, paneActive]);
 
-  const alertsControl = open && state && !revoked ? <label className="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap text-sm text-muted-foreground">
+  const alertsControl = open && state && !revoked ? <label className="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap text-[12px] text-muted-foreground">
     <span className={chatLane ? "sr-only" : undefined}>Alerts</span>
     <Switch size="ios" aria-label="Chat alerts" checked={!state.muted} disabled={muting} aria-busy={muting}
       title={state.muted ? "Turn on circle alerts" : "Mute circle alerts"}
@@ -215,12 +215,12 @@ export function CircleChat({ session, circleName, initialOpen = false, onOpenInt
       {collapsible ? <Button variant="text" className="min-h-11" onClick={() => { setOpen(!open); setStarted(true); }} disabled={revoked || !state} aria-expanded={open}>
         <MessageCircle aria-hidden="true" className="size-4" /> Circle chat
         {state && state.unreadCount > 0 ? <span aria-label={`${state.unreadCount} unread messages`} className="rounded-full bg-primary px-2 text-primary-foreground">{state.unreadCount}</span> : null}
-      </Button> : <div className="flex min-w-0 items-center gap-2 text-sm font-semibold"><MessageCircle className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" /><span className="text-muted-foreground">Circle chat</span>
+      </Button> : <div className="flex min-w-0 items-center gap-2 text-[14px] font-semibold"><MessageCircle className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" /><span className="text-muted-foreground">Circle chat</span>
         {state && state.unreadCount > 0 ? <span aria-label={`${state.unreadCount} unread messages`} className="rounded-full bg-primary px-2 py-0.5 text-xs text-primary-foreground">{state.unreadCount}</span> : null}</div>}
       {alertsControl}
     </div> : null}
     {open && paneActive && state && !state.muted && !revoked ? <div className="px-3 pt-3"><FeedPushPrompt context="chat" /></div> : null}
-    {revoked ? <div role="alert" className="flex flex-col items-center gap-2 p-4 text-center text-sm">
+    {revoked ? <div role="alert" className="flex flex-col items-center gap-2 p-4 text-center text-[12px]">
       <p>You no longer have access to this circle chat.</p>
       {onBackToCircles ? (
         <button type="button" className={quietStyles.action} onClick={onBackToCircles}>Back to circles</button>
@@ -228,7 +228,7 @@ export function CircleChat({ session, circleName, initialOpen = false, onOpenInt
         <Link href={CONNECT_CIRCLES_LIST_HREF} className={quietStyles.action}>Open Circles</Link>
       ) : null}
     </div> : null}
-    {error && !revoked ? <div role="alert" className="p-4 text-sm">{error} <Button variant="text" size="sm" className={chatLane ? quietStyles.action : undefined} onClick={() => setRevision((n) => n + 1)}>Reconnect</Button></div> : null}
+    {error && !revoked ? <div role="alert" className="p-4 text-[12px]">{error} <Button variant="text" size="sm" className={chatLane ? quietStyles.action : "min-h-11"} onClick={() => setRevision((n) => n + 1)}>Reconnect</Button></div> : null}
     {started && state && !revoked ? <div hidden={!open || !paneActive} className={chatLane ? "min-h-0 flex-1" : inlineStyles.thread}><CircleChatThread key={`${threadScope.current.revision}:${state.membershipJoinedAt ?? "legacy"}`} circleName={circleName} session={session} membershipJoinedAt={state.membershipJoinedAt} initialPage={state.latest} visible={open && paneActive} readingBlocked={readingBlocked} chatLane={chatLane} chatLaneTheme={chatLaneTheme}
       circleDetailsHref={circleDetailsHref} onOpenCircleDetails={onOpenCircleDetails}
       onRead={(sequence) => { acknowledgedRead.current = Math.max(acknowledgedRead.current, sequence); setState((old) => old && old.latestSequence <= sequence ? { ...old, unreadCount: 0 } : old); }}
@@ -849,7 +849,7 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
       {!loading && !error && !messages.length && !outgoing ? (
         <div className={`flex flex-col items-center gap-3 text-center ${membershipEvents.length ? "py-4" : "py-8"}`}>
           {!membershipEvents.length ? (
-            <p className="text-sm text-muted-foreground">Start the conversation. Say hello or share a file.</p>
+            <p className="text-[12px] text-muted-foreground">Start the conversation. Say hello or share a file.</p>
           ) : null}
           {!sending && !pending ? (
             <div className="flex flex-wrap items-center justify-center gap-2">
@@ -870,9 +870,9 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
     <AgentDockPortal enabled={chatLane} active={visible} visible={visible}>
     <div className={chatLane ? laneStyles.composer : "relative space-y-2 border-t border-border/60 p-3 sm:px-5 sm:py-4"} data-theme={chatLane ? chatLaneTheme : undefined} data-circle-chat-composer data-messages-type-scale={chatLane || undefined}>
     {chatLane && latestControl ? <div className={laneStyles.latestControl}>{latestControl}</div> : null}
-    {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+    {error ? <p role="alert" className="text-[12px] text-destructive">{error}</p> : null}
     {reply ? <div className="flex min-w-0 items-center gap-2 rounded-lg border-l-2 border-primary bg-muted/50 px-3 py-2" aria-label="Replying to message">
-      <div className="min-w-0 flex-1 text-sm"><p className="font-semibold"><bdi>{connectPersonName({ displayName: reply.senderName })}</bdi></p><p dir="auto" className="line-clamp-2 break-words">{messages.find((item) => item.id === reply.id)?.content?.text ?? reply.content?.text ?? "Attachment"}</p></div>
+      <div className="min-w-0 flex-1 text-[12px]"><p className="font-semibold"><bdi>{connectPersonName({ displayName: reply.senderName })}</bdi></p><p dir="auto" className="line-clamp-2 break-words">{messages.find((item) => item.id === reply.id)?.content?.text ?? reply.content?.text ?? "Attachment"}</p></div>
       <Button variant="plain" size="icon-touch" aria-label="Cancel reply" disabled={sending || Boolean(pending)} onClick={() => setReply(null)}><X aria-hidden="true" className="size-4" /></Button>
     </div> : null}
     {file && !outgoing ? file.type.startsWith("image/") ? <ImageAttachmentPreview key={`${file.name}:${file.lastModified}`} file={file} disabled={sending || Boolean(pending)} onThumbnail={(previewFile, thumbnail) => { if (previewFile === file) thumbnailRef.current = { file: previewFile, thumbnail }; }} onValidity={(previewFile, valid) => { if (previewFile === file) setValidFile(valid ? previewFile : null); }} onRemove={() => { setFile(null); setValidFile(null); thumbnailRef.current = null; clearFileInputs(); }} />
@@ -917,7 +917,7 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
           <DropdownMenuItem onSelect={() => documentInput.current?.click()}>
             <FileText className="h-4 w-4" aria-hidden="true" /> Document
           </DropdownMenuItem>
-          <p className="px-2 pb-0.5 pt-1 text-[11px] text-muted-foreground">Up to 5 MB</p>
+          <p className="px-2 pb-0.5 pt-1 text-[12px] text-muted-foreground">Up to 5 MB</p>
         </DropdownMenuContent>
       </DropdownMenu>} />
     {chatLane ? <p id={draftLengthFeedbackId} className={draftLimitError || text.length >= MAX_CHAT_TEXT ? "m-0 text-xs text-destructive" : text.length >= MAX_CHAT_TEXT * 0.9 ? "m-0 text-xs text-muted-foreground" : "sr-only"}

@@ -50,7 +50,7 @@ export function CircleChatMessageActionDialog({ session, message, action, messag
         : "Couldn’t save this change. Check your connection and try again.");
     } finally { saving.current = false; if (active.current) setBusy(false); }
   };
-  const feedback = <>{error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}{busy ? <p role="status" className="text-sm text-muted-foreground">{edit ? "Saving…" : "Deleting…"}</p> : null}</>;
+  const feedback = <>{error ? <p role="alert" className="text-[12px] text-destructive">{error}</p> : null}{busy ? <p role="status" className="text-[12px] text-muted-foreground">{edit ? "Saving…" : "Deleting…"}</p> : null}</>;
   const controls = <>{edit ? <Button variant="outline" className="min-h-11" disabled={busy} onClick={close}>Cancel</Button> : <AlertDialogCancel className="min-h-11" disabled={busy} onClick={close}>Cancel</AlertDialogCancel>}
     <Button className="min-h-11" variant={edit ? "default" : "destructive"} disabled={busy || edit && (!text.trim() || text.trim() === message.content?.text || messagesLane && text.length > MAX_CHAT_TEXT)} onClick={() => void submit()}>{edit ? "Save changes" : "Delete message"}</Button></>;
   if (edit) return <Dialog modal open onOpenChange={(open) => { if (!open) close(); }}>
