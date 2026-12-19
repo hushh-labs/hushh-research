@@ -3495,6 +3495,28 @@ describe("stream health for the slow-reply notice", () => {
     ).rejects.toMatchObject({ status: 404 });
   });
 
+  it("says a repeat read was already done instead of asking for Gmail access", async () => {
+    // UAT QA 2026-12-18: the first read showed 12 messages, the refused repeat
+    // read rendered "Needs Gmail access." while Gmail had just worked.
+    const { formatAdkTraceSummary, parseSafeAdkTrace } = await import(
+      "@/lib/services/agent-chat-client"
+    );
+    const repeat = parseSafeAdkTrace({
+      adk_trace: {
+        tool: "ask_email_agent",
+        provider: "gmail",
+        status: "blocked",
+        error_code: "connector_read_complete",
+      },
+    });
+    expect(repeat).not.toBeNull();
+    expect(formatAdkTraceSummary(repeat!)).toBe("Already read this turn.");
+    const access = parseSafeAdkTrace({
+      adk_trace: { tool: "ask_email_agent", provider: "gmail", status: "blocked" },
+    });
+    expect(formatAdkTraceSummary(access!)).toBe("Needs Gmail access.");
+  });
+
   it("projects sanitized adk_trace counts on AG-UI tool results and rejects malformed trace payloads", async () => {
     const { parseSafeAdkTrace } = await import("@/lib/services/agent-chat-client");
     expect(parseSafeAdkTrace({ adk_trace: { tool: "https://evil.test", provider: "gmail", status: "ok" } })).toBeNull();
