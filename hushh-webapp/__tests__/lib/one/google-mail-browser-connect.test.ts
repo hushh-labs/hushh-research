@@ -215,3 +215,33 @@ it.each(["owner", "lock"])("rejects a late Calendar retry after %s changes", asy
   expect(await pending).toEqual({ ok: false, code: change === "lock" ? "PRIVATE_AGENT_UNLOCK_REQUIRED" : "POD_OWNER_CHANGED" });
   expect(request).toHaveBeenCalledTimes(1);
 });
+
+it("recovers quickly when the Google popup closes silently and focus returns to the app", async () => {
+  vi.useFakeTimers();
+  try {
+    const pending = connectGoogleConnector("gmail", opts);
+    await vi.waitFor(() => expect(requestCode).toHaveBeenCalledOnce());
+    window.dispatchEvent(new Event("blur"));
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await pending).toEqual({ ok: false, code: "SIGN_IN_INCOMPLETE" });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("still completes sign-in if the OAuth code arrives during the focus-return grace window", async () => {
+  vi.useFakeTimers();
+  try {
+    const pending = connectGoogleConnector("gmail", opts);
+    await vi.waitFor(() => expect(requestCode).toHaveBeenCalledOnce());
+    window.dispatchEvent(new Event("blur"));
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(2_000);
+    callback({ code: "arrived-on-return" });
+    expect(await pending).toMatchObject({ ok: true });
+    expect(request).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
