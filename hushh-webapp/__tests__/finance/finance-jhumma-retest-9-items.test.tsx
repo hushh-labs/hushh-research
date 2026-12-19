@@ -17,6 +17,7 @@ import { StockDetailContent } from "@/components/finance/cards/stock-detail-cont
 import { ImportReviewPlaceholder } from "@/components/finance/views/import-review-placeholder";
 import { PersonProfileHero } from "@/components/connections/person-profile-hero";
 import type { HoldingMobileCardViewModel } from "@/components/finance/holdings/holding-mobile-card";
+import { HoldingDetailsDrawer } from "@/components/finance/holdings/holding-details-drawer";
 import type { AdvisorCandidate } from "@/lib/advisor-review/contract";
 
 vi.mock("next/navigation", () => ({
@@ -139,12 +140,46 @@ describe("Jhumma Dec 16 Live UAT Retest — all 9 items regression suite", () =>
     expect(verdict.liveMarketValue).toBeCloseTo(66689, 1);
     expect(verdict.liveGainLossValue).toBeCloseTo(25088, 1);
     expect(verdict.liveGainLossPct).toBeCloseTo(60.31, 1);
-    expect(verdict.label).toBe("HOLD");
+    expect(verdict.label).toBe("No analysis yet");
     expect(verdict.needsAdvisorReview).toBe(false);
     expect(verdict.reason).toContain("Meta Platforms");
     expect(verdict.reason).toContain("Communication Services");
     expect(verdict.reason).toContain("$666.89");
     expect(verdict.reason).not.toContain("down 17.4%");
+  });
+
+  it("#10926: the holding screen shows the saved Stocks analysis, and facts without one", () => {
+    const tesla: HoldingMobileCardViewModel = {
+      id: "tsla-1",
+      symbol: "TSLA",
+      name: "Tesla, Inc.",
+      shares: 100,
+      averagePrice: 1550,
+      currentPrice: 563.65,
+      marketValue: 56365,
+      costBasis: 155000,
+      gainLossValue: -98635,
+      gainLossPct: -63.64,
+      portfolioWeightPct: 22,
+      sector: "Consumer Discretionary",
+      currency: "USD",
+      isCash: false,
+      valuationKind: "statement",
+    };
+    const view = render(
+      <HoldingDetailsDrawer open holding={tesla} onOpenChange={() => undefined}
+        savedDecision={{ decision: "buy", summary: "Analysis summary." }} />,
+    );
+    // Fixed loss and weight thresholds would say SELL; the saved analysis decides.
+    expect(screen.getByTestId("holding-verdict-badge")).toHaveTextContent("BUY");
+    expect(screen.getByText("Analysis summary.")).toBeTruthy();
+
+    view.rerender(<HoldingDetailsDrawer open holding={tesla} onOpenChange={() => undefined} />);
+    const card = screen.getByTestId("holding-plain-verdict-card");
+    expect(screen.getByTestId("holding-verdict-badge")).toHaveTextContent("No analysis yet");
+    expect(card).toHaveTextContent("Next step:");
+    expect(card).toHaveTextContent("down 63.6%");
+    expect(card.textContent).not.toMatch(/\b(buy|hold|sell|trim)\b/i);
   });
 
   it("Item 3 & 7: uses ONE canonical GICS sector for AMZN across preview/holding/stocks and removes Tier ACE jargon", () => {

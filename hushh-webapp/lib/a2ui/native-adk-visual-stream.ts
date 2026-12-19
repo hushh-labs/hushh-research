@@ -9,6 +9,12 @@ import { applyA2uiMessage, type A2uiSurfaces } from "./surface-store";
 
 const ONE_ROOT = "one";
 const A2UI_TOOL = "send_a2ui_json_to_client";
+const STRUCTURED_REVIEW_TOOLS = new Set([
+  "propose_document_request",
+  "propose_information_request",
+  "propose_drive_share",
+  "propose_drive_bulk_share",
+]);
 const NATIVE_ERROR_CODES = [
   "CHAT_LIMIT_REACHED",
   "POD_CHAT_BUSY", "POD_CHAT_UPDATING", "AGENT_ERROR", "PUPPY_NOT_CONFIGURED",
@@ -63,6 +69,11 @@ export type NativeAdkTurnOutput = {
   goalPlanProposal?: GoalChatProposal;
   fileScheduleProposal?: FileScheduleProposal;
   podScheduleProposal?: PodScheduleReview;
+  structuredToolResponses?: Array<{
+    id: string;
+    toolName: string;
+    response: Record<string, unknown>;
+  }>;
   followUps?: string[];
   portfolioContext?: { requestId: string; request: unknown; allocationValues?: true };
   plaidContext?: { requestId: string; tool: "read_plaid_mirror" | "sync_plaid_connector"; request: unknown };
@@ -116,11 +127,34 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
   let goalPlanProposal = output.goalPlanProposal;
   let fileScheduleProposal = output.fileScheduleProposal;
   let podScheduleProposal = output.podScheduleProposal;
+  let structuredToolResponses = output.structuredToolResponses;
   let followUps = output.followUps;
+  const rawEventId = typeof event.id === "string" && /^[A-Za-z0-9_.:-]{1,160}$/.test(event.id)
+    ? event.id : "native";
+  let partIdx = 0;
   for (const part of projected) {
     const response = object(part?.functionResponse);
+    partIdx += 1;
     if (response?.name === FOLLOW_UP_TOOL_NAME) {
       followUps = parseFollowUpSuggestions(response.response) ?? followUps;
+      continue;
+    }
+    if (
+      output.sessionId &&
+      typeof response?.name === "string" &&
+      STRUCTURED_REVIEW_TOOLS.has(response.name)
+    ) {
+      const payload = object(response.response);
+      if (payload) {
+        const entryId = `${rawEventId}:${response.name}:${partIdx}`;
+        const existing = structuredToolResponses ?? [];
+        if (!existing.some((item) => item.id === entryId)) {
+          structuredToolResponses = [
+            ...existing,
+            { id: entryId, toolName: response.name, response: payload },
+          ];
+        }
+      }
       continue;
     }
     if (output.sessionId && (response?.name === "propose_goal_plan" || response?.name === "review_saved_goal_workspace")) {
@@ -155,7 +189,9 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
   }
   if (!text && surfaces === output.surfaces && locationChatProposal === output.locationChatProposal &&
       goalPlanProposal === output.goalPlanProposal && fileScheduleProposal === output.fileScheduleProposal &&
-      podScheduleProposal === output.podScheduleProposal && followUps === output.followUps) return output;
+      podScheduleProposal === output.podScheduleProposal &&
+      structuredToolResponses === output.structuredToolResponses &&
+      followUps === output.followUps) return output;
   const next = {
     ...output,
     surfaces,
@@ -163,6 +199,7 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
     goalPlanProposal,
     fileScheduleProposal,
     podScheduleProposal,
+    structuredToolResponses,
     followUps,
   };
   if (!text) return next;

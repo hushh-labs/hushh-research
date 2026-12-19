@@ -10,6 +10,7 @@ import type { ComponentProps } from "react";
 import type { EmailDraftCard } from "@/components/agent/email-draft-card";
 import { createSourceBoundEmailReply } from "@/lib/chat/email-draft-review";
 import { EmailDeliveryService, type EmailDraft } from "@/lib/services/email-delivery-service";
+import { AgentChatDeleteError, chatDeleteFailureCause } from "@/lib/services/agent-chat-client";
 
 const source = readFileSync(
   join(process.cwd(), "components/agent/agent-chat-workspace.tsx"),
@@ -112,6 +113,7 @@ function historyCallbacks() {
     useOneConversationSession: { getState: () => session },
     chatMemory: { withdrawConversation: vi.fn(async () => undefined) },
     handleHistoryDrawerOpenChange: vi.fn(), handleCreateNewChat: vi.fn(),
+    AgentChatDeleteError, chatDeleteFailureCause,
   };
   const callbacks = new Function(...Object.keys(deps), historyProgram)(...Object.values(deps)) as {
     draftTitleRef: { current: { conversationId: string; title: string } | null };
@@ -189,11 +191,35 @@ describe("History caller authority", () => {
     publishValidatedAuthSessionPrincipal(null);
   });
 
+  it("withdraws memory after a confirmed delete even when the vault session moved on", async () => {
+    const { callbacks, deps } = historyCallbacks();
+    let release!: () => void;
+    deps.deleteAgentChatConversation.mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; }));
+    const pending = callbacks.handleDeleteConversation("selected-chat");
+    await Promise.resolve();
+    expect(deps.chatMemory.withdrawConversation).not.toHaveBeenCalled();
+    advanceVaultSessionEpoch();
+    release();
+    await pending.catch(() => undefined);
+    expect(deps.chatMemory.withdrawConversation).toHaveBeenCalledExactlyOnceWith("selected-chat");
+    publishValidatedAuthSessionPrincipal(null);
+  });
+
   it("preserves text and attachment until deletion commits", async () => {
     const { callbacks, deps, session } = historyCallbacks();
     const draft = structuredClone(deps.currentDraftRef.current);
-    deps.deleteAgentChatConversation.mockRejectedValueOnce(new Error("synthetic refusal"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    deps.deleteAgentChatConversation.mockRejectedValueOnce(new AgentChatDeleteError({
+      message: "upstream connect error", status: 503, requestId: "req-synthetic-503",
+    }));
     await expect(callbacks.handleDeleteConversation("selected-chat")).rejects.toThrow("CHAT_DELETE_FAILED");
+    // A refused delete keeps the chat and its memory: nothing is withdrawn.
+    expect(deps.chatMemory.withdrawConversation).not.toHaveBeenCalled();
+    expect(deps.toast.error).toHaveBeenCalledExactlyOnceWith("Could not delete chat.", {
+      description: "Your private agent did not answer. Try again in a moment.",
+    });
+    expect(warn).toHaveBeenCalledWith("[one-chat] chat delete failed", { status: 503, requestId: "req-synthetic-503" });
+    warn.mockRestore();
     expect(deps.currentDraftRef.current).toEqual(draft);
     expect(session.forgetComposerDraft).not.toHaveBeenCalled();
     expect(deps.handleCreateNewChat).not.toHaveBeenCalled();
@@ -201,7 +227,7 @@ describe("History caller authority", () => {
     deps.deleteAgentChatConversation.mockResolvedValueOnce(undefined);
     deps.warmAgentChatHistoryCache.mockResolvedValue({ conversations: [] });
     await callbacks.handleDeleteConversation("selected-chat");
-    expect(deps.chatMemory.withdrawConversation).toHaveBeenCalledWith("selected-chat");
+    expect(deps.chatMemory.withdrawConversation).toHaveBeenCalledExactlyOnceWith("selected-chat");
     expect(session.forgetComposerDraft).toHaveBeenCalledExactlyOnceWith("history-owner", "selected-chat");
     expect(session.forgetComposerDraft.mock.invocationCallOrder[0]).toBeLessThan(deps.handleCreateNewChat.mock.invocationCallOrder[0]);
     expect(deps.handleCreateNewChat).toHaveBeenCalledWith({

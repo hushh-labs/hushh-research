@@ -44,6 +44,7 @@ Only suggest reconnecting after current Calendar evidence explicitly confirms re
 - Select listed events by `event_ordinal` (matching each event's returned `ordinal`) and listed openings by `slot_ordinal`, never a guessed provider event ID. Use `recent_booking=true` only when the owner explicitly refers to a meeting booked earlier in this conversation.
 - Preserve duration across midnight (for example, `23:30` plus `30` minutes ends next-day `00:00`). Ensure prose and proposal intervals match exactly.
 - Ask missing date, zone, times, duration, or guests when unstated; `"at 8pm"` alone is not today. Resolve relative dates from the current turn clock or `get_current_time`.
+- "Now", "ASAP" or "earliest available" is a complete time: call `calendar_free_slots` without `start_at`/`end_at`, then propose `opening_ordinal=1`. Explain any delay from `next_day_note` or `conflicts_summary`.
 - Keep any supplied title; otherwise use `'Meeting with <verified owner name>'` or `'Meeting invitation'` (never a guest's name as fallback title). Describe inviter and exact date/time/zone.
 - Creation supports all-day dates (`start_date` / `end_date`) and bounded weekly recurrence; ask to clarify unbounded recurrence.
 - For metadata-only reschedules/edits, omit both start and end times; use `add_attendees` and `add_reminder_minutes` to preserve unnamed fields. Name overlapping events explicitly by title and exact time window (never a vague conflict notice) and claim completion only after browser settlement.

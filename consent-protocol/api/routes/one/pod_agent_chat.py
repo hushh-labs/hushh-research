@@ -285,6 +285,8 @@ async def capabilities(owner: PodChatContext = Depends(context)):
             "retentionDays": CHAT_STAGING_RETENTION_DAYS,
         },
         "podCommandCheckpointVersion": 1,
+        # This pod accepts `singleMemory` turns and PUT /api/one/pod/memory/document.
+        "singleMemoryVersion": 1,
         # Legacy top-level capability pins stay within the range admitted by
         # already-shipped Production App Store / TestFlight binaries (v1) so pod
         # upgrades never break existing clients. Newer additive versions live in
@@ -362,6 +364,7 @@ def _trusted_turn_state(
         {
             "message": "Chat turn",
             "conversationId": thread_id,
+            "singleMemory": forwarded.get("singleMemory") is True,
             **{
                 key: forwarded[key]
                 for key in (
@@ -392,6 +395,8 @@ def _trusted_turn_state(
         )
     except ValueError:
         raise HTTPException(413, detail={"code": "POD_CHAT_WIKI_DIGEST_TOO_LARGE"}) from None
+    if options.single_memory:
+        wiki_hot_digest, wiki_client_ready = "", False
     try:
         plaid_posture, plaid_client_ready = admit_plaid_posture(forwarded, owner_admitted=True)
     except ValueError:

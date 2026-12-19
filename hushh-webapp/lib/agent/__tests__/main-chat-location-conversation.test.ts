@@ -101,6 +101,39 @@ describe("main-chat-location-conversation natural phrase parsing", () => {
     expect(duplicateReview).toContain("**********1234");
   });
 
+  it("UAT-26: a share to someone who already has your live location is reported as an update, never a second share", () => {
+    const target = [{ label: "Alex", personUserId: "u-alex", detail: "Connection" }];
+    const replacing = {
+      planId: "p-r",
+      action: "share_live" as const,
+      status: "pending" as const,
+      personUserId: "u-alex",
+      personDisplayLabel: "Alex",
+      grantId: "g-active",
+      currentExpiresAt: "2026-12-18T20:00:00.000Z",
+      durationHours: 2,
+      durationMode: "timed" as const,
+    };
+    expect(locationPlanSentence([replacing], target, false)).toBe(
+      "You already share your live location with Alex. Replace it with a new share for 2 hours? Tap Share live location to confirm, or Cancel.",
+    );
+    expect(locationPlanSentence([{ ...replacing, status: "executed" as const }], target, true)).toBe(
+      "Updated your live location share with Alex to 2 hours. They still have one share from you.",
+    );
+    // Negative controls: a first share, a one-time pin and a future trip are not replacements.
+    const { grantId: _grant, currentExpiresAt: _end, ...first } = replacing;
+    expect(locationPlanSentence([first], target, false)).toBe(
+      "Share your live location with Alex for 2 hours? Tap Share live location to confirm, or Cancel.",
+    );
+    expect(locationPlanSentence([{ ...replacing, shareMode: "static_pin" as const }], target, true))
+      .toBe("Sent your current location once to Alex. It does not update.");
+    expect(locationPlanSentence([{ ...replacing, startsAt: "2026-12-20T09:00:00.000Z" }], target, true))
+      .not.toContain("Updated");
+    // A batch that mixes a replacement and a first share reads as two sentences.
+    expect(locationReviewText([replacing, { ...first, planId: "p-b", personUserId: "u-bo", personDisplayLabel: "Bo" }],
+      [...target, { label: "Bo", personUserId: "u-bo" }]).split("\n")).toHaveLength(3);
+  });
+
   it("F17: exactDirectSharePlans matches server personDisplayLabel with trailing masked phone", () => {
     const now = Date.now();
     const ok = exactDirectSharePlans(

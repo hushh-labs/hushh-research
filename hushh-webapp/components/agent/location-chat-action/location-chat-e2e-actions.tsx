@@ -42,6 +42,10 @@ import type {
   OneLocationPublicInvite,
   OneLocationRecipient,
 } from "@/lib/one-location/types";
+import {
+  isLocationProposalDismissed,
+  markLocationProposalDismissed,
+} from "@/lib/agent/location-chat-cache-store";
 import type { MainLocationProposal } from "@/lib/agent/main-chat-location-contract";
 
 export function isE2eLocationAction(proposal: MainLocationProposal): boolean {
@@ -431,9 +435,20 @@ export function LocationChatE2eActions({
   } | null>(null);
   const [settled, setSettled] = useState(false);
   const [emergencyStopped, setEmergencyStopped] = useState(false);
-  const [dismissed, setDismissed] = useState(false);
+  const [dismissed, setDismissed] = useState(() =>
+    !onConversationText && isLocationProposalDismissed(ownerId, proposal.id),
+  );
 
   const control = proposal.action === "pause_updates" || proposal.action === "sos_stop";
+  const [checkingStopAll, setCheckingStopAll] = useState(() =>
+    Boolean(
+      proposal.action === "stop" &&
+        proposal.stopAll &&
+        allowReview &&
+        !control &&
+        !(!onConversationText && isLocationProposalDismissed(ownerId, proposal.id)),
+    ),
+  );
   const isReadOnlyAction =
     proposal.action === "sharing_history" ||
     proposal.action === "manage_geofences" ||
@@ -444,9 +459,12 @@ export function LocationChatE2eActions({
   }, [allowReview, control, dismissed, isReadOnlyAction, onFinished, settled]);
 
   const dismiss = useCallback(() => {
+    if (!onConversationText) {
+      markLocationProposalDismissed(ownerId, proposal.id);
+    }
     setDismissed(true);
     onConversationText?.("Cancelled.");
-  }, [onConversationText]);
+  }, [onConversationText, ownerId, proposal.id]);
 
   const announce = useCallback(() => {
     OneLocationStateResource.invalidate(ownerId);
@@ -459,11 +477,56 @@ export function LocationChatE2eActions({
     let active = true;
     async function runInitial() {
       setError(undefined);
-      if ((proposal.action === "stop" && proposal.stopAll) || proposal.action === "emergency_share") {
+      if (proposal.action === "stop" && proposal.stopAll) {
+        if (!allowReview || (!onConversationText && isLocationProposalDismissed(ownerId, proposal.id))) {
+          setCheckingStopAll(false);
+          return;
+        }
+        setCheckingStopAll(true);
+        let hasActiveShares = true;
+        try {
+          const state = await OneLocationService.getState(token);
+          if (!active) return;
+          if (state && Array.isArray(state.ownerGrants)) {
+            const nowMs = Date.now();
+            const liveGrants = state.ownerGrants.filter(
+              (grant) =>
+                grant.ownerUserId === ownerId &&
+                grant.status === "active" &&
+                (!grant.expiresAt || Date.parse(grant.expiresAt) > nowMs) &&
+                !isSmsTriggeredGrant(grant),
+            );
+            const liveLinks = Array.isArray(state.publicInvites)
+              ? state.publicInvites.filter(
+                  (invite) =>
+                    invite.ownerUserId === ownerId &&
+                    invite.status === "active" &&
+                    (!invite.expiresAt || Date.parse(invite.expiresAt) > nowMs),
+                )
+              : [];
+            if (liveGrants.length === 0 && liveLinks.length === 0) {
+              hasActiveShares = false;
+              const msg = "You’re not actively sharing your location or any public links right now.";
+              setResultTitle("Location sharing");
+              setStatus(msg);
+              setSettled(true);
+              onConversationText?.(msg);
+            }
+          }
+        } catch {
+          // Fail-safe: keep Stop all review card available if status read fails.
+        } finally {
+          if (active) setCheckingStopAll(false);
+        }
+        if (active && hasActiveShares) {
+          onConversationText?.("Review stopping all active location shares and public links below.");
+        }
+        return;
+      }
+
+      if (proposal.action === "emergency_share") {
         if (allowReview) {
-          onConversationText?.(proposal.action === "stop"
-            ? "Review stopping all active location shares and public links below."
-            : "Review starting SMS alert below.");
+          onConversationText?.("Review starting SMS alert below.");
         }
         return;
       }
@@ -888,6 +951,7 @@ export function LocationChatE2eActions({
   }
 
   if (dismissed) {
+    if (onConversationText) return null;
     return (
       <LocationChatActionCard
         model={{ phase: "result", title: "Location", status: "Cancelled" }}
@@ -914,12 +978,26 @@ export function LocationChatE2eActions({
 
   // US-022: Stop all shares (explicit confirmation required)
   if (proposal.action === "stop" && proposal.stopAll) {
-    if (settled) {
+    if (checkingStopAll) {
+      if (onConversationText) return null;
       return (
         <LocationChatActionCard
           model={{
             phase: "result",
-            title: "Sharing stopped",
+            title: "Location sharing",
+            status: "Checking active location shares…",
+          }}
+          busy
+        />
+      );
+    }
+    if (settled) {
+      if (onConversationText && !error) return null;
+      return (
+        <LocationChatActionCard
+          model={{
+            phase: "result",
+            title: resultTitle ?? "Sharing stopped",
             status: status ?? "Stopped all active location shares.",
             error,
           }}

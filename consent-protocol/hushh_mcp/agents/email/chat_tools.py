@@ -38,6 +38,7 @@ from hushh_mcp.services.gmail_delivery_service import GmailDeliveryError
 from hushh_mcp.services.gmail_metadata_reader import (
     MAIL_READ_ERROR_CODES,
     MAX_BODY_MESSAGES,
+    MAX_HYBRID_LIMIT,
     GmailMetadataError,
     GmailMetadataReader,
     Mailbox,
@@ -648,7 +649,7 @@ async def gmail_search_mail(
         or "UTC"
     )
     target_mailbox = _normalize_mailbox(mailbox, default="inbox" if not queries else "anywhere")
-    bounded_limit = max(1, min(limit, 50)) if type(limit) is int else 25
+    bounded_limit = max(1, min(limit, MAX_HYBRID_LIMIT)) if type(limit) is int else 25
     bounded_bodies = (
         max(0, min(read_top_bodies, MAX_BODY_MESSAGES)) if type(read_top_bodies) is int else 3
     )

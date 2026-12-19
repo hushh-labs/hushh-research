@@ -14401,8 +14401,58 @@ class OneLocationAgentService:
                     "createdAt": _iso(row.get("created_at")),
                 }
             )
+        active_check_in: dict[str, Any] | None = None
+        try:
+            from hushh_mcp.services.one_location_nearby_presence_service import (
+                OneLocationNearbyPresenceService,
+            )
+
+            nearby_state = OneLocationNearbyPresenceService().get_state(user_id=owner_user_id)
+            presence = nearby_state.get("presence") if isinstance(nearby_state, dict) else None
+            if isinstance(presence, dict) and presence.get("status") == "active":
+                place = str(presence.get("placeLabel") or "Nearby venue").strip() or "Nearby venue"
+                checked_in_at = presence.get("checkedInAt")
+                expires_at = presence.get("expiresAt")
+                remaining_minutes: int | None = None
+                is_expired = False
+                if isinstance(expires_at, str) and expires_at.strip():
+                    try:
+                        exp_dt = datetime.fromisoformat(expires_at.strip().replace("Z", "+00:00"))
+                        if exp_dt.tzinfo is None:
+                            exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+                        secs = int((exp_dt - _utcnow()).total_seconds())
+                        if secs <= 0:
+                            is_expired = True
+                        else:
+                            remaining_minutes = max(1, (secs + 59) // 60)
+                    except ValueError:
+                        remaining_minutes = None
+                if not is_expired:
+                    active_check_in = {
+                        "active": True,
+                        "place": place[:120],
+                        "checkedInAt": str(checked_in_at) if checked_in_at else None,
+                        "expiresAt": str(expires_at) if expires_at else None,
+                        "remainingMinutes": remaining_minutes,
+                        "kind": "nearby",
+                    }
+                    by_place[place] = by_place.get(place, 0) + 1
+                    entries.insert(
+                        0,
+                        {
+                            "place": place[:120],
+                            "recipientLabel": "Nearby check-in",
+                            "createdAt": str(checked_in_at) if checked_in_at else None,
+                            "kind": "nearby",
+                            "status": "active",
+                        },
+                    )
+        except Exception:  # noqa: BLE001 - nearby check-in lookup is additive and fault-isolated
+            logger.debug("location.checkin_history.nearby_lookup_skipped", exc_info=False)
         return {
             "days": bounded_days,
+            "isCheckedIn": active_check_in is not None,
+            "activeCheckIn": active_check_in,
             "totalCount": len(entries),
             "byPlace": by_place,
             "entries": entries[:25],
