@@ -49,11 +49,33 @@ def _text(content: Any) -> str:
     return ""
 
 
+# What the model is told when a turn's tool budget is spent. The model still
+# owes the person an answer: a busy week can ask for more reads than one turn
+# admits, and aborting the turn would discard everything already read.
+TOOL_BUDGET_SPENT = {
+    "status": "budget_spent",
+    "code": "tool_budget_spent",
+    "executed": False,
+    "message": (
+        "This turn's Gmail tool budget is spent and this call did not run. Answer now "
+        "from what was already read, say what was not covered, and offer to continue "
+        "in the next message."
+    ),
+}
+
+
 class _AccessMiddleware(AgentMiddleware):
-    def __init__(self, context: EmailRuntimeContext, counts: dict[str, int], max_tool_calls: int):
+    def __init__(
+        self,
+        context: EmailRuntimeContext,
+        counts: dict[str, int],
+        max_tool_calls: int,
+        on_budget_spent: Callable[[], None] | None = None,
+    ):
         self.context = context
         self.counts = counts
         self.max_tool_calls = max_tool_calls
+        self.on_budget_spent = on_budget_spent
 
     async def abefore_model(self, state, runtime):
         await self.context.require_access()
@@ -66,7 +88,18 @@ class _AccessMiddleware(AgentMiddleware):
         await self.context.require_access()
         self.counts["tool_calls"] += 1
         if self.counts["tool_calls"] > self.max_tool_calls:
-            raise RuntimeError("Email tool budget exceeded")
+            # Over budget: nothing runs, effects included. The refusal is a tool
+            # result so the graph's next model call answers with partial coverage.
+            if self.on_budget_spent is not None:
+                self.on_budget_spent()
+            from langchain_core.messages import ToolMessage
+
+            return ToolMessage(
+                content=json.dumps(TOOL_BUDGET_SPENT),
+                tool_call_id=request.tool_call["id"],
+                name=request.tool_call["name"],
+                status="error",
+            )
         result = await handler(request)
         await self.context.require_access()
         return result

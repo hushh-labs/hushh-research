@@ -910,6 +910,65 @@ async def test_latest_emails_preserves_chronology_collapses_duplicates_uses_ist_
 
 
 @pytest.mark.asyncio
+async def test_weekly_search_at_the_advertised_fifty_limit_reads_instead_of_refusing(monkeypatch):
+    """QA R207-04: a weekly summary asks for the tool's advertised 50 rows.
+
+    The tool admits 1 to 50 but the reader refused anything over 25, so the
+    weekly read came back invalid_argument and One had nothing to summarize.
+    """
+    gmail = _FakeGmail()
+    week = [f"w{index}" for index in range(150)]
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith("/messages"):
+            size = int(request.url.params["maxResults"])
+            return _json_response(
+                {
+                    "messages": [{"id": mid, "threadId": f"t{mid}"} for mid in week[:size]],
+                    "nextPageToken": "week-page-2",
+                }
+            )
+        mid = path.rsplit("/", 1)[-1]
+        index = week.index(mid)
+        return _json_response(
+            _msg_payload(
+                mid,
+                f"t{mid}",
+                sender=f"Sender {index} <s{index}@example.test>",
+                subject=f"Weekly update {index}",
+                date="Mon, 14 Dec 2026 10:00:00 +0000",
+                snippet=f"Update {index}.",
+            )
+            | {"internalDate": str(1797242400000 - index * 60_000)}
+        )
+
+    transport = httpx.MockTransport(respond)
+    monkeypatch.setattr(chat_tools, "get_gmail_receipts_service", lambda: gmail)
+    monkeypatch.setattr(
+        chat_tools,
+        "GmailMetadataReader",
+        lambda **kwargs: GmailMetadataReader(transport=transport, **kwargs),
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.workspace_mcp_tools._owner", AsyncMock(return_value=OWNER)
+    )
+
+    ctx = SimpleNamespace(state=_owner_state("conv-week", {"hussh:timezone": "UTC"}))
+    res = await chat_tools.gmail_search_mail(
+        intent="summarize my mail this week",
+        tool_context=ctx,
+        queries=[],
+        mailbox="inbox",
+        limit=50,
+        read_top_bodies=0,
+    )
+    assert res["status"] == "ok"
+    assert len(res["untrusted_external_content"]) == 50
+    assert res["coverage"]["matches_beyond_page"] is True
+
+
+@pytest.mark.asyncio
 async def test_gmail_scan_receipts_autopaginates_retries_429_computes_exact_totals_and_never_leaks_ids(
     monkeypatch,
 ):

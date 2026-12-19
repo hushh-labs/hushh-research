@@ -641,6 +641,7 @@ async def run_one_live_session(
     )
 
     specialist_runtime = None
+    memory_document: Any = None
     try:
         (
             runtime_mode,
@@ -669,7 +670,11 @@ async def run_one_live_session(
                 vertex_location=runtime_vertex_location,
                 data_door_grants=private.data_door_grants,
             )
+            from hushh_mcp.services.pod_memory_document import memory_excerpt
+
+            memory_document = await private.memory_document()
         runner = build_one_live_runner(
+            single_memory=memory_document is not None,
             runtime_mode=runtime_mode,
             runtime_credential=runtime_credential,
             runtime_credential_transport=runtime_credential_transport,
@@ -750,6 +755,11 @@ async def run_one_live_session(
             STATE_DATA_DOOR_GRANTS: dict(private.data_door_grants) if private else {},
             STATE_TIMEZONE: "",
             STATE_EXECUTION_SURFACE: "voice",
+            **(
+                {STATE_PKM_CONTEXT: memory_excerpt(memory_document.markdown, 20_000)}
+                if memory_document is not None and memory_document.markdown
+                else {}
+            ),
             # Live sessions start with an explicit pending marker so action
             # tools can distinguish "browser context not yet arrived" (report
             # context_not_ready, recoverable) from a non-live caller with no
