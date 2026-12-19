@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Search } from "@/components/icons";
 import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
-import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
+import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import {
   AppPageContentRegion,
@@ -40,6 +40,7 @@ import {
   classifyMediaPreviewKind,
   type FilesMediaPreviewTarget,
 } from "./files-media-preview-sheet";
+import { MemoryPagesPanel } from "./memory-pages-panel";
 import { PersonalWikiPanel } from "./personal-wiki-panel";
 import { FilesLinkNotice } from "./files-link-notice";
 import { FilesEmptyTrash } from "./files-delete-forever";
@@ -74,6 +75,9 @@ import {
   peekFilesWikiOverviewCache,
   peekFilesWikiPageCache,
 } from "@/lib/files/files-cache";
+import { memoryPagePreview, searchMemoryPages } from "@/lib/pkm/memory-pages";
+import { useMemoryFormat } from "@/lib/pkm/use-memory-format";
+import { useMemoryPages } from "@/lib/pkm/use-memory-pages";
 
 const PERSONAL_WIKI_FOLDER_ID = "__personal_wiki__";
 
@@ -134,11 +138,13 @@ export function FilesWorkspace({
     useState<FilesMediaPreviewTarget | null>(null);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  // One number drives both the percentage label and the bar, so they can
+  // never disagree. `statusText` is only for states that are not a percentage.
   const [uploadDock, setUploadDock] = useState<{
     name: string;
     percent: number;
     state: "uploading" | "organizing" | "done" | "error";
-    statusText: string;
+    statusText?: string;
     destinationFolderId?: string;
     destinationFolderName?: string;
   } | null>(null);
@@ -155,7 +161,6 @@ export function FilesWorkspace({
     return !peekFilesListCache(userId, "root", "", false);
   });
   const [busy, setBusy] = useState(false);
-  const [progress, setProgress] = useState<number | null>(null);
   const [resume, setResume] = useState<FileEntry | undefined>();
   const [edit, setEdit] = useState<FileEdit | null>(null);
   const [movePickerLoading, setMovePickerLoading] = useState(true);
@@ -166,12 +171,23 @@ export function FilesWorkspace({
   const inWikiFolder = parent === PERSONAL_WIKI_FOLDER_ID && !trash;
   const vaultUnlocked = Boolean(userId && vaultKey && vaultOwnerToken);
   const available = Boolean(vaultUnlocked && hosting);
+  const memoryFormat = useMemoryFormat(userId, vaultUnlocked);
+  const { pages: memoryPageList } = useMemoryPages({
+    userId, vaultKey, vaultOwnerToken, enabled: memoryFormat === "v2",
+  });
   const trimmedQuery = query.trim().toLocaleLowerCase();
   const visibleEntries = entries.filter((entry) =>
     entry.name.toLocaleLowerCase().includes(trimmedQuery),
   );
   const wikiSearchHits = useMemo(() => {
     if (!trimmedQuery || !userId || inWikiFolder || trash) return [];
+    if (memoryFormat === "v2") {
+      return searchMemoryPages(memoryPageList, trimmedQuery).slice(0, 5).map(({ page, lines }) => ({
+        pageId: page.slug,
+        title: page.title,
+        tldr: lines[0]?.text.trim() ?? memoryPagePreview(page),
+      }));
+    }
     const overview = peekFilesWikiOverviewCache(userId);
     if (!overview?.pages?.length) return [];
     return overview.pages
@@ -185,7 +201,7 @@ export function FilesWorkspace({
           .includes(trimmedQuery);
       })
       .slice(0, 5);
-  }, [inWikiFolder, trash, trimmedQuery, userId]);
+  }, [inWikiFolder, trash, trimmedQuery, userId, memoryFormat, memoryPageList]);
   const [slowColdLoad, setSlowColdLoad] = useState(false);
   const showColdSkeleton =
     loading && !hydratingCache && entries.length === 0 && !inWikiFolder;
@@ -212,6 +228,7 @@ export function FilesWorkspace({
     owner: userId,
     entries,
     enabled: available && !trash && parent === "root",
+    includeWiki: memoryFormat === "v1",
   });
   const switchFilesSection = useCallback((value: "files" | "wiki") => {
     setSelectMode(false);
@@ -266,7 +283,6 @@ export function FilesWorkspace({
     setSettings(warmSettings);
     setEdit(null);
     setResume(undefined);
-    setProgress(null);
     setQuery("");
     setBusy(false);
     actionPending.current = false;
@@ -771,18 +787,18 @@ export function FilesWorkspace({
                 data-top-chrome-collapse-consumer=""
                 className="space-y-1.5"
               >
-                <TopShellTabs
+                {/* Files and Personal wiki are two folders of one workspace, not
+                    hubs: the compact segmented style keeps them a step below
+                    the primary hub strip (36px, accent label). */}
+                <SegmentedTabs
+                  variant="compact"
+                  ariaLabel="Files sections navigation"
                   disabled={busy || Boolean(edit)}
-                  tabSet={{
-                    id: "files",
-                    label: "Files sections navigation",
-                    queryParam: null,
-                    activeValue: inWikiFolder ? "wiki" : "files",
-                    tabs: [
-                      { value: "files", label: "Files", href: "/one/files" },
-                      { value: "wiki", label: "Personal wiki", href: "/one/files?folder=personal-wiki" },
-                    ],
-                  }}
+                  value={inWikiFolder ? "wiki" : "files"}
+                  options={[
+                    { value: "files", label: "Files" },
+                    { value: "wiki", label: "Personal wiki" },
+                  ]}
                   onValueChange={(next) => switchFilesSection(next as "files" | "wiki")}
                 />
                 {!inWikiFolder ? (
@@ -857,11 +873,11 @@ export function FilesWorkspace({
                   const destinationFolderName =
                     folders[folders.length - 1]?.name || "Files";
                   let uploadOutcome = "Upload complete";
+                  let lastPercent = 0;
                   setUploadDock({
                     name: file.name,
                     percent: 0,
                     state: "uploading",
-                    statusText: "Uploading…",
                     destinationFolderId,
                     destinationFolderName,
                   });
@@ -877,17 +893,15 @@ export function FilesWorkspace({
                           (received) => {
                             if (!signal.aborted) {
                               const pct = file.size
-                                ? Math.round((received / file.size) * 100)
+                                ? Math.min(100, Math.round((received / file.size) * 100))
                                 : 100;
-                              setProgress(pct);
+                              lastPercent = pct;
+                              const organizing = pct >= 100 && Boolean(settings?.automatic);
                               setUploadDock({
                                 name: file.name,
                                 percent: pct,
-                                state: pct >= 100 && settings?.automatic ? "organizing" : "uploading",
-                                statusText:
-                                  pct >= 100 && settings?.automatic
-                                    ? "Organizing into library…"
-                                    : `Uploading ${pct}%`,
+                                state: organizing ? "organizing" : "uploading",
+                                statusText: organizing ? "Organizing into library…" : undefined,
                                 destinationFolderId,
                                 destinationFolderName,
                               });
@@ -924,7 +938,7 @@ export function FilesWorkspace({
                       } catch (error) {
                         setUploadDock({
                           name: file.name,
-                          percent: progress ?? 0,
+                          percent: lastPercent,
                           state: "error",
                           statusText: "Upload paused or failed",
                           destinationFolderId,
@@ -935,7 +949,6 @@ export function FilesWorkspace({
                         throw error;
                       }
                       signal.throwIfAborted();
-                      setProgress(null);
                       setResume(undefined);
                     },
                     () => uploadOutcome,
@@ -962,8 +975,10 @@ export function FilesWorkspace({
                       <p className="truncate text-[13px] font-semibold leading-4 text-foreground">
                         {uploadDock.name}
                       </p>
-                      <p className="mt-1 text-[11.5px] text-muted-foreground">
-                        {uploadDock.statusText}
+                      <p className="mt-1 text-[11.5px] tabular-nums text-muted-foreground">
+                        {uploadDock.state === "uploading"
+                          ? `Uploading ${uploadDock.percent}%`
+                          : uploadDock.statusText}
                       </p>
                     </div>
                     <Button
@@ -977,10 +992,22 @@ export function FilesWorkspace({
                       <X className="size-3.5" />
                     </Button>
                   </div>
-                  <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-foreground/[0.08]">
+                  <div
+                    role="progressbar"
+                    aria-label={`Upload progress for ${uploadDock.name}`}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={uploadDock.percent}
+                    data-testid="files-upload-progress"
+                    className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-foreground/[0.08]"
+                  >
+                    {/* Painted at the same value as the label in the same frame:
+                        an eased transition let "Uploading 100%" sit over a bar
+                        that was still near empty. */}
                     <div
-                      className="h-full w-full origin-left rounded-full bg-[color:var(--app-accent)] transition-transform duration-150 ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))]"
-                      style={{ transform: `scaleX(${Math.max(0.03, Math.min(1, uploadDock.percent / 100))})` }}
+                      data-testid="files-upload-progress-fill"
+                      className="h-full w-full origin-left rounded-full bg-[color:var(--app-accent)]"
+                      style={{ transform: `scaleX(${Math.max(0, Math.min(1, uploadDock.percent / 100))})` }}
                     />
                   </div>
                   {uploadDock.state === "done" && uploadDock.destinationFolderId ? (
@@ -1055,6 +1082,19 @@ export function FilesWorkspace({
                   aria-label="Personal wiki folder"
                   data-testid="files-personal-wiki-view"
                 >
+                  {memoryFormat === null && vaultUnlocked ? (
+                    <p role="status" className="px-1 text-xs text-muted-foreground">Opening Personal wiki…</p>
+                  ) : memoryFormat === "v2" ? (
+                  <MemoryPagesPanel
+                    key={`memory-inline:${userId}`}
+                    ownerId={userId ?? undefined}
+                    initialPage={selectedWikiPageFromSearch ?? routeDoc ?? routePage}
+                    onInitialSelectionConsumed={() => {
+                      if (selectedWikiPageFromSearch) setSelectedWikiPageFromSearch(null);
+                      if (routeDoc || routePage) onInitialSelectionConsumed?.();
+                    }}
+                  />
+                  ) : (
                   <PersonalWikiPanel
                     key={`wiki-inline:${userId}`}
                     ownerId={userId ?? undefined}
@@ -1072,6 +1112,7 @@ export function FilesWorkspace({
                       }
                     }}
                   />
+                  )}
                 </div>
               ) : (
               <div

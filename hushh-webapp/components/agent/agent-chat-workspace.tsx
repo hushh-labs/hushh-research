@@ -56,6 +56,7 @@ import {
 } from "@/lib/agent/agent-pkm-explicit-save";
 import { explicitSaveReceiptPhase } from "@/lib/agent/pkm-save-receipt";
 import { composeAgentPkmContext } from "@/lib/pkm/live-activity/live-activity-agent-context";
+import { isMemoryV2Markdown } from "@/lib/pkm/memory-v2";
 import { peekLiveActivity } from "@/lib/pkm/live-activity/live-activity-journal";
 import {
   resumeExplicitPkmSaveJob,
@@ -494,6 +495,8 @@ import {
   snapKaiBottomChromeVisible,
 } from "@/lib/navigation/finance-bottom-chrome-visibility";
 import {
+  AgentChatDeleteError,
+  chatDeleteFailureCause,
   createQueuedInputPorts,
   deleteAgentChatConversation,
   getAgentChatConsentOutcomes,
@@ -511,6 +514,7 @@ import {
   InformationRequestReceiptError,
   recordAgentChatInformationRequestWithRetry,
   prepareAgentChatConnectorConfigurations,
+  GENERIC_AGENT_CHAT_ERROR,
 } from "@/lib/services/agent-chat-client";
 import { runConnectedSystemDirective } from "@/lib/agent/connected-system-directive-runtime";
 import {
@@ -4426,7 +4430,7 @@ export function AgentChatWorkspace({
     const activeSession = applicationOwnerId
       ? peekActiveAgentTurnSession<AgentMessage>(applicationOwnerId, vaultSessionEpoch)
       : null;
-    if (activeSession && applicationOwnerId) {
+    if (activeSession && applicationOwnerId && (!thread || activeSession.conversationId === thread)) {
       applyActiveAgentTurnMessages<AgentMessage>(
         applicationOwnerId,
         activeSession.turnToken,
@@ -7199,7 +7203,8 @@ export function AgentChatWorkspace({
           !conversations.some(row => row.id === targetConversationId && row.is_main_chat === false)) {
         throw new Error("CHAT_IDENTITY_PROTECTED");
       }
-      void chatMemory.withdrawConversation(targetConversationId).catch(() => undefined);
+      // Memory from this chat is withdrawn only after the server confirms the
+      // deletion: a failed delete keeps both the chat and what One learned from it.
       const hasDraft = currentDraftRef.current.input.length > 0 || currentDraftRef.current.attachment !== null;
       if (conversationIdRef.current === targetConversationId && !hasDraft) {
         handleHistoryDrawerOpenChange(false);
@@ -7216,6 +7221,11 @@ export function AgentChatWorkspace({
       });
       try {
         await deletion;
+        // The server confirmed the delete: withdraw this chat's memory for the
+        // same owner even if the screen or vault session has moved on since.
+        if (workspaceOwnerIdRef.current === owner.userId) {
+          void chatMemory.withdrawConversation(targetConversationId).catch(() => undefined);
+        }
         if (!stillCurrent()) return;
         useOneConversationSession.getState().forgetComposerDraft(owner.userId, targetConversationId);
         // Fence any pre-delete list/transcript read before warming again.
@@ -7235,9 +7245,13 @@ export function AgentChatWorkspace({
           vaultKey: vaultKeyRef.current ?? "",
           force: true,
         }).catch(() => undefined);
-      } catch {
+      } catch (error) {
+        console.warn("[one-chat] chat delete failed", {
+          status: error instanceof AgentChatDeleteError ? error.status : null,
+          requestId: error instanceof AgentChatDeleteError ? error.requestId : null,
+        });
         if (stillCurrent()) {
-          toast.error("Could not delete chat.");
+          toast.error("Could not delete chat.", { description: chatDeleteFailureCause(error) });
         }
         throw new Error("CHAT_DELETE_FAILED");
       } finally {
@@ -9944,7 +9958,11 @@ export function AgentChatWorkspace({
         pkmContext: composeAgentPkmContext({
           receipt: latestPkmSaveReceiptRef.current ? formatPkmSaveReceiptForAgent(latestPkmSaveReceiptRef.current) : "",
           memory: agentPkmContext.text || "", events: peekLiveActivity(userId), now: Date.now(),
-          pendingTurns: chatMemory.peekPendingMessages(activeSessionBinding.conversationId),
+          // v2 owners: raw unsaved turns from other chats are not injected; the
+          // single memory.md is the only long-term memory a fresh chat reads.
+          pendingTurns: isMemoryV2Markdown(peekMarkdownMemory(userId)?.markdown)
+            ? []
+            : chatMemory.peekPendingMessages(activeSessionBinding.conversationId),
         }),
         emailMemoryProjection: projectEmailMemoryMdFromRam(userId, () =>
           chatSessionRef.current.isCurrent(chatEpoch) && !streamAbortController.signal.aborted),
@@ -10747,7 +10765,7 @@ export function AgentChatWorkspace({
       const rawMessage =
         error instanceof Error && error.message
           ? error.message
-          : "Agent chat request failed.";
+          : GENERIC_AGENT_CHAT_ERROR;
       const isCanceledError =
         (typeof DOMException !== "undefined" &&
           error instanceof DOMException &&
@@ -11203,7 +11221,7 @@ export function AgentChatWorkspace({
         const message =
           error instanceof Error && error.message
             ? error.message
-            : "Agent chat request failed.";
+            : GENERIC_AGENT_CHAT_ERROR;
         // A refused enrollment precedes dispatch. Neither consent history nor the
         // conversation list can reconcile it without repeating the refused POST.
         if (consentBundleId && !(error instanceof ChatEnrollmentRefusal)) {
@@ -11457,7 +11475,7 @@ export function AgentChatWorkspace({
         const message =
           error instanceof Error && error.message
             ? error.message
-            : "Agent chat request failed.";
+            : GENERIC_AGENT_CHAT_ERROR;
         updateIntroMessage(assistantMessageId, (current) =>
           settleAssistantMessageError(current, message, error),
         );
@@ -12820,11 +12838,42 @@ export function AgentChatWorkspace({
       if (handlingLocationReply.current === proposalId) { onRefused?.(); return false; }
       if (activeLocation.handle(submittedText, lastLocationAnswer.locationChatText)) {
         handlingLocationReply.current = proposalId;
-        setMessages(current => [...current,
-          { id: crypto.randomUUID(), role: "user", ...stampNow(), text: submittedText, locationReplyFor: proposalId, status: "done" },
-          { id: crypto.randomUUID(), role: "assistant", ...stampNow(), text: "Checking Location…",
-            locationReplyFor: proposalId, status: "done", renderAsPlainAssistantMessage: true },
-        ]);
+        const userReplyMessage: AgentMessage = {
+          id: crypto.randomUUID(),
+          role: "user",
+          ...stampNow(),
+          text: submittedText,
+          locationReplyFor: proposalId,
+          status: "done",
+        };
+        const assistantReplyMessage: AgentMessage = {
+          id: crypto.randomUUID(),
+          role: "assistant",
+          ...stampNow(),
+          text: "Checking Location…",
+          locationReplyFor: proposalId,
+          status: "done",
+          renderAsPlainAssistantMessage: true,
+        };
+        const appendLocationReply = (current: AgentMessage[]) =>
+          current.some((item) => item.id === userReplyMessage.id)
+            ? current
+            : [...current, userReplyMessage, assistantReplyMessage];
+        const activeSession = applicationOwnerId
+          ? peekActiveAgentTurnSession<AgentMessage>(applicationOwnerId, vaultSessionEpoch)
+          : null;
+        if (
+          activeSession &&
+          applicationOwnerId &&
+          (!conversationIdRef.current || activeSession.conversationId === conversationIdRef.current)
+        ) {
+          applyActiveAgentTurnMessages<AgentMessage>(
+            applicationOwnerId,
+            activeSession.turnToken,
+            appendLocationReply,
+          );
+        }
+        setMessages(appendLocationReply);
         return true;
       }
     }
@@ -16802,7 +16851,7 @@ export function AgentChatWorkspace({
                   {locationChatReviewEnabled && message.role === "assistant" && message.id === visibleMessages.at(-1)?.id &&
                     !message.receiptRedacted && !redactedAnswerIds.has(message.id) &&
                     (message.locationChatProposal || (!isChatLoading && !isStreaming && message.locationReplyFor))
-                    ? <div ref={setLocationSendHost} className="scroll-mb-56 pb-12" /> : null}
+                    ? <div ref={setLocationSendHost} className="scroll-mb-64 pb-16" /> : null}
                   {locationChatReviewEnabled && message.locationChatProposal && returnedLocation?.outcome !== "cancelled" && !(
                     (message.restoredFromHistory && !resumedLocation) && (
                       (locationConversation && usesLocationChildConversation(message.locationChatProposal.action)) ||

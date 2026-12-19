@@ -2,7 +2,8 @@ import { formatSavedPortfolioMoney } from "@/lib/finance/market-value-format";
 import { resolveEquitySector } from "@/lib/finance/sector-classification";
 import type { HoldingMobileCardViewModel } from "@/components/finance/holdings/holding-mobile-card";
 
-export type HoldingVerdictAction = "BUY" | "HOLD" | "REDUCE" | "UNAVAILABLE";
+/** UNANALYZED: no saved analysis exists, so the screen states facts and never recommends. */
+export type HoldingVerdictAction = "BUY" | "HOLD" | "REDUCE" | "UNANALYZED" | "UNAVAILABLE";
 
 export interface HoldingLiveMarketQuote {
   price: number;
@@ -61,10 +62,11 @@ function looksLikeEtf(holding: Pick<HoldingMobileCardViewModel, "symbol" | "name
 }
 
 /**
- * Instant, deterministic plain-English holding guidance grounded in the live
- * market price whenever available (falling back to the saved statement price
- * only when no live market quote is present). Always uses plain verdict words
- * (Buy / Hold / Sell) and company-specific context.
+ * Plain-English holding summary grounded in the live market price whenever
+ * available (falling back to the saved statement price only when no live
+ * market quote is present). Buy, hold or sell wording comes only from the
+ * owner's saved stock analysis for this symbol, so the holding screen agrees
+ * with Stocks. Without one, it states the position and the next step (#10926).
  */
 export function buildHoldingPlainVerdict(
   holding: HoldingMobileCardViewModel,
@@ -167,7 +169,7 @@ export function buildHoldingPlainVerdict(
     ? `${hasValidLive ? "live at" : "at"} ${livePriceText} vs your ${avgPriceText} average cost`
     : `${hasValidLive ? "live at" : "at"} ${livePriceText}`;
 
-  // If the user already ran a full AI analysis for this symbol, respect its verdict badge.
+  // A verdict exists only when the owner ran the full analysis for this symbol.
   const cachedActionRaw = String(savedDecision?.decision || "").trim().toLowerCase();
   let action: HoldingVerdictAction;
   let headline: string;
@@ -191,54 +193,17 @@ export function buildHoldingPlainVerdict(
       action === "REDUCE"
         ? `Watch whether ${symbol} recovers above your average cost or whether selling part of it reduces single-holding risk.`
         : `Watch ${symbol}'s next earnings update and keep it sized comfortably within your risk plan.`;
-  } else if (pct !== null && pct <= -25) {
-    action = isEtf ? "HOLD" : "REDUCE";
-    headline = isEtf
-      ? `Hold ${symbol} through market swings`
-      : `Sell or trim part of ${symbol} to limit downside`;
-    reason = isEtf
-      ? `${displayName}${sectorNote} is a diversified fund trading ${priceContext}, down ${Math.abs(pct).toFixed(1)}%${absLossText ? ` (-${absLossText})` : ""} at ${weight.toFixed(1)}% weight.`
-      : `${displayName}${sectorNote} trades ${priceContext}, putting your position down ${Math.abs(pct).toFixed(1)}%${absLossText ? ` (-${absLossText})` : ""} at ${weight.toFixed(1)}% of your portfolio.`;
-    whatToWatch = isEtf
-      ? "Check whether your overall stock-to-cash mix still matches how soon you need this money."
-      : `Set a clear floor price for ${symbol} and evaluate whether trimming or tax-loss harvesting improves your risk balance.`;
-  } else if (pct !== null && pct <= -8) {
-    action = weight >= 15 && !isEtf ? "REDUCE" : "HOLD";
-    headline =
-      action === "REDUCE"
-        ? `Sell part of ${symbol} to lower concentration risk`
-        : `Hold ${symbol} while reviewing its fundamentals`;
-    reason =
-      action === "REDUCE"
-        ? `${displayName}${sectorNote} trades ${priceContext}, down ${Math.abs(pct).toFixed(1)}%${absLossText ? ` (-${absLossText})` : ""} while still carrying ${weight.toFixed(1)}% of your portfolio.`
-        : `${displayName}${sectorNote} trades ${priceContext}, down ${Math.abs(pct).toFixed(1)}%${absLossText ? ` (-${absLossText})` : ""} at ${weight.toFixed(1)}% of your portfolio.`;
-    whatToWatch =
-      action === "REDUCE"
-        ? `Trim ${symbol} toward a 10% to 15% single-stock cap so one drawdown does not dominate your portfolio.`
-        : `Review ${symbol}'s next earnings report before adding more; reassess if losses deepen past 25%.`;
-  } else if (weight >= 20 && !isEtf) {
-    action = "REDUCE";
-    headline = `Sell part of ${symbol} to lock in gains and spread risk`;
-    reason = `${displayName}${sectorNote} trades ${priceContext} and makes up ${weight.toFixed(1)}% of your portfolio${pct !== null && pct > 0 ? ` (up +${pct.toFixed(1)}%${absGainText ? `, +${absGainText}` : ""})` : ""}. Having over a fifth of your portfolio in one stock concentrates company risk.`;
-    whatToWatch = `Consider selling a slice of ${symbol} so no single stock exceeds 10% to 15% of your total portfolio.`;
-  } else if (pct !== null && pct >= 15) {
-    action = "HOLD";
-    headline = isEtf
-      ? `Hold ${symbol} as a core portfolio anchor`
-      : `Hold ${symbol} winner; add only on pullbacks`;
-    reason = `${displayName}${sectorNote} trades ${priceContext}, putting your position up +${pct.toFixed(1)}%${absGainText ? ` (+${absGainText})` : ""} at ${weight.toFixed(1)}% of your portfolio.`;
-    whatToWatch = isEtf
-      ? `Stay consistent with your long-term plan and rebalance once or twice a year.`
-      : `Watch if ${symbol} grows above 15% of your portfolio, which would be a natural point to take partial profits.`;
   } else {
-    action = "HOLD";
-    headline = isEtf
-      ? `Hold ${symbol} for steady diversification`
-      : `Hold ${symbol} while tracking its next update`;
-    reason = `${displayName}${sectorNote} trades ${priceContext} (${pct !== null ? `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%` : "near cost"}) at ${weight.toFixed(1)}% of your portfolio.`;
-    whatToWatch = isEtf
-      ? `Check once or twice a year that your overall mix matches your timeline.`
-      : `Run full AI analysis below if you are deciding whether to add more ${symbol} or reallocate.`;
+    // No saved analysis: fixed loss or weight thresholds are not a recommendation.
+    action = "UNANALYZED";
+    headline = `Your ${symbol} position`;
+    const change = pct === null
+      ? "Its cost is not on record"
+      : pct < 0
+        ? `Your position is down ${Math.abs(pct).toFixed(1)}%${absLossText ? ` (-${absLossText})` : ""}`
+        : `Your position is up ${pct.toFixed(1)}%${absGainText ? ` (+${absGainText})` : ""}`;
+    reason = `${displayName}${sectorNote} trades ${priceContext} and makes up ${weight.toFixed(1)}% of your portfolio. ${change}.`;
+    whatToWatch = `Run the full analysis for a recommendation on ${symbol}.`;
   }
 
   const isLosing = (pct !== null && pct <= -5) || (gain !== null && gain <= -500);
@@ -253,7 +218,7 @@ export function buildHoldingPlainVerdict(
 
   return {
     action,
-    label: action === "BUY" ? "BUY" : action === "REDUCE" ? "SELL" : "HOLD",
+    label: action === "BUY" ? "BUY" : action === "REDUCE" ? "SELL" : action === "HOLD" ? "HOLD" : "No analysis yet",
     tone: action === "BUY" ? "positive" : action === "REDUCE" ? "negative" : "neutral",
     headline,
     reason,

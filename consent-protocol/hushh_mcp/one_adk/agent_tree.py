@@ -878,8 +878,11 @@ def inject_dynamic_turn_context_before_model(callback_context: Any, llm_request:
 
 
 def _wiki_tools_ready(state_getter: Any) -> bool:
+    from hushh_mcp.one_adk.state_keys import STATE_SINGLE_MEMORY
     from hushh_mcp.one_adk.wiki_recall_tools import STATE_WIKI_CLIENT_READY, pod_files_wiki_enabled
 
+    if state_getter(STATE_SINGLE_MEMORY) is True:
+        return False
     return bool(pod_files_wiki_enabled() or state_getter(STATE_WIKI_CLIENT_READY) is True)
 
 
@@ -903,6 +906,7 @@ def _one_runtime_instruction(context: Any, *, is_live_audio: bool = False) -> st
     try:
         from hushh_mcp.agents.calendar.read_projection import turn_clock
         from hushh_mcp.one_adk.goal_plan_proposal import goal_conversation_instruction
+        from hushh_mcp.one_adk.pod_schedule_proposal import schedule_review_instruction
 
         invocation_ctx = getattr(context, "_invocation_context", None)
         invocation_id = str(getattr(context, "invocation_id", "") or "").strip()
@@ -922,6 +926,7 @@ def _one_runtime_instruction(context: Any, *, is_live_audio: bool = False) -> st
             rendered = (
                 static_prefix
                 + (goal_conversation_instruction(state_getter) if not is_live_audio else "")
+                + (schedule_review_instruction(state_getter) if not is_live_audio else "")
                 + follow_up_instruction(state_getter)
                 + reaction_instruction(state_getter)
             )
@@ -933,6 +938,7 @@ def _one_runtime_instruction(context: Any, *, is_live_audio: bool = False) -> st
             _compose_one_runtime_instruction(context, is_live_audio=is_live_audio)
             + str(turn_clock(context))
             + (goal_conversation_instruction(state_getter) if not is_live_audio else "")
+            + (schedule_review_instruction(state_getter) if not is_live_audio else "")
             + follow_up_instruction(state_getter)
             + reaction_instruction(state_getter)
         )
@@ -2517,6 +2523,7 @@ def _one_roster_tools(
     allow_receipt_tools: bool = False,
     memory_available: bool | None = None,
     allow_planning_review: bool = False,
+    single_memory: bool = False,
 ) -> list:
     """The /one specialist roster, shared by every One head.
 
@@ -2533,6 +2540,9 @@ def _one_roster_tools(
 
     from hushh_mcp.one_adk.memory_tool_schema import memory_recall_tools
 
+    if single_memory:
+        # The whole memory.md arrives with the message; there is nothing to recall.
+        memory_available = False
     memory_tools = memory_recall_tools(memory_available)
 
     from hushh_mcp.one_adk.workspace_toolsets import (
@@ -2743,7 +2753,8 @@ def _one_roster_tools(
         tools.append(
             AgentTool(agent=build_files_agent(files_manifest, model=text_model, mode="chat"))
         )
-        tools.extend(pod_wiki_recall_tools())
+        if not single_memory:
+            tools.extend(pod_wiki_recall_tools())
         if allow_planning_review:
             from hushh_mcp.one_adk.file_schedule_proposal import propose_file_schedule
 
@@ -3008,6 +3019,7 @@ def build_one_text_agent(
     consent_bundle_lookup: Callable[[str, str], Awaitable[Any]] | None = None,
     memory_available: bool | None = None,
     is_live_audio: bool = False,
+    single_memory: bool = False,
 ) -> LlmAgent:
     """Build the One TEXT head: same brain, same tools, text model.
 
@@ -3066,6 +3078,7 @@ def build_one_text_agent(
             allow_receipt_tools=execution_mode == "chat" and include_client_receipt_tools,
             memory_available=memory_available,
             allow_planning_review=execution_mode == "chat",
+            single_memory=single_memory,
         ),
         # Consent is checked per turn and redacted per model call (C3).
         before_agent_callback=[
@@ -3161,6 +3174,7 @@ def build_one_live_runner(
     public_intro_only: bool = False,
     require_access: Callable[[], Awaitable[None]] | None = None,
     extra_plugins: Sequence[BasePlugin] | None = None,
+    single_memory: bool = False,
 ) -> Runner:
     """Build the infrastructure Live runner with owner-scoped pod isolation and ADK plugins."""
     del runtime_vertex_project, runtime_vertex_location
@@ -3196,6 +3210,7 @@ def build_one_live_runner(
                 model=_build_one_live_model(),
                 include_client_receipt_tools=False,
                 is_live_audio=True,
+                single_memory=single_memory,
             ),
             plugins=plugins,
         ),
