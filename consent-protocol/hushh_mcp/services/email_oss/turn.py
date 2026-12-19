@@ -47,6 +47,13 @@ class _Turn:
     execution: Any = None
 
 
+def _mark_truncated(read_receipt: dict, reason: str) -> None:
+    read_receipt["truncated"] = True
+    reasons = read_receipt.setdefault("truncation_reasons", [])
+    if reason not in reasons:
+        reasons.append(reason)
+
+
 async def _prepare_graph(
     runtime, turn, message, history, current_memory_md, pending_email_draft, page_context
 ):
@@ -100,7 +107,12 @@ async def _prepare_graph(
         system_prompt=instruction,
         middleware=[
             ModelCallLimitMiddleware(run_limit=runtime.max_model_calls, exit_behavior="error"),
-            _AccessMiddleware(turn.context, turn.counts, runtime.max_tool_calls),
+            _AccessMiddleware(
+                turn.context,
+                turn.counts,
+                runtime.max_tool_calls,
+                on_budget_spent=lambda: _mark_truncated(turn.read_receipt, "source_limit"),
+            ),
         ],
         name="email",
     )

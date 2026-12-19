@@ -20,11 +20,14 @@ export function useFilesRecent({
   owner,
   entries,
   enabled,
+  includeWiki = true,
 }: {
   hosting: "pod" | "shared" | null;
   owner: string | null | undefined;
   entries: FileEntry[];
   enabled: boolean;
+  /** Only classic memory still has separate wiki pages. */
+  includeWiki?: boolean;
 }): RecentItem[] {
   const [podRecent, setPodRecent] = useState<FileEntry[]>([]);
 
@@ -45,7 +48,7 @@ export function useFilesRecent({
       hosting === "pod"
         ? podRecent
         : entries.filter((entry) => entry.kind === "file" && entry.state === "ready");
-    const pages = peekFilesWikiOverviewCache(owner)?.pages ?? [];
+    const pages = includeWiki ? (peekFilesWikiOverviewCache(owner)?.pages ?? []) : [];
     const items: RecentItem[] = [
       ...files.map((entry) => ({
         kind: "file" as const,
@@ -61,5 +64,5 @@ export function useFilesRecent({
       })),
     ];
     return items.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, LIMIT);
-  }, [enabled, entries, hosting, owner, podRecent]);
+  }, [enabled, entries, hosting, includeWiki, owner, podRecent]);
 }
