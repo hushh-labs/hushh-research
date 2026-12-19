@@ -3555,25 +3555,49 @@ async def list_pending_information_requests(
         and 1 <= staged_duration_hours <= 2160
         else None
     )
+    # A waiting item with no request ids (a connection request, an open-ended
+    # answer request) has no card here. The model hears that from the typed
+    # ids, never from wording, so the reply cannot promise a missing card.
+    uncarded = [
+        item
+        for item in filtered_pending
+        if not any(
+            str(request_id or "").strip()
+            for request_id in (
+                item.get("requestIds")
+                if isinstance(item.get("requestIds"), list)
+                else [item.get("requestId")]
+            )
+        )
+    ]
+    uncarded_step = (
+        " Items with an empty requestIds list have no card here: never say a card is on "
+        "screen for them. A request to connect is answered with "
+        'run_app_action("connect.accept_request") or run_app_action("connect.reject_request") '
+        'and slots {"person": their name}, only when the owner asks; the app shows the '
+        "confirmation. Anything else can be decided in the Consent Center."
+        if uncarded
+        else ""
+    )
     if not pending:
         next_step = "Nothing is waiting on them right now."
     elif request_ids and valid_staged_hours is not None:
         next_step = (
             f"Confirm in one short line that the request card is pre-staged for {valid_staged_hours} hours "
             "and ready for their Allow tap to seal and send."
-        )
+        ) + uncarded_step
     elif request_ids:
         next_step = (
             "Say who is asking and for what in one short line. The app shows each waiting "
             "request as a card with your reply, with Allow and Don't allow; allowing is the "
             "owner's tap, never yours. To decline one from here, name it and run "
             'run_app_action("consent.deny") with its requestId; the app shows the confirmation.'
-        )
+        ) + uncarded_step
     else:
         next_step = (
             "Say who is asking and for what. No card can be shown for these here, so do not "
-            "say a card is on screen; they can decide in the Consent Center."
-        )
+            "say a card is on screen."
+        ) + uncarded_step
     result: dict[str, Any] = {
         "status": "ok",
         "pendingRequests": filtered_pending,
