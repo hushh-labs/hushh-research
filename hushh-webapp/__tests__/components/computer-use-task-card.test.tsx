@@ -1070,7 +1070,7 @@ it("keeps protected-entry status live while stopping all preview frames", async 
   const wire = transport();
   vi.mocked(wire.read).mockResolvedValue(snapshot({ credentialEntryActive: true, inputPending: true }));
   const view = render(<ComputerUseTaskCard binding={binding} transport={wire} />);
-  await screen.findByText("Signing in privately. AI screen viewing is paused.");
+  await screen.findByText("Signing in. One pauses while you sign in.");
   expect(wire.watchFrames).not.toHaveBeenCalled();
   expect(screen.getByRole("button", { name: "Open browser" })).toBeDisabled();
   vi.mocked(wire.read).mockResolvedValue(snapshot({ revision: 2, credentialEntryActive: false, code: "BROWSER_CREDENTIAL_SUBMITTED" }));
@@ -1878,4 +1878,61 @@ it("keeps browser status chip title on a single line and auto-reconnects transie
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("uses plain human sign-in copy without internal security machinery wording", async () => {
+  const wire = transport();
+  vi.mocked(wire.read).mockResolvedValue(
+    snapshot({
+      phase: "needs_owner",
+      controlOwner: "agent",
+      approvedOrigins: [],
+    }),
+  );
+  const view = render(<ComputerUseTaskCard binding={binding} transport={wire} />);
+  const entryCard = await screen.findByTestId("browser-protected-entry-card");
+  expect(entryCard).toHaveTextContent("Sign in to continue");
+  expect(entryCard).toHaveTextContent("One pauses while you sign in.");
+  expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
+  expect(view.container.textContent).not.toMatch(
+    /Protected sign-in|Model screen viewing|Sign in privately/i,
+  );
+  view.unmount();
+});
+
+it("shows clean idle timeout recovery copy and an actionable Continue session button", async () => {
+  const wire = transport();
+  vi.mocked(wire.read).mockResolvedValue(
+    snapshot({
+      phase: "unavailable",
+      capability: "ready",
+      controlOwner: "stopped",
+      code: "BROWSER_IDLE_CLOSED",
+      summary: "The browser was idle for too long and closed.",
+    }),
+  );
+  const onLaunchBrowser = vi.fn();
+  const view = render(
+    <ComputerUseTaskCard
+      binding={binding}
+      transport={wire}
+      onLaunchBrowser={onLaunchBrowser}
+    />,
+  );
+  expect(await screen.findByText("Browser · Timed out")).toBeVisible();
+  expect(screen.getByText("This session timed out. Continue where you left off.")).toBeVisible();
+  expect(screen.queryByText(/idle for too long/i)).toBeNull();
+
+  const continueBtn = screen.getByRole("button", { name: "Continue session" });
+  expect(continueBtn).toBeEnabled();
+  fireEvent.click(continueBtn);
+  expect(onLaunchBrowser).toHaveBeenCalledOnce();
+  view.unmount();
+
+  // Standalone timed-out card without onLaunchBrowser still exposes an actionable Continue session button.
+  const standaloneView = render(<ComputerUseTaskCard binding={binding} transport={wire} />);
+  const standaloneContinue = await screen.findByTestId("browser-continue-session");
+  expect(standaloneContinue).toBeEnabled();
+  expect(standaloneContinue).toHaveTextContent("Continue session");
+  standaloneView.unmount();
 });
