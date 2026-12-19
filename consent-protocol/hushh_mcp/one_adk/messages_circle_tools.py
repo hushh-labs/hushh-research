@@ -11,6 +11,7 @@ fall back to email or ask for an email address.
 from __future__ import annotations
 
 import asyncio
+import logging
 import secrets
 import uuid
 from contextlib import contextmanager
@@ -26,6 +27,8 @@ from google.adk.tools.tool_context import ToolContext
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE, STATE_USER_ID
 from hushh_mcp.runtime_settings import pod_mode
+
+logger = logging.getLogger(__name__)
 
 
 class MessagesReadPort(Protocol):
@@ -239,7 +242,10 @@ async def list_recent_messages(
     bounded_limit = max(1, min(int(limit or 10), 25))
     try:
         state = await _load_messages_state(owner)
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "messages_circle_tools.list_recent_messages_failed error=%s", type(exc).__name__
+        )
         return {
             "status": "unavailable",
             "code": "MESSAGES_UNAVAILABLE",
@@ -287,7 +293,10 @@ async def read_message_thread(
     bounded_limit = max(1, min(int(limit or 15), 25))
     try:
         state = await _load_messages_state(owner)
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "messages_circle_tools.read_message_thread_failed error=%s", type(exc).__name__
+        )
         return {
             "status": "unavailable",
             "code": "MESSAGES_UNAVAILABLE",
@@ -340,7 +349,10 @@ async def list_circle_messages(
     bounded_limit = max(1, min(int(limit or 15), 25))
     try:
         state = await _load_circle_chat_state(owner)
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "messages_circle_tools.list_circle_messages_failed error=%s", type(exc).__name__
+        )
         return {
             "status": "unavailable",
             "code": "CIRCLE_CHAT_UNAVAILABLE",
@@ -435,7 +447,10 @@ async def list_circle_members(
         return err or {"status": "blocked", "code": "MESSAGES_AUTH_REQUIRED"}
     try:
         all_circles = verified_circle_rosters(await _load_circle_chat_state(owner))
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "messages_circle_tools.list_circle_members_failed error=%s", type(exc).__name__
+        )
         return {
             "status": "unavailable",
             "code": "CIRCLE_ROSTER_UNAVAILABLE",
@@ -501,9 +516,9 @@ async def list_circle_members(
 
 def _circle_recipient_matches(
     state: dict[str, Any], needle: str, *, partial: bool
-) -> dict[str, str]:
+) -> dict[str, tuple[str, bool]]:
     """Compare distinct people, never treating a missing identity as a non-match."""
-    matches: dict[str, str] = {}
+    matches: dict[str, tuple[str, bool]] = {}
     for circle in verified_circle_rosters(state):
         for member in circle["members"]:
             if member.get("isSelf") is True:
@@ -514,7 +529,18 @@ def _circle_recipient_matches(
                 ref = member.get("personRef")
                 if not isinstance(ref, str) or not ref.strip():
                     raise ValueError("member unavailable")
-                matches[ref.strip()] = name.strip()
+                relationship = member.get("relationship")
+                member_can_send = (
+                    True
+                    if relationship is None
+                    else str(relationship).strip().lower() == "connected"
+                )
+                clean_ref = ref.strip()
+                existing = matches.get(clean_ref)
+                matches[clean_ref] = (
+                    name.strip(),
+                    member_can_send if existing is None else (existing[1] or member_can_send),
+                )
     return matches
 
 
@@ -579,7 +605,10 @@ async def propose_send_message(
                 raise ValueError("recipient unavailable")
             resolved_name = str(matched.get("peerDisplayName") or resolved_name)
             can_send = bool(matched.get("canSend", True))
-    except Exception:  # noqa: BLE001 - don't guess when the owner feed is unavailable
+    except Exception as exc:  # noqa: BLE001 - don't guess when the owner feed is unavailable
+        logger.warning(
+            "messages_circle_tools.propose_send_message_feed_failed error=%s", type(exc).__name__
+        )
         return {
             "status": "unavailable",
             "code": "MESSAGES_UNAVAILABLE",
@@ -595,7 +624,7 @@ async def propose_send_message(
                 circle_state, needle, partial=resolved_name.lower() != needle
             )
             if resolved_person_ref:
-                matches[resolved_person_ref] = resolved_name
+                matches[resolved_person_ref] = (resolved_name, can_send)
             if len(matches) > 1:
                 return {
                     "status": "ambiguous",
@@ -604,8 +633,12 @@ async def propose_send_message(
                     "message": "More than one person matches. Please specify the recipient.",
                 }
             if not resolved_person_ref and matches:
-                resolved_person_ref, resolved_name = next(iter(matches.items()))
-        except Exception:  # noqa: BLE001
+                resolved_person_ref, (resolved_name, can_send) = next(iter(matches.items()))
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "messages_circle_tools.propose_send_message_circle_lookup_failed error=%s",
+                type(exc).__name__,
+            )
             return {
                 "status": "unavailable",
                 "code": "MESSAGES_UNAVAILABLE",
@@ -726,7 +759,10 @@ async def propose_send_circle_message(
             or not member_names
         ):
             raise ValueError("circle audience unavailable")
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "messages_circle_tools.propose_send_circle_message_failed error=%s", type(exc).__name__
+        )
         return {
             "status": "unavailable",
             "code": "CIRCLE_ROSTER_UNAVAILABLE",
