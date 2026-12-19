@@ -165,7 +165,17 @@ def isolated(sha, ecosystem, rows):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--on-push", action="store_true")
+    parser.add_argument("--trigger-shas", help="Push metadata only. The scan always targets Dev.")
+    parser.add_argument("--invocation-id", help="Correlate one hook invocation with the shared receipt.")
     args = parser.parse_args()
+    triggers = args.trigger_shas
+    if args.invocation_id is not None or triggers is not None:
+        if not args.on_push or not triggers or not re.fullmatch(r"[a-f0-9]{32}", args.invocation_id or ""):
+            parser.error("invalid push invocation")
+    if triggers is not None and (
+        not re.fullmatch(r"[0-9a-f]{40}(?:,[0-9a-f]{40}){0,15}(?:,\.\.\.)?", triggers)
+    ):
+        parser.error("invalid push trigger list")
     if not args.on_push:
         try:
             report = run_check(repo=DEFAULT_REPO, base_ref="dev", base_sha=live_dev())
@@ -192,6 +202,11 @@ def main():
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             outcome = {"status": "unavailable", "at": int(time.time()),
                        "error": type(error).__name__, **safe_reason(error)}
+        # A push is only the trigger. Only reconcile returns a verified Dev target.
+        outcome["invocation_id"] = args.invocation_id
+        outcome["trigger_shas"] = triggers.removesuffix(",...").split(",") if triggers else []
+        outcome["triggers_truncated"] = bool(triggers and triggers.endswith(",..."))
+        outcome["scanned_dev_sha"] = outcome.get("target")
         tmp = receipt.with_suffix(".tmp")
         tmp.write_text(json.dumps(outcome) + "\n")
         tmp.replace(receipt)

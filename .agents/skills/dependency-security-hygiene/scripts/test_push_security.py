@@ -12,6 +12,7 @@ from unittest.mock import Mock, call, patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import push_security as worker  # noqa: E402
 
+INVOCATION = "1" * 32
 BASE = "a" * 40
 HEAD = "b" * 40
 LOCK = "hushh-webapp/package-lock.json"
@@ -111,7 +112,9 @@ class LocalWorkerTests(unittest.TestCase):
         directory = home / "security"
         directory.mkdir()
         receipt = directory / "latest.json"
-        previous = b'{"target":"previous"}'
+        previous = json.dumps({
+            "target": BASE, "scanned_dev_sha": BASE, "trigger_shas": [HEAD], "invocation_id": "2" * 32,
+        }).encode()
         receipt.write_bytes(previous)
         git = self.enterContext(patch.object(worker, "command", return_value=str(home)))
         target = self.enterContext(patch.object(worker, "live_dev", side_effect=ValueError("private")))
@@ -131,12 +134,56 @@ class LocalWorkerTests(unittest.TestCase):
         check.assert_not_called()
         with (directory / "worker.lock").open("a") as lock:
             worker.fcntl.flock(lock, worker.fcntl.LOCK_EX | worker.fcntl.LOCK_NB)
-            self.assertEqual(run("--on-push"), (0, {"status": "already_running"}))
+            busy = run("--on-push", "--trigger-shas", HEAD, "--invocation-id", INVOCATION)
+            self.assertEqual(busy, (0, {"status": "already_running"}))
+            old = json.loads(receipt.read_bytes())
+            self.assertEqual(old["trigger_shas"], [HEAD])
+            self.assertNotEqual(old["invocation_id"], INVOCATION)
+            self.assertEqual({p.name for p in directory.iterdir()}, {"latest.json", "worker.lock"})
             target.assert_called_once_with()
             target.side_effect = None
             target.return_value = BASE
             self.assertEqual(run(), (0, {"status": "clean"}))
         check.assert_called_once_with(repo=worker.DEFAULT_REPO, base_ref="dev", base_sha=BASE)
+
+    def test_push_metadata_never_selects_the_scan_target(self):
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        triggers = [HEAD, "c" * 40]
+        self.enterContext(patch.object(worker, "command", side_effect=[str(home), ""]))
+        self.enterContext(patch.object(worker, "live_dev", return_value=BASE))
+        clean = snapshot(status="clean", non_breaking_companion_pr=[], breaking_project_79_issue=[])
+        check = self.enterContext(patch.object(worker, "run_check", return_value=clean))
+        dispatch = self.enterContext(patch.object(worker, "isolated"))
+        self.enterContext(patch.object(sys, "argv", [
+            "worker", "--on-push", "--invocation-id", INVOCATION, "--trigger-shas", ",".join(triggers),
+        ]))
+        out = self.enterContext(patch.object(sys, "stdout", io.StringIO()))
+        self.assertEqual(worker.main(), 0)
+        receipt = json.loads((home / "security/latest.json").read_text())
+        self.assertEqual(receipt, json.loads(out.getvalue()))
+        self.assertEqual(receipt["invocation_id"], INVOCATION)
+        self.assertEqual(receipt["trigger_shas"], triggers)
+        self.assertFalse(receipt["triggers_truncated"])
+        self.assertEqual(receipt["target"], BASE)
+        self.assertEqual(receipt["scanned_dev_sha"], BASE)
+        check.assert_called_once_with(repo=worker.DEFAULT_REPO, base_ref="dev", base_sha=BASE)
+        dispatch.assert_not_called()
+
+    def test_invalid_trigger_metadata_rejected_before_any_worker_command(self):
+        with patch.object(worker, "command") as command, patch.object(sys, "stderr", io.StringIO()):
+            for invalid in ("not-a-sha", HEAD + ",branch", ",".join([HEAD] * 17)):
+                with patch.object(sys, "argv", ["worker", "--on-push", "--invocation-id", INVOCATION, "--trigger-shas", invalid]):
+                    with self.assertRaises(SystemExit):
+                        worker.main()
+            command.assert_not_called()
+
+    def test_malformed_or_missing_id_cannot_overwrite_a_receipt(self):
+        with patch.object(worker, "command") as command, patch.object(sys, "stderr", io.StringIO()):
+            for extra in ([], ["--invocation-id", "x" * 32], ["--invocation-id", "a" * 33]):
+                with patch.object(sys, "argv", ["worker", "--on-push", "--trigger-shas", HEAD, *extra]):
+                    with self.assertRaises(SystemExit):
+                        worker.main()
+            command.assert_not_called()
 
     def test_stale_dev_persists_fetch_guidance_without_dispatch(self):
         home = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -145,13 +192,20 @@ class LocalWorkerTests(unittest.TestCase):
             patch.object(worker, "command", side_effect=[str(home), origin, origin, HEAD, BASE])
         )
         check = self.enterContext(patch.object(worker, "run_check"))
-        self.enterContext(patch.object(sys, "argv", ["worker", "--on-push"]))
+        triggers = [f"{i:040x}" for i in range(1, 17)]
+        self.enterContext(patch.object(sys, "argv", [
+            "worker", "--on-push", "--invocation-id", INVOCATION, "--trigger-shas", ",".join(triggers) + ",...",
+        ]))
         out = self.enterContext(patch.object(sys, "stdout", io.StringIO()))
         self.assertEqual(worker.main(), 1)
         receipt = json.loads((home / "security/latest.json").read_text())
         self.assertEqual(receipt, json.loads(out.getvalue()))
         self.assertEqual(receipt["status"], "unavailable")
         self.assertIn("git fetch origin dev", receipt["reason"])
+        self.assertIsNone(receipt["scanned_dev_sha"])
+        self.assertEqual(receipt["invocation_id"], INVOCATION)
+        self.assertEqual(receipt["trigger_shas"], triggers)
+        self.assertTrue(receipt["triggers_truncated"])
         check.assert_not_called()
 
     def test_failed_worktree_removal_requires_review_after_publication(self):

@@ -18,6 +18,8 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parents[4]
 MAX_BODY = 256 * 1024
 MAX_FILES = 128 * 1024
+# Allow five seconds beyond the scanner's 30s budget for startup and reporting.
+ADVISORY_TIMEOUT_SECONDS = 35
 
 
 def _git_branch() -> str:
@@ -78,14 +80,18 @@ def _run(
     }
 
 
-def _capture(command: list[str], env: dict[str, str | None] | None = None) -> str:
+def _capture(
+    command: list[str], env: dict[str, str | None] | None = None, *, timeout: float | None = None
+) -> str:
     child = os.environ.copy()
     for key, value in (env or {}).items():
         if value is None: child.pop(key, None)
         else: child[key] = value
     for key in ("GITHUB_TOKEN", "GH_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_ENTERPRISE_TOKEN"):
         child.pop(key, None)
-    result = subprocess.run(command, cwd=REPO_ROOT, capture_output=True, text=True, check=False, env=child)
+    result = subprocess.run(
+        command, cwd=REPO_ROOT, capture_output=True, text=True, check=False, env=child, timeout=timeout
+    )
     if result.returncode: raise ValueError((result.stderr or "command failed").strip()[-500:])
     return result.stdout.strip()
 
@@ -271,8 +277,15 @@ def _dependency_security_advisories(base_ref: str, base_sha: str) -> dict[str, A
     # This subprocess returns a complete JSON document. _run keeps only diagnostic log tails.
     try:
         parsed = json.loads(_capture(
-            ["python3", str(script), "--base-ref", base_ref, "--base-sha", base_sha, "--json"]
+            ["python3", str(script), "--base-ref", base_ref, "--base-sha", base_sha, "--json"],
+            timeout=ADVISORY_TIMEOUT_SECONDS,
         ))
+    except subprocess.TimeoutExpired:
+        return {
+            **unavailable,
+            "base_ref": base_ref,
+            "reason": f"Advisory checker timed out after {ADVISORY_TIMEOUT_SECONDS}s.",
+        }
     except (OSError, ValueError):
         return unavailable
     if not isinstance(parsed, dict) or parsed.get("base_ref") != base_ref:
@@ -320,7 +333,10 @@ def _render_text(payload: dict[str, Any]) -> str:
             status = "passing" if check["ok"] else "failing"
             lines.append(f"- {name}: {status}")
     dep_sec = payload.get("dependency_security") or {}
-    if dep_sec.get("status") == "action_recommended":
+    if dep_sec.get("status") == "unavailable":
+        reason = dep_sec.get("reason") or "No verified report was returned."
+        lines.append(f"Dependency security advisories unavailable (nonblocking). {reason}")
+    elif dep_sec.get("status") == "action_recommended":
         lines.append("Dependency security advisories (advisory, route via dependency-security-hygiene):")
         for item in dep_sec.get("non_breaking_companion_pr", []):
             lines.append(
