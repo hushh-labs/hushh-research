@@ -291,3 +291,258 @@ def test_single_memory_prompt_names_three_core_pages_and_puts_the_document_first
     assert "The document is the current truth" in text
     assert "style.md" not in text and "Personal Wiki" not in text.split("MEMORY: ")[1][:900]
     assert "CORE FILES AND PERSONAL WIKI" in prompt(**{STATE_SINGLE_MEMORY: False})
+
+
+@pytest.mark.asyncio
+async def test_deletion_fence_persists_encrypted_across_pod_restart_with_zero_plaintext_and_prunes_on_readd(
+    log, tmp_path
+):
+    store.clear_deletion_fence_cache()
+    try:
+        initial = (
+            "<!-- PAGE: memory | updated: 2026-12-19 -->\n# memory.md\n"
+            "- Favorite color: crimson\n- Allergic to peanuts\n- Likes tea\n\n"
+            "<!-- PAGE: identity -->\n# identity.md\n\n<!-- PAGE: soul -->\n# soul.md\n"
+        )
+        assert await _save(log, initial, EARLY)
+
+        after_delete = (
+            "<!-- PAGE: memory | updated: 2026-12-19 -->\n# memory.md\n"
+            "- Favorite color: teal\n- Likes tea\n\n"
+            "<!-- PAGE: identity -->\n# identity.md\n\n<!-- PAGE: soul -->\n# soul.md\n"
+        )
+        assert await _save(log, after_delete, LATE)
+
+        stored = b"".join(path.read_bytes() for path in tmp_path.rglob("*") if path.is_file())
+        assert b"peanuts" not in stored and b"crimson" not in stored
+
+        # Simulate a full pod restart: wipe in-process cache and reload from sealed object store.
+        store.clear_deletion_fence_cache()
+        fence = await store.load_memory_deletion_fence(log, **OWNER)
+        assert fence.epoch == 1
+        assert fence.matches_text("Remember I am allergic to peanuts")
+        assert fence.matches_text("My favorite color is crimson")
+        assert not fence.matches_text("Likes tea and favorite color is teal")
+
+        # Re-adding a previously deleted fact automatically prunes its fence entry.
+        readded = after_delete.replace("- Likes tea", "- Likes tea\n- Allergic to peanuts")
+        assert await _save(log, readded, "2026-01-19T12:00:00.000Z")
+        reloaded = await store.load_memory_deletion_fence(log, **OWNER, force=True)
+        assert not reloaded.matches_text("Remember I am allergic to peanuts")
+        assert reloaded.matches_text("My favorite color is crimson")
+    finally:
+        store.clear_deletion_fence_cache()
+
+
+@pytest.mark.asyncio
+async def test_put_memory_document_cancels_inflight_chat_summary_on_deletion(log, monkeypatch):
+    import asyncio
+
+    from api.routes.one import pod_memory_document as route
+    from hushh_mcp.one_adk import chat_memory
+
+    store.clear_deletion_fence_cache()
+    monkeypatch.setattr(route, "_admit_owner", AsyncMock(return_value="owner-1"))
+    monkeypatch.setattr(route, "_log", lambda: log)
+    monkeypatch.setattr(route, "_hushh_id", lambda: "hid-1")
+
+    initial = DOCUMENT.replace("- Likes tea", "- Likes tea\n- Codeword: Orion-7")
+    assert await route.put_memory_document(
+        route.MemoryDocumentRequest(markdown=initial, updatedAt=EARLY), None, "Bearer s"
+    ) == {"stored": True}
+
+    gate = asyncio.Event()
+    inflight = asyncio.create_task(gate.wait())
+    pending_key = ("hussh_one", "owner-1", "chat-1")
+    chat_memory._PENDING[pending_key] = inflight
+    try:
+        assert await route.put_memory_document(
+            route.MemoryDocumentRequest(markdown=DOCUMENT, updatedAt=LATE), None, "Bearer s"
+        ) == {"stored": True}
+        with pytest.raises(asyncio.CancelledError):
+            await inflight
+    finally:
+        chat_memory._PENDING.pop(pending_key, None)
+        store.clear_deletion_fence_cache()
+
+
+@pytest.mark.asyncio
+async def test_deletion_fence_invalidates_chat_stm_and_rolling_horizon_and_blocks_search_chats(log):
+    from google.adk.events import Event
+    from google.adk.sessions import Session
+    from google.genai import types as genai_types
+
+    from hushh_mcp.one_adk import chat_memory, pod_chat_tools, rolling_horizon
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+    from hushh_mcp.one_adk.state_keys import STATE_USER_ID
+
+    store.clear_deletion_fence_cache()
+    try:
+        initial = DOCUMENT.replace("- Likes tea", "- Likes tea\n- Allergic to peanuts")
+        assert await _save(log, initial, EARLY)
+
+        ev1 = Event(
+            id="e1",
+            invocation_id="inv-1",
+            author="user",
+            content=genai_types.Content(
+                role="user", parts=[genai_types.Part.from_text(text="I am allergic to peanuts")]
+            ),
+        )
+        ev2 = Event(
+            id="e2",
+            invocation_id="inv-2",
+            author="user",
+            content=genai_types.Content(
+                role="user", parts=[genai_types.Part.from_text(text="I enjoy hiking on weekends")]
+            ),
+        )
+        prefix = [ev1]
+        stale_ckpt = {
+            "version": 1,
+            "cutoff": "e1",
+            "prefixDigest": chat_memory.prefix_digest(prefix),
+            "consentDigest": chat_memory._consent_digest({}, prefix),
+            "summary": "Owner is allergic to peanuts.",
+        }
+        session = Session(
+            id="chat-1",
+            app_name="hussh_one",
+            user_id="owner-1",
+            events=[ev1, ev2],
+            state={
+                chat_memory.CHECKPOINT_KEY: stale_ckpt,
+                rolling_horizon.ROLLING_THREAD_DIGEST_STATE_KEY: "- Asked: I am allergic to peanuts",
+            },
+        )
+        # Before deletion, the checkpoint is valid.
+        assert chat_memory.checkpoint_prefix(session, stale_ckpt) is not None
+
+        # Delete the fact via pod_memory_document.
+        assert await _save(log, DOCUMENT, LATE)
+
+        # 1. Stale hussh:chat_stm_v1 summary is invalidated immediately.
+        assert chat_memory.checkpoint_prefix(session, stale_ckpt) is None
+
+        # 2. Rolling horizon discards stale pre-deletion digest and strips deleted-fact turns.
+        contents = [
+            genai_types.Content(
+                role="user",
+                parts=[
+                    genai_types.Part.from_text(
+                        text="I am allergic to peanuts" if idx == 0 else f"Normal turn {idx}"
+                    )
+                ],
+            )
+            for idx in range(28)
+        ]
+        llm_request = SimpleNamespace(contents=contents)
+        cb_ctx = SimpleNamespace(state=dict(session.state), session=session)
+        rolling_horizon.compact_horizon_before_model(cb_ctx, llm_request)
+        rendered = " ".join(
+            part.text or "" for c in llm_request.contents for part in (c.parts or [])
+        )
+        assert "peanuts" not in rendered.lower()
+        assert "Normal turn 1" in rendered
+
+        # 3. search_chats suppresses deleted facts while still returning unrelated chats.
+        sessions_svc = SimpleNamespace(
+            list_sessions=AsyncMock(return_value=SimpleNamespace(sessions=[session]))
+        )
+        access = pod_chat_tools.PodChatSessionAccess(
+            owner_id="owner-1",
+            sessions=sessions_svc,
+            require_access=AsyncMock(),
+        )
+        tool_ctx = SimpleNamespace(
+            user_id="owner-1",
+            state={
+                STATE_USER_ID: "owner-1",
+                STATE_EXECUTION_SURFACE: "typed_chat",
+                "hussh:conversation_id": "chat-new",
+            },
+        )
+        with pod_chat_tools.pod_chat_session_scope(access):
+            deleted_hits = await pod_chat_tools.search_chats("peanuts", tool_ctx)
+            kept_hits = await pod_chat_tools.search_chats("hiking", tool_ctx)
+        assert deleted_hits["count"] == 0
+        assert kept_hits["count"] == 1
+        assert "hiking" in kept_hits["matches"][0]["excerpt"].lower()
+    finally:
+        store.clear_deletion_fence_cache()
+
+
+@pytest.mark.asyncio
+async def test_fresh_incarnation_awaits_bounded_catch_up_review_before_building_digest(monkeypatch):
+    import asyncio
+    import time
+
+    from hushh_mcp.one_adk.agent_tree import STATE_MEMORY_DIGEST
+
+    await pod_chat_memory.cancel_pending_catch_up_reviews()
+    reviewed = False
+
+    async def _fast_catch_up(**_kwargs):
+        nonlocal reviewed
+        await asyncio.sleep(0.04)
+        reviewed = True
+
+    async def _digest(_service):
+        return "- Recalled after restart" if reviewed else ""
+
+    monkeypatch.setattr("hushh_mcp.one_adk.text_runtime._catch_up_memory_review", _fast_catch_up)
+    monkeypatch.setattr("hushh_mcp.one_adk.text_runtime._memory_digest", _digest)
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.wiki_recall_tools.read_fenced_pod_wiki_hot_digest",
+        AsyncMock(return_value=""),
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.wiki_recall_tools.read_pod_wiki_migration_state",
+        AsyncMock(return_value=None),
+    )
+
+    service = SimpleNamespace(unreviewed_count=lambda: 0 if reviewed else 2)
+    context = SimpleNamespace(
+        owner="owner-restart",
+        hushh_id="ha1_owner_restart",
+        claims={},
+        authority=SimpleNamespace(epoch=99),
+        require_access=AsyncMock(return_value=None),
+        sessions=SimpleNamespace(get_session=AsyncMock(return_value=None)),
+    )
+    memory = pod_chat_memory.PodChatMemory(context, service, catch_up_wait_seconds=1.0)
+    turn_input = SimpleNamespace(thread_id="thr-restart", state={})
+    await memory.prepare(turn_input, model="m", provider="gemini", model_id="gemini-4-hydrogen")
+    assert reviewed is True
+    assert turn_input.state[STATE_MEMORY_DIGEST] == "- Recalled after restart"
+
+    # Bounded timeout on a slow catch-up never hangs forever and leaves task alive in background.
+    slow_done = asyncio.Event()
+
+    async def _slow_catch_up(**_kwargs):
+        await asyncio.sleep(0.4)
+        slow_done.set()
+
+    monkeypatch.setattr("hushh_mcp.one_adk.text_runtime._catch_up_memory_review", _slow_catch_up)
+    context_inc2 = SimpleNamespace(
+        owner="owner-restart-2",
+        hushh_id="ha1_owner_restart_2",
+        claims={},
+        authority=SimpleNamespace(epoch=100),
+        require_access=AsyncMock(return_value=None),
+        sessions=SimpleNamespace(get_session=AsyncMock(return_value=None)),
+    )
+    slow_service = SimpleNamespace(unreviewed_count=lambda: 3)
+    slow_mem = pod_chat_memory.PodChatMemory(context_inc2, slow_service, catch_up_wait_seconds=0.05)
+    t0 = time.monotonic()
+    await slow_mem.prepare(
+        SimpleNamespace(thread_id="thr-slow", state={}),
+        model="m",
+        provider="gemini",
+        model_id="gemini-4-hydrogen",
+    )
+    elapsed = time.monotonic() - t0
+    assert 0.04 <= elapsed < 0.25
+    assert not slow_done.is_set()
+    assert slow_mem._catch_up_task is not None and not slow_mem._catch_up_task.cancelled()
+    await pod_chat_memory.cancel_pending_catch_up_reviews()
