@@ -462,4 +462,61 @@ describe("paged memory (Confidential Sandbox)", () => {
     expect(rewrite).not.toHaveBeenCalled();
     expect(mocks.replace).not.toHaveBeenCalled();
   });
+
+  it("flushes persisted pending turns immediately on cold mount via hydrateAndFlush without waiting for idle", async () => {
+    vi.useFakeTimers();
+    memory.markdown = emptyMemoryV2();
+    durable = {
+      version: 1,
+      editGeneration: 0,
+      messages: [source("persisted-before-restart", "Remember my favorite tea is oolong")],
+      requests: [],
+      withdrawn: [],
+    };
+    const rewrite: Rewrite = vi.fn(async (input) => ({
+      markdown: input.currentMarkdown.replace("## Facts", "## Facts\n\n- Favorite tea is oolong"),
+    }));
+    const { runtime } = paged(rewrite, { idleMs: 60_000 });
+    expect(await runtime.hydrateAndFlush()).toBe(true);
+    expect(rewrite).toHaveBeenCalledOnce();
+    expect(memory.markdown).toContain("Favorite tea is oolong");
+  });
+
+  it("flushes pending memory immediately on pagehide and visibilitychange(hidden)", async () => {
+    mocks.rewrite.mockResolvedValue({ markdown: "- Flushed on hide\n" });
+    const runtime = ownerChatMemory({
+      ...session,
+      token: session.vaultOwnerToken,
+      vaultEpoch: snapshotVaultSessionEpoch(),
+      readToken: () => session.vaultOwnerToken,
+    });
+    await runtime.registerSnapshot({ conversationId: "chat", messages: [source("before-hide")] });
+    expect(mocks.rewrite).not.toHaveBeenCalled();
+
+    window.dispatchEvent(new Event("pagehide"));
+    await vi.waitFor(() => expect(mocks.rewrite).toHaveBeenCalledOnce());
+
+    await runtime.registerSnapshot({ conversationId: "chat", messages: [source("before-vis")] });
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    try {
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.waitFor(() => expect(mocks.rewrite).toHaveBeenCalledTimes(2));
+    } finally {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+    }
+  });
+
+  it("triggers remember immediately for explicit delete cues in registerSnapshot and supports waitForCommit", async () => {
+    memory.markdown = doc("- Lives in Mumbai\n- Wants to build AI tools");
+    const rewrite: Rewrite = vi.fn(async () => ({ markdown: doc("- Wants to build AI tools") }));
+    const { runtime } = paged(rewrite);
+    await runtime.registerSnapshot({
+      conversationId: "chat",
+      messages: [source("del-1", "Please delete that I live in Mumbai from my memory.")],
+    });
+    await runtime.waitForCommit();
+    expect(rewrite).toHaveBeenCalledOnce();
+    expect(memory.markdown).not.toContain("Lives in Mumbai");
+    expect(memory.markdown).toContain("Wants to build AI tools");
+  });
 });

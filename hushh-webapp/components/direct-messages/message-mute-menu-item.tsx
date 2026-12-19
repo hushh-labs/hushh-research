@@ -16,14 +16,15 @@ import {
 import { DirectMessagePreferencesService } from "@/lib/services/direct-message-preferences-service";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 
-type State = { scope: object; phase: "loading" | "saving" | "ready" | "error" | "retired"; muted?: boolean; favorite?: boolean };
+type State = { scope: object; phase: "loading" | "saving" | "ready" | "error" | "retired"; muted?: boolean; favorite?: boolean; serverConfirmed?: boolean };
 
 /** Mounted only in the open chat menu; reopening always confirms current server state. */
-export function MessageMuteMenuItem({ ownerId, conversationId, getIdToken, initialMuted, onMutedChanged, onFavoriteChanged }: {
+export function MessageMuteMenuItem({ ownerId, conversationId, getIdToken, initialMuted, initialFavorite, onMutedChanged, onFavoriteChanged }: {
   ownerId: string;
   conversationId: string;
   getIdToken: () => Promise<string>;
   initialMuted?: boolean;
+  initialFavorite?: boolean;
   onMutedChanged?: (muted: boolean) => void;
   onFavoriteChanged?: (favorite: boolean) => void;
 }) {
@@ -33,9 +34,12 @@ export function MessageMuteMenuItem({ ownerId, conversationId, getIdToken, initi
   const onMutedChangedRef = useRef(onMutedChanged); onMutedChangedRef.current = onMutedChanged;
   const favoriteChanged = useRef(onFavoriteChanged); favoriteChanged.current = onFavoriteChanged;
   const hasInitialMuted = typeof initialMuted === "boolean";
+  const hasInitialFavorite = typeof initialFavorite === "boolean";
   const request = useRef<{ controller: AbortController; pending: boolean; write: boolean } | null>(null);
   const [state, setState] = useState<State>(() =>
-    hasInitialMuted ? { scope, phase: "ready", muted: initialMuted } : { scope, phase: "loading" },
+    hasInitialMuted
+      ? { scope, phase: "ready", muted: initialMuted, ...(hasInitialFavorite ? { favorite: initialFavorite } : {}), serverConfirmed: false }
+      : { scope, phase: "loading" },
   );
   const perform = useCallback(async (muted?: boolean, favorite?: boolean) => {
     const isWrite = muted !== undefined || favorite !== undefined;
@@ -62,12 +66,15 @@ export function MessageMuteMenuItem({ ownerId, conversationId, getIdToken, initi
         : favorite !== undefined ? DirectMessagePreferencesService.setFavorite({ ...input, favorite })
         : DirectMessagePreferencesService.get(input));
       if (current()) {
-        setState({ scope, phase: "ready", muted: value.muted, favorite: value.favorite });
+        setState({ scope, phase: "ready", muted: value.muted, favorite: value.favorite, serverConfirmed: true });
         onMutedChangedRef.current?.(value.muted);
         if (muted !== undefined) {
           morphyToast.success(value.muted ? "Chat muted" : "Chat unmuted");
         }
-        if (favorite !== undefined && typeof value.favorite === "boolean") favoriteChanged.current?.(value.favorite);
+        if (favorite !== undefined && typeof value.favorite === "boolean") {
+          morphyToast.success(value.favorite ? "Added to favorites" : "Removed from favorites");
+          favoriteChanged.current?.(value.favorite);
+        }
       }
     } catch {
       // A failed response may follow an accepted write: read again before another toggle.
@@ -94,7 +101,7 @@ export function MessageMuteMenuItem({ ownerId, conversationId, getIdToken, initi
   const value = state.scope === scope
     ? state
     : hasInitialMuted
-      ? { scope, phase: "ready" as const, muted: initialMuted }
+      ? { scope, phase: "ready" as const, muted: initialMuted, ...(hasInitialFavorite ? { favorite: initialFavorite } : {}), serverConfirmed: false }
       : { scope, phase: "loading" as const };
   const ready = value.phase === "ready";
   const Icon = value.muted ? BellOff : Bell;
@@ -114,7 +121,7 @@ export function MessageMuteMenuItem({ ownerId, conversationId, getIdToken, initi
     <DropdownMenuItem disabled={!ready || value.favorite === undefined}
       onSelect={event => { event.preventDefault(); if (ready && value.favorite !== undefined) void perform(undefined, !value.favorite); }}>
       <Star className="size-4" aria-hidden="true" /> {value.favorite === undefined
-        ? ready ? "Favorites unavailable" : "Favorites" : value.favorite ? "Remove from favorites" : "Add to favorites"}
+        ? ready && value.serverConfirmed ? "Favorites unavailable" : "Favorites" : value.favorite ? "Remove from favorites" : "Add to favorites"}
     </DropdownMenuItem>
   </>;
 }

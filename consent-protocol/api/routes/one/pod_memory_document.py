@@ -48,11 +48,14 @@ async def put_memory_document(
     authorization: Optional[str] = Header(default=None),
 ):
     owner = await _admit_owner(x_consent_token, authorization, scope=SCOPE_POD_CONFIG, held=True)
+    hid = _hushh_id()
+    prior_fence = store.get_cached_deletion_fence(owner_user_id=owner, hushh_id=hid)
+    prior_epoch = prior_fence.epoch if prior_fence is not None else 0
     try:
         with _store_errors():
             stored = await store.write_memory_document(
                 await asyncio.to_thread(_log),
-                hushh_id=_hushh_id(),
+                hushh_id=hid,
                 owner_user_id=owner,
                 markdown=payload.markdown,
                 updated_at=payload.updated_at,
@@ -61,4 +64,12 @@ async def put_memory_document(
         return JSONResponse(
             status_code=_REFUSAL_STATUS.get(exc.code, 422), content={"code": exc.code}
         )
+    if stored:
+        updated_fence = store.get_cached_deletion_fence(owner_user_id=owner, hushh_id=hid)
+        if payload.markdown is None or (
+            updated_fence is not None and updated_fence.epoch > prior_epoch
+        ):
+            from hushh_mcp.one_adk.chat_memory import cancel_pending_summaries_for_owner
+
+            cancel_pending_summaries_for_owner(owner)
     return {"stored": stored}

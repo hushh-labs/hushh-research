@@ -141,7 +141,7 @@ export function DirectMessageForwardDialog({ message, ownerId, user, vaultKey, i
       if (!current()) return;
       posted = true;
       const result = await DirectMessagesService.sendMessage({ idToken, content: text,
-        recipientPersonRef: selected.publicPersonRef, clientMessageId, ...(attachment ? { attachment } : {}) });
+        recipientPersonRef: selected.publicPersonRef, clientMessageId, forwarded: true, ...(attachment ? { attachment } : {}) });
       if (!current()) return;
       // A failed receipt update keeps the pending ID, which is safer than a duplicate.
       await SecureDurableResourceService.write({ userId: ownerId, resourceKey: storageKey, vaultKey,

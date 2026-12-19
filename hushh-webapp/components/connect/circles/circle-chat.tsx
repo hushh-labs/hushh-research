@@ -19,6 +19,7 @@ import { CircleChatMessageActionDialog } from "./circle-chat-message-action-dial
 import { CircleMediaGalleryDialog } from "./circle-media-gallery-dialog";
 import { CirclePinnedBanner } from "./circle-pinned-banner";
 import {
+  clearCircleMessageFromBookmarks,
   EMPTY_CIRCLE_CHAT_BOOKMARKS,
   loadCircleChatBookmarks,
   saveCircleChatBookmarks,
@@ -734,9 +735,15 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
   };
   const mutationResult = async (result: ChatMutationResult) => {
     if (!active.current) return;
-    if (result.hiddenId) applyStates([{ id: result.hiddenId, revision: versions.current.get(result.hiddenId)?.revision ?? 0, hidden: true, deletedForEveryoneAt: null }]);
+    if (result.hiddenId) {
+      applyStates([{ id: result.hiddenId, revision: versions.current.get(result.hiddenId)?.revision ?? 0, hidden: true, deletedForEveryoneAt: null }]);
+      clearCircleBookmark(result.hiddenId);
+    }
     const items = result.items ?? [];
     applyStates(items.map((item) => ({ id: item.id, revision: item.revision ?? 0, hidden: false, deletedForEveryoneAt: item.deletedForEveryoneAt ?? null })));
+    for (const item of items) {
+      if (item.deletedForEveryoneAt) clearCircleBookmark(item.id);
+    }
     append(await decrypt(items));
     await cacheTargets(items);
     dispatchCircleChatChanged(session.userId, session.circleId);
@@ -858,6 +865,9 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
     [messages],
   );
   const [bookmarks, setBookmarks] = useState<CircleChatBookmarks>(EMPTY_CIRCLE_CHAT_BOOKMARKS);
+  const bookmarksRef = useRef<CircleChatBookmarks>(EMPTY_CIRCLE_CHAT_BOOKMARKS);
+  bookmarksRef.current = bookmarks;
+  const bookmarksSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const bookmarkScopeRef = useRef(`${session.userId}:${session.circleId}`);
   bookmarkScopeRef.current = `${session.userId}:${session.circleId}`;
 
@@ -870,7 +880,10 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
       vaultKey: session.vaultKey,
       isCurrent: () => alive && bookmarkScopeRef.current === scope,
     }).then((loaded) => {
-      if (alive && bookmarkScopeRef.current === scope) setBookmarks(loaded);
+      if (alive && bookmarkScopeRef.current === scope) {
+        bookmarksRef.current = loaded;
+        setBookmarks(loaded);
+      }
     });
     return () => {
       alive = false;
@@ -880,35 +893,49 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
   const persistCircleBookmarks = useCallback(
     (next: CircleChatBookmarks) => {
       const scope = `${session.userId}:${session.circleId}`;
-      void saveCircleChatBookmarks({
-        ownerId: session.userId,
-        circleId: session.circleId,
-        vaultKey: session.vaultKey,
-        bookmarks: next,
-        isCurrent: () => bookmarkScopeRef.current === scope,
-      });
+      bookmarksSaveQueueRef.current = bookmarksSaveQueueRef.current
+        .then(async () => {
+          if (bookmarkScopeRef.current !== scope) return;
+          await saveCircleChatBookmarks({
+            ownerId: session.userId,
+            circleId: session.circleId,
+            vaultKey: session.vaultKey,
+            bookmarks: next,
+            isCurrent: () => bookmarkScopeRef.current === scope,
+          });
+        })
+        .catch(() => undefined);
     },
     [session.circleId, session.userId, session.vaultKey],
   );
 
   const toggleStarCircleMessage = useCallback(
     (messageId: string) => {
-      setBookmarks((current) => {
-        const next = toggleCircleStarredMessage(current, messageId);
-        persistCircleBookmarks(next);
-        return next;
-      });
+      const next = toggleCircleStarredMessage(bookmarksRef.current, messageId);
+      bookmarksRef.current = next;
+      setBookmarks(next);
+      persistCircleBookmarks(next);
     },
     [persistCircleBookmarks],
   );
 
   const togglePinCircleMessage = useCallback(
     (messageId: string) => {
-      setBookmarks((current) => {
-        const next = toggleCirclePinnedMessage(current, messageId);
-        persistCircleBookmarks(next);
-        return next;
-      });
+      const next = toggleCirclePinnedMessage(bookmarksRef.current, messageId);
+      bookmarksRef.current = next;
+      setBookmarks(next);
+      persistCircleBookmarks(next);
+    },
+    [persistCircleBookmarks],
+  );
+
+  const clearCircleBookmark = useCallback(
+    (messageId: string) => {
+      const next = clearCircleMessageFromBookmarks(bookmarksRef.current, messageId);
+      if (next === bookmarksRef.current) return;
+      bookmarksRef.current = next;
+      setBookmarks(next);
+      persistCircleBookmarks(next);
     },
     [persistCircleBookmarks],
   );
@@ -1068,7 +1095,25 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
       {draftLimitError ?? messageLengthLabel(text.length, MAX_CHAT_TEXT)}
     </p> : null}
     {text && persistedDraft.status ? <span className="sr-only" role="status">{persistedDraft.status}</span> : null}
-    {pending && !sending ? <p className="text-xs text-muted-foreground">Delivery is unconfirmed. Retry sends the same message safely.</p> : null}
+    {pending && !sending ? (
+      <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        <span>Delivery is unconfirmed. Retry sends the same message safely.</span>
+        <button
+          type="button"
+          className="font-medium text-foreground underline underline-offset-2 hover:opacity-80"
+          onClick={() => {
+            updatePending(null);
+            outgoingRef.current = null;
+            setOutgoing(null);
+            setError(null);
+            persistedDraft.preserve(text);
+            composerEditor.current?.focus();
+          }}
+        >
+          Discard retry
+        </button>
+      </p>
+    ) : null}
     </div>
     </AgentDockPortal>
     <CircleMediaGalleryDialog

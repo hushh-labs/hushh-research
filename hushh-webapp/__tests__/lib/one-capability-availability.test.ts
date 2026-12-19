@@ -71,4 +71,50 @@ describe("One capability availability", () => {
       "connected-systems",
     );
   });
+
+  it.each(["false", "0", "off", "invalid"])(
+    "fails closed for Mail, Calendar, and Location when their kill switches are %s",
+    (disabledValue) => {
+      vi.stubEnv("NEXT_PUBLIC_ONE_MAIL_ENABLED", disabledValue);
+      expect(isOneCapabilityEnabled("gmail")).toBe(false);
+      expect(isOneCapabilityEnabled("email")).toBe(false);
+      expect(getAgentSections().map((section) => section.id)).not.toContain(
+        "gmail",
+      );
+      expect(isOneCapabilityEnabled("calendar")).toBe(true);
+      expect(isOneCapabilityEnabled("location")).toBe(true);
+
+      vi.unstubAllEnvs();
+      vi.stubEnv("NEXT_PUBLIC_ONE_CALENDAR_ENABLED", disabledValue);
+      expect(isOneCapabilityEnabled("calendar")).toBe(false);
+      expect(getAgentSections().map((section) => section.id)).not.toContain(
+        "calendar",
+      );
+      expect(isOneCapabilityEnabled("gmail")).toBe(true);
+      expect(isOneCapabilityEnabled("location")).toBe(true);
+
+      vi.unstubAllEnvs();
+      vi.stubEnv("NEXT_PUBLIC_ONE_MAIN_CHAT_LOCATION_ENABLED", disabledValue);
+      expect(isOneCapabilityEnabled("location")).toBe(false);
+      expect(getAgentSections().map((section) => section.id)).not.toContain(
+        "location",
+      );
+      expect(isOneCapabilityEnabled("gmail")).toBe(true);
+      expect(isOneCapabilityEnabled("calendar")).toBe(true);
+    },
+  );
+
+  it("keeps Mail, Calendar, and Location enabled when explicitly true or unset", () => {
+    vi.stubEnv("NEXT_PUBLIC_ONE_MAIL_ENABLED", "true");
+    vi.stubEnv("NEXT_PUBLIC_ONE_CALENDAR_ENABLED", "true");
+    vi.stubEnv("NEXT_PUBLIC_ONE_MAIN_CHAT_LOCATION_ENABLED", "true");
+
+    expect(isOneCapabilityEnabled("gmail")).toBe(true);
+    expect(isOneCapabilityEnabled("email")).toBe(true);
+    expect(isOneCapabilityEnabled("calendar")).toBe(true);
+    expect(isOneCapabilityEnabled("location")).toBe(true);
+    expect(getAgentSections().map((section) => section.id)).toEqual(
+      expect.arrayContaining(["gmail", "calendar", "location"]),
+    );
+  });
 });
