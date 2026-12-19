@@ -10,7 +10,6 @@ import { AgentBarSurface, RetainedAgentBar } from "@/components/agent/agent-bar-
 import { useAgentVoiceState } from "@/lib/agent/agent-voice-state";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import * as readiness from "@/lib/one-voice/readiness";
-import * as profile from "@/lib/navigation/profile-pane";
 import * as guard from "@/lib/pkm/secret-span-guard";
 import { SecretsVaultService } from "@/lib/pkm/secrets-vault-service";
 import { ApiService } from "@/lib/services/api-service";
@@ -30,8 +29,7 @@ function workspace() {
   </AgentDockProvider>;
 }
 
-it("explains the unavailable mic by the editor and removes the reason when voice is ready", async () => {
-  const hosting = vi.spyOn(profile, "openProfilePane").mockImplementation(() => undefined);
+it("keeps unavailable voice quiet until mic tap and clears the notice when typing or voice is ready", async () => {
   const live = vi.spyOn(readiness, "useOneVoiceLiveEnabled").mockReturnValue(false);
   const status = vi.spyOn(readiness, "useOneVoiceReadiness").mockReturnValue({
     status: "unknown", liveEnabled: false, model: null, location: null, wsPath: null,
@@ -39,23 +37,25 @@ it("explains the unavailable mic by the editor and removes the reason when voice
   const view = render(workspace());
   const mic = await screen.findByRole("button", { name: "Start voice mode" });
   const dock = within(mic.closest<HTMLElement>("[data-agent-bar-shell]")!);
-  expect(dock.getByText("Checking voice connection…")).toBeVisible();
-  expect(mic).toBeDisabled();
+  expect(dock.queryByText("Checking voice connection…")).toBeNull();
   expect(dock.queryByRole("button", { name: "Hosting" })).toBeNull();
+  expect(mic).toBeEnabled();
+  fireEvent.click(mic);
+  expect(dock.getByText("Checking voice connection…")).toBeVisible();
   status.mockReturnValue({ status: "resolved", deploymentTarget: "user_azure", microphoneOwner: "none",
     serverStatus: "disabled", liveEnabled: false, model: null, location: null, wsPath: "" });
   view.rerender(workspace());
-  expect(dock.getByText(/voice unavailable on Azure/i)).toBeVisible();
-  expect(mic).toHaveAttribute("aria-description", expect.stringMatching(/Azure/));
+  fireEvent.click(mic);
+  expect(dock.getByText(/Voice isn’t available on this setup right now/i)).toBeVisible();
+  expect(mic).toHaveAttribute("aria-description", expect.stringMatching(/Voice isn’t available/));
+  expect(dock.queryByRole("button", { name: "Hosting" })).toBeNull();
   const composer = dock.getByRole("textbox", { name: "Message One" });
   await waitFor(() => expect(composer).toBeEnabled());
   fireEvent.change(composer, { target: { value: "Keep my draft" } });
-  fireEvent.click(dock.getByRole("button", { name: "Hosting" }));
-  expect(hosting).toHaveBeenCalledWith(expect.any(String), expect.any(String),
-    { panel: "hosting", detail: null }, { returnsToOrigin: true });
+  expect(dock.queryByText(/Voice isn’t available/i)).toBeNull();
   live.mockReturnValue(true);
   view.rerender(workspace());
-  expect(dock.queryByText(/voice unavailable/i)).toBeNull();
+  expect(dock.queryByText(/Voice isn’t available/i)).toBeNull();
   expect(mic).toBeEnabled();
   expect(composer).toHaveValue("Keep my draft");
 });
