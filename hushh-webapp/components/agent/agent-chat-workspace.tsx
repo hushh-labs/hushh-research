@@ -4302,7 +4302,7 @@ export function AgentChatWorkspace({
     const activeSession = applicationOwnerId
       ? peekActiveAgentTurnSession<AgentMessage>(applicationOwnerId, vaultSessionEpoch)
       : null;
-    if (activeSession && applicationOwnerId) {
+    if (activeSession && applicationOwnerId && (!thread || activeSession.conversationId === thread)) {
       applyActiveAgentTurnMessages<AgentMessage>(
         applicationOwnerId,
         activeSession.turnToken,
@@ -12669,11 +12669,42 @@ export function AgentChatWorkspace({
       if (handlingLocationReply.current === proposalId) { onRefused?.(); return false; }
       if (activeLocation.handle(submittedText, lastLocationAnswer.locationChatText)) {
         handlingLocationReply.current = proposalId;
-        setMessages(current => [...current,
-          { id: crypto.randomUUID(), role: "user", ...stampNow(), text: submittedText, locationReplyFor: proposalId, status: "done" },
-          { id: crypto.randomUUID(), role: "assistant", ...stampNow(), text: "Checking Location…",
-            locationReplyFor: proposalId, status: "done", renderAsPlainAssistantMessage: true },
-        ]);
+        const userReplyMessage: AgentMessage = {
+          id: crypto.randomUUID(),
+          role: "user",
+          ...stampNow(),
+          text: submittedText,
+          locationReplyFor: proposalId,
+          status: "done",
+        };
+        const assistantReplyMessage: AgentMessage = {
+          id: crypto.randomUUID(),
+          role: "assistant",
+          ...stampNow(),
+          text: "Checking Location…",
+          locationReplyFor: proposalId,
+          status: "done",
+          renderAsPlainAssistantMessage: true,
+        };
+        const appendLocationReply = (current: AgentMessage[]) =>
+          current.some((item) => item.id === userReplyMessage.id)
+            ? current
+            : [...current, userReplyMessage, assistantReplyMessage];
+        const activeSession = applicationOwnerId
+          ? peekActiveAgentTurnSession<AgentMessage>(applicationOwnerId, vaultSessionEpoch)
+          : null;
+        if (
+          activeSession &&
+          applicationOwnerId &&
+          (!conversationIdRef.current || activeSession.conversationId === conversationIdRef.current)
+        ) {
+          applyActiveAgentTurnMessages<AgentMessage>(
+            applicationOwnerId,
+            activeSession.turnToken,
+            appendLocationReply,
+          );
+        }
+        setMessages(appendLocationReply);
         return true;
       }
     }
@@ -16633,7 +16664,7 @@ export function AgentChatWorkspace({
                   {locationChatReviewEnabled && message.role === "assistant" && message.id === visibleMessages.at(-1)?.id &&
                     !message.receiptRedacted && !redactedAnswerIds.has(message.id) &&
                     (message.locationChatProposal || (!isChatLoading && !isStreaming && message.locationReplyFor))
-                    ? <div ref={setLocationSendHost} className="scroll-mb-56 pb-4" /> : null}
+                    ? <div ref={setLocationSendHost} className="scroll-mb-64 pb-16" /> : null}
                   {locationChatReviewEnabled && message.locationChatProposal && returnedLocation?.outcome !== "cancelled" && !(
                     (message.restoredFromHistory && !resumedLocation) && (
                       (locationConversation && usesLocationChildConversation(message.locationChatProposal.action)) ||
