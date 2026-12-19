@@ -654,7 +654,7 @@ def test_calendar_proposal_surface_preserves_case_sensitive_id_local_ist_and_dur
         date_label="Sun, Dec 13",
         time_window="9:20 PM - 9:50 PM",
         duration_label="Event",
-        attendees_summary="jhumma@hussh.si",
+        attendees_summary="Jhumma Roy <jhumma@hussh.si>, alex@hussh.si",
         proposal_id=mixed_id,
         time_zone="Asia/Kolkata",
         start_at="2026-12-13T21:20:00Z",
@@ -662,16 +662,22 @@ def test_calendar_proposal_surface_preserves_case_sensitive_id_local_ist_and_dur
     )
     validated = validate_surface_message(surface)
     comps = {c["id"]: c for c in validated["createSurface"]["components"]}
-    metrics = {item["label"]: item["value"] for item in comps["time_block_metrics"]["items"]}
-    assert metrics["Date"] == "Mon, Dec 14"
-    assert metrics["Window"] == "2:50 AM - 3:20 AM IST"
-    assert metrics["Duration"] == "30 min"
+    assert "subtitle" not in comps["root"]
+    assert "time_block_metrics" not in comps
+    rows = {row["label"]: row["value"] for row in comps["event_details"]["rows"]}
+    assert rows["When"] == "Mon, Dec 14 · 2:50 AM - 3:20 AM IST (30 min)"
+    assert rows["Guests"] == "Jhumma Roy, alex@hussh.si"
 
     actions = {a["label"]: a for a in comps["actions"]["actions"]}
     assert "Add to Calendar" in actions
     assert actions["Add to Calendar"]["intent"] == f"calendar.confirm_proposal:{mixed_id}"
     assert actions["Not now"]["intent"] == f"calendar.dismiss_proposal:{mixed_id}"
     assert validated["createSurface"]["dataModel"]["proposalId"] == mixed_id
+    assert validated["createSurface"]["dataModel"]["title"] == "Product Review"
+    assert (
+        validated["createSurface"]["dataModel"]["when"]
+        == "Mon, Dec 14 · 2:50 AM - 3:20 AM IST (30 min)"
+    )
 
 
 def test_calendar_conflict_card_uses_the_tools_label_not_add_to_calendar() -> None:

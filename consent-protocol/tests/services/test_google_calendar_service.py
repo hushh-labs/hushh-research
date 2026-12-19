@@ -3099,3 +3099,105 @@ def test_calendar_write_drops_remembered_reads_and_unfit_in_flight_reads(
             assert len(calls) == before + 1
 
     asyncio.run(scenario())
+
+
+def test_calendar_execute_replays_confirmed_receipt_idempotently(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Duplicate confirm on an already-executed proposal returns HTTP 200 receipt, never 409."""
+    plan = {
+        "account_id": "default",
+        "calendar_id": "primary",
+        "connection_binding": list(_Connections().binding),
+        "title": "Design Review",
+        "start_at": "2026-08-11T04:30:00Z",
+        "end_at": "2026-08-11T05:00:00Z",
+        "time_zone": "Asia/Kolkata",
+        "attendees": [],
+        "description": "",
+        "location": "",
+        "send_updates": True,
+        "conflicts": [],
+    }
+
+    class _IdempotentStore:
+        def __init__(self) -> None:
+            self.claimed = False
+            self.receipts: dict[tuple[str, str], dict] = {}
+
+        async def purge(self, **_: object) -> None:
+            return None
+
+        async def issue(self, **_: object) -> tuple[str, datetime]:
+            return "gcal_idempotent_12345678", datetime(2030, 1, 1, tzinfo=UTC)
+
+        async def claim(self, *, user_id: str, proposal_id: str) -> dict | None:
+            if self.claimed or user_id != "user-1" or proposal_id != "gcal_idempotent_12345678":
+                return None
+            self.claimed = True
+            return {"action": "create", "plan": copy.deepcopy(plan), "expected_event_etag": None}
+
+        async def finish(self, **_: object) -> None:
+            return None
+
+        async def finish_with_receipt(
+            self,
+            *,
+            user_id: str,
+            proposal_id: str,
+            receipt: dict,
+            calendar_event_id: str | None = None,
+        ) -> None:
+            self.receipts[(user_id, proposal_id)] = copy.deepcopy(receipt)
+
+        async def executed_receipt(self, *, user_id: str, proposal_id: str) -> dict | None:
+            stored = self.receipts.get((user_id, proposal_id))
+            return copy.deepcopy(stored) if stored else None
+
+        async def forget_executed(self, **_: object) -> None:
+            return None
+
+    store = _IdempotentStore()
+    service = GoogleCalendarService(connections=_Connections(), proposals=store)
+    provider_calls: list[dict] = []
+
+    expected_event_id = booking_event_id("user-1", plan)
+    created_payload: dict[str, object] = {}
+
+    async def fake_request(**kwargs: object) -> dict:
+        provider_calls.append(dict(kwargs))
+        if kwargs["method"] == "GET" and kwargs["path"] == "/calendars/primary/events":
+            return {"items": []}
+        if kwargs["method"] == "POST":
+            created_payload.update(dict(kwargs["payload"]))  # type: ignore[arg-type]
+            return {"id": expected_event_id}
+        return {
+            **created_payload,
+            "id": expected_event_id,
+            "status": "confirmed",
+        }
+
+    monkeypatch.setattr(service, "_request", fake_request)
+    first = asyncio.run(service.execute(user_id="user-1", proposal_id="gcal_idempotent_12345678"))
+    assert first["status"] == "confirmed"
+    assert first["event"]["id"] == expected_event_id
+    write_calls = [c for c in provider_calls if c["method"] == "POST"]
+    assert len(write_calls) == 1
+    calls_after_first = len(provider_calls)
+
+    second = asyncio.run(service.execute(user_id="user-1", proposal_id="gcal_idempotent_12345678"))
+    assert second["status"] == "confirmed"
+    assert second["alreadyConfirmed"] is True
+    assert second["event"]["id"] == expected_event_id
+    assert len(provider_calls) == calls_after_first, (
+        "duplicate confirm must never trigger a second Google write"
+    )
+
+    # Wrong user or unknown proposal still fails closed with 409.
+    with pytest.raises(GoogleConnectionError) as wrong_user:
+        asyncio.run(service.execute(user_id="other-user", proposal_id="gcal_idempotent_12345678"))
+    assert wrong_user.value.status_code == 409
+
+    with pytest.raises(GoogleConnectionError) as unknown:
+        asyncio.run(service.execute(user_id="user-1", proposal_id="gcal_missing_proposal"))
+    assert unknown.value.status_code == 409

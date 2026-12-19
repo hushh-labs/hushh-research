@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 Hussh
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { A2uiSurfaceView } from "@/components/a2ui/a2ui-surface-view";
@@ -382,5 +382,163 @@ describe("Modular Morphy-One A2UI v1.0 Intent Registry, History Restoration & Ta
       );
     }
     expect(onFollowUpPrompt).not.toHaveBeenCalled();
+  });
+
+  it("settles the Calendar proposal card, emits a durable plain-English confirmation, and guards double-taps", async () => {
+    const privateGoogle = await import("@/lib/services/private-google-connections");
+    const registry = await import("@/lib/a2ui/intent-registry");
+    registry.resetSettledCalendarProposalsForTests();
+
+    const proposalId = "gcal_DoubleTapGuard_1234567890";
+    const confirmSpy = vi.spyOn(privateGoogle, "confirmPrivateGoogleAction").mockResolvedValue({
+      status: "confirmed",
+      action: "create",
+      account_id: "default",
+      calendar_id: "primary",
+      event: {
+        id: "evt_sync_42",
+        title: "Architecture Sync",
+      },
+    });
+    const settledEvents: Array<Record<string, unknown>> = [];
+    const onWindowSettled = (event: Event) => {
+      settledEvents.push((event as CustomEvent<Record<string, unknown>>).detail);
+    };
+    window.addEventListener(registry.A2UI_SURFACE_SETTLED_EVENT, onWindowSettled);
+
+    try {
+      const store = applyA2uiMessage(new Map(), {
+        version: "1.0",
+        createSurface: {
+          surfaceId: "cal_prop_settle_1",
+          catalogId: ONE_A2UI_CATALOG,
+          components: [
+            {
+              id: "root",
+              component: "SurfaceCard",
+              title: "Architecture Sync",
+              capabilityAccent: "calendar",
+              semanticRole: "action",
+              children: ["event_details", "actions"],
+            },
+            {
+              id: "event_details",
+              component: "KeyValueList",
+              rows: [
+                { label: "When", value: "Mon, Dec 14 · 2:50 AM - 3:20 AM IST (30 min)" },
+                { label: "Guests", value: "Jhumma Roy" },
+              ],
+            },
+            {
+              id: "actions",
+              component: "ActionRow",
+              align: "end",
+              actions: [
+                {
+                  label: "Not now",
+                  intent: `calendar.dismiss_proposal:${proposalId}`,
+                  variant: "outline",
+                  density: "default",
+                },
+                {
+                  label: "Add to Calendar",
+                  intent: `calendar.confirm_proposal:${proposalId}`,
+                  variant: "primary",
+                  semanticRole: "action",
+                  density: "default",
+                },
+              ],
+            },
+          ],
+          dataModel: {
+            surfaceKind: "calendar_proposal",
+            calendarAction: "create",
+            title: "Architecture Sync",
+            when: "Mon, Dec 14 · 2:50 AM - 3:20 AM IST (30 min)",
+            proposalId,
+          },
+        },
+      });
+      const surface = store.get("cal_prop_settle_1")!;
+      const notifySuccess = vi.fn();
+      const notifyError = vi.fn();
+      const onSettleSurface = vi.fn();
+      const onAppendConfirmationMessage = vi.fn();
+
+      const { rerender } = render(
+        <A2uiSurfaceView
+          surfaceId="cal_prop_settle_1"
+          surface={surface}
+          onSurfaceAction={async (sid, intent) => {
+            await dispatchA2uiSurfaceIntent({
+              surfaceId: sid,
+              intent,
+              surface,
+              vaultAccess: { userId: "owner_1", vaultOwnerToken: "cap_token" },
+              notifySuccess,
+              notifyError,
+              onSettleSurface,
+              onAppendConfirmationMessage,
+            });
+          }}
+        />,
+      );
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Add to Calendar" }));
+      });
+      await vi.waitFor(() => expect(onAppendConfirmationMessage).toHaveBeenCalledTimes(1));
+      rerender(<A2uiSurfaceView surfaceId="cal_prop_settle_1" surface={surface} />);
+
+      const expectedReceipt =
+        "Added to your calendar: Architecture Sync on Mon, Dec 14 · 2:50 AM - 3:20 AM IST (30 min).";
+      expect(confirmSpy).toHaveBeenCalledTimes(1);
+      expect(notifyError).not.toHaveBeenCalled();
+      expect(notifySuccess).toHaveBeenCalledWith(expectedReceipt);
+      expect(onAppendConfirmationMessage).toHaveBeenCalledWith(expectedReceipt);
+      expect(onSettleSurface).toHaveBeenCalledWith({
+        surfaceId: "cal_prop_settle_1",
+        status: "confirmed",
+        message: expectedReceipt,
+        proposalId,
+      });
+      expect(settledEvents[0]).toMatchObject({
+        surfaceId: "cal_prop_settle_1",
+        proposalId,
+        domain: "calendar",
+        status: "confirmed",
+        message: expectedReceipt,
+      });
+      expect(registry.isCalendarProposalSettled(proposalId)).toBe(true);
+
+      // Durable receipt stays rendered in the card and the action button is disabled & settled.
+      expect(screen.getByText(expectedReceipt)).toBeInTheDocument();
+      const settledBtn = screen.getByRole("button", { name: "Added to Calendar" });
+      expect(settledBtn).toBeDisabled();
+      expect(screen.queryByRole("button", { name: "Not now" })).not.toBeInTheDocument();
+
+      // Re-dispatching the same proposal stays idempotent and never triggers a second API call.
+      const replay = await dispatchA2uiSurfaceIntent({
+        surfaceId: "cal_prop_settle_1",
+        intent: `calendar.confirm_proposal:${proposalId}`,
+        surface,
+        vaultAccess: { userId: "owner_1", vaultOwnerToken: "cap_token" },
+        notifySuccess,
+        notifyError,
+      });
+      expect(confirmSpy).toHaveBeenCalledTimes(1);
+      expect(replay).toMatchObject({
+        handled: true,
+        domain: "calendar",
+        action: "confirm_proposal",
+        target: proposalId,
+        settled: true,
+        confirmationMessage: expectedReceipt,
+      });
+    } finally {
+      window.removeEventListener(registry.A2UI_SURFACE_SETTLED_EVENT, onWindowSettled);
+      confirmSpy.mockRestore();
+      registry.resetSettledCalendarProposalsForTests();
+    }
   });
 });
