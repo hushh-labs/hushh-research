@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { CameraIcon, ChevronDown, ChevronRight, FileText, Search, TrendingUp } from "@/components/icons";
 import { Input } from "@/components/ui/input";
 import { Button as MorphyButton } from "@hushh/morphy/ui/button";
@@ -16,8 +16,12 @@ import styles from "./calendar-insights-view.module.css";
 
 export type NextStep = { id: string; title: string; detail: string };
 
-/** The meetings shown on first sight. `See all` opens every meeting loaded. */
+/** The meetings shown on first sight. `View all meetings` opens every meeting loaded, ten to a page. */
 export const PAST_PREVIEW = 8;
+export const PAST_PAGE = 10;
+
+/** Where the open list is, for the bar under it. `from` and `to` are 1-based and inclusive. */
+export type PastPaging = { page: number; pages: number; from: number; to: number };
 
 function MeetingCard({ row, zone, onOpen }: { row: PastRow; zone: string; onOpen: (row: PastRow) => void }) {
   const interval = eventInterval(row.event);
@@ -51,7 +55,7 @@ function MeetingCard({ row, zone, onOpen }: { row: PastRow; zone: string; onOpen
 export function CalendarInsightsView({
   zone, next, nextBusy, followupsChecking, openCount, dueToday, notesCount, recordingsCount, filesChecking, week,
   groups, shown, total, query, expanded, historyChecking, canLoadEarlier, earlierBusy, emptyText,
-  onQuery, onToggleAll, onLoadEarlier, onViewRequest, onMarkDone, onOpenFollowups, onOpenNotes, onOpenRecordings, onOpenWeek, onOpenMeeting, banner,
+  paging, onPage, onQuery, onToggleAll, onLoadEarlier, onViewRequest, onMarkDone, onOpenFollowups, onOpenNotes, onOpenRecordings, onOpenWeek, onOpenMeeting, banner,
 }: {
   zone: string;
   next: NextStep | null; nextBusy: boolean; followupsChecking: boolean; openCount: number;
@@ -61,6 +65,8 @@ export function CalendarInsightsView({
   week: WeekSummary;
   groups: { label: string; rows: PastRow[] }[]; shown: number; total: number; query: string; expanded: boolean;
   historyChecking: boolean; canLoadEarlier: boolean; earlierBusy: boolean; emptyText: string;
+  /** Set while the full list is open and holds more than one page. */
+  paging: PastPaging | null; onPage: (page: number) => void;
   onQuery: (value: string) => void; onToggleAll: () => void; onLoadEarlier: () => void;
   onViewRequest: (id: string) => void; onMarkDone: (id: string) => void; onOpenFollowups: () => void;
   onOpenNotes: () => void; onOpenRecordings: () => void; onOpenWeek: () => void; onOpenMeeting: (row: PastRow) => void;
@@ -68,6 +74,9 @@ export function CalendarInsightsView({
 }) {
   const meetings = (count: number) => count === 0 ? (filesChecking ? "Checking…" : "No meetings yet") : noun(count, "meeting");
   const canToggle = total > 0 || canLoadEarlier;
+  const pastTop = useRef<HTMLElement | null>(null);
+  // The list changes under the reader's thumb on every page: bring its top back into view.
+  const turnPage = (next: number) => { onPage(next); pastTop.current?.scrollIntoView?.({ block: "start" }); };
   return <div className={`${palette.palette} ${styles.page} ${connectTypography.surface}`} data-one-type-scale="16-14-12" data-connect-type-scale="page">
     <CalendarHeroBanner kind="insights" trailing={<CalendarBannerLink aria-haspopup="dialog" onClick={onOpenWeek}>This week<ChevronDown aria-hidden size={16} strokeWidth={2} /></CalendarBannerLink>}>
       <CalendarBannerSummary busy={followupsChecking}
@@ -122,7 +131,7 @@ export function CalendarInsightsView({
       <span className={styles.weekDetails}>Details<ChevronRight aria-hidden size={16} strokeWidth={2} /></span>
     </button>
 
-    <section className={styles.past} aria-labelledby="insights-past-meetings">
+    <section className={styles.past} aria-labelledby="insights-past-meetings" ref={pastTop}>
       <div className={styles.pastHead} data-all={canToggle || undefined}>
         <h2 id="insights-past-meetings">Past meetings</h2>
         <label className={styles.search}>
@@ -137,8 +146,16 @@ export function CalendarInsightsView({
         <h3>{group.label}</h3>
         <ul className={styles.cards}>{group.rows.map(row => <MeetingCard key={row.key} row={row} zone={zone} onOpen={onOpenMeeting} />)}</ul>
       </div>)}
-      {expanded && canLoadEarlier ? <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.cta} ${styles.secondary} ${styles.earlier}`} disabled={earlierBusy} onClick={onLoadEarlier}>{earlierBusy ? "Checking…" : "Load earlier meetings"}</MorphyButton> : null}
-      {!expanded && shown < total ? <p className={styles.status}>{noun(total - shown, "more meeting")} in See all</p> : null}
+      {paging ? <nav className={styles.pager} aria-label="Past meetings pages">
+        <p className={styles.pagerCount} role="status">Showing {paging.from}–{paging.to} of {total} {total === 1 ? "meeting" : "meetings"}</p>
+        <div className={styles.pagerNav}>
+          <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.cta} ${styles.secondary}`} disabled={paging.page <= 1} onClick={() => turnPage(paging.page - 1)}>Previous</MorphyButton>
+          <span className={styles.pagerPage}>Page {paging.page} of {paging.pages}</span>
+          <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.cta} ${styles.secondary}`} disabled={paging.page >= paging.pages} onClick={() => turnPage(paging.page + 1)}>Next</MorphyButton>
+        </div>
+      </nav> : null}
+      {expanded && canLoadEarlier && (!paging || paging.page >= paging.pages) ? <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.cta} ${styles.secondary} ${styles.earlier}`} disabled={earlierBusy} onClick={onLoadEarlier}>{earlierBusy ? "Checking…" : "Load earlier meetings"}</MorphyButton> : null}
+      {!expanded && shown < total ? <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.cta} ${styles.secondary} ${styles.viewAll}`} onClick={onToggleAll}>View all meetings ({total})</MorphyButton> : null}
     </section>
   </div>;
 }

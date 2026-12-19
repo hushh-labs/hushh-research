@@ -6,8 +6,9 @@ import { Button } from "@/components/ui/button";
 import { ROUTES } from "@/lib/navigation/routes";
 import { SurfaceCard } from "@/components/app-ui/surfaces";
 import {
-  bookingUrl,
+  bookingReceiptUrl,
   BookingConfirmationPending,
+  BookingRevoked,
   BookingSlotTaken,
   guestRequest,
   loadBookingReceipt,
@@ -19,17 +20,37 @@ import {
   type Slot,
 } from "@/lib/services/calendar-booking-links";
 import { safeMeetingUrl } from "@/lib/calendar/calendar-url";
+import styles from "./calendar-booker.module.css";
 
 declare global {
   interface Window {
     __oneCalendarBookCapability?: string;
   }
 }
+// One scale on every guest page: 16px for the title, 14px for everything you read or press, 12px for hints.
 const pill =
-  "inline-flex min-h-11 items-center rounded-full border px-4 py-2 text-sm font-medium hover:bg-muted disabled:opacity-40";
+  "inline-flex min-h-11 items-center justify-center rounded-full border px-4 py-2 text-[14px] font-medium leading-5 hover:bg-muted disabled:opacity-40";
 const primary =
-  "inline-flex min-h-[50px] items-center rounded-full bg-primary text-primary-foreground px-5 py-3 font-semibold disabled:opacity-50";
-const field = "block min-h-11 w-full rounded-[14px] border bg-background px-3 py-2 mt-1";
+  "inline-flex min-h-[50px] items-center justify-center rounded-full bg-primary text-primary-foreground px-5 py-3 text-[14px] font-semibold leading-5 disabled:opacity-50";
+const join =
+  "inline-flex min-h-11 items-center justify-center rounded-full bg-[#0071E3] px-5 py-2 text-[14px] font-semibold leading-5 text-white hover:bg-[#0062C4] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0071E3]";
+const field = "block min-h-11 w-full rounded-[14px] border bg-background px-3 py-2 mt-1 text-[16px] leading-6";
+const title = "text-[16px] font-semibold leading-6";
+/** Saturday, 19 December 2026 · 7:30–8:15 PM, in the guest's own zone. */
+function whenLine(start: string, end: string, zone: string) {
+  const first = new Date(start), last = new Date(end);
+  const day = new Intl.DateTimeFormat(undefined, { timeZone: zone, weekday: "long", day: "numeric", month: "long", year: "numeric" }).formatToParts(first);
+  const dayPart = (type: string) => day.find((part) => part.type === type)?.value ?? "";
+  const clock = new Intl.DateTimeFormat(undefined, { timeZone: zone, hour: "numeric", minute: "2-digit", hour12: true });
+  const parts = (value: Date) => {
+    const found = clock.formatToParts(value);
+    const get = (type: string) => found.find((part) => part.type === type)?.value ?? "";
+    return { time: `${get("hour")}:${get("minute")}`, period: get("dayPeriod").toUpperCase() };
+  };
+  const from = parts(first), to = parts(last);
+  const range = from.period === to.period ? `${from.time}–${to.time} ${to.period}` : `${from.time} ${from.period}–${to.time} ${to.period}`;
+  return `${dayPart("weekday")}, ${dayPart("day")} ${dayPart("month")} ${dayPart("year")} · ${range}`;
+}
 function calendarUrl(r: Receipt) {
   const stamp = (s: string) =>
     new Date(s).toISOString().replace(/[-:]/g, "").split(".")[0] + "Z";
@@ -68,6 +89,7 @@ export function CalendarBooker() {
   const [copied, setCopied] = useState(false);
   const [moving, setMoving] = useState(false);
   const [reload, setReload] = useState(0);
+  const [revoked, setRevoked] = useState(false);
   const consumed = useRef(false);
   // Every month this guest has seen, or that was fetched a moment ahead. Flipping months is a lookup, never a wait.
   const cache = useRef(new Map<string, Page>());
@@ -138,6 +160,7 @@ export function CalendarBooker() {
       })
       .catch((e) => {
         if (!live) return;
+        if (e instanceof BookingRevoked) { setRevoked(true); return; }
         setError(e.message);
         // A month that would not load leaves the guest on the month they can see.
         if (pageRef.current) setMonth(pageRef.current.month);
@@ -185,6 +208,11 @@ export function CalendarBooker() {
     timer = setTimeout(() => void refresh(), meetRetry ? 0 : 1200);
     return () => { controller.abort(); clearTimeout(timer); };
   }, [pendingMeetToken, zone, meetRetry]);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 2000);
+    return () => clearTimeout(timer);
+  }, [copied]);
   function change() {
     setError("");
     setClash(undefined);
@@ -196,7 +224,8 @@ export function CalendarBooker() {
     try {
       await fn();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Please retry.");
+      if (e instanceof BookingRevoked) setRevoked(true);
+      else setError(e instanceof Error ? e.message : "Please retry.");
     } finally {
       setBusy(false);
     }
@@ -249,12 +278,23 @@ export function CalendarBooker() {
     : [];
   const days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
   const meet = receipt?.meet && safeMeetingUrl(receipt.meet);
+  if (revoked)
+    return (
+      <AppPageShell width="agent" fitContent className="py-6">
+        <div className={`${styles.scale} mx-auto w-full max-w-[460px] space-y-2 rounded-[22px] border border-[#E6EAF0] bg-white p-6 dark:border-white/10 dark:bg-card`} role="status">
+          <h1 className={title}>This booking link has been revoked.</h1>
+          <p className="text-[14px] leading-5 text-muted-foreground">Ask your host for a new link.</p>
+        </div>
+      </AppPageShell>
+    );
+  const receiptUrl = receipt ? bookingReceiptUrl(receipt) : "";
   return (
     <AppPageShell width="agent" fitContent className="py-6">
-      <SurfaceCard className="mx-auto w-full space-y-5 p-[18px]">
+      <div className={receipt ? `${styles.scale} mx-auto w-full max-w-[460px] space-y-4 rounded-[22px] border border-[#E6EAF0] bg-white p-6 text-[14px] leading-5 dark:border-white/10 dark:bg-card` : styles.scale}>
+      <SurfaceCard className={receipt ? "space-y-4 border-0 bg-transparent p-0 shadow-none" : "mx-auto w-full space-y-5 p-[18px] text-[14px] leading-5"}>
         {!token ? <Button asChild size="flow"><Link href={ROUTES.HOME}>Back to One</Link></Button> : null}
         {error && (
-          <p role="alert" className="text-muted-foreground">
+          <p role="alert" className="text-[14px] leading-5 text-muted-foreground">
             {error}{" "}
             {token && !busy && !confirmationPending && (
               <button
@@ -272,23 +312,27 @@ export function CalendarBooker() {
         )}
         {receipt ? (
           <section className="space-y-4" aria-live="polite">
-            <h1 className="ui-text-page-title">
-              {receipt.status === "confirmed"
-                ? "Meeting confirmed"
-                : receipt.status === "pending"
-                  ? "Waiting for your host’s approval"
-                  : "Meeting cancelled"}
-            </h1>
+            <div className="space-y-1">
+              <h1 className={title}>
+                {receipt.status === "confirmed"
+                  ? "Meeting confirmed"
+                  : receipt.status === "pending"
+                    ? "Waiting for your host’s approval"
+                    : "Meeting cancelled"}
+              </h1>
+              {receipt.status !== "cancelled" && (
+                <>
+                  <h2 className="text-[14px] font-semibold leading-5">{receipt.title}</h2>
+                  <p className="text-[14px] leading-5 text-muted-foreground">{whenLine(receipt.start_at, receipt.end_at, zone)}</p>
+                  {receipt.location?.value && <p className="text-[14px] leading-5 text-muted-foreground">{receipt.location.value}</p>}
+                </>
+              )}
+            </div>
             {receipt.status !== "cancelled" && (
               <>
-                <h2 className="font-semibold">{receipt.title}</h2>
-                <p>
-                  {local(receipt.start_at, true)}
-                </p>
-                {receipt.location?.value && <p>{receipt.location.value}</p>}
                 <div className="flex flex-wrap gap-2">
                   {meet && (
-                    <a className={primary} rel="noreferrer" href={meet}>
+                    <a className={join} rel="noreferrer" href={meet}>
                       Join Google Meet
                     </a>
                   )}
@@ -308,23 +352,29 @@ export function CalendarBooker() {
                     </a>
                   )}
                 </div>
-                <p className="text-sm text-muted-foreground">
-                  {receipt.receipt_only ? "Save your private booking receipt." : "Save your private link to manage this meeting later."}
-                </p>
+                <div className="border-t border-[#E6EAF0] pt-4 dark:border-white/10">
+                  <p className="text-[12px] font-medium leading-4 text-muted-foreground">Private booking receipt</p>
+                  <div className="mt-2 flex items-center gap-2">
+                    <span className="min-w-0 flex-1 truncate rounded-full bg-[#F1F5F9] px-3 py-2.5 text-[12px] leading-4 text-muted-foreground dark:bg-white/10" data-receipt-address>
+                      {receiptUrl.replace(/^https?:\/\//, "")}
+                    </span>
+                    <button
+                      className={pill + " shrink-0"}
+                      onClick={() =>
+                        run(async () => {
+                          await navigator.clipboard.writeText(receiptUrl);
+                          setCopied(true);
+                        })
+                      }
+                    >
+                      {copied ? "Copied ✓" : "Copy receipt link"}
+                    </button>
+                  </div>
+                  <p className="mt-2 text-[12px] leading-4 text-muted-foreground">
+                    {receipt.receipt_only ? "Save your private booking receipt." : "Save this private link to manage this meeting later."}
+                  </p>
+                </div>
                 <div className="flex flex-wrap gap-2">
-                  <button
-                    className={pill}
-                    onClick={() =>
-                      run(async () => {
-                        await navigator.clipboard.writeText(
-                          bookingUrl(receipt.manage_token),
-                        );
-                        setCopied(true);
-                      })
-                    }
-                  >
-                    {copied ? "Copied!" : receipt.receipt_only ? "Copy receipt link" : "Copy manage link"}
-                  </button>
                   {receipt.status === "confirmed" && !receipt.receipt_only && !page?.cancel_only && (
                     <button
                       disabled={busy}
@@ -360,20 +410,20 @@ export function CalendarBooker() {
             )}
           </section>
         ) : !page ? (
-          !error && <p role="status">Checking availability…</p>
+          !error && <p role="status" className="text-[14px] leading-5">Checking availability…</p>
         ) : (
           <>
             <header className="space-y-1">
-              <p className="text-sm text-muted-foreground">
+              <p className="text-[12px] leading-4 text-muted-foreground">
                 {page.event.duration_minutes} min ·{" "}
                 {page.location_kind === "google_meet"
                   ? "Google Meet"
                   : page.location_kind.replace("_", " ")}
               </p>
-              <h1 className="ui-text-page-title">{page.event.title}</h1>
-              {page.event.description && <p>{page.event.description}</p>}
+              <h1 className={title + " [overflow-wrap:anywhere]"}>{page.event.title}</h1>
+              {page.event.description && <p className="text-[14px] leading-5">{page.event.description}</p>}
               {page.event.requires_owner_confirmation && (
-                <p>Each request needs host approval.</p>
+                <p className="text-[14px] leading-5">Each request needs host approval.</p>
               )}
             </header>
             <div className="grid gap-5 sm:grid-cols-[1fr_11rem]">
@@ -397,7 +447,7 @@ export function CalendarBooker() {
                         {n < 0 ? "‹" : "›"}
                       </button>
                     ) : (
-                      <strong key={n} aria-live="polite">
+                      <strong key={n} aria-live="polite" className="text-[14px] font-semibold leading-5">
                         {first.toLocaleString(undefined, {
                           month: "long",
                           year: "numeric",
@@ -406,9 +456,9 @@ export function CalendarBooker() {
                     ),
                   )}
                 </div>
-                <div className="mt-3 grid grid-cols-7 gap-1 text-center text-sm">
+                <div className="mt-3 grid grid-cols-7 gap-1 text-center text-[14px] leading-5">
                   {["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map((d) => (
-                    <span key={d} className="text-muted-foreground">
+                    <span key={d} className="text-[12px] leading-4 text-muted-foreground">
                       {d}
                     </span>
                   ))}
@@ -423,7 +473,7 @@ export function CalendarBooker() {
                             ? { gridColumnStart: first.getDay() + 1 }
                             : undefined
                         }
-                        className="h-10 rounded-full font-medium enabled:bg-muted disabled:opacity-30 aria-pressed:enabled:bg-primary aria-pressed:text-primary-foreground"
+                        className="h-10 rounded-full text-[14px] font-medium leading-5 enabled:bg-muted disabled:opacity-30 aria-pressed:enabled:bg-primary aria-pressed:text-primary-foreground"
                         aria-label={date}
                         aria-pressed={day === date}
                         onClick={() => {
@@ -439,7 +489,7 @@ export function CalendarBooker() {
                 </div>
               </section>
               <div
-                className="grid max-h-64 grid-cols-2 content-start gap-2 overflow-y-auto sm:grid-cols-1"
+                className="-m-1 grid max-h-64 grid-cols-2 content-start gap-2 overflow-y-auto p-1 sm:grid-cols-1"
                 aria-busy={!ready}
               >
                 {!ready ? (
@@ -451,7 +501,7 @@ export function CalendarBooker() {
                     />
                   ))
                 ) : clash ? (
-                  <div role="status" className="col-span-full space-y-2 rounded-[14px] bg-muted p-3 text-sm">
+                  <div role="status" className="col-span-full space-y-2 rounded-[14px] bg-muted p-3 text-[14px] leading-5">
                     <p className="font-medium">That time was just taken.</p>
                     {nearby.length ? (
                       <>
@@ -495,7 +545,7 @@ export function CalendarBooker() {
                       </button>
                     ))
                 ) : (
-                  <p className="col-span-full text-sm">
+                  <p className="col-span-full text-[14px] leading-5">
                     No openings this month. Try another month.
                   </p>
                 )}
@@ -540,7 +590,7 @@ export function CalendarBooker() {
                   });
                 }}
               >
-                <p aria-live="polite">
+                <p aria-live="polite" className="text-[14px] leading-5">
                   {local(slot.start_at, true)} ·{" "}
                   {confirmationPending ? "Checking confirmation" : hold ? "Held for 10 minutes" : "Reserving…"}
                 </p>
@@ -603,6 +653,7 @@ export function CalendarBooker() {
           </>
         )}
       </SurfaceCard>
+      </div>
     </AppPageShell>
   );
 }
