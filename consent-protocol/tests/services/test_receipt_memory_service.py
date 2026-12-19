@@ -8,14 +8,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from db.db_client import DatabaseExecutionError
+from hushh_mcp.services.gmail_receipt_cutover import GmailReceiptStorageCutoverError
 from hushh_mcp.services.receipt_memory_service import (
-    ReceiptMemoryArtifactService,
     ReceiptMemoryEnrichmentService,
     ReceiptMemoryPkmMapper,
     ReceiptMemoryPreviewService,
     ReceiptMemoryProjectionService,
-    _sha256_json,
 )
 
 _TEST_CONSENT_TOKEN = "owner-token"
@@ -172,198 +170,26 @@ def test_pkm_mapper_uses_deterministic_summary_when_enrichment_missing():
 
 
 @pytest.mark.asyncio
-async def test_preview_service_reuses_cached_artifact_when_watermark_unchanged():
-    projection = {
-        "source": {
-            "source_watermark_hash": "watermark-1",
-            "inference_window_days": 365,
-            "highlights_window_days": 90,
-        }
-    }
-    cached = {"artifact_id": "artifact-cached", "candidate_pkm_payload_hash": "hash"}
-
-    class _ProjectionStub:
-        async def build_projection(self, **_kwargs):
-            return projection
-
-    class _ArtifactStub:
-        def get_cached_artifact(self, **_kwargs):
-            return cached
+@pytest.mark.parametrize("force_refresh", [False, True])
+async def test_preview_service_fails_closed_before_reading_or_writing_receipt_cache(
+    force_refresh: bool,
+):
+    # 6d4d46278e made the server receipt cache read-only: a new preview would
+    # persist provider-derived shopping data, so build_preview refuses before
+    # any projection, cache reuse, enrichment or artifact write. This replaces
+    # the cache-reuse, enrichment-fallback and ephemeral-artifact cases that
+    # exercised the retired write path.
+    class _MustNotRun:
+        def __getattr__(self, name):
+            pytest.fail(f"retired receipt preview path touched: {name}")
 
     service = ReceiptMemoryPreviewService()
-    service.projection_service = _ProjectionStub()
-    service.artifact_service = _ArtifactStub()
+    service.projection_service = _MustNotRun()
+    service.artifact_service = _MustNotRun()
+    service.enrichment_service = _MustNotRun()
 
-    result = await service.build_preview(user_id="user-123")
-
-    assert result is cached
-
-
-@pytest.mark.asyncio
-async def test_preview_service_uses_deterministic_fallback_when_enrichment_fails():
-    projection = {
-        "source": {
-            "projection_hash": "projection-hash",
-            "source_watermark": {"eligible_receipt_count": 2},
-            "source_watermark_hash": "watermark-2",
-            "inference_window_days": 365,
-            "highlights_window_days": 90,
-        },
-        "budget_stats": {
-            "eligible_receipt_count": 2,
-        },
-        "observed_facts": {
-            "merchant_affinity": [
-                {
-                    "merchant_id": "amazon",
-                    "merchant_label": "Amazon",
-                    "affinity_score": 0.8,
-                    "receipt_count_365d": 2,
-                    "last_purchase_at": "2026-03-28T00:00:00Z",
-                    "primary_currency": "USD",
-                }
-            ],
-            "purchase_patterns": [],
-            "recent_highlights": [],
-        },
-        "inferred_preferences": [],
-    }
-
-    class _ProjectionStub:
-        async def build_projection(self, **_kwargs):
-            return projection
-
-    class _ArtifactStub:
-        def __init__(self):
-            self.created = None
-            self.db = SimpleNamespace(execute_raw=lambda *_args, **_kwargs: None)
-
-        def get_cached_artifact(self, **_kwargs):
-            return None
-
-        def create_artifact(self, **kwargs):
-            self.created = kwargs
-            payload = kwargs["candidate_pkm_payload"]
-            return {
-                "artifact_id": "artifact-fallback",
-                "candidate_pkm_payload_hash": _sha256_json(payload),
-                "candidate_pkm_payload": payload,
-                "deterministic_projection_hash": kwargs["deterministic_projection"]["source"][
-                    "projection_hash"
-                ],
-                "enrichment": kwargs["enrichment"],
-                "freshness": {"is_stale": False, "status": "fresh", "reason": "watermark_current"},
-            }
-
-        def get_artifact(self, **_kwargs):
-            return None
-
-    class _EnrichmentStub:
-        def enrichment_cache_key(self):
-            return "deterministic-only"
-
-        async def enrich(self, _projection):
-            raise RuntimeError("llm timeout")
-
-    class _MapperStub:
-        def build_candidate_payload(self, *, projection, enrichment, artifact_id):
-            return {
-                "receipts_memory": {
-                    "schema_version": 1,
-                    "readable_summary": {
-                        "text": f"Deterministic summary for {projection['source']['projection_hash']}",
-                        "highlights": [],
-                        "updated_at": "2026-04-01T00:00:00Z",
-                        "source_label": "Gmail receipts",
-                    },
-                    "observed_facts": {
-                        "merchant_affinity": [],
-                        "purchase_patterns": [],
-                        "recent_highlights": [],
-                    },
-                    "inferred_preferences": {"preference_signals": []},
-                    "provenance": {"artifact_id": "stable-artifact"},
-                }
-            }
-
-    service = ReceiptMemoryPreviewService()
-    service.projection_service = _ProjectionStub()
-    service.artifact_service = _ArtifactStub()
-    service.enrichment_service = _EnrichmentStub()
-    service.pkm_mapper = _MapperStub()
-
-    artifact = await service.build_preview(user_id="user-123")
-
-    assert artifact["enrichment"] is None
-    assert artifact["candidate_pkm_payload"]["receipts_memory"]["readable_summary"][
-        "text"
-    ].startswith("Deterministic summary")
-
-
-@pytest.mark.asyncio
-async def test_preview_service_falls_back_to_ephemeral_artifact_when_cache_table_missing():
-    projection = {
-        "source": {
-            "projection_hash": "projection-hash",
-            "source_watermark": {"eligible_receipt_count": 2},
-            "source_watermark_hash": "watermark-3",
-            "inference_window_days": 365,
-            "highlights_window_days": 90,
-        },
-        "budget_stats": {
-            "eligible_receipt_count": 2,
-        },
-        "observed_facts": {
-            "merchant_affinity": [
-                {
-                    "merchant_id": "amazon",
-                    "merchant_label": "Amazon",
-                    "affinity_score": 0.8,
-                    "receipt_count_365d": 2,
-                    "last_purchase_at": "2026-03-28T00:00:00Z",
-                    "primary_currency": "USD",
-                }
-            ],
-            "purchase_patterns": [],
-            "recent_highlights": [],
-        },
-        "inferred_preferences": [],
-    }
-
-    class _ProjectionStub:
-        async def build_projection(self, **_kwargs):
-            return projection
-
-    class _ArtifactDb:
-        def execute_raw(self, *_args, **_kwargs):
-            raise DatabaseExecutionError(
-                table_name="<raw_sql>",
-                operation="execute_raw",
-                details='(psycopg2.errors.UndefinedTable) relation "kai_receipt_memory_artifacts" does not exist',
-            )
-
-    class _EnrichmentStub:
-        def enrichment_cache_key(self):
-            return "deterministic-only"
-
-        async def enrich(self, _projection):
-            return None
-
-    service = ReceiptMemoryPreviewService()
-    service.projection_service = _ProjectionStub()
-    service.artifact_service = ReceiptMemoryArtifactService()
-    service.artifact_service._db = _ArtifactDb()
-    service.enrichment_service = _EnrichmentStub()
-    service.pkm_mapper = ReceiptMemoryPkmMapper()
-
-    artifact = await service.build_preview(user_id="user-123")
-
-    assert artifact["artifact_id"].startswith("receipt_memory_")
-    assert artifact["cache_persisted"] is False
-    assert (
-        artifact["candidate_pkm_payload"]["receipts_memory"]["provenance"]["artifact_id"]
-        == artifact["artifact_id"]
-    )
+    with pytest.raises(GmailReceiptStorageCutoverError, match="read-only"):
+        await service.build_preview(user_id="user-123", force_refresh=force_refresh)
 
 
 @pytest.mark.asyncio
