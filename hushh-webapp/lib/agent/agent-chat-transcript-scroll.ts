@@ -57,6 +57,68 @@ export function transcriptRevealScrollTop(
   return Math.min(maxScrollTop, Math.max(0, geometry.scrollTop + delta));
 }
 
+/**
+ * The "Jump to latest" pill floats in a fixed slot directly above the dock:
+ * `--agent-chat-jump-height` (2.25rem) plus its lift `--agent-chat-jump-gap`
+ * (0.875rem) in `app/globals.css`. Both the transcript's reserved bottom band
+ * and every reveal treat that slot as covered, so a revealed row (the latest
+ * answer's choices included) never lands under the pill.
+ */
+export const TRANSCRIPT_JUMP_SLOT_PX = 50;
+
+type Occluder = Pick<HTMLElement, "getBoundingClientRect">;
+
+/**
+ * The one canonical bottom occluder for transcript geometry: the dock (or the
+ * embedded composer stack) extended upward by the Jump to latest slot. A
+ * missing or collapsed source reports an empty rectangle, so callers fall back
+ * to the transcript's own bottom edge exactly as before.
+ */
+export function transcriptBottomOccluder(
+  source: () => Occluder | null | undefined,
+  slotPx: number = TRANSCRIPT_JUMP_SLOT_PX,
+): Occluder {
+  return {
+    getBoundingClientRect: () => {
+      const rect = source()?.getBoundingClientRect();
+      if (!rect || rect.height <= 0) {
+        return { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON: () => ({}) };
+      }
+      const top = rect.top - slotPx;
+      const height = rect.bottom - top;
+      return {
+        x: rect.left, y: top, top, left: rect.left, right: rect.right, bottom: rect.bottom,
+        width: rect.width, height, toJSON: () => ({}),
+      };
+    },
+  };
+}
+
+/** Marks the latest settled answer's own choices (follow-up chips). */
+export const LATEST_RESPONSE_CONTROLS_SELECTOR = '[data-chat-latest-controls="true"]';
+
+/**
+ * The reader has reached the latest answer's choices once their top edge is
+ * above the covered band. "Jump to latest" would only lead there, so it stops
+ * floating over them (QA, 13 and 18 Dec: the pill sat on the choice chips).
+ */
+export function latestResponseControlsReached(
+  transcript: HTMLElement,
+  occluder: Occluder | null,
+): boolean {
+  const controls = transcript.querySelector<HTMLElement>(LATEST_RESPONSE_CONTROLS_SELECTOR);
+  if (!controls) return false;
+  const controlsRect = controls.getBoundingClientRect();
+  if (controlsRect.height <= 0) return false;
+  const transcriptRect = transcript.getBoundingClientRect();
+  const occluderRect = occluder?.getBoundingClientRect();
+  const visibleBottom = Math.min(
+    transcriptRect.bottom,
+    occluderRect && occluderRect.height > 0 ? occluderRect.top : transcriptRect.bottom,
+  );
+  return controlsRect.top < visibleBottom;
+}
+
 /** The newest user turn in the transcript, targeted by the one-shot send glide. */
 export function findLatestUserTurn(transcript: HTMLElement): HTMLElement | null {
   const rows = transcript.querySelectorAll<HTMLElement>('[data-message-role="user"]');

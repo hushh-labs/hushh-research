@@ -182,3 +182,18 @@ export function mergeSosGrantIds(
   }
   return merged;
 }
+
+/**
+ * The confirmation after an SMS alert names who was alerted, so the person
+ * knows who is coming without opening the panel. Names come from the
+ * delivery outcomes; with none known it falls back to the plain sentence.
+ */
+export function sosAlertSentMessage(
+  names: readonly string[],
+  options: { lastKnown?: boolean } = {},
+): string {
+  const people = names.map((name) => name.trim()).filter(Boolean);
+  const audience = people.length ? ` to ${new Intl.ListFormat("en").format(people)}` : "";
+  const position = options.lastKnown ? " with your last known location" : "";
+  return `SMS alert sent${audience}${position}.`;
+}
