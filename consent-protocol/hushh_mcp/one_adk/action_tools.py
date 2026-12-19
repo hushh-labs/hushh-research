@@ -2149,13 +2149,53 @@ async def get_location_sharing_history(
     return {"status": "ok", **summary}
 
 
+def _fresh_active_checkin(raw_active: Any) -> dict[str, Any] | None:
+    if not isinstance(raw_active, dict) or raw_active.get("active") is False:
+        return None
+    now = datetime.now(timezone.utc)
+    expires_raw = raw_active.get("expiresAt")
+    remaining_minutes = raw_active.get("remainingMinutes")
+    remaining_label: str | None = None
+    exp_dt = _parse_iso_utc(expires_raw)
+    if exp_dt is not None:
+        secs = int((exp_dt - now).total_seconds())
+        if secs <= 0:
+            return None
+        remaining_minutes = max(1, (secs + 59) // 60)
+    if isinstance(remaining_minutes, int) and remaining_minutes > 0:
+        if remaining_minutes < 60:
+            remaining_label = (
+                f"{remaining_minutes} minute{'s' if remaining_minutes != 1 else ''} left"
+            )
+        else:
+            hrs = remaining_minutes // 60
+            mins = remaining_minutes % 60
+            remaining_label = (
+                f"{hrs}h {mins}m left" if mins else f"{hrs} hour{'s' if hrs != 1 else ''} left"
+            )
+    place = str(raw_active.get("place") or "Nearby venue").strip() or "Nearby venue"
+    return {
+        "active": True,
+        "place": place,
+        "checkedInAt": str(raw_active.get("checkedInAt"))
+        if raw_active.get("checkedInAt")
+        else None,
+        "expiresAt": str(expires_raw) if expires_raw else None,
+        "remainingMinutes": remaining_minutes,
+        "remainingLabel": remaining_label,
+        "kind": str(raw_active.get("kind") or "nearby"),
+    }
+
+
 async def get_location_checkin_history(
     tool_context: ToolContext,
     days: int = 30,
 ) -> dict[str, Any]:
-    """Read the owner's metadata-only check-in history over the past 1-90 days (LOC-053).
+    """Read the owner's live active check-in status AND metadata-only check-in history over the past 1-90 days (LOC-053).
 
-    Returns total count, counts grouped by place label, and recent timestamps
+    Use this for BOTH 'am I checked in anywhere right now?' AND 'show my check-in history'.
+    Returns ``isCheckedIn``, ``activeCheckIn`` (live nearby venue check-in with place and remaining
+    time when active, or None), total count, counts grouped by place label, and recent timestamps
     with zero coordinates.
     """
     user_id, blocked = await _information_read_user_id(tool_context)
@@ -2175,6 +2215,7 @@ async def get_location_checkin_history(
         }
     if pod_summary is not None:
         raw_checkins = pod_summary.get("checkinHistory") or {}
+        active_check_in = _fresh_active_checkin(raw_checkins.get("activeCheckIn"))
         entries = _filter_by_days(list(raw_checkins.get("entries") or []), days=bounded_days)
         by_place: dict[str, int] = {}
         for row in entries:
@@ -2183,6 +2224,8 @@ async def get_location_checkin_history(
         return {
             "status": "ok",
             "days": bounded_days,
+            "isCheckedIn": active_check_in is not None,
+            "activeCheckIn": active_check_in,
             "totalCount": len(entries),
             "byPlace": by_place,
             "entries": entries[:25],
@@ -2199,7 +2242,13 @@ async def get_location_checkin_history(
             "status": "failed",
             "message": "Could not load your check-in history right now.",
         }
-    return {"status": "ok", **summary}
+    active_check_in = _fresh_active_checkin(summary.get("activeCheckIn"))
+    return {
+        "status": "ok",
+        **summary,
+        "isCheckedIn": active_check_in is not None,
+        "activeCheckIn": active_check_in,
+    }
 
 
 async def get_last_sos_summary(tool_context: ToolContext) -> dict[str, Any]:
@@ -2493,21 +2542,25 @@ def _connections_trace_people(connections: list[dict[str, Any]]) -> list[dict[st
     """Reduce a raw connections row list to the card-safe fields -- the same
     name+masked-email shape disambiguation candidates already show over
     voice, never the raw row (public key material, unmasked email, etc).
+
+    Every connection the read returned is shown, so the card agrees with
+    Connect. A private agent reads connections through the owner feed, whose
+    rows carry no connection or user id; such a row keeps an empty id (the
+    card keys it by position) rather than being dropped or keyed by the
+    public profile reference.
     """
     people = []
     for row in connections:
         email = row.get("email")
         people.append(
             {
-                "id": str(
-                    row.get("connectionId") or row.get("userId") or row.get("publicPersonRef") or ""
-                ),
+                "id": str(row.get("connectionId") or row.get("userId") or ""),
                 "name": str(row.get("displayName") or "").strip() or "Hussh member",
                 "detail": mask_email(str(email)) if email else None,
                 "photoUrl": row.get("photoUrl") or None,
             }
         )
-    return [p for p in people if p["id"]]
+    return people
 
 
 async def list_my_connections(tool_context: ToolContext) -> dict[str, Any]:
@@ -2544,6 +2597,8 @@ async def list_my_connections(tool_context: ToolContext) -> dict[str, Any]:
             lambda: ConnectionsService().list_connections(user_id=user_id),
         )
     if result.get("status") == "ok":
+        # The count is the same total Connect shows; One states it, never infers it.
+        result["count"] = len(result.get("connections") or [])
         people = _connections_trace_people(result.get("connections") or [])
         _publish_list_trace(
             tool_context,
@@ -2896,7 +2951,7 @@ async def list_information_shared_with_me(
             "count": sum(len(card["items"]) for card in cards),
             "nextStep": (
                 f'Reply in one short line, for example "Here\'s what {lead} shared with you:". '
-                "The secure card below it is already on screen and opens the values on the "
+                "The secure card returned with this reply opens the values on the "
                 "person's own device, asking them to unlock if needed. You have labels and "
                 "field names only: never guess, restate or invent a value, and do not say you "
                 "cannot display it, that a card may be available, or to open Profile. Never "
@@ -3505,12 +3560,12 @@ async def list_pending_information_requests(
     elif request_ids and valid_staged_hours is not None:
         next_step = (
             f"Confirm in one short line that the request card is pre-staged for {valid_staged_hours} hours "
-            "below your reply and ready for their Allow tap to seal and send."
+            "and ready for their Allow tap to seal and send."
         )
     elif request_ids:
         next_step = (
             "Say who is asking and for what in one short line. The app shows each waiting "
-            "request as a card below your reply, with Allow and Don't allow; allowing is the "
+            "request as a card with your reply, with Allow and Don't allow; allowing is the "
             "owner's tap, never yours. To decline one from here, name it and run "
             'run_app_action("consent.deny") with its requestId; the app shows the confirmation.'
         )
@@ -3859,7 +3914,7 @@ async def propose_information_request(
                 },
                 "message": (
                     f"{display_name} has not made a matching scope available yet. "
-                    "You can send an open-ended request (free or with a hussh Coin offer) from the card below."
+                    "You can send an open-ended request (free or with a hussh Coin offer) from the request card in this reply."
                 ),
             }
         matched, unmatched, reasons = _propose_scopes(

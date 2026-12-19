@@ -844,6 +844,16 @@ test("stopAll and pause_updates execute inline E2E actions and parse new proposa
   expect(parsed?.shareMode).toBe("static_pin");
   expect(parsed?.precision).toBe("city");
 
+  vi.mocked(OneLocationService.getState).mockResolvedValueOnce({
+    recipients: [],
+    ownerGrants: [{ id: "g1", ownerUserId: "owner", recipientUserId: "maya", status: "active", expiresAt: location.expiry }],
+    receivedGrants: [],
+    requests: [],
+    referrals: [],
+    publicInvites: [],
+    publicInviteSubmissions: [],
+    capabilityScopes: [],
+  } as never);
   render(<LocationChatActionPanel proposal={{ id: "stop-all", action: "stop", stopAll: true }} ownerId="owner" token="token" allowReview onUnlock={() => {}} />);
   // Safety negative control: stopAll must NOT auto-execute on mount before explicit confirmation.
   expect(OneLocationService.revokeAllOwnerGrants).not.toHaveBeenCalled();
@@ -1175,6 +1185,28 @@ test("conversational list_shares emits empty share status text via onConversatio
     expect(text).toHaveBeenCalledWith(
       "list-empty-1",
       "There are no active location shares, temporary links, or check-ins.",
+    ),
+  );
+});
+
+test("conversational incoming list_shares emits incoming-specific empty text without denying check-ins", async () => {
+  vi.clearAllMocks();
+  vi.mocked(resolveMainLocationChoices).mockResolvedValueOnce([{ label: "Location", targets: [] }]);
+  const text = vi.fn();
+  render(
+    <LocationChatActionPanel
+      proposal={{ id: "list-empty-incoming-1", action: "list_shares", direction: "incoming", conversation: true }}
+      ownerId="owner"
+      token="token"
+      allowReview
+      onUnlock={() => {}}
+      onConversationText={text}
+    />,
+  );
+  await waitFor(() =>
+    expect(text).toHaveBeenCalledWith(
+      "list-empty-incoming-1",
+      "No one is currently sharing their location with you.",
     ),
   );
 });

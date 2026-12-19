@@ -339,6 +339,12 @@ vi.mock("@/components/one-location/saved-locations-section", () => ({
   ),
 }));
 
+vi.mock("@/components/location/ratings/place-ratings", () => ({
+  PlaceRatings: () => (
+    <section data-testid="one-location-place-ratings">Place Ratings</section>
+  ),
+}));
+
 vi.mock("@/lib/observability/client", () => ({
   trackEvent: mockTrackEvent,
   toDurationBucket: () => "lt_100ms",
@@ -4924,7 +4930,7 @@ describe("OneLocationAgentPage", () => {
     const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + SOS_SEND_INTENT_MAX_AGE_MS + 1);
     try {
       await act(async () => finishPublication({ recipientAlerted: true }));
-      await waitFor(() => expect(toast.success).toHaveBeenCalledWith("SMS alert sent."));
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith("SMS alert sent to Trusted B."));
       expect(mockSendSosEmails).not.toHaveBeenCalled();
       expect(toast.error).not.toHaveBeenCalledWith(SOS_SEND_EXPIRED_MESSAGE);
       expect(screen.getByRole("button", { name: "Stop SMS alert" })).toBeEnabled();
@@ -4971,11 +4977,12 @@ describe("OneLocationAgentPage", () => {
       await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Delivery could not be confirmed. Call for help directly."), { timeout: 4000 });
     } else if (outcome === "email") {
       expect(await screen.findByText("SMS alert sent to Trusted B.", {}, { timeout: 4000 })).toBeInTheDocument();
-      expect(toast.success).toHaveBeenCalledWith("SMS alert sent.");
+      expect(toast.success).toHaveBeenCalledWith("SMS alert sent to Trusted B.");
       expect(screen.getByRole("button", { name: "Stop SMS alert" })).toBeEnabled();
     } else {
+      // The confirmation names who was alerted (#11252).
       await waitFor(() => expect(toast.success).toHaveBeenCalledWith(
-        "SMS alert sent.",
+        outcome === "partial" ? "SMS alert sent to Trusted B and Investor D." : "SMS alert sent to Trusted B.",
       ), { timeout: 4000 });
     }
     expect(mockSendSosEmails).toHaveBeenCalled();
@@ -4999,7 +5006,7 @@ describe("OneLocationAgentPage", () => {
     await waitFor(() => expect(hold).toBeEnabled());
     fireEvent.keyDown(hold, { key: " ", code: "Space" });
     await waitFor(() => expect(mockSendSosEmails).toHaveBeenCalled(), { timeout: 4000 });
-    expect(toast.success).toHaveBeenCalledWith("SMS alert sent.");
+    expect(toast.success).toHaveBeenCalledWith("SMS alert sent to Trusted B.");
     const stop = screen.getByRole("button", { name: "Stop SMS alert" });
     expect(stop).toBeEnabled();
     fireEvent.click(stop);
@@ -5051,7 +5058,7 @@ describe("OneLocationAgentPage", () => {
         point: expect.objectContaining({ latitude: 12.3, longitude: 45.6, capturedAt }),
       }));
       expect(mockStoreEnvelope).toHaveBeenCalled();
-      expect(toast.success).toHaveBeenCalledWith("SMS alert sent with your last known location.");
+      expect(toast.success).toHaveBeenCalledWith("SMS alert sent to Trusted B with your last known location.");
     }
     mockGetRecentSosPosition.mockReset();
   });
@@ -10442,6 +10449,26 @@ describe("OneLocationAgentPage", () => {
 
     const shareButton = screen.getByRole("button", { name: /^Share location$/i });
     expect(shareButton.className).toContain("min-h-11");
+  });
+
+  it("renders PlaceRatings for ?action=ratings deep links without redirecting to ?view=now", async () => {
+    mockLocationSearchParams("action=ratings");
+    mockGetState.mockResolvedValue({
+      ...locationState(),
+      ownerGrants: [],
+    });
+
+    render(<OneLocationAgentPage />);
+    await skipLocationEntryFlow({ expectMain: false });
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("one-location-place-ratings"),
+      ).toBeInTheDocument(),
+    );
+    expect(mockRouterReplace).not.toHaveBeenCalledWith(
+      "/one/location?view=now",
+      { scroll: false },
+    );
   });
 
   it("strips unrecognized ?action= slugs cleanly back to ?view=now", async () => {
