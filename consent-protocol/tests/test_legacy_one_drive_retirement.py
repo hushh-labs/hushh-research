@@ -15,7 +15,14 @@ def test_legacy_one_drive_routes_are_not_mounted_or_documented():
         "/api/one/drive/disconnect",
     ]
     documented = set(app.openapi()["paths"])
-    assert not any(path.startswith("/api/one/drive") for path in documented)
+    # b1596a82c0 added one owner-confirmed write route under this prefix; it
+    # is not a connection path and carries no OAuth or connection authority.
+    one_drive_paths = {path for path in documented if path.startswith("/api/one/drive")}
+    assert one_drive_paths <= {"/api/one/drive/reviewed-actions/execute"}
+    legacy_prefixes = tuple(
+        f"/api/one/drive/{segment}" for segment in ("connect", "status", "disconnect")
+    )
+    assert not any(path.startswith(legacy_prefixes) for path in documented)
     assert "/api/one/calendar/connect/start" in documented
     assert any(path.startswith("/api/connectors") for path in documented)
 
