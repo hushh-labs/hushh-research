@@ -915,13 +915,13 @@ for (const width of [393, 1440]) {
       await expect(name).toBeVisible();
       await expect(name).toHaveCSS("font-size", width <= 620 ? "16px" : "14px");
       await expect(name).toHaveCSS("line-height", "22px");
-      await expect(form.getByText("Circle name", { exact: true })).toHaveCSS("font-size", "15px");
+      await expect(form.getByText("Circle name", { exact: true })).toHaveCSS("font-size", "14px");
       await expect(form.getByText("Circle name", { exact: true })).toHaveCSS("font-weight", "550");
       await expect(form.getByRole("radio", { name: "Finance", exact: true })).toBeVisible();
       await form.getByRole("radio", { name: "Other", exact: true }).click();
       const type = form.getByRole("textbox", { name: "Type name (optional)" });
       await assertThinFocusedCircleType(type, width <= 620 ? "16px" : "14px");
-      await expect(form.getByText("Type name (optional)", { exact: true })).toHaveCSS("font-size", "15px");
+      await expect(form.getByText("Type name (optional)", { exact: true })).toHaveCSS("font-size", "14px");
       const error = form.getByText("Enter a Circle name.", { exact: true });
       await expect(error).toHaveCSS("font-size", "12px");
       await expect(error).toHaveCSS("line-height", "18px");

@@ -51,7 +51,7 @@ export function FilterChip({
       data-state={active ? "active" : "inactive"}
       onClick={onClick}
       className={cn(
-        "inline-flex min-w-0 shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5",
+        "inline-flex min-h-11 min-w-0 shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-2",
         "type-footnote transition-[background-color,border-color,color] duration-150",
         "disabled:cursor-not-allowed disabled:opacity-60",
         active
