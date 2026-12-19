@@ -542,11 +542,37 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const [circleCountState, setCircleCountState] = useState<{ scope: object; value: number | null } | null>(null);
   const setCircleCount = useCallback((value: number | null) => setCircleCountState({ scope: circleCountScope, value }), [circleCountScope]);
   const circleCount = circleCountState?.scope === circleCountScope ? circleCountState.value : null;
-  const { items: filteredItems, pending: filterPending, nextCursor: filterNextCursor, error: filterError,
+  const isCurrentInbox = Boolean(userId && storedInbox?.ownerId === userId);
+  const inboxItems = useMemo(() => isCurrentInbox ? storedInbox!.items : [], [isCurrentInbox, storedInbox]);
+  const filteredSeed = useMemo(() => {
+    if (!isCurrentInbox || inboxFilter === "all") {
+      return { items: undefined, complete: false };
+    }
+    const allLoaded = storedInbox?.nextCursor === null;
+    if (inboxFilter === "unread") {
+      return {
+        items: inboxItems.filter((item) => item.unreadCount > 0 && !item.archivedAt),
+        complete: allLoaded,
+      };
+    }
+    const allHaveFavoriteFlag =
+      inboxItems.length === 0 || inboxItems.every((item) => typeof item.favorite === "boolean");
+    return {
+      items: inboxItems.filter((item) => item.favorite === true && !item.archivedAt),
+      complete: allLoaded && allHaveFavoriteFlag,
+    };
+  }, [isCurrentInbox, inboxFilter, inboxItems, storedInbox?.nextCursor]);
+  const { items: filteredItems, pending: filterPending, hydrated: filterHydrated, nextCursor: filterNextCursor, error: filterError,
     refresh: refreshFilteredInbox, loadMore: loadMoreFilteredInbox, forget: forgetFilteredInbox,
-    markRemoved: markFilteredMessageRemoved } = useFilteredMessageInbox({ ownerId: userId, credentialScope: circleCountScope,
-    filter: inboxFilter, enabled: Boolean(user && userId && isFilteredInbox && vault?.isVaultUnlocked !== false),
-    getIdToken: () => user ? user.getIdToken() : Promise.reject(new Error("Sign in to view chats.")) });
+    invalidateFilter: invalidateFilteredInbox, markRemoved: markFilteredMessageRemoved } = useFilteredMessageInbox({
+    ownerId: userId,
+    credentialScope: circleCountScope,
+    filter: inboxFilter,
+    enabled: Boolean(user && userId && isFilteredInbox && vault?.isVaultUnlocked !== false),
+    getIdToken: () => user ? user.getIdToken() : Promise.reject(new Error("Sign in to view chats.")),
+    seedItems: filteredSeed.items,
+    seedComplete: filteredSeed.complete,
+  });
   const [loadingInbox, setLoadingInbox] = useState(false);
   const [inboxError, setInboxError] = useState<string | null>(null);
   const [loadingThread, setLoadingThread] = useState(false);
@@ -669,10 +695,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   // Reuse the owner-bound read admission for main's loading/status UI. A
   // second route-only completion key could re-admit another owner's thread.
   const pendingSelection = resolvingSelection || loadingThread || (selectedRouteKey !== null && !isCurrentRead && !threadError);
-  const isCurrentInbox = Boolean(userId && storedInbox?.ownerId === userId);
-  const inboxItems = useMemo(() => isCurrentInbox ? storedInbox!.items : [], [isCurrentInbox, storedInbox]);
   const listItems = isFilteredInbox ? filteredItems : inboxItems;
-  const listLoading = isFilteredInbox ? filterPending && listItems.length === 0 : loadingInbox;
+  const listLoading = isFilteredInbox ? filterPending && !filterHydrated && listItems.length === 0 : loadingInbox;
   const listRefreshing = isFilteredInbox ? filterPending : refreshingInbox;
   const listError = isFilteredInbox ? vault?.isVaultUnlocked === false ? "Unlock your vault to view these chats." : filterError : inboxError;
   const inboxRef = useRef(inboxItems); inboxRef.current = inboxItems;
@@ -2680,6 +2704,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   actions={user && userId ? <MessageMuteMenuItem key={`${userId}:${conversation.id}`}
                     ownerId={userId} conversationId={conversation.id} getIdToken={() => user.getIdToken()}
                     initialMuted={Boolean(conversation.muted)}
+                    initialFavorite={typeof conversation.favorite === "boolean" ? conversation.favorite : inboxFilter === "favorites" ? true : undefined}
                     onMutedChanged={(muted) => {
                       setInbox((current) =>
                         current && current.ownerId === userId
@@ -2693,6 +2718,17 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                       );
                     }}
                     onFavoriteChanged={favorite => {
+                      setInbox((current) =>
+                        current && current.ownerId === userId
+                          ? {
+                              ...current,
+                              items: current.items.map((item) =>
+                                item.id === conversation.id ? { ...item, favorite } : item,
+                              ),
+                            }
+                          : current,
+                      );
+                      invalidateFilteredInbox("favorites");
                       if (!isFilteredInbox) return;
                       if (!favorite && inboxFilter === "favorites") {
                         filterBar.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus();
@@ -3158,6 +3194,12 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                   <p className={cn(styles.deletedMessage, styles.messageText)}>This message was deleted.</p>
                                 ) : (
                                   <>
+                                    {message.forwarded ? (
+                                      <span className={styles.forwardedLabel} data-testid="forwarded-message-label">
+                                        <ArrowBendUpLeft className="h-3 w-3 shrink-0 -scale-x-100" aria-hidden="true" />
+                                        Forwarded
+                                      </span>
+                                    ) : null}
                                     {message.replyTo ? (
                                       <button type="button" className={styles.replyPreview} aria-label={`Go to original message from ${message.replyTo.senderIsViewer ? "you" : selectedLabel}`}
                                         onClick={() => void jumpToOriginal(message.replyTo!.id)}>

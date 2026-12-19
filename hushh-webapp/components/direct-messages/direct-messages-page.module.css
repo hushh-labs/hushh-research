@@ -688,6 +688,18 @@ article[data-message-role="user"] .messageBubble {
   align-items: center;
 }
 
+.forwardedLabel {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  width: 100%;
+  margin: 0 0 0.1875rem;
+  color: color-mix(in oklab, currentColor 68%, transparent);
+  font-size: var(--messages-meta-size);
+  font-style: italic;
+  line-height: var(--messages-meta-line);
+}
+
 article[data-message-role="user"] .messageDeliveryState {
   color: color-mix(in oklab, var(--app-accent-fg) 94%, transparent);
 }
