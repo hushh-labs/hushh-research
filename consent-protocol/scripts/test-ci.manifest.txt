@@ -325,6 +325,8 @@ tests/test_initial_contacts_migration.py
 tests/services/test_initial_contacts_circle_postgres.py
 tests/test_onboarding_contract.py
 tests/test_one_location_routes.py
+# Location chat QA fixes (UAT-26, #11252): one share per person, carried duration, no 'card below'.
+tests/test_location_chat_agent_e2e_fixes.py
 tests/services/test_one_location_agent_service.py
 tests/services/test_connect_directory_postgres.py
 tests/services/test_calendar_directory_postgres.py
