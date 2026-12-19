@@ -145,6 +145,7 @@ def test_recorded_recovery_frontend_recipes_preserve_the_reviewed_build_contract
                 step["name"], step["env"] = runtime["name"], runtime["env"]
                 changed += 1
         historical["substitutions"]["_ONE_MAIN_CHAT_LOCATION_ENABLED"] = "false"
+        historical["substitutions"]["_ONE_CONNECTOR_SWITCHES"] = "mail=true:calendar=true"
         historical["substitutions"]["_PUPPY_ONE_ENABLED"] = ""
         build_step = next(
             step for step in historical["steps"] if step["id"] == "build-frontend-image"
@@ -162,11 +163,34 @@ def test_recorded_recovery_frontend_recipes_preserve_the_reviewed_build_contract
         puppy_arg = "  --build-arg NEXT_PUBLIC_PUPPY_ONE_ENABLED=${_PUPPY_ONE_ENABLED}" + line_end
         assert body.count(environment_arg) == 1
         body = body.replace(environment_arg, environment_arg + puppy_arg)
+        connector_case = (
+            'case "${_ONE_CONNECTOR_SWITCHES}" in\n'
+            '  "") ONE_MAIL_ENABLED_VAL="true"; ONE_CALENDAR_ENABLED_VAL="true" ;;\n'
+            '  mail=true:calendar=true) ONE_MAIL_ENABLED_VAL="true"; ONE_CALENDAR_ENABLED_VAL="true" ;;\n'
+            '  mail=true:calendar=false) ONE_MAIL_ENABLED_VAL="true"; ONE_CALENDAR_ENABLED_VAL="false" ;;\n'
+            '  mail=false:calendar=true) ONE_MAIL_ENABLED_VAL="false"; ONE_CALENDAR_ENABLED_VAL="true" ;;\n'
+            '  mail=false:calendar=false) ONE_MAIL_ENABLED_VAL="false"; ONE_CALENDAR_ENABLED_VAL="false" ;;\n'
+            '  *) echo "Invalid _ONE_CONNECTOR_SWITCHES (${_ONE_CONNECTOR_SWITCHES})." >&2; exit 1 ;;\n'
+            "esac\n"
+        )
+        docker_auth = "gcloud auth configure-docker gcr.io --quiet || true\n"
+        assert body.count(docker_auth) == 1
+        body = body.replace(docker_auth, connector_case + docker_auth)
         check_in_arg = "  --build-arg NEXT_PUBLIC_ONE_LOCATION_NEARBY_CHECK_IN=${_ONE_LOCATION_NEARBY_CHECK_IN}"
         location_arg = "  --build-arg NEXT_PUBLIC_ONE_MAIN_CHAT_LOCATION_ENABLED=${_ONE_MAIN_CHAT_LOCATION_ENABLED}"
+        mail_arg = "  --build-arg NEXT_PUBLIC_ONE_MAIL_ENABLED=$$ONE_MAIL_ENABLED_VAL"
+        calendar_arg = "  --build-arg NEXT_PUBLIC_ONE_CALENDAR_ENABLED=$$ONE_CALENDAR_ENABLED_VAL"
         assert body.count(check_in_arg + line_end) == 1
         build_step["args"][1] = body.replace(
-            check_in_arg + line_end, check_in_arg + line_end + location_arg + line_end
+            check_in_arg + line_end,
+            check_in_arg
+            + line_end
+            + location_arg
+            + line_end
+            + mail_arg
+            + line_end
+            + calendar_arg
+            + line_end,
         )
         if path == FRONTEND_BUILD:
             resolve_step = next(

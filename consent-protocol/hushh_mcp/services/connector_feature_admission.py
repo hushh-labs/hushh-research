@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import os
 
+from hushh_mcp.runtime_settings import one_mail_enabled
+
 FEATURES = {
     "protected_document_delivery": "PROTECTED_DOCUMENT_DELIVERY_ENABLED",
     "connections_panel_v2": "CONNECTIONS_PANEL_V2",
@@ -101,6 +103,8 @@ def connector_feature_enabled(feature: str, user_id: str) -> bool:
             and user_id.strip() == user_id
             and os.getenv("CURATED_MCP_CONNECTORS", "").strip().lower() == "true"
         )
+    if feature == "gmail_chat_reads" and not one_mail_enabled():
+        return False
     if feature in OWNER_AVAILABLE:
         return bool(user_id and user_id.strip() == user_id)
     environment = os.getenv("ENVIRONMENT", "").strip().lower()

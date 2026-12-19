@@ -4,13 +4,28 @@ import { useState } from "react";
 
 import { CalendarAgentPage } from "@/components/calendar/calendar-agent-page";
 import calendarType from "@/components/calendar/calendar-presentation.module.css";
+import { PausedCapabilityRedirect } from "@/components/onboarding/paused-capability-redirect";
 import {
   SetupCapabilityLoading,
   useSetupCapabilityCoordinator,
 } from "@/components/onboarding/setup/setup-capability-coordinator";
+import { ROUTES } from "@/lib/navigation/routes";
+import { isOneCapabilityEnabled } from "@/lib/onboarding/one-capabilities";
 
 /** Calendar setup adapter; the agent workspace owns OAuth and connection state. */
 export function CalendarOnboardingSetupClient() {
+  if (!isOneCapabilityEnabled("calendar")) {
+    return (
+      <PausedCapabilityRedirect
+        href={ROUTES.ONE_SETUP}
+        label="Opening setup…"
+      />
+    );
+  }
+  return <EnabledCalendarOnboardingSetup />;
+}
+
+function EnabledCalendarOnboardingSetup() {
   const [connected, setConnected] = useState(false);
   const coordinator = useSetupCapabilityCoordinator({
     capabilityId: "calendar",
