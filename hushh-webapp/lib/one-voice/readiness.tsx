@@ -52,6 +52,8 @@ export type OneVoiceReadiness = {
   podBaseUrl?: string | null;
   localFlociPod?: boolean;
   transport?: "adk_live" | "legacy" | null;
+  /** The agent is asleep; starting voice wakes it first. */
+  agentAsleep?: boolean;
 } & (
   | {
       status: "unknown";
@@ -113,22 +115,34 @@ async function resolveRemotePodLiveReadiness(
   model: string | null;
   location: string | null;
   wsPath: string;
+  asleep?: boolean;
+  retryAfterMs?: number;
 } | null> {
   if (typeof apiService.ownerPodRequest !== "function") {
     return null;
   }
   try {
-    let response = await apiService.ownerPodRequest("live/readiness", {
+    const response = await apiService.ownerPodRequest("live/readiness", {
       method: "GET",
       headers: { Accept: "application/json" },
     });
-    // Retry once on transient cold-wake gateway responses while a sleeping pod boots.
-    if (response.status === 502 || response.status === 503 || response.status === 504) {
-      await new Promise<void>((resolve) => setTimeout(resolve, 1200));
-      response = await apiService.ownerPodRequest("live/readiness", {
-        method: "GET",
-        headers: { Accept: "application/json" },
-      });
+    // A readiness read never wakes an agent. While it sleeps the gateway says so and when to ask
+    // again; asking sooner cannot change the answer. Voice stays tappable: the tap wakes it.
+    const sleepingFor = agentAsleepRetryAfterMs(response);
+    if (sleepingFor !== null) {
+      const ownerPod = await import("@/lib/services/owner-pod-endpoint");
+      const pin = await ownerPod.loadPinnedEndpoint(uid).catch(() => null);
+      const podBaseUrl = pin?.url ? pin.url.trim().replace(/\/+$/, "") : null;
+      return {
+        podBaseUrl,
+        enabled: false,
+        serverStatus: "provider_unavailable",
+        model: null,
+        location: null,
+        wsPath: "/api/one/pod/live/ws",
+        asleep: Boolean(podBaseUrl),
+        retryAfterMs: sleepingFor,
+      };
     }
     if (!response.ok) return null;
     const body = (await response.json()) as {
@@ -160,10 +174,27 @@ async function resolveRemotePodLiveReadiness(
   }
 }
 
+/**
+ * The gateway answers a background read for a sleeping agent with 503, `X-Hussh-Pod-State: waking`
+ * and `Retry-After` of several seconds. A starting agent carries no `Retry-After`, and a busy one a
+ * short one, so only the long wait means "asleep".
+ */
+const ASLEEP_MIN_RETRY_AFTER_S = 5;
+function agentAsleepRetryAfterMs(response: Response): number | null {
+  if (response.status !== 503) return null;
+  const header = (name: string) => response.headers?.get?.(name) ?? null;
+  if (header("x-hussh-pod-state")?.trim().toLowerCase() !== "waking") return null;
+  const seconds = Number(header("retry-after"));
+  if (!Number.isFinite(seconds) || seconds < ASLEEP_MIN_RETRY_AFTER_S) return null;
+  return seconds * 1000;
+}
+
 /** A private agent that said voice is ready is not asked again for this long. */
 const POD_READY_REUSE_MS = 5 * 60_000;
 /** One that was asleep or unavailable is asked again soon, but not on every focus and Feed event. */
 const POD_UNREADY_REUSE_MS = 10_000;
+/** A sleeping agent is asked again after the gateway's wait, doubling while it sleeps, up to this. */
+const POD_ASLEEP_MAX_REUSE_MS = 5 * 60_000;
 
 const OneVoiceReadinessContext = createContext<OneVoiceReadiness>(UNKNOWN);
 
@@ -193,8 +224,12 @@ export function OneVoiceReadinessProvider({
       key: string;
       reuseUntil: number;
       ready: boolean;
+      asleep: boolean;
       read: ReturnType<typeof resolveRemotePodLiveReadiness>;
     } | null = null;
+    // While an agent sleeps its last awake answer still says whether voice is on for it.
+    let awake: { key: string; enabled: boolean } | null = null;
+    let asleepStreak = 0;
     const readPod = (
       key: string,
       apiService: typeof import("@/lib/services/api-service").ApiService,
@@ -204,11 +239,22 @@ export function OneVoiceReadinessProvider({
         key,
         reuseUntil: Number.POSITIVE_INFINITY,
         ready: false,
+        asleep: false,
         read: resolveRemotePodLiveReadiness(uid, apiService),
       };
       pod = entry;
       void entry.read.then((result) => {
         entry.ready = result?.enabled === true;
+        entry.asleep = result?.asleep === true;
+        if (entry.asleep) {
+          const wait = Math.max(result?.retryAfterMs ?? 0, POD_UNREADY_REUSE_MS);
+          entry.reuseUntil =
+            Date.now() + Math.min(wait * 2 ** asleepStreak, POD_ASLEEP_MAX_REUSE_MS);
+          asleepStreak += 1;
+          return;
+        }
+        asleepStreak = 0;
+        if (result) awake = { key, enabled: entry.ready };
         entry.reuseUntil =
           Date.now() + (entry.ready ? POD_READY_REUSE_MS : POD_UNREADY_REUSE_MS);
       });
@@ -275,6 +321,33 @@ export function OneVoiceReadinessProvider({
             ApiService,
           );
           if (!current()) return;
+
+          const hostingKey = JSON.stringify([hostingMode, deploymentTarget, hosting.hushhId]);
+          const asleepButVoiceOn =
+            remotePod?.asleep === true &&
+            !(awake?.key === hostingKey && awake.enabled === false);
+          if (asleepButVoiceOn && remotePod?.podBaseUrl) {
+            setObservation({
+              uid,
+              generation: captured.generation,
+              value: {
+                status: "resolved",
+                liveEnabled: true,
+                serverStatus: "ready",
+                model: null,
+                location: null,
+                wsPath: remotePod.wsPath,
+                microphoneOwner: "pod_live",
+                hostingMode,
+                deploymentTarget,
+                podBaseUrl: remotePod.podBaseUrl,
+                localFlociPod: false,
+                transport: "adk_live",
+                agentAsleep: true,
+              },
+            });
+            return;
+          }
 
           if (remotePod && remotePod.enabled && remotePod.podBaseUrl) {
             setObservation({
@@ -357,7 +430,9 @@ export function OneVoiceReadinessProvider({
       const reason = feedStateChangeReason(event);
       if (reason === "read") return;
       // An agent that just finished starting says so here, so a "not ready" answer is not reused for it.
-      if (reason === "action" && pod && !pod.ready) pod = null;
+      // A sleeping agent stays tappable, so its backoff is kept: unrelated actions would otherwise
+      // ask again every few seconds while it sleeps.
+      if (reason === "action" && pod && !pod.ready && !pod.asleep) pod = null;
       void refresh();
     };
     window.addEventListener(FEED_STATE_CHANGED_EVENT, onHostingChange);
