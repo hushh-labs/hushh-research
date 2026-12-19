@@ -250,9 +250,34 @@ async def test_edge_gateway_active_http_count_blocks_mid_stream_idle_reap() -> N
             chunks: list[bytes] = []
 
             async def consume_sse() -> None:
+                import base64
+                import json
+                import time
+
+                claims = {
+                    "sid": "pss_sse_test",
+                    "hushh_id": "ha1_owner_test",
+                    "user_id": "uid_owner_test",
+                    "subject_id": "tdv_1",
+                    "role": "app",
+                    "scopes": ["pkm.read"],
+                    "version": 1,
+                    "epoch": 1,
+                    "iat": int(time.time()),
+                    "exp": int(time.time()) + 3600,
+                }
+                body = (
+                    base64.urlsafe_b64encode(
+                        json.dumps(claims, sort_keys=True, separators=(",", ":")).encode("utf-8")
+                    )
+                    .decode("ascii")
+                    .rstrip("=")
+                )
+                mac = base64.urlsafe_b64encode(b"\xaa" * 32).decode("ascii").rstrip("=")
                 async with client.stream(
                     "POST",
                     f"http://127.0.0.1:{gw_port}/u/ha1_owner_test/api/one/pod/agent-chat",
+                    headers={"Authorization": f"Bearer pst1.{body}.{mac}"},
                     content=b"{}",
                 ) as resp:
                     assert resp.status_code == 200

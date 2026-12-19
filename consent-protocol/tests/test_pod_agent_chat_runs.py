@@ -251,10 +251,22 @@ def test_withdraw_status_and_stop_keep_the_hub_contract(registry):
         {"clientMessageId": "client-msg-0002", "status": "queued"},
     ]
     stopped = client.post(f"{base}/stop")
-    assert stopped.json() == {"stopped": True, "returned": ["client-msg-0002"]}
+    assert stopped.json() == {
+        "stopped": True,
+        "returned": ["client-msg-0002"],
+        "reason": "cancelled",
+    }
+    # Idempotent Stop on an idle conversation confirms stopped cleanly for the owner.
     assert client.post("/api/one/pod/agent-chat/runs/other/stop").json() == {
+        "stopped": True,
+        "returned": [],
+        "reason": "already_idle",
+    }
+    # Another owner naming the active conversation cannot stop it.
+    assert _client("owner-b").post(f"{base}/stop").json() == {
         "stopped": False,
         "returned": [],
+        "reason": "not_owner",
     }
     bad = client.post(f"{base}/queue", json={"client_message_id": "bad id!", "text": "x"})
     assert bad.status_code in {400, 422}
@@ -269,14 +281,18 @@ def test_stop_after_run_settled_confirms_stopped_for_owner_only(registry):
     assert owner_client.post("/api/one/pod/agent-chat/runs/conv-settled/stop").json() == {
         "stopped": True,
         "returned": [],
+        "reason": "already_idle",
     }
     assert stranger_client.post("/api/one/pod/agent-chat/runs/conv-settled/stop").json() == {
         "stopped": False,
         "returned": [],
+        "reason": "not_owner",
     }
+    # Pre-start / idle Stop for the authenticated pod owner is idempotent and non-erroring.
     assert owner_client.post("/api/one/pod/agent-chat/runs/never-ran/stop").json() == {
-        "stopped": False,
+        "stopped": True,
         "returned": [],
+        "reason": "already_idle",
     }
 
 
@@ -978,10 +994,14 @@ async def test_send_now_waits_for_the_stopped_writer_without_replaying_or_cancel
 
     from hushh_mcp.one_adk import pod_chat_transport as transport
 
+    # Shorten the stop settle wait so holding `release` tests slow writer settlement promptly.
+    monkeypatch.setattr(transport, "_STOP_SETTLE_TIMEOUT_SECONDS", 0.02)
+
     owner = SimpleNamespace(owner="handoff-owner")
     thread = "handoff-thread"
     cleanup = asyncio.Event()
     release = asyncio.Event()
+    cancelled = asyncio.Event()
     order = []
 
     async def previous():
@@ -989,10 +1009,15 @@ async def test_send_now_waits_for_the_stopped_writer_without_replaying_or_cancel
         try:
             yield b"partial"
             await cleanup.wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
         finally:
             registry.close_run(owner.owner, thread, "first")
-        await release.wait()
-        order.append("settled")
+            # Final encrypted snapshot write in teardown must never be aborted by
+            # repeated Stop calls, expired handoffs, or disconnected successors.
+            await release.wait()
+            order.append("settled")
 
     async def replacement():
         order.append("opened")
@@ -1017,17 +1042,19 @@ async def test_send_now_waits_for_the_stopped_writer_without_replaying_or_cancel
     await first.aclose()  # The browser can detach before the Pod releases its writer.
     stranger = await pod_agent_chat.stop_agent_turn(thread, SimpleNamespace(owner="other"))
     assert not stranger["stopped"]
+    assert not cancelled.is_set()
     assert await asyncio.wait_for(send(), 1) == [b"busy"]
-    assert (await pod_agent_chat.stop_agent_turn(thread, owner))["stopped"]
+    stop_res = await pod_agent_chat.stop_agent_turn(thread, owner)
+    assert stop_res["stopped"] and stop_res["reason"] == "cancelled"
+    assert cancelled.is_set()
     try:
-        cleanup.set()
-        await asyncio.sleep(0)
-        # The inbox closes before the final snapshot. Neither a repeated Stop nor
-        # an expired handoff can abort the writer during that window.
+        # The inbox closed on cancellation while the final snapshot writer is still blocked.
+        # Neither a repeated Stop nor an expired handoff can abort the writer during that window.
         expired = transport.time.monotonic() + transport._STOP_HANDOFF_SECONDS + 1
         with monkeypatch.context() as clock:
             clock.setattr(transport, "time", SimpleNamespace(monotonic=lambda: expired))
-            assert (await pod_agent_chat.stop_agent_turn(thread, owner))["stopped"]
+            repeat_res = await pod_agent_chat.stop_agent_turn(thread, owner)
+            assert repeat_res["stopped"] and repeat_res["reason"] == "settling"
             assert await asyncio.wait_for(send(), 1) == [b"busy"]
         disconnected = asyncio.create_task(send())
         await asyncio.sleep(0)
@@ -1044,6 +1071,217 @@ async def test_send_now_waits_for_the_stopped_writer_without_replaying_or_cancel
     assert await asyncio.wait_for(waiting, 1) == [b"done"]
     assert order == ["settled", "opened"]
     assert not transport.turn_is_preparing(owner.owner, thread)
+
+
+async def test_stop_mid_generation_cancels_active_task_and_allows_immediate_next_turn(registry):
+    """Stop cancels in-flight LLM/tool execution promptly, emits a clean terminal
+    frame, and frees the conversation slot so the immediate next turn never hits
+    POD_CHAT_BUSY."""
+    import asyncio
+
+    from google.adk.events import Event
+    from google.genai import types
+
+    from hushh_mcp.one_adk import pod_chat_transport as transport
+    from hushh_mcp.one_adk.native_chat_stream import native_chat_frames
+    from hushh_mcp.services.pod_upgrade_admission import PodUpgradeAdmission
+
+    owner = SimpleNamespace(owner="stop-cancel-owner")
+    thread = "stop-cancel-thread"
+    admission = PodUpgradeAdmission(log_resolver=lambda: None)
+    in_tool_await = asyncio.Event()
+    task_cancelled = asyncio.Event()
+    unwound = asyncio.Event()
+
+    async def slow_generation():
+        registry.open_run(owner.owner, thread, "run-1", accepting=True)
+        try:
+            yield Event(
+                author="one",
+                partial=True,
+                content=types.Content(role="model", parts=[types.Part(text="Working...")]),
+            )
+            in_tool_await.set()
+            # Simulate a long-running LLM stream or blocking cancellable tool await.
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            task_cancelled.set()
+            raise
+        finally:
+            registry.close_run(owner.owner, thread, "run-1")
+            unwound.set()
+
+    async def followup_generation():
+        registry.open_run(owner.owner, thread, "run-2", accepting=True)
+        try:
+            yield Event(
+                author="one",
+                partial=False,
+                content=types.Content(role="model", parts=[types.Part(text="Fresh answer.")]),
+            )
+        finally:
+            registry.close_run(owner.owner, thread, "run-2")
+
+    def open_turn(source):
+        return native_chat_frames(
+            source,
+            owner_id=owner.owner,
+            conversation_id=thread,
+            require_access=AsyncMock(),
+            settle=AsyncMock(),
+            admission=admission,
+            incarnation="stop-test",
+            announce_start=True,
+        )
+
+    stream1 = open_turn(slow_generation)
+    frames1 = [await anext(stream1)]
+    assert frames1[0].startswith(b"event: start\n")
+    await asyncio.wait_for(in_tool_await.wait(), 1)
+    assert transport.has_active_chat_turn(owner.owner)
+
+    # Queue a message while active, then click Stop.
+    queued = registry.enqueue(owner.owner, thread, "queued-msg-0001", "follow up")
+    assert queued.status == "queued"
+
+    stop_result = await asyncio.wait_for(pod_agent_chat.stop_agent_turn(thread, owner), 1)
+    assert stop_result == {
+        "stopped": True,
+        "returned": ["queued-msg-0001"],
+        "reason": "cancelled",
+    }
+    assert task_cancelled.is_set()
+    assert unwound.is_set()
+    assert not transport.has_active_chat_turn(owner.owner)
+    assert (await admission.status(incarnation="stop-test"))["activeWork"] == 0
+
+    # Attached SSE subscriber receives a clean terminal `event: done` frame (not an error).
+    frames1 += [frame async for frame in stream1]
+    assert frames1[-1] == b"event: done\ndata: {}\n\n"
+    assert not any(frame.startswith(b"event: error\n") for frame in frames1)
+
+    # Immediate next turn starts and completes cleanly with ZERO POD_CHAT_BUSY.
+    frames2 = [frame async for frame in open_turn(followup_generation)]
+    assert frames2[0].startswith(b"event: start\n")
+    assert frames2[-1] == b"event: done\ndata: {}\n\n"
+    assert not any(b"POD_CHAT_BUSY" in frame for frame in frames2)
+
+
+async def test_stop_before_run_start_and_on_idle_conversation_is_idempotent(registry):
+    """Pre-start Stop cancels preparation promptly; Stop on an already-idle or
+    unregistered conversation returns stopped=True with reason=already_idle."""
+    import asyncio
+
+    from hushh_mcp.one_adk import pod_chat_transport as transport
+
+    owner = SimpleNamespace(owner="prestart-owner")
+    thread = "prestart-thread"
+
+    # 1. Idle / never-registered conversation returns clean idempotent stop.
+    idle_result = await pod_agent_chat.stop_agent_turn("never-started-thread", owner)
+    assert idle_result == {"stopped": True, "returned": [], "reason": "already_idle"}
+
+    # 2. Active preparation (before first event / before inbox opens) is cancelled promptly.
+    entered_prep = asyncio.Event()
+    prep_cancelled = asyncio.Event()
+
+    async def slow_prepare():
+        entered_prep.set()
+        try:
+            await asyncio.Event().wait()
+            yield b"never-reached"
+        except asyncio.CancelledError:
+            prep_cancelled.set()
+            raise
+
+    stream = transport.stream_pod_chat_frames(
+        slow_prepare,
+        owner_id=owner.owner,
+        conversation_id=thread,
+        encode=lambda frame: frame,
+        is_terminal=lambda frame: frame == b"done",
+        busy_frame=lambda: b"busy",
+        error_frame=lambda _: b"error",
+        stop_frame=lambda: b"done",
+    )
+    reader = asyncio.create_task(anext(stream))
+    await asyncio.wait_for(entered_prep.wait(), 1)
+    assert transport.turn_is_preparing(owner.owner, thread)
+
+    stop_result = await asyncio.wait_for(pod_agent_chat.stop_agent_turn(thread, owner), 1)
+    assert stop_result == {"stopped": True, "returned": [], "reason": "cancelled"}
+    assert prep_cancelled.is_set()
+    assert not transport.turn_is_preparing(owner.owner, thread)
+
+    with pytest.raises(StopAsyncIteration):
+        await asyncio.wait_for(reader, 1)
+    await stream.aclose()
+
+    # 3. Repeated Stop after cancellation is idempotent and non-erroring.
+    repeat_result = await pod_agent_chat.stop_agent_turn(thread, owner)
+    assert repeat_result == {"stopped": True, "returned": [], "reason": "already_idle"}
+
+
+async def test_stop_mid_generation_cancels_agui_turn_and_emits_run_finished(registry):
+    """AG-UI pod stream cancels mid-generation cleanly, emits RUN_FINISHED, and
+    allows an immediate follow-up turn without POD_CHAT_BUSY."""
+    import asyncio
+
+    from ag_ui.core import RunFinishedEvent, RunStartedEvent, TextMessageContentEvent
+
+    from hushh_mcp.one_adk import pod_chat_transport as transport
+    from hushh_mcp.one_adk.pod_chat_stream import pod_chat_events
+
+    owner = SimpleNamespace(owner="agui-stop-owner")
+    thread = "agui-stop-thread"
+    in_generation = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    class SlowAguiAgent:
+        async def run(self, admitted):
+            registry.open_run(owner.owner, admitted.thread_id, admitted.run_id, accepting=True)
+            try:
+                yield RunStartedEvent(thread_id=admitted.thread_id, run_id=admitted.run_id)
+                yield TextMessageContentEvent(message_id="m1", delta="Halfway...")
+                in_generation.set()
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+            finally:
+                registry.close_run(owner.owner, admitted.thread_id, admitted.run_id)
+
+    class FastAguiAgent:
+        async def run(self, admitted):
+            registry.open_run(owner.owner, admitted.thread_id, admitted.run_id, accepting=True)
+            try:
+                yield RunStartedEvent(thread_id=admitted.thread_id, run_id=admitted.run_id)
+                yield TextMessageContentEvent(message_id="m2", delta="Recovered.")
+                yield RunFinishedEvent(thread_id=admitted.thread_id, run_id=admitted.run_id)
+            finally:
+                registry.close_run(owner.owner, admitted.thread_id, admitted.run_id)
+
+    admitted_1 = _turn().model_copy(update={"thread_id": thread, "run_id": "run-agui-1"})
+    admitted_2 = _turn().model_copy(update={"thread_id": thread, "run_id": "run-agui-2"})
+
+    stream1 = pod_chat_events(SlowAguiAgent(), admitted_1, owner_id=owner.owner)
+    frames1 = [await anext(stream1), await anext(stream1)]
+    await asyncio.wait_for(in_generation.wait(), 1)
+
+    stop_result = await asyncio.wait_for(pod_agent_chat.stop_agent_turn(thread, owner), 1)
+    assert stop_result == {"stopped": True, "returned": [], "reason": "cancelled"}
+    assert cancelled.is_set()
+    assert not transport.has_active_chat_turn(owner.owner)
+
+    frames1 += [frame async for frame in stream1]
+    assert b"RUN_FINISHED" in frames1[-1]
+    assert not any(b"RUN_ERROR" in frame for frame in frames1)
+
+    frames2 = [
+        frame async for frame in pod_chat_events(FastAguiAgent(), admitted_2, owner_id=owner.owner)
+    ]
+    assert b"RUN_FINISHED" in frames2[-1]
+    assert not any(b"POD_CHAT_BUSY" in frame for frame in frames2)
 
 
 async def test_sigterm_ends_an_open_native_turn_as_a_retryable_restart(monkeypatch):

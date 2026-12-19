@@ -3,9 +3,12 @@
 """Telemetry must not change delivery, retry safety, or expose request content."""
 
 import asyncio
+import base64
+import json
 import logging
 import re
 import secrets
+import time
 from unittest.mock import AsyncMock
 
 import httpx
@@ -21,6 +24,30 @@ from mcp_modules.log_redaction import SensitiveLogFilter
 
 _MARKER = "private-marker-do-not-log"
 _PATH = f"/u/{_MARKER}/api/one/pod/agent-chat"
+
+
+def _auth_header(owner: str = _MARKER) -> dict[str, str]:
+    claims = {
+        "sid": "pss_timing",
+        "hushh_id": owner,
+        "user_id": "uid_timing",
+        "subject_id": "tdv_1",
+        "role": "app",
+        "scopes": ["pkm.read"],
+        "version": 1,
+        "epoch": 1,
+        "iat": int(time.time()),
+        "exp": int(time.time()) + 3600,
+    }
+    body = (
+        base64.urlsafe_b64encode(
+            json.dumps(claims, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        )
+        .decode("ascii")
+        .rstrip("=")
+    )
+    mac = base64.urlsafe_b64encode(b"\xaa" * 32).decode("ascii").rstrip("=")
+    return {"Authorization": f"Bearer pst1.{body}.{mac}"}
 
 
 @pytest.fixture(autouse=True)
@@ -115,10 +142,10 @@ async def test_wake_and_midstream_failures_are_distinguishable(
         ) as client:
             if phase in {"body", "stream"}:
                 with pytest.raises(httpx.ReadTimeout):
-                    await client.post(_PATH, content=_MARKER)
+                    await client.post(_PATH, headers=_auth_header(), content=_MARKER)
             else:
                 response = await client.post(
-                    _PATH, content=_MARKER, headers={"X-Request-Id": _MARKER}
+                    _PATH, content=_MARKER, headers={**_auth_header(), "X-Request-Id": _MARKER}
                 )
                 assert response.status_code == 503
                 assert response.json()["code"] == "SANDBOX_WAKING"
@@ -159,7 +186,7 @@ async def test_parallel_requests_have_independent_storage_and_gateway_evidence(
                 *(
                     client.post(
                         _PATH + "?secret=" + _MARKER,
-                        headers={"x-request-id": _MARKER},
+                        headers={**_auth_header(), "x-request-id": _MARKER},
                         content=_MARKER,
                     )
                     for _ in range(3)
@@ -265,7 +292,7 @@ async def test_cancelled_gateway_request_is_not_reported_complete(caplog, monkey
             transport=httpx.ASGITransport(app=app), base_url="http://local"
         ) as client:
             with pytest.raises(asyncio.CancelledError):
-                await client.post(_PATH)
+                await client.post(_PATH, headers=_auth_header())
         (event,) = _events(caplog)
         assert "outcome=cancelled" in event
         assert not lease.active_http_count
@@ -311,7 +338,7 @@ async def test_chat_stream_without_terminal_event_is_not_reported_ok(
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://local"
         ) as client:
-            response = await client.post(_PATH, content=_MARKER)
+            response = await client.post(_PATH, headers=_auth_header(), content=_MARKER)
         assert response.status_code == 200
         assert response.content == b"".join(chunks)  # The relay itself is unchanged.
         (event,) = _events(caplog)

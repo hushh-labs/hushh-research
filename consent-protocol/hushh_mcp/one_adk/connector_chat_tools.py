@@ -20,7 +20,12 @@ from hushh_mcp.one_adk.pod_connector_tools import pod_tool_owner
 from hushh_mcp.one_adk.request_secrets import resolve_request_secret
 from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE
 from hushh_mcp.one_adk.workspace_mcp_tools import WORKSPACE_CHAT_ADMISSION_STATE
-from hushh_mcp.runtime_settings import pod_mode
+from hushh_mcp.runtime_settings import (
+    one_calendar_enabled,
+    one_location_enabled,
+    one_mail_enabled,
+    pod_mode,
+)
 
 ConnectorProvider = Literal[
     "plaid",
@@ -344,6 +349,20 @@ async def manage_connector(
         }
     if normalized_op not in _VALID_OPERATIONS:
         normalized_op = "connect"
+
+    if (
+        (normalized_provider == "gmail" and not one_mail_enabled())
+        or (normalized_provider == "calendar" and not one_calendar_enabled())
+        or (normalized_provider == "location" and not one_location_enabled())
+    ):
+        label = _PROVIDER_LABELS.get(normalized_provider, normalized_provider)
+        return {
+            "status": "unavailable",
+            "reason": "connector_disabled",
+            "provider": normalized_provider,
+            "operation": normalized_op,
+            "message": f"{label} is currently disabled in this environment.",
+        }
 
     owner = await _admit_connector_owner(tool_context, normalized_provider)
     if owner is None:

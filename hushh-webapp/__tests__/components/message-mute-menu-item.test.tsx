@@ -111,3 +111,23 @@ it("does not publish a favorite acknowledgment after the account retires", async
   expect(changed).not.toHaveBeenCalled();
   expect(screen.queryByRole("menuitem", { name: "Remove from favorites" })).toBeNull();
 });
+
+it("avoids flashing Favorites unavailable while initial preferences are in flight", async () => {
+  let finish!: (value: { conversationId: string; muted: boolean; favorite: boolean }) => void;
+  api.get.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  render(<DropdownMenu open><DropdownMenuTrigger>Chat options</DropdownMenuTrigger><DropdownMenuContent>
+    <MessageMuteMenuItem ownerId="alice" conversationId="chat" getIdToken={async () => "token"} initialMuted={false} />
+  </DropdownMenuContent></DropdownMenu>);
+  expect(screen.queryByRole("menuitem", { name: "Favorites unavailable" })).toBeNull();
+  expect(screen.getByRole("menuitem", { name: "Favorites" })).toHaveAttribute("data-disabled");
+  await act(async () => finish({ conversationId: "chat", muted: false, favorite: false }));
+  expect(await screen.findByRole("menuitem", { name: "Add to favorites" })).toBeVisible();
+});
+
+it("seeds known favorite state immediately without waiting for the preferences read", async () => {
+  api.get.mockReturnValueOnce(new Promise(() => {}));
+  render(<DropdownMenu open><DropdownMenuTrigger>Chat options</DropdownMenuTrigger><DropdownMenuContent>
+    <MessageMuteMenuItem ownerId="alice" conversationId="chat" getIdToken={async () => "token"} initialMuted={false} initialFavorite={true} />
+  </DropdownMenuContent></DropdownMenu>);
+  expect(screen.getByRole("menuitem", { name: "Remove from favorites" })).toBeVisible();
+});

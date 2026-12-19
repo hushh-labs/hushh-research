@@ -39,6 +39,7 @@ from ag_ui.core import (
 )
 from ag_ui_adk import ADKAgent
 from google.adk.models.llm_response import LlmResponse
+from google.adk.plugins.base_plugin import BasePlugin
 
 from hushh_mcp.one_adk import queued_input
 from hushh_mcp.one_adk.drive_result_privacy import (
@@ -170,6 +171,61 @@ OUTCOME_FINISHED = "finished"
 OUTCOME_ERROR = "error"
 OUTCOME_CLIENT_DISCONNECT = "client_disconnect"
 OUTCOME_SERVER_RESTARTING = "server_restarting"
+
+TOOL_OUTCOME_OK = "ok"
+TOOL_OUTCOME_DENIED = "denied"
+TOOL_OUTCOME_UNAVAILABLE = "unavailable"
+TOOL_OUTCOME_ERROR = "error"
+TOOL_OUTCOME_CANCELLED = "cancelled"
+
+_TOOL_DENIED_STATUSES: frozenset[str] = frozenset(
+    {
+        "blocked",
+        "denied",
+        "refused",
+        "forbidden",
+        "unauthorized",
+        "permission_required",
+        "authorization_required",
+        "consent_required",
+        "not_accessible",
+        "owner_mismatch",
+        "domain_disabled",
+    }
+)
+_TOOL_UNAVAILABLE_STATUSES: frozenset[str] = frozenset(
+    {
+        "unavailable",
+        "connection_required",
+        "not_connected",
+        "disconnected",
+        "unsupported",
+        "committee_unavailable",
+        "offline",
+        "timeout",
+        "rate_limited",
+    }
+)
+_TOOL_ERROR_STATUSES: frozenset[str] = frozenset(
+    {
+        "error",
+        "failed",
+        "invalid_argument",
+        "invalid_proposal",
+        "invalid_request",
+        "invalid",
+        "invalid_a2ui_surface",
+        "not_found",
+    }
+)
+_TOOL_CANCELLED_STATUSES: frozenset[str] = frozenset({"cancelled", "canceled"})
+_SAFE_TOOL_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,79}$")
+_SAFE_IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+_SAFE_TOOL_ERROR_CODE_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,47}$")
+_SAFE_CORRELATION_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+_HEX_SECRET_PATTERN = re.compile(r"^[0-9a-fA-F]{24,}$")
+_TOOL_TELEMETRY_MAX_PENDING = 512
+_TOOL_TELEMETRY_STALE_SECONDS = 600.0
 
 _FIRST_VISIBLE_EVENT_TYPES = frozenset(
     {EventType.TEXT_MESSAGE_CONTENT, EventType.TOOL_CALL_START, EventType.CUSTOM}
@@ -1385,3 +1441,232 @@ def timed_one_after_model(_callback_context: Any, _llm_response: Any) -> None:
     timing = _CURRENT_TURN.get()
     if timing is not None:
         timing.finish_model_call(_llm_response)
+
+
+def _sanitize_tool_name(tool: Any) -> str:
+    raw = str(getattr(tool, "name", "") or "").strip()
+    return raw if _SAFE_TOOL_NAME_PATTERN.fullmatch(raw) else "unknown"
+
+
+def _sanitize_error_class(error: BaseException | None) -> str:
+    if error is None:
+        return "-"
+    name = type(error).__name__
+    return name if _SAFE_IDENTIFIER_PATTERN.fullmatch(name) else "Exception"
+
+
+def _sanitize_tool_error_code(value: Any) -> str:
+    if not isinstance(value, str):
+        return "-"
+    candidate = value.strip()
+    if not candidate or not _SAFE_TOOL_ERROR_CODE_PATTERN.fullmatch(candidate):
+        return "-"
+    if _HEX_SECRET_PATTERN.fullmatch(candidate):
+        return "-"
+    return candidate
+
+
+def _classify_tool_result(result: Any) -> tuple[str, str, str]:
+    """Classify a tool return value into bounded (outcome, error_class, error_code).
+
+    Never reads free-form text fields (message, detail, reason, body, content).
+    """
+    if not isinstance(result, dict):
+        return TOOL_OUTCOME_OK, "-", "-"
+    raw_status = str(result.get("status") or "").strip().lower()
+    outcome: str | None = None
+    if raw_status in _TOOL_DENIED_STATUSES:
+        outcome = TOOL_OUTCOME_DENIED
+    elif raw_status in _TOOL_UNAVAILABLE_STATUSES:
+        outcome = TOOL_OUTCOME_UNAVAILABLE
+    elif raw_status in _TOOL_CANCELLED_STATUSES:
+        outcome = TOOL_OUTCOME_CANCELLED
+    elif raw_status in _TOOL_ERROR_STATUSES:
+        outcome = TOOL_OUTCOME_ERROR
+    elif result.get("ok") is False:
+        outcome = TOOL_OUTCOME_ERROR
+    elif result.get("error") and raw_status not in {"ok", "success", "done"}:
+        outcome = TOOL_OUTCOME_ERROR
+
+    if outcome is None:
+        return TOOL_OUTCOME_OK, "-", "-"
+
+    code = _sanitize_tool_error_code(result.get("error_code"))
+    if code == "-":
+        code = _sanitize_tool_error_code(result.get("code"))
+    if code == "-" and raw_status in (
+        _TOOL_DENIED_STATUSES
+        | _TOOL_UNAVAILABLE_STATUSES
+        | _TOOL_CANCELLED_STATUSES
+        | _TOOL_ERROR_STATUSES
+    ):
+        code = raw_status
+    return outcome, "-", code
+
+
+def _classify_tool_error(error: BaseException) -> tuple[str, str, str]:
+    """Classify a raised tool exception into bounded (outcome, error_class, error_code)."""
+    err_cls = _sanitize_error_class(error)
+    err_code = _sanitize_tool_error_code(getattr(error, "code", None))
+    if isinstance(error, asyncio.CancelledError):
+        return TOOL_OUTCOME_CANCELLED, err_cls, err_code
+    if isinstance(error, PermissionError):
+        return TOOL_OUTCOME_DENIED, err_cls, err_code
+    return TOOL_OUTCOME_ERROR, err_cls, err_code
+
+
+def _sanitize_correlation_id(value: Any, *, max_len: int = 64) -> str:
+    if not isinstance(value, str):
+        return "-"
+    candidate = value.strip()[:max_len]
+    return candidate if _SAFE_CORRELATION_ID_PATTERN.fullmatch(candidate) else "-"
+
+
+def _log_tool_outcome(
+    *,
+    tool: Any,
+    outcome: str,
+    latency_ms: int,
+    error_class: str,
+    error_code: str,
+) -> None:
+    """Emit one strictly zero-PII structured log line for a completed/failed tool call."""
+    from api.middlewares.observability import get_request_id
+
+    timing = _CURRENT_TURN.get()
+    run = _sanitize_correlation_id(
+        timing.run if timing is not None else None, max_len=_RUN_LABEL_LENGTH
+    )
+    request_id = _sanitize_correlation_id(get_request_id())
+    # Pre-format into record.msg (with empty record.args) after strict field-level
+    # sanitization so SensitiveLogFilter's standalone UID heuristic does not redact
+    # 24+-char snake_case tool names (e.g. send_a2ui_json_to_client) or error codes
+    # while still running substring redaction over the emitted message.
+    line = (
+        f"one_agent_chat_tool_outcome run={run} tool={_sanitize_tool_name(tool)} "
+        f"outcome={outcome} latency_ms={max(0, int(latency_ms))} "
+        f"error_class={error_class} error_code={error_code} request_id={request_id}"
+    )
+    logger.info(line)
+
+
+def _prune_bounded_timestamps(table: dict[tuple[str, str], float], now: float) -> None:
+    if len(table) < _TOOL_TELEMETRY_MAX_PENDING:
+        return
+    cutoff = now - _TOOL_TELEMETRY_STALE_SECONDS
+    stale = [key for key, ts in table.items() if ts < cutoff]
+    for key in stale:
+        table.pop(key, None)
+    while len(table) >= _TOOL_TELEMETRY_MAX_PENDING:
+        table.pop(next(iter(table)), None)
+
+
+def _tool_call_key(tool_context: Any) -> tuple[str, str]:
+    invocation_id = str(getattr(tool_context, "invocation_id", "") or "")
+    call_id = getattr(tool_context, "function_call_id", None)
+    call_key = str(call_id) if call_id else f"ctx:{id(tool_context)}"
+    return invocation_id, call_key
+
+
+class ToolOutcomeTelemetryPlugin(BasePlugin):
+    """Zero-PII ADK plugin emitting one structured outcome line per tool call.
+
+    Observes every tool invocation on the root agent and sub-agents without ever
+    altering tool arguments, results, or error handling (all callbacks return
+    ``None``). Never logs arguments, prompts, filenames, tokens, or payloads.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(name="hussh_tool_outcome_telemetry_plugin")
+        self._pending: dict[tuple[str, str], float] = {}
+        self._error_logged: dict[tuple[str, str], float] = {}
+
+    async def before_tool_callback(
+        self,
+        *,
+        tool: Any,
+        tool_args: dict[str, Any],
+        tool_context: Any,
+    ) -> dict[str, Any] | None:
+        del tool, tool_args
+        try:
+            now = time.perf_counter()
+            key = _tool_call_key(tool_context)
+            self._error_logged.pop(key, None)
+            _prune_bounded_timestamps(self._pending, now)
+            self._pending[key] = now
+        except Exception:  # noqa: BLE001 - telemetry must never affect tool execution
+            pass
+        return None
+
+    async def after_tool_callback(
+        self,
+        *,
+        tool: Any,
+        tool_args: dict[str, Any],
+        tool_context: Any,
+        result: Any,
+    ) -> dict[str, Any] | None:
+        del tool_args
+        try:
+            key = _tool_call_key(tool_context)
+            if self._error_logged.pop(key, None) is not None:
+                return None
+            started_at = self._pending.pop(key, None)
+            latency_ms = (
+                0
+                if started_at is None
+                else max(0, round((time.perf_counter() - started_at) * 1000))
+            )
+            outcome, error_class, error_code = _classify_tool_result(result)
+            _log_tool_outcome(
+                tool=tool,
+                outcome=outcome,
+                latency_ms=latency_ms,
+                error_class=error_class,
+                error_code=error_code,
+            )
+        except Exception:  # noqa: BLE001 - telemetry must never affect tool execution
+            pass
+        return None
+
+    async def on_tool_error_callback(
+        self,
+        *,
+        tool: Any,
+        tool_args: dict[str, Any],
+        tool_context: Any,
+        error: BaseException,
+    ) -> dict[str, Any] | None:
+        del tool_args
+        try:
+            now = time.perf_counter()
+            key = _tool_call_key(tool_context)
+            started_at = self._pending.pop(key, None)
+            _prune_bounded_timestamps(self._error_logged, now)
+            self._error_logged[key] = now
+            latency_ms = 0 if started_at is None else max(0, round((now - started_at) * 1000))
+            outcome, error_class, error_code = _classify_tool_error(error)
+            _log_tool_outcome(
+                tool=tool,
+                outcome=outcome,
+                latency_ms=latency_ms,
+                error_class=error_class,
+                error_code=error_code,
+            )
+        except Exception:  # noqa: BLE001 - telemetry must never affect tool execution
+            pass
+        return None
+
+    async def after_run_callback(self, *, invocation_context: Any) -> None:
+        try:
+            invocation_id = str(getattr(invocation_context, "invocation_id", "") or "")
+            if not invocation_id:
+                return
+            for table in (self._pending, self._error_logged):
+                stale = [key for key in table if key[0] == invocation_id]
+                for key in stale:
+                    table.pop(key, None)
+        except Exception:  # noqa: BLE001 - telemetry cleanup must never fail runs
+            pass
+        return None

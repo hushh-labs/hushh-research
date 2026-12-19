@@ -600,3 +600,45 @@ async def test_pod_drive_discovery_uses_only_connected_authorized_local_schemas(
     token.side_effect = RuntimeError("private details")
     failed = await discover()
     assert failed["status"] == "unavailable" and "private details" not in str(failed)
+
+
+def test_hub_bridged_connector_grant_revocation_takes_effect_on_next_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Proof #5: zero-lag connector grant revocation (no 15s stale positive cache)."""
+    from hushh_mcp.services import pod_connector_credentials as creds
+    from hushh_mcp.services.pod_hub_client import PodHubClient
+
+    _activate_empty_broker_store(monkeypatch)
+    assert creds._HUB_GRANT_TTL_S == 0.0
+
+    state = {"connected": True}
+    calls: list[str] = []
+
+    def fake_broker(
+        self: object,
+        *,
+        service: str,
+        action: str = "access_token",
+        level: str = "read",
+        account_id: str = "default",
+        force_refresh: bool = False,
+    ) -> dict[str, object]:
+        del self, level, account_id, force_refresh
+        calls.append(f"{service}:{action}")
+        if not state["connected"]:
+            return {"status": "absent", "connected": False}
+        return _connected_grant()
+
+    monkeypatch.setattr(PodHubClient, "broker_google_connector_token", fake_broker)
+
+    first = creds.active_connector_credential("calendar")
+    assert first is not None and first.status == creds.STATUS_CONNECTED
+    assert not creds._HUB_GRANT_CACHE
+
+    # Revoke connector on Hub: the very next request must observe absent immediately.
+    state["connected"] = False
+    second = creds.active_connector_credential("calendar")
+    assert second is None
+    assert not creds._HUB_GRANT_CACHE
+    assert calls == ["calendar:grant", "calendar:grant"]

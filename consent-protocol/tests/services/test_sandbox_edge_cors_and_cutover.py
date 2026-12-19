@@ -291,3 +291,253 @@ def test_edge_gateway_hides_docs_in_production_and_attaches_security_headers(mon
     with TestClient(dev_app) as client:
         assert client.get("/docs").status_code == 200
         assert client.get("/docs").headers.get("content-security-policy") is None
+
+
+def _make_edge_pst1(owner: str, *, exp_offset_s: int = 3600, role: str = "app") -> str:
+    import base64
+    import json
+    import time
+
+    claims = {
+        "sid": "pss_edge_test_1",
+        "hushh_id": owner,
+        "user_id": f"uid_{owner}",
+        "subject_id": "tdv_1",
+        "role": role,
+        "scopes": ["pkm.read", "pod.status"],
+        "version": 1,
+        "epoch": 1,
+        "iat": int(time.time()),
+        "exp": int(time.time()) + exp_offset_s,
+    }
+    body = (
+        base64.urlsafe_b64encode(
+            json.dumps(claims, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        )
+        .decode("ascii")
+        .rstrip("=")
+    )
+    mac = base64.urlsafe_b64encode(b"\xaa" * 32).decode("ascii").rstrip("=")
+    return f"pst1.{body}.{mac}"
+
+
+def test_edge_gateway_rejects_unauthenticated_and_cross_owner_callers_before_slot_or_cold_wake(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Proof #6: Unauthenticated or Owner-A callers must be rejected 401/403 before acquiring
+    Owner B's inflight slot or waking Owner B's cold sandbox pod."""
+    import base64
+    import json
+    import time
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from hushh_mcp.services.agent_sandbox.edge_gateway_app import (
+        SANDBOX_CALLER_UNAUTHORIZED,
+        SANDBOX_OWNER_MISMATCH,
+    )
+
+    priv = Ed25519PrivateKey.generate()
+    pub_b64 = base64.b64encode(
+        priv.public_key().public_bytes(
+            encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw
+        )
+    ).decode("ascii")
+
+    manager = SandboxEdgeGatewayManager(
+        claim_client=_StubClaimClient(),
+        master_seed=b"m" * 32,
+        deploy_env="dev",
+        allowed_app_origins="https://one.hussh.si",
+        consent_ed25519_public_keys=json.dumps({"kid-edge-1": pub_b64}),
+    )
+
+    slot_acquisitions: list[str] = []
+    real_try_acquire = manager.try_acquire_owner_slot
+
+    def spy_acquire(hushh_id: str, *, background: bool):
+        slot_acquisitions.append(hushh_id)
+        return real_try_acquire(hushh_id, background=background)
+
+    wake = AsyncMock(
+        return_value=ActiveOwnerLease(
+            hushh_id="owner-b",
+            lease_id="lease-b",
+            claim_name="claim-b",
+            sandbox_name="sbx-b",
+            pod_ip="127.0.0.1",
+            port=8080,
+            pod_key_id="podk_b",
+            pod_public_key="pub_b",
+            last_activity_s=manager._clock_s(),
+        )
+    )
+    monkeypatch.setattr(manager, "try_acquire_owner_slot", spy_acquire)
+    monkeypatch.setattr(manager, "ensure_owner_lease", wake)
+
+    async def fake_send(_self: httpx.AsyncClient, request: httpx.Request, **_kw: Any):
+        return httpx.Response(200, json={"ok": True, "path": request.url.path}, request=request)
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", fake_send)
+
+    app = create_sandbox_edge_gateway_app(manager, enable_reaper=False)
+    owner_a_token = _make_edge_pst1("owner-a")
+    owner_b_token = _make_edge_pst1("owner-b")
+    expired_b_token = _make_edge_pst1("owner-b", exp_offset_s=-300)
+
+    with TestClient(app) as client:
+        # 1. Unauthenticated requests to Owner B protected routes -> 401 BEFORE slot or wake.
+        for method, path in (
+            ("POST", "/u/owner-b/api/one/pod/agent-chat"),
+            ("GET", "/u/owner-b/api/one/pod/status"),
+            ("GET", "/u/owner-b/api/one/pod/goals-plan"),
+            ("POST", "/u/owner-b/api/one/pod/turn"),
+        ):
+            r = client.request(
+                method, path, headers={"Origin": "https://one.hussh.si"}, content=b"{}"
+            )
+            assert r.status_code == 401, path
+            assert r.json()["detail"]["code"] == SANDBOX_CALLER_UNAUTHORIZED
+            assert r.headers.get("access-control-allow-origin") == "https://one.hussh.si"
+
+        # 2. Malformed / garbage / expired bearer -> 401 BEFORE slot or wake.
+        for bad_auth in ("Bearer junk", "Basic dXNlcjpwYXNz", f"Bearer {expired_b_token}"):
+            r = client.post(
+                "/u/owner-b/api/one/pod/agent-chat",
+                headers={"Authorization": bad_auth},
+                content=b"{}",
+            )
+            assert r.status_code == 401
+            assert r.json()["detail"]["code"] == SANDBOX_CALLER_UNAUTHORIZED
+
+        # 3. Owner A's valid session token targeting Owner B -> 403 BEFORE slot or wake.
+        for method, path in (
+            ("POST", "/u/owner-b/api/one/pod/agent-chat"),
+            ("GET", "/u/owner-b/api/one/pod/status"),
+            ("GET", "/u/owner-b/health"),
+        ):
+            r = client.request(
+                method,
+                path,
+                headers={"Authorization": f"Bearer {owner_a_token}"},
+                content=b"{}" if method == "POST" else None,
+            )
+            assert r.status_code == 403, path
+            assert r.json()["detail"]["code"] == SANDBOX_OWNER_MISMATCH
+
+        # 4. Cross-owner or forged signature on /session/admit -> 403 / 401 BEFORE slot or wake.
+        now_ms = int(time.time() * 1000)
+        owner_a_binding = {
+            "kind": "pod_binding_v1",
+            "hushh_id": "owner-a",
+            "expires_at_ms": now_ms + 60_000,
+        }
+        owner_a_sig = "ed25519.kid-edge-1." + base64.urlsafe_b64encode(
+            priv.sign(json.dumps(owner_a_binding, sort_keys=True, separators=(",", ":")).encode())
+        ).decode("ascii").rstrip("=")
+        cross_admit = client.post(
+            "/u/owner-b/api/one/pod/session/admit",
+            json={"binding": owner_a_binding, "signature": owner_a_sig},
+        )
+        assert cross_admit.status_code == 403
+        assert cross_admit.json()["detail"]["code"] == SANDBOX_OWNER_MISMATCH
+
+        owner_b_binding = {
+            "kind": "pod_binding_v1",
+            "hushh_id": "owner-b",
+            "expires_at_ms": now_ms + 60_000,
+        }
+        forged_sig = "ed25519.kid-edge-1." + base64.urlsafe_b64encode(b"\x00" * 64).decode(
+            "ascii"
+        ).rstrip("=")
+        forged_admit = client.post(
+            "/u/owner-b/api/one/pod/session/admit",
+            json={"binding": owner_b_binding, "signature": forged_sig},
+        )
+        assert forged_admit.status_code == 401
+        assert forged_admit.json()["detail"]["code"] == SANDBOX_CALLER_UNAUTHORIZED
+
+        # Assert ZERO slots were acquired and ZERO cold wakes were triggered by all rejections!
+        assert slot_acquisitions == []
+        assert manager.owner_inflight("owner-b") == 0
+        wake.assert_not_awaited()
+
+        # 5. Positive control: Owner B's valid session token wakes & proxies cleanly.
+        ok = client.post(
+            "/u/owner-b/api/one/pod/agent-chat",
+            headers={"Authorization": f"Bearer {owner_b_token}"},
+            content=b"{}",
+        )
+        assert ok.status_code == 200
+        assert slot_acquisitions == ["owner-b"]
+        wake.assert_awaited_once_with("owner-b")
+
+        # 6. Positive control: Owner B's validly signed /session/admit passes edge gate.
+        valid_b_sig = "ed25519.kid-edge-1." + base64.urlsafe_b64encode(
+            priv.sign(json.dumps(owner_b_binding, sort_keys=True, separators=(",", ":")).encode())
+        ).decode("ascii").rstrip("=")
+        admit_ok = client.post(
+            "/u/owner-b/api/one/pod/session/admit",
+            json={"binding": owner_b_binding, "signature": valid_b_sig},
+        )
+        assert admit_ok.status_code == 200
+
+        # 7. Positive control: Hub OIDC JWT bound to Owner B passes, while Owner A aud fails 403.
+        def _fake_jwt(aud: str) -> str:
+            h = base64.urlsafe_b64encode(b'{"alg":"RS256"}').decode().rstrip("=")
+            p = (
+                base64.urlsafe_b64encode(
+                    json.dumps(
+                        {
+                            "iss": "https://accounts.google.com",
+                            "aud": aud,
+                            "exp": int(time.time()) + 300,
+                        }
+                    ).encode()
+                )
+                .decode()
+                .rstrip("=")
+            )
+            s = base64.urlsafe_b64encode(b"\xbb" * 32).decode().rstrip("=")
+            return f"{h}.{p}.{s}"
+
+        jwt_wrong = client.get(
+            "/u/owner-b/pod/info",
+            headers={"Authorization": f"Bearer {_fake_jwt('https://edge.test/u/owner-a')}"},
+        )
+        assert jwt_wrong.status_code == 403
+        assert jwt_wrong.json()["detail"]["code"] == SANDBOX_OWNER_MISMATCH
+
+        jwt_ok = client.get(
+            "/u/owner-b/pod/info",
+            headers={"Authorization": f"Bearer {_fake_jwt('https://edge.test/u/owner-b')}"},
+        )
+        assert jwt_ok.status_code == 200
+
+
+def test_puppy_relay_websocket_rejects_cross_owner_pst1_before_cold_wake(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Proof #6 (WebSocket): Owner A's pst1 token must not wake Owner B's cold pod."""
+    from starlette.websockets import WebSocketDisconnect
+
+    monkeypatch.setenv("HUSSH_PUPPY_SANDBOX_RELAY_ENABLED", "1")
+    manager = SandboxEdgeGatewayManager(
+        claim_client=_StubClaimClient(),
+        master_seed=b"m" * 32,
+        deploy_env="dev",
+    )
+    wake = AsyncMock(side_effect=AssertionError("cross-owner websocket must not wake pod"))
+    monkeypatch.setattr(manager, "ensure_owner_lease", wake)
+    app = create_sandbox_edge_gateway_app(manager, enable_reaper=False)
+    owner_a_device_token = _make_edge_pst1("owner-a", role="device")
+    with TestClient(app) as client:
+        with pytest.raises(WebSocketDisconnect) as exc:
+            with client.websocket_connect(
+                "/u/owner-b/api/one/puppy/relay",
+                headers={"Authorization": f"Bearer {owner_a_device_token}"},
+            ):
+                pass
+        assert exc.value.code == 1008
+    wake.assert_not_awaited()

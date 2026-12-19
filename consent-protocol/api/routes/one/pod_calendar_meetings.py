@@ -18,10 +18,11 @@ from functools import partial
 from types import SimpleNamespace
 from typing import Any, Literal
 
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from api.routes.one._connector_guards import require_one_calendar_enabled
 from api.routes.one.pod_calendar_schedule import (
     _ACCOUNT,
     _HEADERS,
@@ -35,7 +36,12 @@ from api.utils.private_no_store import PrivateNoStoreRoute
 from hushh_mcp.one_feature_settings import one_private_meeting_files_enabled
 from hushh_mcp.services.calendar_read_runtime import read_cache_active, read_cache_scope
 
-router = APIRouter(prefix="/api/one/pod", tags=["personal-agent"], route_class=PrivateNoStoreRoute)
+router = APIRouter(
+    prefix="/api/one/pod",
+    tags=["personal-agent"],
+    route_class=PrivateNoStoreRoute,
+    dependencies=[Depends(require_one_calendar_enabled)],
+)
 
 _MAX_BODY = 24_576
 _FILE_KINDS = {"recording", "notes"}

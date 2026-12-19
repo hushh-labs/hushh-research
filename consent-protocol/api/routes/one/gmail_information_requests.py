@@ -18,6 +18,7 @@ from google.oauth2 import id_token as google_id_token
 from pydantic import BaseModel, ConfigDict, Field
 
 from api.middleware import require_firebase_auth, verify_user_id_match
+from api.routes.one._connector_guards import require_one_mail_enabled
 from hushh_mcp.consent.kyc_reply_authorization import issue_kyc_reply_authorization
 from hushh_mcp.services.gmail_personal_information_request_service import (
     PersonalGmailInformationRequestError,
@@ -26,7 +27,11 @@ from hushh_mcp.services.gmail_personal_information_request_service import (
 from hushh_mcp.services.gmail_receipts_service import GmailApiError
 from hushh_mcp.services.owner_placement_guard import hub_content_inline, hub_content_owner
 
-router = APIRouter(prefix="/api/one/email/information-requests", tags=["Email Agent"])
+router = APIRouter(
+    prefix="/api/one/email/information-requests",
+    tags=["Email Agent"],
+    dependencies=[Depends(require_one_mail_enabled)],
+)
 logger = logging.getLogger(__name__)
 
 

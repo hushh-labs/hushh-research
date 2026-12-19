@@ -10,6 +10,7 @@ import contextlib
 import hashlib
 import hmac
 import inspect
+import json
 import logging
 import os
 import re
@@ -23,7 +24,9 @@ from typing import Any
 
 import httpx
 import websockets
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
@@ -54,11 +57,20 @@ _PRIVATE_MEETING_FILE_DOORS = "api/one/pod/calendar/meetings/"
 
 SANDBOX_INTERNAL_PATH_FORBIDDEN = "SANDBOX_INTERNAL_PATH_FORBIDDEN"
 SANDBOX_OWNER_ID_INVALID = "SANDBOX_OWNER_ID_INVALID"
+SANDBOX_CALLER_UNAUTHORIZED = "SANDBOX_CALLER_UNAUTHORIZED"
+SANDBOX_OWNER_MISMATCH = "SANDBOX_OWNER_MISMATCH"
 SANDBOX_WAKING_CODE = "SANDBOX_WAKING"
 SANDBOX_HYDRATION_FAILED_CODE = "SANDBOX_HYDRATION_FAILED"
 SANDBOX_EDGE_PLACEMENT_TS_HEADER = "x-hussh-sandbox-edge-ts"
 SANDBOX_EDGE_PLACEMENT_SIG_HEADER = "x-hussh-sandbox-edge-sig"
 _OWNER_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,128}$")
+_B64URL_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+_EDGE_JWT_OWNER_RE = re.compile(r"/u/([a-zA-Z0-9_-]{1,128})(?:/|$)")
+_EDGE_PUBLIC_HEALTH_PATHS = frozenset({"health", "health/ready"})
+_EDGE_SESSION_CHALLENGE_PATH = "api/one/pod/session/challenge"
+_EDGE_SESSION_ADMIT_PATH = "api/one/pod/session/admit"
+_EDGE_HANDSHAKE_MAX_BODY_BYTES = 64 * 1024
+_EDGE_CLOCK_SKEW_S = 30
 _POD_IDENTITY_SALT = b"hussh-sandbox-pod-identity-v1"
 _EDGE_PLACEMENT_SIG_CONTEXT = b"hussh-sandbox-edge-placement-v1"
 _EDGE_PLACEMENT_WINDOW_SECONDS = 60
@@ -366,6 +378,7 @@ class SandboxEdgeGatewayManager:
         self.schedule_worker_email = (schedule_worker_email or "").strip()
         self.deploy_env = (deploy_env or "").strip().lower()
         self.consent_ed25519_public_keys = (consent_ed25519_public_keys or "").strip()
+        self._consent_ed25519_keys = _parse_ed25519_public_keys(self.consent_ed25519_public_keys)
         self.owner_feed_ed25519_public_keys = (owner_feed_ed25519_public_keys or "").strip()
         self.ios_connector_client_id = (ios_connector_client_id or "").strip()
         self.android_connector_client_id = (android_connector_client_id or "").strip()
@@ -1078,6 +1091,192 @@ def _overlay_response_headers(
     resp_headers.update(cors_hdrs)
 
 
+def _b64url_decode_strict(segment: str) -> bytes | None:
+    if not segment or not _B64URL_RE.fullmatch(segment):
+        return None
+    try:
+        return base64.urlsafe_b64decode(segment + "=" * (-len(segment) % 4))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _parse_ed25519_public_keys(raw: str) -> dict[str, bytes]:
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    keys: dict[str, bytes] = {}
+    for kid, value in parsed.items():
+        if not isinstance(kid, str) or not kid.strip():
+            continue
+        material = str(value or "").strip()
+        decoded: bytes | None = None
+        for decoder in (base64.b64decode, base64.urlsafe_b64decode):
+            try:
+                candidate = decoder(material + "=" * (-len(material) % 4))
+            except Exception:  # noqa: BLE001
+                continue
+            if len(candidate) == 32:
+                decoded = candidate
+                break
+        if decoded is not None:
+            keys[kid.strip()] = decoded
+    return keys
+
+
+def _verify_ed25519_if_key_held(payload: bytes, signature: str, keys: dict[str, bytes]) -> bool:
+    if not signature.startswith("ed25519."):
+        return False
+    kid, sep, encoded = signature[len("ed25519.") :].partition(".")
+    if not sep or not kid or not encoded:
+        return False
+    sig_bytes = _b64url_decode_strict(encoded)
+    if sig_bytes is None or len(sig_bytes) != 64:
+        return False
+    public_raw = keys.get(kid)
+    if public_raw is None:
+        return True
+    try:
+        Ed25519PublicKey.from_public_bytes(public_raw).verify(sig_bytes, payload)
+        return True
+    except (InvalidSignature, ValueError):
+        return False
+
+
+def _validate_pst1_token(token: str, *, owner: str, now_s: int) -> tuple[int, str] | None:
+    if not token.startswith("pst1.") or len(token) > 4096:
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    body_b64, sep, mac_b64 = token[5:].partition(".")
+    if not sep or "." in mac_b64:
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    body_bytes = _b64url_decode_strict(body_b64)
+    mac_bytes = _b64url_decode_strict(mac_b64)
+    if body_bytes is None or mac_bytes is None or len(mac_bytes) < 16:
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    try:
+        claims = json.loads(body_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    if not isinstance(claims, dict):
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    claim_owner = str(claims.get("hushh_id") or "").strip()
+    sid = str(claims.get("sid") or "").strip()
+    role = str(claims.get("role") or "").strip()
+    exp = claims.get("exp")
+    if (
+        not claim_owner
+        or not sid
+        or not role
+        or isinstance(exp, bool)
+        or not isinstance(exp, (int, float))
+    ):
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    if claim_owner != owner:
+        return 403, SANDBOX_OWNER_MISMATCH
+    if int(exp) <= now_s - _EDGE_CLOCK_SKEW_S:
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    return None
+
+
+def _validate_hct_token(
+    token: str, *, now_ms: int, ed25519_keys: dict[str, bytes]
+) -> tuple[int, str] | None:
+    if not token.startswith("HCT:") or len(token) > 4096:
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    encoded, sep, sig = token[4:].partition(".")
+    if not sep or not encoded or not sig:
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    raw_bytes = _b64url_decode_strict(encoded)
+    if raw_bytes is None:
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    try:
+        raw = raw_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    parts = raw.split("|")
+    if not (len(parts) == 5 or (len(parts) == 6 and parts[5] == "commercial")):
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    user_id, agent_id, scope, issued, expires = parts[:5]
+    if not user_id.strip() or not agent_id.strip() or not scope.strip():
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    try:
+        int(issued)
+        expires_ms = int(expires)
+    except ValueError:
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    if expires_ms <= now_ms - _EDGE_CLOCK_SKEW_S * 1000:
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    if sig.startswith("ed25519.") and not _verify_ed25519_if_key_held(
+        raw.encode("utf-8"), sig, ed25519_keys
+    ):
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    return None
+
+
+def _validate_oidc_jwt(token: str, *, owner: str, now_s: int) -> tuple[int, str] | None:
+    if len(token) > 8192:
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    parts = token.split(".")
+    if len(parts) != 3:
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    hdr_bytes = _b64url_decode_strict(parts[0])
+    pay_bytes = _b64url_decode_strict(parts[1])
+    sig_bytes = _b64url_decode_strict(parts[2])
+    if hdr_bytes is None or pay_bytes is None or sig_bytes is None or len(sig_bytes) < 16:
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    try:
+        hdr = json.loads(hdr_bytes.decode("utf-8"))
+        payload = json.loads(pay_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    if not isinstance(hdr, dict) or not isinstance(payload, dict):
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    alg = hdr.get("alg")
+    exp = payload.get("exp")
+    if (
+        not isinstance(alg, str)
+        or not alg.strip()
+        or alg.strip().lower() == "none"
+        or isinstance(exp, bool)
+        or not isinstance(exp, (int, float))
+    ):
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    if int(exp) <= now_s - _EDGE_CLOCK_SKEW_S:
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    if not any(
+        isinstance(payload.get(field), str) and str(payload.get(field) or "").strip()
+        for field in ("iss", "sub", "aud", "email")
+    ):
+        return 401, SANDBOX_CALLER_UNAUTHORIZED
+    raw_aud = payload.get("aud")
+    audiences = (
+        [raw_aud]
+        if isinstance(raw_aud, str)
+        else list(raw_aud)
+        if isinstance(raw_aud, list)
+        else []
+    )
+    for aud_item in audiences:
+        if not isinstance(aud_item, str):
+            continue
+        match = _EDGE_JWT_OWNER_RE.search(aud_item)
+        if match and match.group(1) != owner:
+            return 403, SANDBOX_OWNER_MISMATCH
+    return None
+
+
+def _extract_bearer(raw_auth: str) -> tuple[bool, str]:
+    scheme, _, value = raw_auth.strip().partition(" ")
+    if scheme.lower() != "bearer":
+        return False, ""
+    cleaned = value.strip()
+    return (bool(cleaned), cleaned)
+
+
 def _authorize_admin(request: Request, manager: SandboxEdgeGatewayManager) -> None:
     expected = manager.admin_header_value
     if not expected:
@@ -1280,17 +1479,24 @@ def create_sandbox_edge_gateway_app(
     async def puppy_relay_bridge(websocket: WebSocket, hushh_id: str) -> None:
         from hushh_mcp.services.puppy_placement import puppy_sandbox_relay_enabled
 
-        # The pod authenticates the bearer. Reject unrelated traffic before claiming a lease.
+        # Reject unrelated or cross-owner traffic before claiming an owner lease.
         auth = websocket.headers.get("authorization", "")
+        owner = str(hushh_id or "").strip()
         if (
-            not puppy_sandbox_relay_enabled(manager.deploy_env)
+            not _OWNER_ID_RE.fullmatch(owner)
+            or not puppy_sandbox_relay_enabled(manager.deploy_env)
             or websocket.scope.get("query_string")
             or not re.fullmatch(r"Bearer pst1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", auth)
         ):
             await websocket.close(code=1008, reason="Puppy relay unavailable")
             return
+        pst_err = _validate_pst1_token(auth[7:], owner=owner, now_s=int(time.time()))
+        if pst_err is not None:
+            reason = "Owner mismatch" if pst_err[0] == 403 else "Puppy relay unauthorized"
+            await websocket.close(code=1008, reason=reason)
+            return
         await _bridge_pod_websocket(
-            websocket, hushh_id, upstream_path="/api/one/puppy/relay", include_voice_headers=False
+            websocket, owner, upstream_path="/api/one/puppy/relay", include_voice_headers=False
         )
 
     @gateway.websocket("/u/{hushh_id}/api/one/pod/live")
@@ -1407,6 +1613,231 @@ def create_sandbox_edge_gateway_app(
             headers=headers,
         )
 
+    def _caller_refused_response(
+        request: Request, *, status_code: int, code: str, message: str
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=status_code,
+            content={"detail": {"code": code, "message": message}},
+            headers={"Cache-Control": "no-store", **_cors_headers(request)},
+        )
+
+    async def _authorize_owner_edge_caller(
+        request: Request,
+        owner: str,
+        clean_sub: str,
+        *,
+        scheduled_worker: bool,
+    ) -> Response | None:
+        """Fail closed before allocating an owner slot or waking a cold sandbox.
+
+        Rejects unauthenticated, malformed, expired, or cross-owner callers at the edge
+        while preserving legitimate signed-in Web/iOS/Android pod sessions, Hub OIDC
+        relays, session bootstrap handshakes, health probes, and verified worker calls.
+        """
+        if scheduled_worker:
+            return None
+
+        asserted_pod_id = str(request.headers.get("x-hushh-pod-id") or "").strip()
+        if asserted_pod_id and asserted_pod_id != owner:
+            return _caller_refused_response(
+                request,
+                status_code=403,
+                code=SANDBOX_OWNER_MISMATCH,
+                message="Caller identity does not match target owner",
+            )
+
+        now_s = int(time.time())
+        now_ms = now_s * 1000
+        has_valid_credential = False
+
+        raw_pod_session = str(request.headers.get("x-pod-session") or "").strip()
+        if raw_pod_session:
+            err = _validate_pst1_token(raw_pod_session, owner=owner, now_s=now_s)
+            if err is not None:
+                return _caller_refused_response(
+                    request,
+                    status_code=err[0],
+                    code=err[1],
+                    message="Caller pod session is not authorized for this owner",
+                )
+            has_valid_credential = True
+
+        raw_consent = str(request.headers.get("x-consent-token") or "").strip()
+        if raw_consent:
+            err = _validate_hct_token(
+                raw_consent,
+                now_ms=now_ms,
+                ed25519_keys=manager._consent_ed25519_keys,
+            )
+            if err is not None:
+                return _caller_refused_response(
+                    request,
+                    status_code=err[0],
+                    code=err[1],
+                    message="Caller consent token is invalid or expired",
+                )
+            has_valid_credential = True
+
+        raw_auth = str(request.headers.get("authorization") or "").strip()
+        if raw_auth:
+            is_bearer, token = _extract_bearer(raw_auth)
+            if not is_bearer:
+                return _caller_refused_response(
+                    request,
+                    status_code=401,
+                    code=SANDBOX_CALLER_UNAUTHORIZED,
+                    message="Valid bearer credential is required",
+                )
+            if token.startswith("pst1."):
+                err = _validate_pst1_token(token, owner=owner, now_s=now_s)
+            elif token.startswith("HCT:"):
+                err = _validate_hct_token(
+                    token,
+                    now_ms=now_ms,
+                    ed25519_keys=manager._consent_ed25519_keys,
+                )
+            elif token.count(".") == 2:
+                err = _validate_oidc_jwt(token, owner=owner, now_s=now_s)
+            else:
+                err = (401, SANDBOX_CALLER_UNAUTHORIZED)
+            if err is not None:
+                return _caller_refused_response(
+                    request,
+                    status_code=err[0],
+                    code=err[1],
+                    message=(
+                        "Caller identity does not match target owner"
+                        if err[0] == 403
+                        else "Caller credential is invalid or expired"
+                    ),
+                )
+            has_valid_credential = True
+
+        norm_sub = clean_sub.rstrip("/")
+        method = request.method.upper()
+
+        if method in {"GET", "HEAD"} and norm_sub in _EDGE_PUBLIC_HEALTH_PATHS:
+            return None
+
+        if method == "POST" and norm_sub == _EDGE_SESSION_CHALLENGE_PATH:
+            raw_len = str(request.headers.get("content-length") or "").strip()
+            if raw_len.isdigit() and int(raw_len) > _EDGE_HANDSHAKE_MAX_BODY_BYTES:
+                return _caller_refused_response(
+                    request,
+                    status_code=401,
+                    code=SANDBOX_CALLER_UNAUTHORIZED,
+                    message="Malformed session challenge request",
+                )
+            raw_body = await request.body()
+            if len(raw_body) > _EDGE_HANDSHAKE_MAX_BODY_BYTES:
+                return _caller_refused_response(
+                    request,
+                    status_code=401,
+                    code=SANDBOX_CALLER_UNAUTHORIZED,
+                    message="Malformed session challenge request",
+                )
+            try:
+                payload = json.loads(raw_body.decode("utf-8")) if raw_body else None
+            except (UnicodeDecodeError, ValueError):
+                payload = None
+            subject = (
+                str(payload.get("subjectId") or payload.get("subject_id") or "").strip()
+                if isinstance(payload, dict)
+                else ""
+            )
+            if not subject or len(subject) > 128:
+                return _caller_refused_response(
+                    request,
+                    status_code=401,
+                    code=SANDBOX_CALLER_UNAUTHORIZED,
+                    message="Valid subjectId is required for session challenge",
+                )
+            return None
+
+        if method == "POST" and norm_sub == _EDGE_SESSION_ADMIT_PATH:
+            raw_len = str(request.headers.get("content-length") or "").strip()
+            if raw_len.isdigit() and int(raw_len) > _EDGE_HANDSHAKE_MAX_BODY_BYTES:
+                return _caller_refused_response(
+                    request,
+                    status_code=401,
+                    code=SANDBOX_CALLER_UNAUTHORIZED,
+                    message="Malformed session admission request",
+                )
+            raw_body = await request.body()
+            if len(raw_body) > _EDGE_HANDSHAKE_MAX_BODY_BYTES:
+                return _caller_refused_response(
+                    request,
+                    status_code=401,
+                    code=SANDBOX_CALLER_UNAUTHORIZED,
+                    message="Malformed session admission request",
+                )
+            try:
+                payload = json.loads(raw_body.decode("utf-8")) if raw_body else None
+            except (UnicodeDecodeError, ValueError):
+                payload = None
+            binding = payload.get("binding") if isinstance(payload, dict) else None
+            signature = (
+                str(payload.get("signature") or "").strip() if isinstance(payload, dict) else ""
+            )
+            if not isinstance(binding, dict) or not signature.startswith("ed25519."):
+                return _caller_refused_response(
+                    request,
+                    status_code=401,
+                    code=SANDBOX_CALLER_UNAUTHORIZED,
+                    message="Signed owner binding is required for session admission",
+                )
+            binding_owner = str(binding.get("hushh_id") or "").strip()
+            if not binding_owner:
+                return _caller_refused_response(
+                    request,
+                    status_code=401,
+                    code=SANDBOX_CALLER_UNAUTHORIZED,
+                    message="Signed owner binding is missing owner identifier",
+                )
+            if binding_owner != owner:
+                return _caller_refused_response(
+                    request,
+                    status_code=403,
+                    code=SANDBOX_OWNER_MISMATCH,
+                    message="Signed binding does not match target owner",
+                )
+            expires_at_ms = binding.get("expires_at_ms")
+            if expires_at_ms is not None:
+                if (
+                    isinstance(expires_at_ms, bool)
+                    or not isinstance(expires_at_ms, int)
+                    or expires_at_ms <= now_ms - _EDGE_CLOCK_SKEW_S * 1000
+                ):
+                    return _caller_refused_response(
+                        request,
+                        status_code=401,
+                        code=SANDBOX_CALLER_UNAUTHORIZED,
+                        message="Signed owner binding has expired",
+                    )
+            canonical_binding = json.dumps(
+                binding, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+            ).encode("utf-8")
+            if not _verify_ed25519_if_key_held(
+                canonical_binding, signature, manager._consent_ed25519_keys
+            ):
+                return _caller_refused_response(
+                    request,
+                    status_code=401,
+                    code=SANDBOX_CALLER_UNAUTHORIZED,
+                    message="Signed owner binding signature is invalid",
+                )
+            return None
+
+        if not has_valid_credential:
+            return _caller_refused_response(
+                request,
+                status_code=401,
+                code=SANDBOX_CALLER_UNAUTHORIZED,
+                message="Caller authentication is required",
+            )
+        return None
+
     async def _proxy_owner_http(request: Request, hushh_id: str, subpath: str) -> Response:
         clean_sub = str(subpath or "").lstrip("/")
         if clean_sub == "internal" or clean_sub.startswith("internal/"):
@@ -1483,6 +1914,14 @@ def create_sandbox_edge_gateway_app(
                 status_code=400,
                 detail={"code": SANDBOX_OWNER_ID_INVALID, "message": "Invalid owner identifier"},
             )
+        refused = await _authorize_owner_edge_caller(
+            request,
+            owner,
+            clean_sub,
+            scheduled_worker=scheduled_worker,
+        )
+        if refused is not None:
+            return refused
         background = background_route(request.method, clean_sub)
         slot = manager.try_acquire_owner_slot(owner, background=background is not None)
         if slot is None:

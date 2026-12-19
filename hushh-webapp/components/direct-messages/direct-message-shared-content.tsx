@@ -142,9 +142,21 @@ export function DirectMessageSharedContent({
     );
   }
   const advisor = advisorReviewReference(content);
-  if (advisor) return <AdvisorReviewMessage id={advisor} />;
+  if (advisor) {
+    return (
+      <SharedCardErrorBoundary key={`advisor:${advisor}`} fallbackLabel="This advisor review">
+        <AdvisorReviewMessage id={advisor} />
+      </SharedCardErrorBoundary>
+    );
+  }
   const finance = financeReference(content);
-  if (finance) return <FinanceShareMessage grantId={finance} />;
+  if (finance) {
+    return (
+      <SharedCardErrorBoundary key={`finance:${finance}`} fallbackLabel="This finance share">
+        <FinanceShareMessage grantId={finance} />
+      </SharedCardErrorBoundary>
+    );
+  }
   const request = cardRequestReference(content);
   if (request)
     return (
@@ -156,18 +168,24 @@ export function DirectMessageSharedContent({
       </Link>
     );
   const card = cardAccessReference(content);
-  if (card)
+  if (card) {
     return (
-      <WalletCardAccessMessage grantId={card} senderIsViewer={senderIsViewer} />
+      <SharedCardErrorBoundary key={`card-access:${card}`} fallbackLabel="This wallet card">
+        <WalletCardAccessMessage grantId={card} senderIsViewer={senderIsViewer} />
+      </SharedCardErrorBoundary>
     );
-  if (isWalletCardShare(content))
+  }
+  if (isWalletCardShare(content)) {
     return (
-      <WalletSharedCardMessage
-        content={content}
-        peerPersonRef={peerPersonRef ?? null}
-        senderIsViewer={senderIsViewer}
-      />
+      <SharedCardErrorBoundary key={`wallet-share:${content}`} fallbackLabel="This wallet card">
+        <WalletSharedCardMessage
+          content={content}
+          peerPersonRef={peerPersonRef ?? null}
+          senderIsViewer={senderIsViewer}
+        />
+      </SharedCardErrorBoundary>
     );
+  }
   return content ? (
     <p className={`${textClassName ?? ""} whitespace-pre-wrap break-words`}>
       <MessageSearchText text={content} query={searchQuery} className={highlightClassName} />

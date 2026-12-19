@@ -72,6 +72,7 @@ import {
 } from "./direct-message-media-gallery-dialog";
 import { DirectMessagePinnedBanner } from "./direct-message-pinned-banner";
 import {
+  clearMessageFromBookmarks,
   EMPTY_CONVERSATION_BOOKMARKS,
   loadConversationBookmarks,
   saveConversationBookmarks,
@@ -542,11 +543,37 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const [circleCountState, setCircleCountState] = useState<{ scope: object; value: number | null } | null>(null);
   const setCircleCount = useCallback((value: number | null) => setCircleCountState({ scope: circleCountScope, value }), [circleCountScope]);
   const circleCount = circleCountState?.scope === circleCountScope ? circleCountState.value : null;
-  const { items: filteredItems, pending: filterPending, nextCursor: filterNextCursor, error: filterError,
+  const isCurrentInbox = Boolean(userId && storedInbox?.ownerId === userId);
+  const inboxItems = useMemo(() => isCurrentInbox ? storedInbox!.items : [], [isCurrentInbox, storedInbox]);
+  const filteredSeed = useMemo(() => {
+    if (!isCurrentInbox || inboxFilter === "all") {
+      return { items: undefined, complete: false };
+    }
+    const allLoaded = storedInbox?.nextCursor === null;
+    if (inboxFilter === "unread") {
+      return {
+        items: inboxItems.filter((item) => item.unreadCount > 0 && !item.archivedAt),
+        complete: allLoaded,
+      };
+    }
+    const allHaveFavoriteFlag =
+      inboxItems.length === 0 || inboxItems.every((item) => typeof item.favorite === "boolean");
+    return {
+      items: inboxItems.filter((item) => item.favorite === true && !item.archivedAt),
+      complete: allLoaded && allHaveFavoriteFlag,
+    };
+  }, [isCurrentInbox, inboxFilter, inboxItems, storedInbox?.nextCursor]);
+  const { items: filteredItems, pending: filterPending, hydrated: filterHydrated, nextCursor: filterNextCursor, error: filterError,
     refresh: refreshFilteredInbox, loadMore: loadMoreFilteredInbox, forget: forgetFilteredInbox,
-    markRemoved: markFilteredMessageRemoved } = useFilteredMessageInbox({ ownerId: userId, credentialScope: circleCountScope,
-    filter: inboxFilter, enabled: Boolean(user && userId && isFilteredInbox && vault?.isVaultUnlocked !== false),
-    getIdToken: () => user ? user.getIdToken() : Promise.reject(new Error("Sign in to view chats.")) });
+    invalidateFilter: invalidateFilteredInbox, markRemoved: markFilteredMessageRemoved } = useFilteredMessageInbox({
+    ownerId: userId,
+    credentialScope: circleCountScope,
+    filter: inboxFilter,
+    enabled: Boolean(user && userId && isFilteredInbox && vault?.isVaultUnlocked !== false),
+    getIdToken: () => user ? user.getIdToken() : Promise.reject(new Error("Sign in to view chats.")),
+    seedItems: filteredSeed.items,
+    seedComplete: filteredSeed.complete,
+  });
   const [loadingInbox, setLoadingInbox] = useState(false);
   const [inboxError, setInboxError] = useState<string | null>(null);
   const [loadingThread, setLoadingThread] = useState(false);
@@ -590,6 +617,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const [forwardRequest, setForwardRequest] = useState<{ message: DirectMessage; ownerId: string; selection: string; generation: number; principal: NonNullable<ReturnType<typeof snapshotValidatedAuthSessionOwner>> } | null>(null);
   const forwardBusy = useRef(false);
   const [editingMessage, setEditingMessage] = useState<DirectMessage | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
   const [infoSelection, setInfoSelection] = useState<{ scope: object; opening: MessageMenuOpening } | null>(null);
   const [editingContent, setEditingContent] = useState("");
   const [editLimitError, setEditLimitError] = useState<string | null>(null);
@@ -597,6 +625,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     message: DirectMessage;
     scope: "me" | "everyone";
   } | null>(null);
+  const [deletingMessage, setDeletingMessage] = useState(false);
   const [messageActionError, setMessageActionError] = useState<{
     messageId: string;
     message: string;
@@ -669,10 +698,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   // Reuse the owner-bound read admission for main's loading/status UI. A
   // second route-only completion key could re-admit another owner's thread.
   const pendingSelection = resolvingSelection || loadingThread || (selectedRouteKey !== null && !isCurrentRead && !threadError);
-  const isCurrentInbox = Boolean(userId && storedInbox?.ownerId === userId);
-  const inboxItems = useMemo(() => isCurrentInbox ? storedInbox!.items : [], [isCurrentInbox, storedInbox]);
   const listItems = isFilteredInbox ? filteredItems : inboxItems;
-  const listLoading = isFilteredInbox ? filterPending && listItems.length === 0 : loadingInbox;
+  const listLoading = isFilteredInbox ? filterPending && !filterHydrated && listItems.length === 0 : loadingInbox;
   const listRefreshing = isFilteredInbox ? filterPending : refreshingInbox;
   const listError = isFilteredInbox ? vault?.isVaultUnlocked === false ? "Unlock your vault to view these chats." : filterError : inboxError;
   const inboxRef = useRef(inboxItems); inboxRef.current = inboxItems;
@@ -686,6 +713,9 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const currentThread = useRef(thread); currentThread.current = thread;
   const activeConversationId = thread.conversation?.id ?? null;
   const [bookmarks, setBookmarks] = useState<ConversationBookmarks>(EMPTY_CONVERSATION_BOOKMARKS);
+  const bookmarksRef = useRef<ConversationBookmarks>(EMPTY_CONVERSATION_BOOKMARKS);
+  bookmarksRef.current = bookmarks;
+  const bookmarksSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const [mediaGalleryOpen, setMediaGalleryOpen] = useState(false);
   const [mediaGalleryTab, setMediaGalleryTab] = useState<DirectMessageGalleryTab>("media");
   const vaultKey = vault?.vaultKey ?? null;
@@ -695,6 +725,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     const scopeKey = userId && activeConversationId ? `${userId}:${activeConversationId}` : null;
     bookmarksScopeRef.current = scopeKey;
     if (!scopeKey || !userId || !activeConversationId) {
+      bookmarksRef.current = EMPTY_CONVERSATION_BOOKMARKS;
       setBookmarks(EMPTY_CONVERSATION_BOOKMARKS);
       return;
     }
@@ -706,6 +737,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       isCurrent: () => active && bookmarksScopeRef.current === scopeKey,
     }).then((loaded) => {
       if (active && bookmarksScopeRef.current === scopeKey) {
+        bookmarksRef.current = loaded;
         setBookmarks(loaded);
       }
     });
@@ -718,35 +750,47 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     (next: ConversationBookmarks) => {
       if (!userId || !activeConversationId) return;
       const scopeKey = `${userId}:${activeConversationId}`;
-      void saveConversationBookmarks({
-        ownerId: userId,
-        conversationId: activeConversationId,
-        vaultKey,
-        bookmarks: next,
-        isCurrent: () => bookmarksScopeRef.current === scopeKey,
-      });
+      bookmarksSaveQueueRef.current = bookmarksSaveQueueRef.current.then(async () => {
+        if (bookmarksScopeRef.current !== scopeKey) return;
+        await saveConversationBookmarks({
+          ownerId: userId,
+          conversationId: activeConversationId,
+          vaultKey,
+          bookmarks: next,
+          isCurrent: () => bookmarksScopeRef.current === scopeKey,
+        });
+      }).catch(() => undefined);
     },
     [activeConversationId, userId, vaultKey],
   );
 
   const toggleStarMessage = useCallback(
     (messageId: string) => {
-      setBookmarks((current) => {
-        const next = toggleStarredMessage(current, messageId);
-        persistBookmarks(next);
-        return next;
-      });
+      const next = toggleStarredMessage(bookmarksRef.current, messageId);
+      bookmarksRef.current = next;
+      setBookmarks(next);
+      persistBookmarks(next);
     },
     [persistBookmarks],
   );
 
   const togglePinMessage = useCallback(
     (messageId: string) => {
-      setBookmarks((current) => {
-        const next = togglePinnedMessage(current, messageId);
-        persistBookmarks(next);
-        return next;
-      });
+      const next = togglePinnedMessage(bookmarksRef.current, messageId);
+      bookmarksRef.current = next;
+      setBookmarks(next);
+      persistBookmarks(next);
+    },
+    [persistBookmarks],
+  );
+
+  const clearBookmarkForMessage = useCallback(
+    (messageId: string) => {
+      const next = clearMessageFromBookmarks(bookmarksRef.current, messageId);
+      if (next === bookmarksRef.current) return;
+      bookmarksRef.current = next;
+      setBookmarks(next);
+      persistBookmarks(next);
     },
     [persistBookmarks],
   );
@@ -2285,12 +2329,14 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   };
 
   const saveEdit = () => {
-    if (!user || !isCurrentRead || !editingMessage || editingMessage.conversationId !== activeConversationId || !editingContent.trim()) return;
+    if (savingEdit || !user || !isCurrentRead || !editingMessage || editingMessage.conversationId !== activeConversationId || !editingContent.trim()) return;
+    if (editingContent.trim() === editingMessage.content.trim()) return;
     if (editingContent.length > DIRECT_MESSAGE_MAX_LENGTH) { setEditLimitError(MESSAGE_LIMIT_FEEDBACK); return; }
     const message = editingMessage;
     const content = editingContent;
     const draftGeneration = editDraftGeneration.current;
     const generation = selectionGeneration.current;
+    setSavingEdit(true);
     void (async () => {
       try {
         const idToken = await user.getIdToken();
@@ -2315,6 +2361,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           message: "Couldn’t update this message. Try again.",
         });
         morphyToast.error("Couldn’t update this message. Try again.");
+      } finally {
+        setSavingEdit(false);
       }
     })();
   };
@@ -2362,10 +2410,11 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   };
 
   const confirmDelete = () => {
-    if (!user || !userId || !isCurrentRead || !deleteRequest || deleteRequest.message.conversationId !== activeConversationId) return;
+    if (deletingMessage || !user || !userId || !isCurrentRead || !deleteRequest || deleteRequest.message.conversationId !== activeConversationId) return;
     const { message, scope } = deleteRequest;
     const generation = selectionGeneration.current;
     const isCurrent = () => generation === selectionGeneration.current && ownerRef.current === userId && selectionRef.current === routeSelection;
+    setDeletingMessage(true);
     void (async () => {
       try {
         const idToken = await user.getIdToken();
@@ -2383,6 +2432,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           reconcileReplyDrafts([], [message]);
           setMessages((current) => current.filter((item) => item.id !== message.id || item.conversationId !== message.conversationId));
         }
+        clearBookmarkForMessage(message.id);
         // The confirmed removal must disappear from previews even if the next
         // inbox read is slow or fails. This presentation marker grants no read
         // authority and is replaced by the authoritative conversation snapshot.
@@ -2422,6 +2472,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           messageId: message.id,
           message: "Couldn’t delete this message. Try again.",
         });
+      } finally {
+        setDeletingMessage(false);
       }
     })();
   };
@@ -2596,7 +2648,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
             </label>
           </div>
           {laneSwitcher}
-          {lane === "people" ? <div ref={filterBar} role="group" aria-label="Filter People chats" className="flex flex-wrap items-center gap-1 px-3">
+          {lane === "people" ? <div ref={filterBar} role="group" aria-label="Filter People chats" className="flex flex-wrap items-center justify-center gap-1 px-3">
             {(["all", "unread", "favorites"] as const).map(value => <button key={value} type="button"
               aria-pressed={inboxFilter === value}
               className={cn("min-h-11 rounded-full px-3 text-xs active:bg-muted/70 focus-visible:outline-2 focus-visible:outline-offset-2", inboxFilter === value ? "bg-muted font-medium text-foreground" : "text-muted-foreground")}
@@ -2680,6 +2732,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   actions={user && userId ? <MessageMuteMenuItem key={`${userId}:${conversation.id}`}
                     ownerId={userId} conversationId={conversation.id} getIdToken={() => user.getIdToken()}
                     initialMuted={Boolean(conversation.muted)}
+                    initialFavorite={typeof conversation.favorite === "boolean" ? conversation.favorite : inboxFilter === "favorites" ? true : undefined}
                     onMutedChanged={(muted) => {
                       setInbox((current) =>
                         current && current.ownerId === userId
@@ -2693,6 +2746,17 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                       );
                     }}
                     onFavoriteChanged={favorite => {
+                      setInbox((current) =>
+                        current && current.ownerId === userId
+                          ? {
+                              ...current,
+                              items: current.items.map((item) =>
+                                item.id === conversation.id ? { ...item, favorite } : item,
+                              ),
+                            }
+                          : current,
+                      );
+                      invalidateFilteredInbox("favorites");
                       if (!isFilteredInbox) return;
                       if (!favorite && inboxFilter === "favorites") {
                         filterBar.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus();
@@ -3158,6 +3222,12 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                   <p className={cn(styles.deletedMessage, styles.messageText)}>This message was deleted.</p>
                                 ) : (
                                   <>
+                                    {message.forwarded ? (
+                                      <span className={styles.forwardedLabel} data-testid="forwarded-message-label">
+                                        <ArrowBendUpLeft className="h-3 w-3 shrink-0 -scale-x-100" aria-hidden="true" />
+                                        Forwarded
+                                      </span>
+                                    ) : null}
                                     {message.replyTo ? (
                                       <button type="button" className={styles.replyPreview} aria-label={`Go to original message from ${message.replyTo.senderIsViewer ? "you" : selectedLabel}`}
                                         onClick={() => void jumpToOriginal(message.replyTo!.id)}>
@@ -3614,6 +3684,21 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     </div>
                     <p id="direct-message-length-feedback" className={composerError || draft.length >= DIRECT_MESSAGE_MAX_LENGTH ? styles.composerError : draft.length >= DIRECT_MESSAGE_MAX_LENGTH * 0.9 ? "col-span-full m-0 text-xs text-muted-foreground" : "sr-only"} role={composerError || draft.length >= DIRECT_MESSAGE_MAX_LENGTH ? "status" : undefined} aria-live="polite">
                       {composerError ?? messageLengthLabel(draft.length)}
+                      {hasUnconfirmedSend && !sending ? (
+                        <button
+                          type="button"
+                          className="ml-2 font-medium text-foreground underline underline-offset-2 hover:opacity-80"
+                          onClick={() => {
+                            sendAttempts.current.delete(draftScope);
+                            setUnconfirmedDraft(null);
+                            setComposerError(null);
+                            persistedDraft.update(draft);
+                            composerRef.current?.focus();
+                          }}
+                        >
+                          Discard retry
+                        </button>
+                      ) : null}
                     </p>
                     {draft && persistedDraft.status ? <span className="sr-only" role="status">{persistedDraft.status}</span> : null}
                   </form>
@@ -3631,7 +3716,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   messageListRef.current?.querySelector<HTMLElement>(`[data-chat-message="${CSS.escape(opening.messageId)}"] button[aria-label="Message options"]`)?.focus();
                 }} />
               <Dialog modal open={Boolean(editingMessage)} onOpenChange={(open) => {
-                if (!open) { editDraftGeneration.current += 1; setEditingMessage(null); setEditingContent(""); setEditLimitError(null); }
+                if (!open && !savingEdit) { editDraftGeneration.current += 1; setEditingMessage(null); setEditingContent(""); setEditLimitError(null); }
               }}>
                 <DialogContent className={styles.editDialog} data-one-type-scale="16-14-12" data-messages-type-scale srDescription="Update the text of your message."
                   onOpenAutoFocus={(event) => {
@@ -3646,6 +3731,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   <div className={styles.expandedMessageEditor}>
                   <textarea id="message-edit-text" ref={editingInputRef}
                     value={editingContent} maxLength={DIRECT_MESSAGE_MAX_LENGTH}
+                    disabled={savingEdit}
                     className={styles.messageEditInput}
                     aria-describedby="message-edit-length-feedback"
                     onChange={(event) => {
@@ -3668,8 +3754,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     {editLimitError ?? messageLengthLabel(editingContent.length)}
                   </p>
                   <div className={styles.messageEditActions}>
-                    <Button onClick={() => { editDraftGeneration.current += 1; setEditingMessage(null); setEditingContent(""); setEditLimitError(null); }}>Cancel</Button>
-                    <Button variant="blue-gradient" disabled={!editingContent.trim() || editingContent.length > DIRECT_MESSAGE_MAX_LENGTH} onClick={saveEdit}>Save</Button>
+                    <Button disabled={savingEdit} onClick={() => { editDraftGeneration.current += 1; setEditingMessage(null); setEditingContent(""); setEditLimitError(null); }}>Cancel</Button>
+                    <Button variant="blue-gradient" disabled={savingEdit || !editingContent.trim() || editingContent.trim() === (editingMessage?.content ?? "").trim() || editingContent.length > DIRECT_MESSAGE_MAX_LENGTH} onClick={saveEdit}>{savingEdit ? "Saving…" : "Save"}</Button>
                   </div>
                   </div>
                 </DialogContent>
@@ -3677,7 +3763,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               <AlertDialog
                 open={Boolean(deleteRequest)}
                 onOpenChange={(open) => {
-                  if (!open) setDeleteRequest(null);
+                  if (!open && !deletingMessage) setDeleteRequest(null);
                 }}
               >
                 <TaskAlertDialogContent taskSize="confirm" data-one-type-scale="16-14-12" data-messages-type-scale>
@@ -3694,9 +3780,9 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
-                    <AlertDialogCancel>No, keep it</AlertDialogCancel>
-                    <AlertDialogAction variant="destructive" onClick={confirmDelete}>
-                      Yes, delete
+                    <AlertDialogCancel disabled={deletingMessage}>No, keep it</AlertDialogCancel>
+                    <AlertDialogAction variant="destructive" disabled={deletingMessage} onClick={(event) => { event.preventDefault(); confirmDelete(); }}>
+                      {deletingMessage ? "Deleting…" : "Yes, delete"}
                     </AlertDialogAction>
                   </AlertDialogFooter>
                 </TaskAlertDialogContent>
