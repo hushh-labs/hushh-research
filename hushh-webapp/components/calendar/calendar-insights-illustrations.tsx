@@ -50,23 +50,3 @@ export function CalendarRecordingsIllustration({ size = 62, className }: Size) {
     </g>
   </svg>;
 }
-
-/** One's quiet face: a round yellow badge with a finger to its lips. Marks what One noticed, unprompted. */
-export function OneShushBadge({ size = 48, className }: Size) {
-  return <svg className={className} width={size} height={size} viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
-    <defs>
-      <radialGradient id="one-shush-face" cx="50%" cy="38%" r="68%">
-        <stop offset="0" stopColor="#FFE27A" />
-        <stop offset="1" stopColor="#F5A91C" />
-      </radialGradient>
-    </defs>
-    <circle cx="24" cy="24" r="22" fill="url(#one-shush-face)" />
-    <circle cx="24" cy="24" r="21.4" stroke="#D98B06" strokeOpacity=".35" strokeWidth="1.2" />
-    <path d="M13.5 17.2C15.2 15.8 17.7 15.6 19.7 16.7M34.5 17.2C32.8 15.8 30.3 15.6 28.3 16.7" stroke="#7A4A06" strokeWidth="1.8" strokeLinecap="round" />
-    <ellipse cx="17.6" cy="21.4" rx="2" ry="2.5" fill="#3B2503" />
-    <ellipse cx="30.4" cy="21.4" rx="2" ry="2.5" fill="#3B2503" />
-    <path d="M18.5 33.5C21.4 35.2 26.6 35.2 29.5 33.5" stroke="#7A4A06" strokeWidth="1.8" strokeLinecap="round" />
-    <rect x="21" y="25" width="6" height="15" rx="3" fill="#FFD35C" stroke="#C97F05" strokeWidth="1.5" />
-    <path d="M22.7 28.5V31" stroke="#C97F05" strokeWidth="1.2" strokeLinecap="round" />
-  </svg>;
-}

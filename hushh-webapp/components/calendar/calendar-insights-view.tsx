@@ -4,13 +4,14 @@ import { useRef, type ReactNode } from "react";
 import { CameraIcon, ChevronDown, ChevronRight, FileText, Search, TrendingUp } from "@/components/icons";
 import { Input } from "@/components/ui/input";
 import { Button as MorphyButton } from "@hushh/morphy/ui/button";
+import { HushhMark } from "@hushh/morphy/ui/hushh-mark";
 import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import { insightAttendees } from "@/lib/calendar/calendar-insights-model";
 import { firstName, noun, savedLabel, upperMeridiem, type PastRow, type WeekSummary } from "@/lib/calendar/calendar-insights-library-model";
 import { compactRange } from "@/lib/calendar/calendar-invitation-model";
 import { eventInterval } from "@/lib/calendar/calendar-schedule-model";
 import { CalendarBannerFigure, CalendarBannerLink, CalendarBannerSummary, CalendarHeroBanner } from "./calendar-hero-banner";
-import { CalendarNotesIllustration, CalendarRecordingsIllustration, OneShushBadge } from "./calendar-insights-illustrations";
+import { CalendarNotesIllustration, CalendarRecordingsIllustration } from "./calendar-insights-illustrations";
 import palette from "./calendar-insights-palette.module.css";
 import styles from "./calendar-insights-view.module.css";
 
@@ -94,7 +95,7 @@ export function CalendarInsightsView({
       </div>
 
       <section className={styles.fromOne} aria-labelledby="insights-from-one-label" data-empty={!next || undefined}>
-        <div className={styles.fromOneHead}><OneShushBadge size={40} /><span id="insights-from-one-label">From One</span></div>
+        <div className={styles.fromOneHead}><HushhMark aria-hidden="true" className="h-10 w-10" priority /><span id="insights-from-one-label">From One</span></div>
         {next ? <>
           <p className={styles.fromOneTitle}>{next.title}</p>
           <p className={styles.fromOneDetail}>{next.detail}</p>

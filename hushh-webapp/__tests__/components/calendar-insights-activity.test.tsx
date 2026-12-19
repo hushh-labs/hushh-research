@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CalendarInsightsActivity } from "@/components/calendar/calendar-insights-activity";
+import { HUSHH_MARK_PATH } from "@/lib/brand/hushh-mark";
 import type { InsightEvent } from "@/lib/calendar/calendar-insights-model";
 import type { FollowupTask } from "@/lib/calendar/use-schedule-tasks";
 
@@ -85,6 +86,11 @@ describe("Calendar Insights page", () => {
     expect(screen.getByRole("button", { name: /^Recordings,/ })).toBeVisible();
     expect(screen.getByRole("button", { name: /^This week, 0 missed/ })).toBeVisible();
     expect(screen.getByRole("searchbox", { name: "Search meetings" })).toBeVisible();
+    const fromOne = screen.getByRole("region", { name: "From One" });
+    const brandMark = fromOne.querySelector("[data-hushh-mark] img");
+    expect(brandMark).not.toBeNull();
+    expect(brandMark?.getAttribute("src")).toContain(encodeURIComponent(HUSHH_MARK_PATH));
+    expect(fromOne.querySelector("#one-shush-face")).toBeNull();
     for (const gone of [/This week at a glance/, /Schedule health/, /Protect 2h focus/, /Deep focus/, /Past & cancelled/]) {
       expect(screen.queryByText(gone)).toBeNull();
     }
