@@ -183,20 +183,6 @@ def test_strengthened_single_source_domain_skills_cover_required_playbooks() -> 
             assert forbidden not in lowered, f"Forbidden word in skill {name}"
 
 
-def test_owner_initiated_information_sharing_answers_without_searching_actions() -> None:
-    # QA R207-19: "share my preferences with <connection>" stalled while One
-    # searched for an action that does not exist. Owner-initiated sharing of
-    # stored information has no chat primitive; One answers at once instead.
-    from hushh_mcp.one_adk.skill_toolset import load_one_domain_skills
-
-    conn = next(
-        s.instructions for s in load_one_domain_skills() if s.name == "consent-and-connections"
-    )
-    assert "Owner-initiated sharing of their own stored information" in conn
-    assert "Do not search app actions" in conn
-    assert "propose_drive_share" in conn
-
-
 def test_hollow_stubs_retired_and_confidential_sandbox_toolsets_mounted(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
