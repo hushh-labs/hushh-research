@@ -9,8 +9,8 @@ import { BookingReview } from "./booking-review";
  * otherwise it is the owner's links, where a new one is made from a short dialog.
  */
 export function BookingWorkspace({ getIdToken, reviewId, status, preferredAccountId, close, variant }: {
-  /** `pill` is the compact Booking control beside the Invitations heading. */
-  variant?: "card" | "pill";
+  /** `pill` is the compact Booking control beside the Invitations heading; `banner` is the plain link in the hero banner. */
+  variant?: "card" | "pill" | "banner";
   getIdToken: () => Promise<string>;
   status?: GoogleCalendarStatus;
   reviewId?: string;

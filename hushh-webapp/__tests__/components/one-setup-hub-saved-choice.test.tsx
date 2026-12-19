@@ -415,7 +415,7 @@ it("displays Hussh Private Sandbox copy on Dev cutover lane without Hussh Shared
     state.saved = false;
     render(<OneSetupHub />);
     expect(
-      await screen.findByText("Choose Hussh Private Sandbox or your own cloud."),
+      await screen.findByText("Choose where Agent One works for you."),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Hussh Shared/i)).toBeNull();
   } finally {

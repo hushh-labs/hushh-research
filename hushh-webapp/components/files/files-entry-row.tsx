@@ -39,7 +39,8 @@ import { DeleteForeverDialog } from "./files-delete-forever";
 import { FilesShareAccessDialog } from "./files-share-access-dialog";
 import { areScheduledTasksAvailable } from "@/lib/services/pod-scheduled-tasks";
 import { ScheduleFileDialog } from "@/components/scheduled-tasks/schedule-file-dialog";
-import { formatFileSize } from "@/lib/files/file-details";
+import { formatFileDate, formatFileSize } from "@/lib/files/file-details";
+import { classifyMediaPreviewKind } from "./files-media-preview-sheet";
 export type FileEdit = {
   entry?: FileEntry;
   operation: "rename" | "move" | "create";
@@ -209,6 +210,17 @@ export function FilesEntryRow({
   }
   const sizeOrTypeLabel =
     entry.kind === "folder" ? "Folder" : formatFileSize(entry.size);
+  const updatedLabel =
+    entry.kind === "file" ? formatFileDate(entry.updatedAt) : null;
+  const canOpenFile =
+    entry.kind === "file" &&
+    entry.state === "ready" &&
+    (isPreviewableTextFilename(entry.name) ||
+      Boolean(
+        classifyMediaPreviewKind(entry.name, undefined, {
+          includeTextAndBinary: true,
+        }),
+      ));
   const statusSuffix = [
     entry.state !== "ready" ? entry.state : null,
     entry.organization &&
@@ -216,6 +228,12 @@ export function FilesEntryRow({
       ? "Organizing"
       : null,
   ]
+    .filter(Boolean)
+    .join(" · ");
+  const mobileMeta = [sizeOrTypeLabel, updatedLabel, statusSuffix]
+    .filter(Boolean)
+    .join(" · ");
+  const desktopSubMeta = [updatedLabel, statusSuffix]
     .filter(Boolean)
     .join(" · ");
 
@@ -279,11 +297,7 @@ export function FilesEntryRow({
           </form>
         ) : (
           <div className="min-w-0 flex-1">
-            {((entry.kind === "folder") ||
-              (entry.kind === "file" &&
-                entry.state === "ready" &&
-                isPreviewableTextFilename(entry.name))) &&
-            !trash ? (
+            {(entry.kind === "folder" || canOpenFile) && !trash ? (
               <button
                 type="button"
                 data-one-type-role="label"
@@ -305,15 +319,14 @@ export function FilesEntryRow({
               data-one-type-role="caption"
               className="mt-0.5 truncate text-one-caption leading-4 text-muted-foreground sm:hidden"
             >
-              {sizeOrTypeLabel}
-              {statusSuffix ? ` · ${statusSuffix}` : ""}
+              {mobileMeta}
             </p>
-            {statusSuffix ? (
+            {desktopSubMeta ? (
               <p
                 data-one-type-role="caption"
                 className="mt-0.5 hidden truncate text-one-caption leading-4 text-muted-foreground sm:block"
               >
-                {statusSuffix}
+                {desktopSubMeta}
               </p>
             ) : null}
           </div>
