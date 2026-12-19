@@ -92,6 +92,9 @@ _NUDGE_QUERY = "in:inbox category:primary newer_than:30d -in:spam -in:trash"
 _FETCH_CONCURRENCY = 8
 _HYBRID_FETCH_CONCURRENCY = 16
 _MAX_HYBRID_QUERIES = 3
+# One hybrid search returns at most this many rows. The chat tool advertises
+# 1 to 50 (a weekly summary asks for 50); the reader must admit the same range.
+MAX_HYBRID_LIMIT = 50
 _SHARED_HTTP_CLIENTS: WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = (
     WeakKeyDictionary()
 )
@@ -552,11 +555,11 @@ class GmailMetadataReader:
         """Pure-REST multi-query recall + in-RAM semantic re-rank + top-K body hydration."""
         if mailbox not in _MAILBOX_LABELS:
             raise GmailMetadataError("invalid_argument")
-        if type(limit) is not int or not 1 <= limit <= 25:
+        if type(limit) is not int or not 1 <= limit <= MAX_HYBRID_LIMIT:
             raise GmailMetadataError("invalid_argument")
         if type(read_top_bodies) is not int or not 0 <= read_top_bodies <= MAX_BODY_MESSAGES:
             raise GmailMetadataError("invalid_argument")
-        if type(max_candidates) is not int or not 1 <= max_candidates <= 30:
+        if type(max_candidates) is not int or not 1 <= max_candidates <= MAX_HYBRID_LIMIT:
             raise GmailMetadataError("invalid_argument")
         if not isinstance(intent, str) or len(intent.encode("utf-8")) > 512:
             raise GmailMetadataError("invalid_argument")
