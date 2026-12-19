@@ -43,6 +43,7 @@ import { GOOGLE_MAPS_RENDERER_CONSENT_VERSION } from "@/lib/one-location/map-ren
 import { subscribeToOneLocationStateChanges } from "@/lib/one-location/one-location-state-events";
 import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
 import { OneLocationService } from "@/lib/one-location/service";
+import { isShareableLocationCircle } from "@/lib/one-location/system-circles";
 import { LOCATION_BLOCK_MESSAGE, locationBlockReason } from "@/lib/one-location/location-readiness";
 import type { OneLocationEncryptedEnvelope, OneLocationState, PlainLocationPoint } from "@/lib/one-location/types";
 import { publishOneLocationMapPreferences, useOneLocationMapPreferences } from "@/lib/one-location/use-one-location-map-preferences";
@@ -503,9 +504,15 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
   const [plans, setPlans] = useState<MainLocationPlan[] | null>(null);
   const [settled, setSettled] = useState<MainLocationPlan[]>([]);
   const [retryRevision, setRetryRevision] = useState(0);
-  const [stage, setStage] = useState<"loading" | "choose" | "terms" | "review" | "settled" | "cancelled" | "error" | "sharing-off" | "setup-offer" | "setup" | "device-paused" | "device-permission" | "share-menu" | "private-picker" | "public-share" | "workspace" | "links" | "check-in" | "self-location">(() =>
-    !conversational && ownerId && isLocationProposalDismissed(ownerId, proposal.id) ? "cancelled" : "loading",
-  );
+  const [stage, setStage] = useState<"loading" | "choose" | "terms" | "review" | "settled" | "cancelled" | "error" | "sharing-off" | "setup-offer" | "setup" | "device-paused" | "device-permission" | "share-menu" | "private-picker" | "public-share" | "workspace" | "links" | "check-in" | "self-location">(() => {
+    if (!conversational && ownerId && isLocationProposalDismissed(ownerId, proposal.id)) {
+      return "cancelled";
+    }
+    if (proposal.action === "view_self" && allowReview) {
+      return "self-location";
+    }
+    return "loading";
+  });
   const settledInitKeyRef = useRef<string | null>(null);
   useEffect(() => {
     if (allowReview) onReviewFinished?.(proposal.id, stage === "settled" || stage === "cancelled");
@@ -1016,10 +1023,26 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
     const expansionFailure = expansion.find((result) => result.status === "rejected");
     if (expansionFailure?.status === "rejected") throw expansionFailure.reason;
     const expanded = expansion.flatMap((result) => result.status === "fulfilled" ? result.value : []);
+    const circleAudience = targets.length > 0 && targets.every((item) => Boolean(item.circleId));
+    const resetAudienceForRecovery = () => {
+      if (!conversational) return;
+      if (next.action === "share_live" || next.action === "share_private" || next.action === "share_options" || next.action === "ask") {
+        setSelected([]);
+        setDualShareStep(circleAudience ? "circles" : "mode");
+        setStage("share-menu");
+      }
+    };
     const distinct = [...new Map(expanded.map((item) => [
       item.grantId || item.requestId || item.personUserId, item,
     ])).values()];
-    if (!distinct.length) throw new Error("There’s nobody eligible in this audience.");
+    if (!distinct.length) {
+      resetAudienceForRecovery();
+      throw new Error(
+        circleAudience
+          ? "There’s nobody else eligible in this Circle yet. Choose another Circle or pick individual connections."
+          : "There’s nobody eligible in this audience.",
+      );
+    }
     let workingTargets = distinct;
     if (next.action === "ask") {
       const snapshot = await loadState();
@@ -1074,7 +1097,20 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
     const prepared = outcomes.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
     if (!prepared.length) {
       const failure = outcomes.find((outcome) => outcome.status === "rejected");
-      throw failure?.reason ?? new Error("No Location actions could be prepared.");
+      const reason = failure?.reason;
+      const errCode = apiErrorCode(reason);
+      const isAudienceDenied =
+        errCode === "LOCATION_RECIPIENT_NOT_CONNECTED" ||
+        (reason instanceof ApiError && (reason.status === 403 || reason.status === 404));
+      if (isAudienceDenied) {
+        resetAudienceForRecovery();
+        if (circleAudience) {
+          throw new Error(
+            "This Circle isn’t available for this location action. Choose another Circle or pick individual connections instead.",
+          );
+        }
+      }
+      throw reason ?? new Error("No Location actions could be prepared.");
     }
     setFailedLabels(outcomes.flatMap((result, index) => result.status === "rejected" ? [workingTargets[index]?.label ?? "Recipient"] : []));
     setIntent(next);
@@ -1668,6 +1704,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
               detail: person.maskedPhone ? `Connection · ${person.maskedPhone}` : "Connection",
             }));
           const matchCircles: MainLocationTarget[] = cachedDir.circles
+            .filter((circle) => isShareableLocationCircle(circle))
             .filter((circle) => {
               const norm = circle.name.normalize("NFKC").trim().toLocaleLowerCase();
               return (

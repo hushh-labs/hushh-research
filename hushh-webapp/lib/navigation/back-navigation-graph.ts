@@ -89,6 +89,7 @@ const ONE_LOCATION_ACTION_LABELS: Record<string, string> = {
   "shared-with-me": "Shared with me",
   "needs-review": "Needs review",
   sos: "SMS",
+  sms: "SMS",
   "sms-contacts": "Emergency contacts",
   settings: "Settings",
   privacy: "Settings",
@@ -132,7 +133,7 @@ export function oneLocationActionLabel(action: string): string {
 export function resolveSmsContactsBackAction(
   source: string | null | undefined,
 ): "sos" | "settings" {
-  return source === "sos" ? "sos" : "settings";
+  return source === "sos" || source === "sms" ? "sos" : "settings";
 }
 
 function profilePanelLabel(panel: ProfilePanel | null): string | null {
