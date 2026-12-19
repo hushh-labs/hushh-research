@@ -4,7 +4,7 @@ import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision"
 import dynamic from "next/dynamic";
 import { chatTasksAvailable } from "@/lib/agent/chat-tasks-availability";
 import { locationReviewActionForLegacyDirective, MAIN_CHAT_LOCATION_ENABLED, parseMainLocationProposal, type MainLocationContinuation } from "@/lib/agent/main-chat-location-contract";
-import { directLocationShareTerms, ownsLocationTranscript, sanitizeHistoricalLocationText, typedLocationEnableAuthority, usesLocationChildConversation, usesLocationConversation, type DirectLocationShare, type LocationConversationReply } from "@/lib/agent/main-chat-location-conversation";
+import { directLocationShareTerms, ownsLocationTranscript, preserveLiveLocationMessages, sanitizeHistoricalLocationText, typedLocationEnableAuthority, usesLocationChildConversation, usesLocationConversation, type DirectLocationShare, type LocationConversationReply } from "@/lib/agent/main-chat-location-conversation";
 import { warmLocationChatCache } from "@/lib/agent/location-chat-cache";
 import { LocationChatConversationText } from "@/components/agent/location-chat-action/location-chat-conversation-text";
 import { beginLocationChatSetup, consumeLocationChatSetup, getPendingLocationChatSetupId } from "@/lib/agent/location-chat-setup-handoff";
@@ -6411,9 +6411,10 @@ export function AgentChatWorkspace({
       ) {
         initialBottomPinPendingRef.current = true;
       }
+      const previousConversationId = conversationIdRef.current;
       restoreHistoryConversation(targetConversationId, snapshotMainId);
-      setMessages((current) =>
-        mergePendingConsentMessages(
+      setMessages((current) => {
+        const merged = mergePendingConsentMessages(
           restored.length > 0
             ? [
                 ...restored,
@@ -6429,8 +6430,11 @@ export function AgentChatWorkspace({
               ]
             : [createGreetingMessage()],
           current,
-        ),
-      );
+        );
+        if (previousConversationId !== targetConversationId) return merged;
+        const activeProposalId = liveLocationOrigin.current?.current() ? liveLocationOrigin.current.id : null;
+        return preserveLiveLocationMessages(merged, current, activeProposalId);
+      });
       if (stillRunning) {
         setActiveToolCalls([]);
         setIsChatLoading(true);
@@ -6601,6 +6605,7 @@ export function AgentChatWorkspace({
       ) {
         initialBottomPinPendingRef.current = true;
       }
+      const previousConversationId = conversationIdRef.current;
       if (source === "pinned-main") {
         restoreHistoryConversation(nextConversationId, pinnedOneConversationIdRef.current);
       } else {
@@ -6611,11 +6616,18 @@ export function AgentChatWorkspace({
         preservePresentations ||
         (pinnedOneConversationIdRef.current !== null &&
           nextConversationId === pinnedOneConversationIdRef.current);
-      setMessages((current) =>
-        keepOneStreamCards
+      const isSameActiveConversation =
+        !switching &&
+        previousConversationId !== null &&
+        nextConversationId === previousConversationId;
+      setMessages((current) => {
+        const merged = keepOneStreamCards
           ? mergePendingConsentMessages(nextMessages, current)
-          : nextMessages,
-      );
+          : nextMessages;
+        if (!isSameActiveConversation) return merged;
+        const activeProposalId = liveLocationOrigin.current?.current() ? liveLocationOrigin.current.id : null;
+        return preserveLiveLocationMessages(merged, current, activeProposalId);
+      });
       void restorePendingMcpReviews(nextConversationId, token, isCurrent).catch(() => undefined);
       // Same-chat recovery must not erase local delivery receipts or proposals.
       if (preservePresentations) return;
