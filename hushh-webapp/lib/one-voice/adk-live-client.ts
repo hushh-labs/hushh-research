@@ -42,11 +42,17 @@ import {
   type ToolResultPublic,
   type UiDirectiveKind,
 } from "@/lib/one-voice/protocol";
+import {
+  AgentWakeTimeoutError,
+  sendWhileAgentWakes,
+} from "@/lib/agent/owner-pod-wake";
 import { VoiceUnavailableError } from "@/lib/one-voice/ticket";
 import type { VoiceLiveClientLike } from "@/components/one-voice/voice-session-provider";
 
 const SOCKET_OPEN = 1;
 const DEFAULT_CONNECT_TIMEOUT_MS = 18_000;
+/** How long an error waits for the close event that says why, before reporting on its own. */
+const SOCKET_ERROR_CLOSE_GRACE_MS = 500;
 const BACKLOG_RECOVER_BYTES = BACKLOG_DROP_BYTES / 2;
 
 // Memory-only opaque sealed resumption refs keyed by `<uid>::<podBaseUrl>`.
@@ -350,6 +356,8 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
   private readonly fallbackModel: string;
   private readonly voiceName: string;
   private readonly mintPodSessionOverride?: () => Promise<PodLiveSessionMintResponse>;
+  /** Stops waiting for a sleeping agent to wake when voice is closed first. */
+  private readonly mintAbort = new AbortController();
 
   private socket: LiveSocket | null = null;
   private ready = false;
@@ -471,27 +479,37 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
         this.handleRawMessage(event.data);
       };
 
+      // An error always precedes the close event, which carries the reason (1008 refused, 1013
+      // updating). Classify there; fall back here only if no close event follows.
+      let socketErrored = false;
       socket.onerror = () => {
-        if (!this.ready) {
+        if (this.ready) return;
+        socketErrored = true;
+        setTimeout(() => {
           this.failConnect(
             new VoiceUnavailableError("network", {
               message: "Could not reach live voice on your pod.",
             }),
           );
-        }
+        }, SOCKET_ERROR_CLOSE_GRACE_MS);
       };
 
       socket.onclose = (event: CloseEvent) => {
         const code = typeof event?.code === "number" ? event.code : 1006;
         const reason = describeCloseCode(code, event?.reason);
         if (!this.ready) {
+          const unreached = code === 1006 && socketErrored;
           this.failConnect(
             new VoiceUnavailableError(
               code === 1008 || code === 4003
                 ? "unauthorized"
-                : "provider_unavailable",
+                : unreached
+                  ? "network"
+                  : "provider_unavailable",
               {
-                message: reason || "Live voice closed before setup completed.",
+                message: unreached
+                  ? "Could not reach live voice on your pod."
+                  : reason || "Live voice closed before setup completed.",
               },
             ),
           );
@@ -509,6 +527,7 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
   close(reason = "client_close"): void {
     if (this.closed) return;
     this.closed = true;
+    this.mintAbort.abort();
     this.ready = false;
     this.clearConnectTimer();
     this.onsetQueue = [];
@@ -743,13 +762,29 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
     } else {
       const { ApiService } = await import("@/lib/services/api-service");
       try {
-        response = await ApiService.ownerPodRequest("live/session", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({}),
-        });
+        // Voice is offered while the agent sleeps; this tap is what wakes it.
+        response = await sendWhileAgentWakes(
+          () =>
+            ApiService.ownerPodRequest("live/session", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({}),
+              signal: this.mintAbort.signal,
+            }),
+          {
+            onWaking: () => undefined,
+            isOwnerAgent: async () => true,
+            signal: this.mintAbort.signal,
+          },
+        );
       } catch (error) {
         if (error instanceof VoiceUnavailableError) throw error;
+        if (error instanceof AgentWakeTimeoutError) {
+          throw new VoiceUnavailableError("timeout", {
+            message: "Your agent took too long to wake for voice.",
+            cause: error,
+          });
+        }
         const code =
           error && typeof error === "object" && "code" in error
             ? String((error as { code?: unknown }).code || "")
