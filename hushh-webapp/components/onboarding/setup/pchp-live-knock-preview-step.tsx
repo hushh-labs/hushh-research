@@ -165,9 +165,9 @@ export function PchpLiveKnockPreviewStep() {
           />
           <p className="text-xs leading-relaxed text-[var(--app-text-secondary)]">
             <strong className="font-semibold text-foreground">
-              Only you hold the key.
+              Only you hold your Vault key.
             </strong>{" "}
-            It locks your records and memory so only you can open them.
+            It locks your vault, so only you can open what is inside.
           </p>
         </div>
         <div className="flex items-start gap-2.5">
