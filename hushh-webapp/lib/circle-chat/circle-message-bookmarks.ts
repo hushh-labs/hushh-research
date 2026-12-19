@@ -66,6 +66,23 @@ export function toggleCirclePinnedMessage(
   };
 }
 
+export function clearCircleMessageFromBookmarks(
+  current: CircleChatBookmarks,
+  messageId: string,
+  nowIso: string = new Date().toISOString(),
+): CircleChatBookmarks {
+  const hadStar = current.starredMessageIds.includes(messageId);
+  const hadPin = current.pinnedMessageId === messageId;
+  if (!hadStar && !hadPin) return current;
+  return {
+    starredMessageIds: hadStar
+      ? current.starredMessageIds.filter((id) => id !== messageId)
+      : current.starredMessageIds,
+    pinnedMessageId: hadPin ? null : current.pinnedMessageId,
+    updatedAt: nowIso,
+  };
+}
+
 export async function loadCircleChatBookmarks(params: {
   ownerId: string;
   circleId: string;
