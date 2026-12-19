@@ -99,6 +99,7 @@ import {
   BrowserTasksTimelineProvider,
 } from "@/components/computer-use/computer-use-active-tasks";
 import { applyA2uiMessage, ONE_A2UI_CATALOG } from "@/lib/a2ui/surface-store";
+import { A2uiFollowUpsRetiredContext } from "@/components/a2ui/a2ui-input-primitives";
 import { applyCompactActivityReceipt } from "@/lib/agent/compact-activity-receipt";
 import type { ComputerUseSnapshot } from "@/lib/computer-use/contracts";
 import {
@@ -16360,6 +16361,9 @@ export function AgentChatWorkspace({
                       responseControls === "request"
                       ? personSelectionHandler
                       : null}>
+                    <A2uiFollowUpsRetiredContext.Provider
+                      value={message.id !== latestVisibleMessage?.id}
+                    >
                     <AgentBubble
                       message={
                         message.role === "assistant" &&
@@ -16812,6 +16816,7 @@ export function AgentChatWorkspace({
                         }
                       }}
                     />
+                    </A2uiFollowUpsRetiredContext.Provider>
                     </AgentPersonSelectionContext.Provider>
                   )}
                   {(
