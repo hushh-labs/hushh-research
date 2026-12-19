@@ -2634,7 +2634,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
             </label>
           </div>
           {laneSwitcher}
-          {lane === "people" ? <div ref={filterBar} role="group" aria-label="Filter People chats" className="flex flex-wrap items-center gap-1 px-3">
+          {lane === "people" ? <div ref={filterBar} role="group" aria-label="Filter People chats" className="flex flex-wrap items-center justify-center gap-1 px-3">
             {(["all", "unread", "favorites"] as const).map(value => <button key={value} type="button"
               aria-pressed={inboxFilter === value}
               className={cn("min-h-11 rounded-full px-3 text-xs active:bg-muted/70 focus-visible:outline-2 focus-visible:outline-offset-2", inboxFilter === value ? "bg-muted font-medium text-foreground" : "text-muted-foreground")}

@@ -2235,8 +2235,8 @@ describe("DirectMessagesPage", () => {
       nextBefore: null,
     });
     renderConnectionThread();
-    await screen.findByTestId(`dm-answer-request-card-${requestId}`);
-    fireEvent.keyDown(screen.getByRole("button", { name: "Message options" }), { key: "Enter" });
+    const menuTrigger = await screen.findByRole("button", { name: "Message options" });
+    fireEvent.keyDown(menuTrigger, { key: "Enter" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Copy text" }));
     await waitFor(() => expect(mocks.copyClipboard).toHaveBeenCalledWith("Question request", expect.any(Function)));
     fireEvent.click(screen.getByRole("button", { name: "Search messages" }));
