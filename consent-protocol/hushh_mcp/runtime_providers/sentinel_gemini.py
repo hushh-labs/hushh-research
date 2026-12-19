@@ -78,7 +78,7 @@ def _configure_sentinel_live_websocket(client: Any, gateway_url: str) -> None:
         api_client._websocket_ssl_ctx = {"proxy": None}
 
 
-def build_sentinel_genai_client(*, location: str | None = None) -> Any:
+def build_sentinel_genai_client(*, location: str | None = None, timeout_s: float = 120.0) -> Any:
     """Build a ``google.genai.Client`` bound directly to Sentinel :8082 with trust_env=False."""
     if not pod_sentinel_model_enabled():
         raise RuntimeError("Sentinel model authority is unavailable")
@@ -90,8 +90,9 @@ def build_sentinel_genai_client(*, location: str | None = None) -> Any:
     # Static surrogate bearer token keeps google-auth away from GCE metadata, while
     # trust_env=False bypasses HTTP(S)_PROXY (:3128) for direct in-cluster :8082 hops.
     creds = Credentials(token=surrogate)
-    sync_http = httpx.Client(trust_env=False, timeout=120.0)
-    async_http = httpx.AsyncClient(trust_env=False, timeout=120.0)
+    bounded_timeout = max(0.5, float(timeout_s))
+    sync_http = httpx.Client(trust_env=False, timeout=bounded_timeout)
+    async_http = httpx.AsyncClient(trust_env=False, timeout=bounded_timeout)
     http_opts = HttpOptions(
         base_url=gateway_url,
         headers={
