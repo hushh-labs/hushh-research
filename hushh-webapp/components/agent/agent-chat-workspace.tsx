@@ -1766,7 +1766,13 @@ export function AgentChatWorkspace({
         Number.parseFloat(computed.paddingTop) ||
         Number.parseFloat(computed.scrollPaddingTop) ||
         0;
-      const topInsetPx = Math.max(0, rawTopInset - 8);
+      const topBarHeight = Number.parseFloat(computed.getPropertyValue("--one-chat-top-bar-height"));
+      const safeTop = Number.parseFloat(computed.getPropertyValue("--agent-chat-header-safe-top"));
+      const compactTopInset =
+        Number.isFinite(topBarHeight) && topBarHeight > 0
+          ? topBarHeight + (Number.isFinite(safeTop) ? safeTop : 0) + 12
+          : rawTopInset;
+      const topInsetPx = Math.max(0, Math.min(rawTopInset, compactTopInset) - 8);
       const top = transcriptRevealScrollTop(
         measureTranscriptReveal(
           transcript,
@@ -3599,7 +3605,13 @@ export function AgentChatWorkspace({
         Number.parseFloat(computed.paddingTop) ||
         Number.parseFloat(computed.scrollPaddingTop) ||
         0;
-      const topInsetPx = Math.max(0, rawTopInset - 8);
+      const topBarHeight = Number.parseFloat(computed.getPropertyValue("--one-chat-top-bar-height"));
+      const safeTop = Number.parseFloat(computed.getPropertyValue("--agent-chat-header-safe-top"));
+      const compactTopInset =
+        Number.isFinite(topBarHeight) && topBarHeight > 0
+          ? topBarHeight + (Number.isFinite(safeTop) ? safeTop : 0) + 12
+          : rawTopInset;
+      const topInsetPx = Math.max(0, Math.min(rawTopInset, compactTopInset) - 8);
       const overlay = transcriptOccluder;
       const top = computeSendRevealScrollTop(transcript, messagesEnd, overlay, topInsetPx);
       if (Math.abs(top - transcript.scrollTop) < 1) return;
@@ -3663,7 +3675,18 @@ export function AgentChatWorkspace({
         Number.parseFloat(computed.paddingTop) ||
         Number.parseFloat(computed.scrollPaddingTop) ||
         0;
-      return computeSendRevealScrollTop(transcript, messagesEnd, overlay, Math.max(0, rawTopInset - 8));
+      const topBarHeight = Number.parseFloat(computed.getPropertyValue("--one-chat-top-bar-height"));
+      const safeTop = Number.parseFloat(computed.getPropertyValue("--agent-chat-header-safe-top"));
+      const compactTopInset =
+        Number.isFinite(topBarHeight) && topBarHeight > 0
+          ? topBarHeight + (Number.isFinite(safeTop) ? safeTop : 0) + 12
+          : rawTopInset;
+      return computeSendRevealScrollTop(
+        transcript,
+        messagesEnd,
+        overlay,
+        Math.max(0, Math.min(rawTopInset, compactTopInset) - 8),
+      );
     };
     const top = target();
     const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -16347,7 +16370,7 @@ export function AgentChatWorkspace({
                     && !message.consentAccessEnded
                     && Boolean(message.locationChatProposal)
                     && !message.structuredExperiences?.length
-                    && !message.streamEvents?.length ? null
+                    && (!message.streamEvents?.length || !showAgentTrace) ? null
                   : message.role === "assistant"
                     && !(typeof message.text === "string" ? message.text : "").trim()
                     && !message.consentAccessEnded
@@ -16845,7 +16868,7 @@ export function AgentChatWorkspace({
                   />
                   {locationChatReviewEnabled && message.role === "assistant" && message.id === visibleMessages.at(-1)?.id &&
                     !message.receiptRedacted && !redactedAnswerIds.has(message.id) &&
-                    (message.locationChatProposal || (!isChatLoading && !isStreaming && message.locationReplyFor))
+                    ((locationConversation && Boolean(message.locationChatProposal)) || (!isChatLoading && !isStreaming && message.locationReplyFor))
                     ? <div ref={setLocationSendHost} className="scroll-mb-64 pb-16" /> : null}
                   {locationChatReviewEnabled && message.locationChatProposal && returnedLocation?.outcome !== "cancelled" && !(
                     (message.restoredFromHistory && !resumedLocation) && (
@@ -17919,7 +17942,7 @@ export function AgentChatWorkspace({
               ) : null}
               </ChatAuxiliarySectionErrorBoundary>
               </BrowserTasksTimelineProvider>
-              <div ref={messagesEndRef} />
+              <div ref={messagesEndRef} className="h-10 shrink-0" aria-hidden="true" />
             </div>
             </div>
           </div>
