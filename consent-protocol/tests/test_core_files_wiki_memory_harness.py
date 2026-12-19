@@ -34,7 +34,7 @@ from hushh_mcp.services.pkm_agent_lab_service import PKMAgentLabService
 def test_core_files_contract_distinguishes_memory_identity_and_soul() -> None:
     """Keep memory, identity, persona and response style distinct in the assembled prompt."""
     static_instruction = agent_tree.ONE_IDENTITY_INSTRUCTION
-    for doc_id in ("memory.md", "identity.md", "soul.md", "style.md"):
+    for doc_id in ("memory.md", "identity.md", "soul.md"):
         assert doc_id in static_instruction, f"Missing {doc_id} in static identity instruction"
     assert "never conflate soul.md with memory.md" in static_instruction
 

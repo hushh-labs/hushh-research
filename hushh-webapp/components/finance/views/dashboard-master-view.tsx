@@ -62,6 +62,7 @@ import { AllocationSection } from "@/components/finance/charts/allocation-sectio
 import { PortfolioAllocationBreakdown } from "@/components/finance/charts/portfolio-allocation-breakdown";
 import { SectorAllocationChart } from "@/components/finance/charts/sector-allocation-chart";
 import { HoldingDetailsDrawer } from "@/components/finance/holdings/holding-details-drawer";
+import { savedDecisionForSymbol, useSavedStockDecisions } from "@/lib/finance/use-saved-stock-decisions";
 import { finiteNumber, holdingsTotalForWeights, toHoldingViewModel } from "@/components/finance/holdings/holding-view-model";
 import { HoldingGainLoss } from "@/components/finance/holdings/holding-gain-loss";
 import { holdingTableColumns } from "@/components/finance/holdings/holding-table-columns";
@@ -1697,6 +1698,9 @@ export function DashboardMasterView({
     return (position?.entries ?? []).map(row => toHoldingViewModel(row, holdingsTableDenominator));
   }, [sourceHoldingRows, selectedHoldingId, holdingsTableDenominator, syntheticCashPosition]);
   const loadHoldingHistory = useStockHistoryLoader(userId);
+  // Re-read on each open so a holding agrees with the latest analysis saved in Stocks.
+  const savedStockDecisions = useSavedStockDecisions(userId, vaultKey, selectedHoldingId);
+  const selectedSavedDecision = savedDecisionForSymbol(savedStockDecisions, selectedHolding?.symbol);
 
   const openHoldingEntries = useCallback((holdingId: string) => {
     setSelectedHoldingId(holdingId);
@@ -2585,6 +2589,7 @@ export function DashboardMasterView({
               <HoldingDetailsDrawer
                 open={Boolean(selectedHolding) && !isModalOpen && !entriesOpenedFrom}
                 holding={selectedHolding}
+                savedDecision={selectedSavedDecision}
                 entries={selectedEntries}
                 canManageHoldings={
                   canEditStatement && selectedHoldingId !== "synthetic-cash-balance"
@@ -2667,6 +2672,7 @@ export function DashboardMasterView({
               <HoldingDetailsDrawer
                 open={Boolean(selectedHolding) && !isModalOpen}
                 holding={selectedHolding}
+                savedDecision={selectedSavedDecision}
                 entries={selectedEntries}
                 canManageHoldings={false}
                 loadHistory={loadHoldingHistory}
