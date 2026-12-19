@@ -61,6 +61,7 @@ def check_row(agent_id: str, declared: dict[str, Any], derived: dict[str, Any]) 
                 "pod_dispatchable",
                 "pod_agent_tool",
                 "pod_memory_helper",
+                "pod_chat_helper",
                 "registered_specialist",
                 "hub_doors",
                 "door",
@@ -89,6 +90,20 @@ def check_row(agent_id: str, declared: dict[str, Any], derived: dict[str, Any]) 
             problems.append(
                 f"{agent_id}: memory preparation requires owner projection, proposal-only "
                 "output and browser commit, without specialist dispatch"
+            )
+        return problems
+
+    if derived.get("pod_chat_helper"):
+        if (
+            not executes
+            or source != "none"
+            or declared["write_scope"] != "none"
+            or declared["confirmation_owner"] != "none"
+            or derived["pod_dispatchable"]
+        ):
+            problems.append(
+                f"{agent_id}: the chat summary reads only the open chat, writes nothing "
+                "for the owner and is never dispatched"
             )
         return problems
 
