@@ -1637,7 +1637,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     atBottomRef.current = false; setAtBottom(false);
     const top = list.scrollTop + target.getBoundingClientRect().top - list.getBoundingClientRect().top - (list.clientHeight - target.offsetHeight) / 2;
     // Do not focus the bubble: people must be able to keep typing their query.
-    list.scrollTo({ top, behavior: "auto" });
+    if (typeof list.scrollTo === "function") list.scrollTo({ top, behavior: "auto" });
+    else list.scrollTop = top;
   }, [activeSearchMessageId, normalizedMessageSearch]);
   const nativeTest = {
     routeId: "/one/messages",
