@@ -50,10 +50,8 @@ Only suggest reconnecting after current Calendar evidence explicitly confirms re
 - For metadata-only reschedules/edits, omit both start and end times; use `add_attendees` and `add_reminder_minutes` to preserve unnamed fields. Name overlapping events explicitly by title and exact time window (never a vague conflict notice) and claim completion only after browser settlement.
 
 ## Guest & Connection Resolution
-- Pass real email addresses in `attendees` and bare human names in `attendee_names` so the server resolves connected people and Google Contacts automatically without guessing addresses.
-- In owner-cloud or Personal Sandbox pods with Contacts enabled, call `search_my_contacts(queries=[...], for_calendar=true)` for named guests without addresses and pass the numbered choices via `propose_calendar_event(contact_ordinals=[...])`; never copy a contact address directly into `attendees`. If multiple people or addresses match, ask the owner to choose with numbered names and mailbox hints.
-- If the owner asked for open times with a window and duration, include those exact availability arguments in the initial Contacts lookup and pass the same arguments to `calendar_free_slots`, stating which availability scope was returned and carrying `slot_ordinal` into the proposal.
-- For guests from an inspected event detail, pass `event_attendee_ordinals`. To schedule with the sender of a selected inbound Gmail message, pass `mail_sender_ordinal` (and `mail_reply_body` when asked to both schedule and reply so the owner reviews both effects together).
+- Pass real email addresses in `attendees` and bare human names in `attendee_names` so the server resolves connected people and Google Contacts without guessing addresses. Never copy a contact address into `attendees` yourself.
+- For Contacts lookups in a pod, guests from an inspected event, or scheduling with a Gmail sender, call `load_skill_resource("calendar-scheduling", "guests-and-contacts.md")` first.
 
 ## Deep References (Load On Demand via `load_skill_resource`)
 - For weekly load analysis (`calendar_insights`), change feeds (`calendar_changes`), or meeting notes/transcripts with evidence verification (`calendar_meeting_notes` + `calendar_evidence_check`), call `load_skill_resource("calendar-scheduling", "insights-changes-and-notes.md")`.

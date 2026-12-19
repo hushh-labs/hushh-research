@@ -77,9 +77,16 @@ def test_gmail_search_account_filter_and_secondary_ordinal_read(monkeypatch) -> 
 
     class FakeReader:
         def __init__(
-            self, *, gmail, user_id, require_access, timezone_name="UTC", expect_account=None
+            self,
+            *,
+            gmail,
+            user_id,
+            require_access,
+            timezone_name="UTC",
+            expect_account=None,
+            expose_message_links=False,
         ):
-            del user_id, require_access, timezone_name, expect_account
+            del user_id, require_access, timezone_name, expect_account, expose_message_links
             self._acct_id = getattr(gmail, "_account_id", "default")
             self.account = (
                 f"additional:{self._acct_id}" if self._acct_id != "default" else "google:default"

@@ -10,12 +10,17 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.routes.one import a2a
 from hushh_mcp.consent.token import issue_token, validate_token
 from hushh_mcp.constants import ConsentScope
+
+# Hub invocation admits only a live Confidential Sandbox owner; select that
+# placement explicitly so the containment contract itself is exercised.
+pytestmark = pytest.mark.usefixtures("shared_hub_owner")
 
 
 def _client() -> TestClient:

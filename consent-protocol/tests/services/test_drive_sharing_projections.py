@@ -42,16 +42,35 @@ async def test_lists_are_bounded_metadata_only_and_do_not_decrypt(sharing, monke
     prepared, _ = await review(sharing)
     await request(sharing)
     store = projection_store(sharing)
-    monkeypatch.setattr(
-        store.sharing_cipher, "open", lambda *_args, **_kwargs: pytest.fail("list must not decrypt")
-    )
-    outgoing = await store.list_requests(user_id="recipient", direction="outgoing", limit=1)
-    assert outgoing["hasMore"] is True and len(outgoing["items"]) == 1
-    second = await store.list_requests(user_id="recipient", direction="outgoing", limit=1, offset=1)
-    assert second["items"][0]["requestId"] == prepared["requestId"]
-    assert second["items"][0]["status"] == "pending"
-    assert set(second["items"][0]) == {"requestId", "status", "revision", "createdAt", "direction"}
-    assert (await store.list_requests(user_id="unrelated", direction="incoming"))["items"] == []
+    # Only the list projection is metadata-only. Single-request status opens the
+    # private request for its authorized party since 47a6fdaff4, so the guard is
+    # scoped to the list calls.
+    with monkeypatch.context() as listing:
+        listing.setattr(
+            store.sharing_cipher,
+            "open",
+            lambda *_args, **_kwargs: pytest.fail("list must not decrypt"),
+        )
+        outgoing = await store.list_requests(user_id="recipient", direction="outgoing", limit=1)
+        assert outgoing["hasMore"] is True and len(outgoing["items"]) == 1
+        second = await store.list_requests(
+            user_id="recipient", direction="outgoing", limit=1, offset=1
+        )
+        assert second["items"][0]["requestId"] == prepared["requestId"]
+        assert second["items"][0]["status"] == "pending"
+        # Access-period fields joined the shared summary in 8e75571a82 (Drive V1
+        # access period); they are request metadata, never file names or contents.
+        assert set(second["items"][0]) == {
+            "requestId",
+            "status",
+            "revision",
+            "createdAt",
+            "direction",
+            "requestedAccessDays",
+            "approvedAccessDays",
+            "accessExpiresAt",
+        }
+        assert (await store.list_requests(user_id="unrelated", direction="incoming"))["items"] == []
     assert (await store.request_status(user_id="owner", request_id=prepared["requestId"]))[
         "direction"
     ] == "incoming"

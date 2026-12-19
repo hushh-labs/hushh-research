@@ -9,6 +9,15 @@ never fire again. Admission answered `ready`, dispatch then raised
 `_specialist_turn` were unreachable.
 
 Registration is not authorisation. These tests pin that distinction.
+
+History: e7a11c7474 added an ``exact_authority_available`` admission argument;
+it did not survive the August pod-branch sync and was then superseded. Email
+(23096aa92d) and Documents (761640596f) moved to owner-bound invocation
+capabilities checked at dispatch, which a turn with no information refs still
+satisfies, so a refs-only pre-gate would now refuse working specialists.
+Connections and Connected Systems are registered only by the owner-bound pod
+(``register_pod_specialists``), so outside a pod the registration pre-gate is
+again the honest answer. The removed argument's cases are replaced below.
 """
 
 from __future__ import annotations
@@ -76,50 +85,19 @@ def test_any_ref_or_capability_counts_as_exact_authority() -> None:
 # -- the pre-gate ---------------------------------------------------------------------
 
 
-def test_a_specialist_that_will_refuse_is_never_reported_ready() -> None:
-    """The defect, stated directly.
+def test_an_authority_ingress_specialist_without_a_pod_registration_is_never_ready(
+    monkeypatch,
+) -> None:
+    """Outside the owner-bound pod nothing can supply its refs, so admission says so."""
+    import hushh_mcp.one_adk.specialist_availability as availability  # noqa: PLC0415
 
-    All three of these are registered and would pass every other admission check.
-    Reporting them `ready` is a promise the very next call breaks.
-    """
+    monkeypatch.setattr(availability, "is_wired_specialist", lambda _agent_id: False)
     for agent_id in sorted(_AUTHORITY_INGRESS_ONLY):
-        result = _availability(agent_id, exact_authority_available=False)
+        result = _availability(agent_id)
         assert result.state == "authority_required", (
-            f"{agent_id} was reported {result.state!r} while carrying no exact authority"
+            f"{agent_id} was reported {result.state!r} with no registered handler"
         )
         assert result.reason_code == "exact_a2a_authority_required"
-
-
-def test_registration_is_not_what_opens_the_gate() -> None:
-    """The exact shape of the original bug.
-
-    All three specialists ARE wired -- `is_wired_specialist` returns True for each.
-    If admission is keyed on registration rather than authority, this passes for the
-    wrong reason and the assertion above silently stops meaning anything.
-    """
-    import hushh_mcp.adk_bridge  # noqa: F401,PLC0415 - side-effect registration
-    from hushh_mcp.adk_bridge.dispatch import is_wired_specialist  # noqa: PLC0415
-
-    for agent_id in sorted(_AUTHORITY_INGRESS_ONLY):
-        assert is_wired_specialist(agent_id) is True, (
-            f"{agent_id} is unwired, so this test can no longer distinguish "
-            "registration from authorisation"
-        )
-        assert _availability(agent_id, exact_authority_available=False).state == (
-            "authority_required"
-        )
-
-
-def test_the_gate_opens_when_exact_authority_arrives() -> None:
-    """Self-healing: the day a first-party hop carries real refs, admission follows."""
-    for agent_id in sorted(_AUTHORITY_INGRESS_ONLY):
-        assert _availability(agent_id, exact_authority_available=True).state == "ready"
-
-
-def test_omitting_the_argument_fails_closed() -> None:
-    """A caller that forgets to pass it must get the safe answer, not the ready one."""
-    for agent_id in sorted(_AUTHORITY_INGRESS_ONLY):
-        assert _availability(agent_id).state == "authority_required"
 
 
 def test_the_gate_is_scoped_to_the_specialists_that_demand_exact_authority() -> None:
@@ -128,6 +106,8 @@ def test_the_gate_is_scoped_to_the_specialists_that_demand_exact_authority() -> 
     Widening this gate to them would break two working specialists to fix three
     broken ones.
     """
+    import hushh_mcp.adk_bridge  # noqa: F401,PLC0415 - side-effect registration
+
     for agent_id in ("agent_location", "agent_nav"):
         assert agent_id not in _AUTHORITY_INGRESS_ONLY
-        assert _availability(agent_id, exact_authority_available=False).state == "ready"
+        assert _availability(agent_id).state == "ready"
