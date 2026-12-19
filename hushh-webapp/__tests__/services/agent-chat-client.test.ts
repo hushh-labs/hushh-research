@@ -35,6 +35,7 @@ vi.mock("@ag-ui/client", async () => {
 vi.mock("@/lib/services/api-service", () => ({
   ApiService: {
     getPersonalAgentStatus: vi.fn().mockResolvedValue({ hostingMode: "byoc" }),
+    getPersonalAgentStatusForRouting: vi.fn().mockResolvedValue({ hostingMode: "byoc", deploymentTarget: "gcp" }),
     apiFetch: vi.fn(),
     apiFetchStream: vi.fn(),
     agentChatRequest: vi.fn(),
@@ -659,6 +660,25 @@ describe("native Cloud chat", () => {
     expect(onNativeOutput.mock.lastCall?.[0].surfaces.get("holdings").components.get("root"))
       .toMatchObject({ component: "SavedPortfolio", section: "holdings" });
     expect(mockTransport.runAgent).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { name: "a sandbox agent that supports it", target: "ace", supported: 1, sent: true },
+    { name: "an older sandbox agent", target: "ace", supported: undefined, sent: undefined },
+    { name: "an own-cloud agent", target: "gcp", supported: 1, sent: undefined },
+  ])("sends the one-memory flag only to $name", async ({ target, supported, sent }) => {
+    advanceVaultSessionEpoch();
+    const status = vi.mocked(ApiService.getPersonalAgentStatusForRouting).mockResolvedValue(
+      { hostingMode: target === "ace" ? "hussh_pods" : "byoc", deploymentTarget: target } as never);
+    const pod = vi.mocked(ApiService.ownerPodRequest).mockReset()
+      .mockResolvedValueOnce(Response.json({ nativeAdkChatVersion: 1, singleMemoryVersion: supported }))
+      .mockResolvedValueOnce(stream(`${start}event: done\ndata: {}\n\n`));
+    await streamAgentChat(input).catch(() => undefined);
+    status.mockResolvedValue({ hostingMode: "byoc", deploymentTarget: "gcp" } as never);
+    advanceVaultSessionEpoch();
+    const { forwardedProps } = JSON.parse(String(pod.mock.calls[1]![1]?.body));
+    expect(forwardedProps.timezone).toBeTruthy();
+    expect(forwardedProps.singleMemory).toBe(sent);
   });
 
   it.each(["owner", "vault", "stop"] as const)("discards a native Browser receipt after %s retirement", async retirement => {

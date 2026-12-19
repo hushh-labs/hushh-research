@@ -659,6 +659,11 @@
           "description": null,
           "name": "markdown",
           "type": "string"
+        },
+        {
+          "description": null,
+          "name": "owner_requests",
+          "type": "array"
         }
       ],
       "owner": "backend",
@@ -706,7 +711,7 @@
         "voice": false,
         "web": true
       },
-      "system_instruction_sha256": "d247fb355e75456281befc044bfd1304b971cb9d13d3d68b091a74bbd079c4cd",
+      "system_instruction_sha256": "8344028fdbd4e59a97b0210ea1e9f8c3f975dd7cf66dd922af80ce759c328927",
       "telemetry_namespace": "agent.chat_memory",
       "tools": [],
       "ui_type": "chat",
@@ -797,7 +802,7 @@
       "parent": "agent_one",
       "performance": {
         "latency_p95_ms": 30000,
-        "max_output_tokens": 4096
+        "max_output_tokens": 8192
       },
       "pkm": {
         "behavior": "none",
@@ -839,7 +844,7 @@
         "voice": false,
         "web": true
       },
-      "system_instruction_sha256": "7e7d9f4d6f09664aaaaff9dfb3be39a97f3809a6bf00b7e9de037948e49f687a",
+      "system_instruction_sha256": "a06e6398cacf1c151184835a0b0e35a208fcce0178de3a8c9226643d52c47a5a",
       "telemetry_namespace": "agent.chat_stm",
       "tools": [],
       "ui_type": "chat",

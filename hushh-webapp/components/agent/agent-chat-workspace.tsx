@@ -4,7 +4,8 @@ import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision"
 import dynamic from "next/dynamic";
 import { chatTasksAvailable } from "@/lib/agent/chat-tasks-availability";
 import { locationReviewActionForLegacyDirective, MAIN_CHAT_LOCATION_ENABLED, parseMainLocationProposal, type MainLocationContinuation } from "@/lib/agent/main-chat-location-contract";
-import { directLocationShareTerms, ownsLocationTranscript, typedLocationEnableAuthority, usesLocationChildConversation, usesLocationConversation, type DirectLocationShare, type LocationConversationReply } from "@/lib/agent/main-chat-location-conversation";
+import { directLocationShareTerms, ownsLocationTranscript, sanitizeHistoricalLocationText, typedLocationEnableAuthority, usesLocationChildConversation, usesLocationConversation, type DirectLocationShare, type LocationConversationReply } from "@/lib/agent/main-chat-location-conversation";
+import { warmLocationChatCache } from "@/lib/agent/location-chat-cache";
 import { LocationChatConversationText } from "@/components/agent/location-chat-action/location-chat-conversation-text";
 import { beginLocationChatSetup, consumeLocationChatSetup, getPendingLocationChatSetupId } from "@/lib/agent/location-chat-setup-handoff";
 import { consumePendingChatLaunch, subscribePendingChatLaunch } from "@/lib/agent/pending-chat-launch";
@@ -55,6 +56,7 @@ import {
 } from "@/lib/agent/agent-pkm-explicit-save";
 import { explicitSaveReceiptPhase } from "@/lib/agent/pkm-save-receipt";
 import { composeAgentPkmContext } from "@/lib/pkm/live-activity/live-activity-agent-context";
+import { isMemoryV2Markdown } from "@/lib/pkm/memory-v2";
 import { peekLiveActivity } from "@/lib/pkm/live-activity/live-activity-journal";
 import {
   resumeExplicitPkmSaveJob,
@@ -4417,7 +4419,7 @@ export function AgentChatWorkspace({
     const activeSession = applicationOwnerId
       ? peekActiveAgentTurnSession<AgentMessage>(applicationOwnerId, vaultSessionEpoch)
       : null;
-    if (activeSession && applicationOwnerId) {
+    if (activeSession && applicationOwnerId && (!thread || activeSession.conversationId === thread)) {
       applyActiveAgentTurnMessages<AgentMessage>(
         applicationOwnerId,
         activeSession.turnToken,
@@ -4457,6 +4459,17 @@ export function AgentChatWorkspace({
       if (liveLocationOrigin.current === origin && openingLocationSetup.current === attempt) openingLocationSetup.current = null;
     }
   }, [applicationOwnerId, router, vaultKey, vaultSessionEpoch, writeLocationConversationText]);
+  useEffect(() => {
+    if (!locationChatReviewEnabled || !isCanonicalChatRoute || !isVaultUnlocked || !applicationOwnerId || !vaultOwnerToken) {
+      return;
+    }
+    warmLocationChatCache(applicationOwnerId, vaultOwnerToken);
+    const timer = window.setTimeout(() => {
+      void import("@/components/agent/location-chat-action-panel").catch(() => undefined);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [applicationOwnerId, isCanonicalChatRoute, isVaultUnlocked, locationChatReviewEnabled, vaultOwnerToken]);
+
   useEffect(() => {
     if (!isCanonicalChatActive) openingLocationSetup.current = null;
   }, [isCanonicalChatActive]);
@@ -9541,6 +9554,7 @@ export function AgentChatWorkspace({
         locationEnableIssued = true;
         liveLocationEnable.current = { proposalId: proposal.id, current };
       }
+      warmLocationChatCache(userId, getVaultOwnerToken());
       updateMessage(assistantMessageId, message => ({ ...message, locationChatProposal: proposal,
         locationComposerProposal: Boolean(options.directLocationComposer) }));
     };
@@ -9933,7 +9947,11 @@ export function AgentChatWorkspace({
         pkmContext: composeAgentPkmContext({
           receipt: latestPkmSaveReceiptRef.current ? formatPkmSaveReceiptForAgent(latestPkmSaveReceiptRef.current) : "",
           memory: agentPkmContext.text || "", events: peekLiveActivity(userId), now: Date.now(),
-          pendingTurns: chatMemory.peekPendingMessages(activeSessionBinding.conversationId),
+          // v2 owners: raw unsaved turns from other chats are not injected; the
+          // single memory.md is the only long-term memory a fresh chat reads.
+          pendingTurns: isMemoryV2Markdown(peekMarkdownMemory(userId)?.markdown)
+            ? []
+            : chatMemory.peekPendingMessages(activeSessionBinding.conversationId),
         }),
         emailMemoryProjection: projectEmailMemoryMdFromRam(userId, () =>
           chatSessionRef.current.isCurrent(chatEpoch) && !streamAbortController.signal.aborted),
@@ -12806,11 +12824,42 @@ export function AgentChatWorkspace({
       if (handlingLocationReply.current === proposalId) { onRefused?.(); return false; }
       if (activeLocation.handle(submittedText, lastLocationAnswer.locationChatText)) {
         handlingLocationReply.current = proposalId;
-        setMessages(current => [...current,
-          { id: crypto.randomUUID(), role: "user", ...stampNow(), text: submittedText, locationReplyFor: proposalId, status: "done" },
-          { id: crypto.randomUUID(), role: "assistant", ...stampNow(), text: "Checking Location…",
-            locationReplyFor: proposalId, status: "done", renderAsPlainAssistantMessage: true },
-        ]);
+        const userReplyMessage: AgentMessage = {
+          id: crypto.randomUUID(),
+          role: "user",
+          ...stampNow(),
+          text: submittedText,
+          locationReplyFor: proposalId,
+          status: "done",
+        };
+        const assistantReplyMessage: AgentMessage = {
+          id: crypto.randomUUID(),
+          role: "assistant",
+          ...stampNow(),
+          text: "Checking Location…",
+          locationReplyFor: proposalId,
+          status: "done",
+          renderAsPlainAssistantMessage: true,
+        };
+        const appendLocationReply = (current: AgentMessage[]) =>
+          current.some((item) => item.id === userReplyMessage.id)
+            ? current
+            : [...current, userReplyMessage, assistantReplyMessage];
+        const activeSession = applicationOwnerId
+          ? peekActiveAgentTurnSession<AgentMessage>(applicationOwnerId, vaultSessionEpoch)
+          : null;
+        if (
+          activeSession &&
+          applicationOwnerId &&
+          (!conversationIdRef.current || activeSession.conversationId === conversationIdRef.current)
+        ) {
+          applyActiveAgentTurnMessages<AgentMessage>(
+            applicationOwnerId,
+            activeSession.turnToken,
+            appendLocationReply,
+          );
+        }
+        setMessages(appendLocationReply);
         return true;
       }
     }
@@ -16254,10 +16303,28 @@ export function AgentChatWorkspace({
                         outcome={consentChipOutcome(message)}
                       />
                     )
-                  ) : message.locationChatText || locationConversation ? (
-                    <LocationChatConversationText message={message} text={message.locationChatText || (message.restoredFromHistory
-                      ? message.text || "This Location request was proposed in an earlier turn." : "Checking Location…")} />
+                  ) : message.locationChatText ||
+                    ((locationConversation || Boolean(message.locationChatProposal)) &&
+                      message.restoredFromHistory &&
+                      !resumedLocation &&
+                      !(typeof message.text === "string" ? message.text : "").trim()) ? (
+                    <LocationChatConversationText
+                      message={message}
+                      text={
+                        message.restoredFromHistory && !resumedLocation && !liveLocationConversation
+                          ? sanitizeHistoricalLocationText(
+                              message.locationChatText || message.text || "",
+                            )
+                          : message.locationChatText || "Checking Location…"
+                      }
+                    />
                   ) : message.role === "assistant"
+                    && !(typeof message.text === "string" ? message.text : "").trim()
+                    && !message.consentAccessEnded
+                    && Boolean(message.locationChatProposal)
+                    && !message.structuredExperiences?.length
+                    && !message.streamEvents?.length ? null
+                  : message.role === "assistant"
                     && !(typeof message.text === "string" ? message.text : "").trim()
                     && !message.consentAccessEnded
                     && !message.locationChatProposal
@@ -16753,12 +16820,34 @@ export function AgentChatWorkspace({
                     onSelect={submitSuggestedPrompt}
                   />
                   {locationChatReviewEnabled && message.role === "assistant" && message.id === visibleMessages.at(-1)?.id &&
-                    !message.receiptRedacted && !redactedAnswerIds.has(message.id) && !isChatLoading && !isStreaming &&
-                    (message.locationChatProposal || message.locationReplyFor)
-                    ? <div ref={setLocationSendHost} className="scroll-mb-56 pb-12" /> : null}
-                  {locationChatReviewEnabled && message.locationChatProposal && returnedLocation?.outcome !== "cancelled" && !(locationConversation &&
+                    !message.receiptRedacted && !redactedAnswerIds.has(message.id) &&
+                    (message.locationChatProposal || (!isChatLoading && !isStreaming && message.locationReplyFor))
+                    ? <div ref={setLocationSendHost} className="scroll-mb-64 pb-16" /> : null}
+                  {locationChatReviewEnabled && message.locationChatProposal && returnedLocation?.outcome !== "cancelled" && !(
+                    (message.restoredFromHistory && !resumedLocation) && (
+                      (locationConversation && usesLocationChildConversation(message.locationChatProposal.action)) ||
+                      [
+                        "pause_updates",
+                        "sos_stop",
+                        "sos_test",
+                        "emergency_share",
+                        "nearby_check_in",
+                        "checkout_nearby",
+                        "view_self",
+                        "sharing_history",
+                        "forget_location_history",
+                        "set_geofence",
+                        "manage_geofences",
+                        "block_location_peer",
+                        "refer_location_share",
+                        "stop_viewing",
+                        "withdraw_request",
+                      ].includes(message.locationChatProposal.action) ||
+                      (message.locationChatProposal.action === "stop" && message.locationChatProposal.stopAll === true)
+                    )
+                  ) && !(locationConversation &&
                     usesLocationChildConversation(message.locationChatProposal.action) &&
-                    (message.restoredFromHistory && !resumedLocation || message.id !== latestLocationProposalMessageId)) ? (
+                    message.id !== latestLocationProposalMessageId) ? (
                     <LocationChatActionPanel
                       key={`${applicationOwnerId}:${vaultSessionEpoch}:${message.locationChatProposal.id}:${resumedLocation ? "after-setup" : "original"}`}
                       ownerId={applicationOwnerId}
@@ -16766,7 +16855,11 @@ export function AgentChatWorkspace({
                       vaultKey={isVaultUnlocked ? vaultKey ?? null : null}
                       proposal={resumedLocation ? returnedLocation.proposal : message.locationChatProposal}
                       onUnlock={() => setVaultDialogOpen(true)}
-                      allowReview={message.id === latestLocationProposalMessageId && (!locationConversation || Boolean(liveLocationConversation))}
+                      allowReview={
+                        message.id === latestLocationProposalMessageId &&
+                        (!message.restoredFromHistory || resumedLocation) &&
+                        (!locationConversation || Boolean(liveLocationConversation))
+                      }
                       paused={Boolean(locationNeedsReview && message.id === activeLocationProposal?.id && pendingReview !== "location")}
                       onReviewFinished={markLocationReviewFinished}
                       sendHost={liveLocationConversation && latestLocationAnswer &&
@@ -16776,11 +16869,16 @@ export function AgentChatWorkspace({
                       claimEnable={resumedLocation ? undefined : claimLocationEnable}
                       claimDirectShare={freshLocation && !resumedLocation ? claimDirectShare : undefined}
                       afterSetup={resumedLocation}
+                      isFreshProposal={Boolean(freshLocation && !resumedLocation)}
                       onFirstUse={freshLocation && !resumedLocation ? openFirstLocationSetup : undefined}
                       onOpenLocation={openLocationHub}
                       onNearbyReady={openLiveNearbyCheckIn}
                       onConversationReply={liveLocationConversation ? rememberLocationReply : undefined}
-                      onConversationText={locationConversation || resumedLocation ? writeLocationConversationText : undefined}
+                      onConversationText={
+                        locationConversation || resumedLocation
+                          ? writeLocationConversationText
+                          : undefined
+                      }
                     />
                   ) : null}
                   {pendingReview === "specialist" && calendarConnectDirective && message.id === calendarConnectAnchorId
