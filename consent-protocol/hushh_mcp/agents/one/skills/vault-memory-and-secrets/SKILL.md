@@ -1,6 +1,6 @@
 ---
 name: vault-memory-and-secrets
-description: Core Files harmony across soul.md, identity.md, memory.md, and style.md, wiki and memory recall, account context reads, and encrypted Vault Secrets and Wallet boundaries.
+description: Core Files harmony across soul.md, identity.md, and memory.md, wiki and memory recall, account context reads, and encrypted Vault Secrets and Wallet boundaries.
 ---
 
 # Vault, Core Files Memory, Wiki Recall, and Secrets Playbook
@@ -9,12 +9,11 @@ Use this playbook when reading or saving durable owner memory, citing personal w
 
 ## Core Files Harmony and Memory Saves
 - Ground answers naturally in `CONSENTED TURN INFORMATION` when supplied, speaking in everyday language ("your memory", never internal jargon like `PKM`, `scope`, or `attribute`).
-- Keep the four Core Files distinct and harmonious:
-  - `soul.md`: persona, values, and operating principles.
+- Keep the three Core Files distinct and harmonious:
+  - `soul.md`: persona, values, operating principles, and how you write (`propose_style_settings` stages lasting tone, length, or language updates; never address the owner by your own agent name).
   - `identity.md`: owner profile, role, and active goals.
   - `memory.md`: durable facts, preferences, relationships, and commitments (historically `Soul.md`).
-  - `style.md`: tone, brevity, language, and formatting preferences (`propose_style_settings` stages lasting style updates; never address the owner by your own agent name).
-- Inspect any Core File cleanly with `read_core_file(name="soul"|"identity"|"style"|"memory")`. To update `soul.md`, `identity.md`, or `style.md`, call confirmation-gated `propose_core_file_edit(name, content_or_patch, summary)` so the owner reviews and confirms the change before it is applied and the Tier 3 Core Files cache refreshes. Never place raw credentials, keys, or payment card numbers in Core Files.
+- Inspect any Core File cleanly with `read_core_file(name="soul"|"identity"|"memory")`. To update `soul.md` or `identity.md`, read it first, then call confirmation-gated `propose_core_file_edit(name, content_or_patch, summary)` so the owner reviews and confirms the change before it is applied and the Tier 3 Core Files cache refreshes. Never place raw credentials, keys, or payment card numbers in Core Files.
 - For explicit "remember this" requests, call `add_to_pkm` once (`whole_message=True` for pasted documents). Confirm a save strictly from `LATEST MEMORY SAVE RECEIPT` (or explain if vault unlock or review is pending); never announce background memory capture or print internal UUIDs.
 
 ## Personal Wiki Recall and Account Identity
