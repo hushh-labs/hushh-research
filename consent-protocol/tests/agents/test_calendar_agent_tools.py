@@ -405,6 +405,9 @@ def test_calendar_conflict_requires_an_explicit_schedule_anyway_choice(monkeypat
     assert result["conflicts"][0]["title"] == "Design review"
     assert "Design review" in directive["payload"]["summary"]
     assert directive["payload"]["confirmLabel"] == "Schedule anyway"
+    # The card, the directive and One's reply name the same tap.
+    assert result["confirm_label"] == "Schedule anyway"
+    assert '"Schedule anyway"' in result["message"]
 
 
 def test_calendar_confirmation_uses_the_chat_users_timezone_not_plan_utc(monkeypatch) -> None:  # noqa: ANN001

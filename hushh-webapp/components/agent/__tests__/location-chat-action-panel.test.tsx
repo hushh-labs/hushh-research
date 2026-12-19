@@ -1189,6 +1189,28 @@ test("conversational list_shares emits empty share status text via onConversatio
   );
 });
 
+test("conversational incoming list_shares emits incoming-specific empty text without denying check-ins", async () => {
+  vi.clearAllMocks();
+  vi.mocked(resolveMainLocationChoices).mockResolvedValueOnce([{ label: "Location", targets: [] }]);
+  const text = vi.fn();
+  render(
+    <LocationChatActionPanel
+      proposal={{ id: "list-empty-incoming-1", action: "list_shares", direction: "incoming", conversation: true }}
+      ownerId="owner"
+      token="token"
+      allowReview
+      onUnlock={() => {}}
+      onConversationText={text}
+    />,
+  );
+  await waitFor(() =>
+    expect(text).toHaveBeenCalledWith(
+      "list-empty-incoming-1",
+      "No one is currently sharing their location with you.",
+    ),
+  );
+});
+
 test("setup-required first-use proposal clears placeholder conversation text while showing setup card", async () => {
   vi.clearAllMocks();
   vi.mocked(getLocationAccountSettings).mockResolvedValueOnce({

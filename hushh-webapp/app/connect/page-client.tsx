@@ -3573,6 +3573,10 @@ export default function ConnectPageClient() {
                             density="compact"
                           />
                         )}
+                        {/* Explore the network is offered here as well as in Find people,
+                            so a person with connections reaches discovery without
+                            switching views first. */}
+                        {sortedConnections.length > 0 ? exploreNetworkAction : null}
                         {sortedConnections.length === 0 &&
                         (!connectionsLoaded || connectionSearch.loading) ? (
                           <div role="status" aria-label="Loading connections">

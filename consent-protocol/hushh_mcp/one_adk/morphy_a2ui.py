@@ -2630,8 +2630,15 @@ def build_calendar_proposal_surface(
     start_at: str | None = None,
     end_at: str | None = None,
     all_day: bool = False,
+    confirm_label: str | None = None,
 ) -> dict[str, Any]:
-    """Compose Archetype #4 Visual Time-Block A2UI v1.0 surface for Calendar proposals."""
+    """Compose Archetype #4 Visual Time-Block A2UI v1.0 surface for Calendar proposals.
+
+    ``confirm_label`` is the label the Calendar tool chose for this proposal
+    ("Schedule anyway" on a conflict). It is the one source for the button, so
+    the card and One's reply name the same tap; the fallback applies only when
+    a proposal result carries no label.
+    """
     sid = surface_id or f"cal_proposal_{uuid4().hex[:12]}"
     resolved_date = (date_label or "").strip()
     resolved_window = (time_window or "").strip()
@@ -2738,7 +2745,8 @@ def build_calendar_proposal_surface(
     # Preserve exact base64url case of gcal_<token> proposal IDs for pod claim verification.
     clean_proposal_id = proposal_id.strip() if proposal_id and proposal_id.strip() else ""
     suffix = f":{clean_proposal_id}" if clean_proposal_id else ""
-    primary_label = (
+    tool_label = " ".join((confirm_label or "").split())[:60]
+    primary_label = tool_label or (
         "Confirm cancellation"
         if action == "cancel"
         else "Confirm reschedule"

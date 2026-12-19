@@ -57,6 +57,7 @@ _TRACE_PROVIDERS = frozenset(
     }
 )
 _TRACE_STATUSES = frozenset({"ok", "input_required", "proposal_ready", "blocked", "failed"})
+_READ_COMPLETE_REASON = "connector_read_complete"
 _TRACE_LIST_KEYS = (
     "events",
     "slots",
@@ -448,6 +449,14 @@ def extract_safe_adk_trace(tool_name: str | None, raw_result: object) -> dict[st
         "provider": provider,
         "status": status,
     }
+    if (
+        status == "blocked"
+        and result.get("reason") == _READ_COMPLETE_REASON
+        and result.get("resultsReady") is True
+    ):
+        # A repeat read refused after this turn's read returned results. Without
+        # the code the row read "Needs Gmail access." while Gmail had just worked.
+        trace["error_code"] = _READ_COMPLETE_REASON
     item_count = _trace_item_count(result) if status in {"ok", "proposal_ready"} else None
     if item_count is None and tool_name == "list_skills" and isinstance(raw_result, str):
         skill_tags = raw_result.count("<skill>")
@@ -482,6 +491,8 @@ def _validated_adk_trace(metadata: object) -> dict[str, Any] | None:
     if expected_provider != provider:
         return None
     clean: dict[str, Any] = {"tool": tool, "provider": provider, "status": status}
+    if status == "blocked" and raw.get("error_code") == _READ_COMPLETE_REASON:
+        clean["error_code"] = _READ_COMPLETE_REASON
     count = raw.get("item_count")
     if isinstance(count, int) and not isinstance(count, bool) and 0 <= count <= 10_000:
         clean["item_count"] = count
