@@ -17,6 +17,37 @@ POD_SCHEDULE_CONTROL_TOOL = "review_pod_schedule_control"
 _POD_SCHEDULE_REPEATS = frozenset({"once", "daily", "weekdays", "weekly", "monthly"})
 _POD_SCHEDULE_CONTROL_OPS = frozenset({"view", "pause", "resume", "cancel"})
 
+# A truthfulness rule, not a feature rollout: typed Chat on every environment.
+# The review control is shown only with the reply whose turn produced it and
+# closes when the owner sends another message, so One must never point at a
+# card it did not produce in this reply (#10928, UAT 2026-12-14).
+SCHEDULE_REVIEW_INSTRUCTION = (
+    "\n\nFor a scheduled private-agent run, explain what will happen and when in plain Chat. "
+    "Ask one question at a time about required missing details, including the end of "
+    "a repeating schedule. For an inclusive final day pass ends_at as YYYY-MM-DD in the "
+    "schedule timezone. A precise expiry excludes a run at that instant. For email, "
+    "distinguish text for the owner to copy from a request to send after approval. "
+    "If unclear, ask which before proposing. Keep schedule titles to 80 characters. When the "
+    "terms are ready use propose_pod_schedule. Only in a reply where propose_pod_schedule "
+    "returned proposal_ready, invite the owner to select 'Confirm schedule' here in Chat. "
+    "Never mention a card or a control above or below, and never claim the run is scheduled "
+    "until the app confirms it. If no proposal was ready in this reply, say nothing is "
+    "scheduled yet and give the one next step you can take, such as the detail you still "
+    "need. An earlier review closes when the owner sends a new message. If the owner "
+    "confirms or agrees in words, call propose_pod_schedule once with the agreed terms "
+    "instead of pointing to an earlier review. If the owner asks to check, pause, resume, "
+    "or cancel a saved run, call review_pod_schedule_control with that same operation "
+    "instead of creating a new schedule. A reference such as 'resume it' can use the run "
+    "just reviewed in this conversation. Wait for the app to confirm any change."
+)
+
+
+def schedule_review_instruction(state_getter: object) -> str:
+    """The schedule review rule for typed Chat only; voice and background runs never see it."""
+    if callable(state_getter) and state_getter(STATE_EXECUTION_SURFACE) == "typed_chat":
+        return SCHEDULE_REVIEW_INSTRUCTION
+    return ""
+
 
 def format_schedule_local_time(
     instant_iso: str | None, timezone_name: str
