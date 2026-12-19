@@ -22,7 +22,35 @@ import {
 } from "@/lib/connections/connector-adapter-registry";
 import type { GoogleConnector } from "@/lib/one/connector-credential-seal";
 import type { A2uiSurfaceFieldValues } from "./agent-bridge";
-import type { A2uiSurface } from "./surface-store";
+import { notifyActiveA2uiBridgeChanged } from "./active-bridge-registry";
+import type { A2uiComponent, A2uiJsonObject, A2uiSurface } from "./surface-store";
+
+export const A2UI_SURFACE_SETTLED_EVENT = "hushh:a2ui-surface-settled";
+
+export type SettledCalendarProposalReceipt = {
+  proposalId: string;
+  surfaceId: string;
+  message: string;
+  result: Record<string, unknown>;
+};
+
+const settledCalendarProposals = new Map<string, SettledCalendarProposalReceipt>();
+const inFlightCalendarConfirmations = new Map<string, Promise<Record<string, unknown>>>();
+
+export function isCalendarProposalSettled(proposalId: string): boolean {
+  return settledCalendarProposals.has(proposalId);
+}
+
+export function getSettledCalendarProposal(
+  proposalId: string,
+): SettledCalendarProposalReceipt | undefined {
+  return settledCalendarProposals.get(proposalId);
+}
+
+export function resetSettledCalendarProposalsForTests(): void {
+  settledCalendarProposals.clear();
+  inFlightCalendarConfirmations.clear();
+}
 
 export type A2uiVaultAccessContext = {
   userId: string;
@@ -55,13 +83,27 @@ export type A2uiIntentDispatchContext = {
     mimeType?: string;
   }) => Promise<void> | void;
   onRevealSecretCode?: (secretRef: string) => Promise<boolean>;
+  onSettleSurface?: (input: {
+    surfaceId: string;
+    status: "confirmed" | "dismissed";
+    message: string;
+    proposalId?: string;
+  }) => void;
+  onAppendConfirmationMessage?: (message: string) => void;
   navigate?: (href: string) => void;
   notifySuccess?: (message: string) => void;
   notifyError?: (message: string) => void;
 };
 
 export type A2uiIntentDispatchOutcome =
-  | { handled: true; domain: string; action: string; target?: string }
+  | {
+      handled: true;
+      domain: string;
+      action: string;
+      target?: string;
+      settled?: boolean;
+      confirmationMessage?: string;
+    }
   | { handled: false };
 
 const WORKSPACE_CONNECTORS = new Set<WorkspaceConnectorProvider>([
@@ -80,6 +122,222 @@ const GOOGLE_OAUTH_PROVIDERS = new Set<GoogleConnector>([
 function stringDataField(surface: A2uiSurface | null | undefined, key: string): string {
   const val = surface?.dataModel?.[key];
   return typeof val === "string" ? val : "";
+}
+
+function readCalendarSurfaceTitle(surface: A2uiSurface | null | undefined): string {
+  const fromModel = stringDataField(surface, "title").trim();
+  if (fromModel) return fromModel;
+  const root = surface?.components.get("root");
+  if (root?.component === "SurfaceCard" && typeof root.title === "string") {
+    return root.title
+      .replace(/^(?:Reschedule|Cancel event):\s*/i, "")
+      .trim();
+  }
+  return "";
+}
+
+function readCalendarSurfaceWhen(surface: A2uiSurface | null | undefined): string {
+  const fromModel = stringDataField(surface, "when").trim();
+  if (fromModel) return fromModel;
+  if (!surface) return "";
+  for (const comp of surface.components.values()) {
+    if (comp.component === "KeyValueList") {
+      const whenRow = comp.rows.find(
+        (row) => row.label.trim().toLowerCase() === "when" && typeof row.value === "string",
+      );
+      if (whenRow && typeof whenRow.value === "string" && whenRow.value.trim()) {
+        return whenRow.value.trim();
+      }
+    }
+    if (comp.component === "MetricStrip") {
+      const dateItem = comp.items.find((item) => item.label === "Date");
+      const windowItem = comp.items.find((item) => item.label === "Window");
+      const parts = [
+        typeof dateItem?.value === "string" ? dateItem.value.trim() : "",
+        typeof windowItem?.value === "string" ? windowItem.value.trim() : "",
+      ].filter(Boolean);
+      if (parts.length > 0) return parts.join(", ");
+    }
+  }
+  return "";
+}
+
+function formatCalendarEventStart(event: Record<string, unknown>, timeZone?: string): string {
+  const rawStart = event.start;
+  const iso =
+    typeof rawStart === "string"
+      ? rawStart
+      : rawStart && typeof rawStart === "object"
+        ? String(
+            (rawStart as Record<string, unknown>).dateTime ??
+              (rawStart as Record<string, unknown>).date ??
+              "",
+          )
+        : "";
+  if (!iso) return "";
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return "";
+  try {
+    return new Intl.DateTimeFormat("en-US", {
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      ...(timeZone ? { timeZone } : {}),
+    }).format(parsed);
+  } catch {
+    return new Intl.DateTimeFormat("en-US", {
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(parsed);
+  }
+}
+
+function formatCalendarConfirmationMessage(
+  result: Record<string, unknown>,
+  surface: A2uiSurface | null | undefined,
+): string {
+  const calendarAction =
+    typeof result.action === "string" && result.action.trim()
+      ? result.action.trim().toLowerCase()
+      : stringDataField(surface, "calendarAction").trim().toLowerCase() || "create";
+  const event =
+    result.event && typeof result.event === "object" && !Array.isArray(result.event)
+      ? (result.event as Record<string, unknown>)
+      : {};
+  const title =
+    (typeof event.title === "string" && event.title.trim()) ||
+    (typeof event.summary === "string" && event.summary.trim()) ||
+    readCalendarSurfaceTitle(surface);
+  const when =
+    readCalendarSurfaceWhen(surface) ||
+    formatCalendarEventStart(event, stringDataField(surface, "timeZone") || undefined);
+
+  if (calendarAction === "cancel") {
+    if (title && when) return `Cancelled calendar event: ${title} (${when}).`;
+    if (title) return `Cancelled calendar event: ${title}.`;
+    return "Calendar event cancelled.";
+  }
+  if (calendarAction === "reschedule") {
+    if (title && when) return `Rescheduled calendar event: ${title} to ${when}.`;
+    if (title) return `Rescheduled calendar event: ${title}.`;
+    return "Calendar event rescheduled.";
+  }
+  if (title && when) return `Added to your calendar: ${title} on ${when}.`;
+  if (title) return `Added to your calendar: ${title}.`;
+  return "Added to your calendar.";
+}
+
+function settleCalendarProposalSurface(
+  surface: A2uiSurface | null | undefined,
+  options: {
+    calendarAction: string;
+    confirmationMessage: string;
+  },
+): void {
+  if (!surface) return;
+  try {
+    const mutableComponents = surface.components as Map<string, A2uiComponent>;
+    const settledLabel =
+      options.calendarAction === "cancel"
+        ? "Cancelled"
+        : options.calendarAction === "reschedule"
+          ? "Rescheduled"
+          : "Added to Calendar";
+    let actionsComponentId: string | null = null;
+    for (const [id, comp] of mutableComponents.entries()) {
+      if (comp.component === "ActionRow") {
+        const confirmAction = comp.actions.find((item) =>
+          item.intent.startsWith("calendar.confirm_proposal"),
+        );
+        if (confirmAction) {
+          actionsComponentId = id;
+          mutableComponents.set(id, {
+            ...comp,
+            actions: [
+              {
+                ...confirmAction,
+                label: settledLabel,
+                variant: "secondary",
+                semanticRole: "success",
+                disabled: true,
+              },
+            ],
+          });
+        }
+      }
+    }
+    const receiptId = "calendar_confirmation_receipt";
+    mutableComponents.set(receiptId, {
+      id: receiptId,
+      component: "AlertBanner",
+      title: options.confirmationMessage,
+      semanticRole: "success",
+    });
+    const root = mutableComponents.get("root");
+    if (root?.component === "SurfaceCard") {
+      const nextChildren = root.children.filter((childId) => childId !== receiptId);
+      const insertIdx =
+        actionsComponentId !== null ? nextChildren.indexOf(actionsComponentId) : -1;
+      if (insertIdx >= 0) {
+        nextChildren.splice(insertIdx, 0, receiptId);
+      } else {
+        nextChildren.push(receiptId);
+      }
+      mutableComponents.set("root", {
+        ...root,
+        semanticRole: "success",
+        children: nextChildren,
+      });
+    }
+    const mutableDataModel = surface.dataModel as A2uiJsonObject;
+    mutableDataModel.settledStatus = "confirmed";
+    mutableDataModel.confirmationMessage = options.confirmationMessage;
+    notifyActiveA2uiBridgeChanged();
+  } catch {
+    // Keep confirmation resilient even if a caller passes a frozen surface snapshot.
+  }
+}
+
+function emitSettledCalendarSurface(
+  ctx: A2uiIntentDispatchContext,
+  proposalId: string,
+  confirmationMessage: string,
+  result: Record<string, unknown>,
+): void {
+  const calendarAction =
+    typeof result.action === "string" && result.action.trim()
+      ? result.action.trim().toLowerCase()
+      : stringDataField(ctx.surface, "calendarAction").trim().toLowerCase() || "create";
+  settleCalendarProposalSurface(ctx.surface, { calendarAction, confirmationMessage });
+  ctx.onSettleSurface?.({
+    surfaceId: ctx.surfaceId,
+    status: "confirmed",
+    message: confirmationMessage,
+    proposalId,
+  });
+  ctx.onAppendConfirmationMessage?.(confirmationMessage);
+  if (typeof window !== "undefined" && typeof CustomEvent !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent(A2UI_SURFACE_SETTLED_EVENT, {
+        detail: {
+          surfaceId: ctx.surfaceId,
+          proposalId,
+          domain: "calendar",
+          status: "confirmed",
+          message: confirmationMessage,
+          conversationId: ctx.conversationId ?? null,
+          messageId: ctx.messageId ?? null,
+          result,
+        },
+      }),
+    );
+  }
+  ctx.notifySuccess?.(confirmationMessage);
 }
 
 const CONNECTOR_DETAIL_MAP: Record<string, string | null> = {
@@ -650,18 +908,62 @@ export async function dispatchA2uiSurfaceIntent(
     if (action === "confirm_proposal") {
       const proposalId = target || stringDataField(ctx.surface, "proposalId");
       if (ctx.vaultAccess && /^gcal_[A-Za-z0-9_-]{16,64}$/.test(proposalId)) {
+        const existing = settledCalendarProposals.get(proposalId);
+        if (existing) {
+          emitSettledCalendarSurface(ctx, proposalId, existing.message, existing.result);
+          return {
+            handled: true,
+            domain: "calendar",
+            action,
+            target: proposalId,
+            settled: true,
+            confirmationMessage: existing.message,
+          };
+        }
         try {
-          const { confirmPrivateGoogleAction } = await import(
-            "@/lib/services/private-google-connections"
-          );
-          await confirmPrivateGoogleAction(proposalId, "calendar", 1);
-          ctx.notifySuccess?.("Calendar event confirmed.");
-          return { handled: true, domain: "calendar", action, target };
+          let pending = inFlightCalendarConfirmations.get(proposalId);
+          if (!pending) {
+            const { confirmPrivateGoogleAction } = await import(
+              "@/lib/services/private-google-connections"
+            );
+            pending = confirmPrivateGoogleAction(proposalId, "calendar", 1);
+            inFlightCalendarConfirmations.set(proposalId, pending);
+          }
+          let result: Record<string, unknown>;
+          try {
+            result = await pending;
+          } finally {
+            if (inFlightCalendarConfirmations.get(proposalId) === pending) {
+              inFlightCalendarConfirmations.delete(proposalId);
+            }
+          }
+          const confirmationMessage = formatCalendarConfirmationMessage(result, ctx.surface);
+          settledCalendarProposals.set(proposalId, {
+            proposalId,
+            surfaceId: ctx.surfaceId,
+            message: confirmationMessage,
+            result,
+          });
+          emitSettledCalendarSurface(ctx, proposalId, confirmationMessage, result);
+          try {
+            const { notifyCalendarChanged } = await import("@/lib/calendar/calendar-refresh");
+            notifyCalendarChanged(ctx.vaultAccess.userId);
+          } catch {
+            // Calendar refresh notification must never undo a confirmed event.
+          }
+          return {
+            handled: true,
+            domain: "calendar",
+            action,
+            target: proposalId,
+            settled: true,
+            confirmationMessage,
+          };
         } catch (err) {
           ctx.notifyError?.(
-            err instanceof Error ? err.message : "Could not confirm this Calendar event.",
+            err instanceof Error ? err.message : "Could not save this Google Calendar event right now.",
           );
-          return { handled: true, domain: "calendar", action, target };
+          return { handled: true, domain: "calendar", action, target: proposalId };
         }
       }
       emitFollowUp(

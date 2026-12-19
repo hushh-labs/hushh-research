@@ -621,6 +621,26 @@ class PodCalendarProposalStore:
             proposal_id=proposal_id, status="executed" if executed else "failed"
         )
 
+    async def finish_with_receipt(
+        self,
+        *,
+        user_id: str,
+        proposal_id: str,
+        receipt: dict[str, Any],
+        calendar_event_id: str | None = None,
+    ) -> None:
+        await self._proposals().settle(
+            proposal_id=proposal_id,
+            status="executed",
+            calendar_event_id=calendar_event_id,
+            receipt=receipt,
+        )
+
+    async def executed_receipt(self, *, user_id: str, proposal_id: str) -> Optional[dict[str, Any]]:
+        return await self._proposals().executed_receipt(
+            proposal_id=proposal_id, owner_id=user_id, kind=self.KIND
+        )
+
     async def record_calendar_reply(self, **receipt: Any) -> bool:
         return await self._proposals().record_calendar_reply(**receipt)
 
@@ -771,6 +791,21 @@ class PodCalendarService(GoogleCalendarService):
                 if plan_account and plan_account != "default":
                     self.connections._account_id = plan_account
                     resolved_account = plan_account
+            else:
+                prior = await self.proposals.executed_receipt(
+                    user_id=user_id, proposal_id=proposal_id
+                )
+                if isinstance(prior, dict):
+                    prior_account = str(prior.get("account_id") or "default").strip() or "default"
+                    if account_id is not None and account_id != prior_account:
+                        raise GoogleConnectionError(
+                            "Calendar account changed. Review again.",
+                            status_code=409,
+                            reason_code="calendar_account_mismatch",
+                        )
+                    if prior_account != "default":
+                        self.connections._account_id = prior_account
+                        resolved_account = prior_account
         return dict(
             await super().execute(
                 user_id=user_id,

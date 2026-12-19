@@ -2281,6 +2281,21 @@ class GoogleCalendarService:
         await self._purge_expired_proposals(user_id=user_id)
         proposal = await self.proposals.claim(user_id=user_id, proposal_id=proposal_id)
         if not proposal:
+            receipt_lookup = getattr(self.proposals, "executed_receipt", None)
+            if callable(receipt_lookup):
+                prior = await receipt_lookup(user_id=user_id, proposal_id=proposal_id)
+                if isinstance(prior, dict):
+                    prior_account = str(prior.get("account_id") or "default")
+                    if account_id != prior_account:
+                        raise GoogleConnectionError(
+                            "Calendar account changed. Review the meeting again.",
+                            status_code=409,
+                        )
+                    return {
+                        **prior,
+                        "status": "confirmed",
+                        "alreadyConfirmed": True,
+                    }
             raise GoogleConnectionError(
                 "Calendar proposal expired, was already used, or needs a new review",
                 status_code=409,
@@ -2475,9 +2490,32 @@ class GoogleCalendarService:
                 await self.proposals.settle_cancellation(
                     user_id=user_id, receipt_id=cancellation_receipt_id, executed=True
                 )
+            execution_result: dict[str, Any] = {
+                "status": "confirmed",
+                "action": action,
+                "account_id": plan["account_id"],
+                "calendar_id": plan["calendar_id"],
+                "event": self._event_summary(response) if response.get("id") else response,
+                **({"gmail_reply": gmail_reply} if gmail_reply is not None else {}),
+            }
             finish_chat = getattr(self.proposals, "finish_confirmed_chat_booking", None)
+            finish_receipt = getattr(self.proposals, "finish_with_receipt", None)
             if action == "create" and plan.get("chat_conversation_id") and callable(finish_chat):
-                await finish_chat(proposal_id=proposal_id, event_id=response["id"])
+                if callable(finish_receipt):
+                    await finish_receipt(
+                        user_id=user_id,
+                        proposal_id=proposal_id,
+                        receipt=execution_result,
+                        calendar_event_id=response["id"],
+                    )
+                else:
+                    await finish_chat(proposal_id=proposal_id, event_id=response["id"])
+            elif callable(finish_receipt):
+                await finish_receipt(
+                    user_id=user_id,
+                    proposal_id=proposal_id,
+                    receipt=execution_result,
+                )
             else:
                 await self.proposals.finish(user_id=user_id, proposal_id=proposal_id, executed=True)
         except Exception as exc:
@@ -2506,13 +2544,7 @@ class GoogleCalendarService:
             await self.proposals.forget_executed(user_id=user_id, proposal_id=proposal_id)
         except Exception:
             logger.warning("Calendar proposal cleanup failed after a confirmed action")
-        return {
-            "action": action,
-            "account_id": plan["account_id"],
-            "calendar_id": plan["calendar_id"],
-            "event": self._event_summary(response) if response.get("id") else response,
-            **({"gmail_reply": gmail_reply} if gmail_reply is not None else {}),
-        }
+        return execution_result
 
     @staticmethod
     def _reject_board_conflicts(*, planned: object, current: list[dict[str, Any]]) -> None:
