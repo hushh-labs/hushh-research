@@ -71,7 +71,11 @@ from hushh_mcp.one_adk.portfolio_context_contract import (
 )
 from hushh_mcp.one_adk.request_secrets import resolve_request_secret
 from hushh_mcp.one_adk.specialist_focus import specialist_focus_instruction
-from hushh_mcp.one_adk.state_keys import STATE_USER_ID, STATE_VOICE_CONTEXT
+from hushh_mcp.one_adk.state_keys import (
+    STATE_SINGLE_MEMORY,
+    STATE_USER_ID,
+    STATE_VOICE_CONTEXT,
+)
 from hushh_mcp.one_adk.wiki_recall_tools import (
     STATE_WIKI_CLIENT_READY,
     STATE_WIKI_HOT_DIGEST,
@@ -94,7 +98,7 @@ STATE_MODEL_FAMILY_HINT = "temp:hussh:model_name"
 # per-connector duct tape so every frontier and local model shares one bar.
 ONE_HARNESS_EXECUTION_KERNEL: str = (
     "\n\n# Execution kernel (model-agnostic)\n"
-    "- Core Files: keep soul.md, identity.md, memory.md, and style.md distinct; "
+    "- Core Files: keep soul.md, identity.md, and memory.md distinct; "
     "never conflate soul.md with memory.md.\n"
     "- Tool-use enforcement: never narrate or claim a lookup or action without calling "
     "the real tool; never invent prices, dates, emails, contacts, or balances.\n"
@@ -152,6 +156,19 @@ CORE_FILES_GROUNDING_RULE: str = (
     "say soul.md says nothing about you."
 )
 
+SINGLE_MEMORY_GROUNDING_RULE: str = (
+    "\nMEMORY: The owner has one memory document, memory.md, split into pages by "
+    "'<!-- PAGE: name -->' lines. When it is in this turn it is complete, so never "
+    "say you need to look it up; when it is missing, say their vault needs to be unlocked. "
+    "Three core pages always exist: memory (facts, preferences, commitments), identity (who the "
+    "owner is, work, goals) and soul (who you are and how you write). Other pages are topics. "
+    "Durable details from chat are saved to it automatically in the background. "
+    "The document is the current truth: when an earlier message or a summary of this chat "
+    "disagrees with it, follow the document unless the owner has just corrected it in this chat. "
+    "Style choices from Settings win over tone, length or language lines in it. "
+    "Never mention page markers."
+)
+
 _STATE_TIMEZONE = "hussh:timezone"
 _STATE_PKM_CONTEXT = "hussh:pkm_context"
 _STATE_OWNER_DISPLAY_NAME = "hussh:owner_display_name"
@@ -206,6 +223,8 @@ def _bounded(value: Any, limit: int) -> str:
 
 
 def _wiki_tools_ready(state_getter: Any) -> bool:
+    if state_getter(STATE_SINGLE_MEMORY) is True:
+        return False
     return bool(pod_files_wiki_enabled() or state_getter(STATE_WIKI_CLIENT_READY) is True)
 
 
@@ -692,7 +711,13 @@ def build_one_instruction_blocks(
     account_context_enabled = bool(_get(STATE_ACCOUNT_CONTEXT_ENABLED))
 
     policy_rules = (SPENDING_GROUNDING_RULE + LIVE_MIRROR_FACTS_RULE if has_pkm_context else "") + (
-        CORE_FILES_GROUNDING_RULE if (has_pkm_context or is_typed_chat) else ""
+        (
+            SINGLE_MEMORY_GROUNDING_RULE
+            if _get(STATE_SINGLE_MEMORY) is True
+            else CORE_FILES_GROUNDING_RULE
+        )
+        if (has_pkm_context or is_typed_chat)
+        else ""
     )
     if wiki_tools_enabled:
         policy_rules += WIKI_RECALL_TOOLS_RULE
@@ -876,6 +901,7 @@ def build_one_instruction_blocks(
 
 __all__ = [
     "CORE_FILES_GROUNDING_RULE",
+    "SINGLE_MEMORY_GROUNDING_RULE",
     "InstructionBlocks",
     "LIVE_MIRROR_FACTS_RULE",
     "ONE_HARNESS_EXECUTION_KERNEL",

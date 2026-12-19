@@ -339,6 +339,12 @@ vi.mock("@/components/one-location/saved-locations-section", () => ({
   ),
 }));
 
+vi.mock("@/components/location/ratings/place-ratings", () => ({
+  PlaceRatings: () => (
+    <section data-testid="one-location-place-ratings">Place Ratings</section>
+  ),
+}));
+
 vi.mock("@/lib/observability/client", () => ({
   trackEvent: mockTrackEvent,
   toDurationBucket: () => "lt_100ms",
@@ -10442,6 +10448,26 @@ describe("OneLocationAgentPage", () => {
 
     const shareButton = screen.getByRole("button", { name: /^Share location$/i });
     expect(shareButton.className).toContain("min-h-11");
+  });
+
+  it("renders PlaceRatings for ?action=ratings deep links without redirecting to ?view=now", async () => {
+    mockLocationSearchParams("action=ratings");
+    mockGetState.mockResolvedValue({
+      ...locationState(),
+      ownerGrants: [],
+    });
+
+    render(<OneLocationAgentPage />);
+    await skipLocationEntryFlow({ expectMain: false });
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("one-location-place-ratings"),
+      ).toBeInTheDocument(),
+    );
+    expect(mockRouterReplace).not.toHaveBeenCalledWith(
+      "/one/location?view=now",
+      { scroll: false },
+    );
   });
 
   it("strips unrecognized ?action= slugs cleanly back to ?view=now", async () => {
