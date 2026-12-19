@@ -371,9 +371,9 @@ export function EditMemorySheet({
       >
         <div className="flex shrink-0 items-start justify-between gap-3 border-b px-4 py-3.5">
           <div className="min-w-0">
-            <SheetTitle className="text-base font-semibold">Edit memory</SheetTitle>
+            <SheetTitle className="text-base font-semibold">Update with One</SheetTitle>
             <SheetDescription className="text-xs text-muted-foreground">
-              Changes your memory only. Not saved to your chats.
+              Tell One what to add, change, or forget in your memory. Not saved to chats.
             </SheetDescription>
           </div>
           <Button

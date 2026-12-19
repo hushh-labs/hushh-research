@@ -4194,7 +4194,21 @@ function ProfilePageContent({
               mutable={vaultAccess.canMutateSecureData} busy={switchingVaultMethod} needsRefresh={vaultMethodsNeedRefresh}
               onSelect={(wrapper) => void vaultMethods.select(wrapper)}
               onRemove={vaultMethods.requestRemove}
-              onAdd={vaultAccess.canMutateSecureData && recommendedQuickMethod ? () => void vaultMethods.add(recommendedQuickMethod) : undefined}
+              onAdd={
+                vaultAccess.canMutateSecureData &&
+                recommendedQuickMethod &&
+                !(
+                  recommendedQuickMethod === "generated_default_native_biometric" &&
+                  Boolean(localBiometricWrapperId) &&
+                  enrolledVaultWrappers.some(
+                    (wrapper) =>
+                      wrapper.method === "generated_default_native_biometric" &&
+                      (wrapper.wrapperId ?? "default") === localBiometricWrapperId,
+                  )
+                )
+                  ? () => void vaultMethods.add(recommendedQuickMethod)
+                  : undefined
+              }
               addLabel={recommendedQuickMethod === "generated_default_native_biometric"
                 ? `Add ${capabilityMatrix?.biometricLabel || "biometrics"}` : enrolledPasskeyWrappers.length ? "Add another passkey" : "Add passkey"}
               onChangePassphrase={vaultMethods.openPassword} onRefresh={() => void vaultMethods.refresh()} />
