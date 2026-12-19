@@ -1087,6 +1087,46 @@ def test_reaction_route_rejects_unsupported_emoji_before_database_access():
     assert "no-store" in response.headers["cache-control"]
 
 
+def test_revision_uses_for_share_while_writers_keep_for_update():
+    from contextlib import contextmanager
+
+    executed_sql: list[str] = []
+
+    class _FakeResult:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def mappings(self):
+            return iter(self._rows)
+
+        def all(self):
+            return self._rows
+
+    class _FakeConn:
+        def execute(self, statement, _params=None):
+            sql = str(statement)
+            executed_sql.append(sql)
+            if "one_location_circles" in sql:
+                return _FakeResult([{"name": "Team", "joined_at": "2026-01-01T00:00:00Z"}])
+            return _FakeResult([{"latest": 42}])
+
+    class _FakeEngine:
+        @contextmanager
+        def begin(self):
+            yield _FakeConn()
+
+    service = CircleChatService(SimpleNamespace(engine=_FakeEngine()))
+    result = service.revision("alice", str(uuid.uuid4()))
+    assert result == {"latestSequence": 42}
+    circle_lock_sql = next(sql for sql in executed_sql if "one_location_circles" in sql)
+    assert "FOR SHARE OF c" in circle_lock_sql
+    assert "FOR UPDATE OF c" not in circle_lock_sql
+
+    executed_sql.clear()
+    service._circle(_FakeConn(), "alice", str(uuid.uuid4()))
+    assert "FOR UPDATE OF c" in executed_sql[0]
+
+
 def test_large_reconnect_gap_is_ordered_unique_and_independent_of_doorbell_delivery(
     chat_db, monkeypatch
 ):
