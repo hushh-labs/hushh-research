@@ -115,6 +115,7 @@ import {
   consumeNearbyPrivateReturn,
   NEARBY_PRIVATE_RESUME_PARAM,
 } from "@/lib/one-location/nearby-private-navigation";
+import { LocationBus } from "@/lib/one-location/location-bus";
 import { OneLocationService } from "@/lib/one-location/service";
 import { isFixedLocationGrant } from "@/lib/one-location/notifications";
 import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
@@ -1767,8 +1768,18 @@ export function LocationImmersiveMap({
     // Only ever reads this device's OWN last-known point, and only once
     // consent already exists (a returning session via the cache above) --
     // never before the person has agreed to use this renderer at all.
+    const busSnapshot = LocationBus.getState().snapshot;
     const cachedPoint = rendererReady
-      ? readLocationWorkspaceMemory(auth.userId).myLocationPoint
+      ? readLocationWorkspaceMemory(auth.userId).myLocationPoint ??
+        (busSnapshot
+          ? {
+              latitude: busSnapshot.latitude,
+              longitude: busSnapshot.longitude,
+              accuracyM: busSnapshot.accuracyM ?? null,
+              capturedAt: busSnapshot.capturedAt,
+              sourcePlatform: busSnapshot.sourcePlatform ?? "web",
+            }
+          : null)
       : null;
     const superseded = () => cancelled || isNativeMapSuperseded(MAP_ID, claim);
 
@@ -2130,9 +2141,18 @@ export function LocationImmersiveMap({
       return;
     }
     let cancelled = false;
-    const cachedPoint = readLocationWorkspaceMemory(
-      userId,
-    ).myLocationPoint;
+    const busSnapshot = LocationBus.getState().snapshot;
+    const cachedPoint =
+      readLocationWorkspaceMemory(userId).myLocationPoint ??
+      (busSnapshot
+        ? {
+            latitude: busSnapshot.latitude,
+            longitude: busSnapshot.longitude,
+            accuracyM: busSnapshot.accuracyM ?? null,
+            capturedAt: busSnapshot.capturedAt,
+            sourcePlatform: busSnapshot.sourcePlatform ?? "web",
+          }
+        : null);
     const shouldMoveCameraToDevice = () => {
       if (!isCheckInSurface) return true;
       const activePresence = nearbyPresenceStateRef.current.presence;
@@ -2743,7 +2763,9 @@ export function LocationImmersiveMap({
     const content = trayContentRef.current;
     if (!header || !content) return;
     const measure = () => {
-      setTrayHeaderHeight(header.offsetHeight);
+      setTrayHeaderHeight(
+        Math.max(header.offsetHeight, trayExpanded ? 72 : TRAY_COLLAPSED_HEIGHT_PX),
+      );
       setTrayContentHeight(content.offsetHeight);
     };
     measure();
@@ -2751,7 +2773,7 @@ export function LocationImmersiveMap({
     observer.observe(header);
     observer.observe(content);
     return () => observer.disconnect();
-  }, [rendererReady, status, isCheckInSurface]);
+  }, [rendererReady, status, isCheckInSurface, trayExpanded]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -3290,10 +3312,12 @@ export function LocationImmersiveMap({
         ) {
           return;
         }
-        // Clustering and native padding are asynchronous bridge writes. Do not
-        // consume the shared one-time frame until this is still the current
-        // marker/camera pass after both complete; a fresher pass must retain the
-        // reservation when this one was superseded while either write waited.
+        // Only consume the shared one-time frame once at least one real marker
+        // exists to frame; otherwise keep it reserved until the first self or
+        // shared person marker arrives so the map does not lock at global z=2.
+        if (visibleMarkers.length === 0) {
+          return;
+        }
         framedInitialMarkersRef.current = true;
         if (initialFrameCommandRef.current === initialFrameCommand) {
           initialFrameCommandRef.current = null;
@@ -4115,7 +4139,9 @@ export function LocationImmersiveMap({
         className="pointer-events-none absolute inset-x-0 top-0 z-30 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 p-4 pt-[max(1rem,env(safe-area-inset-top))] sm:grid-cols-[1fr_auto_1fr]"
       >
         <div className="col-start-1 row-start-1 flex min-w-0 items-center">
-          <LocationMapCloseControl owner={auth.userId} surface={surface} toneClassName={MAP_ACCENT_CONTROL_CLASSNAME} closing={closing} onClose={closeMap} />
+          {!framed ? (
+            <LocationMapCloseControl owner={auth.userId} surface={surface} toneClassName={MAP_ACCENT_CONTROL_CLASSNAME} closing={closing} onClose={closeMap} />
+          ) : null}
         </div>
         {/*
           Hidden on a phone while the check-in sheet is open.
@@ -4509,7 +4535,7 @@ export function LocationImmersiveMap({
             // shrinks the sheet, a long one still stops short of the notch
             // and scrolls internally.
             height: trayExpanded
-              ? `clamp(${TRAY_COLLAPSED_HEIGHT_PX}px, ${trayHeaderHeight + trayContentHeight + TRAY_BORDER_HEIGHT_PX}px, min(29.5rem, calc(100dvh - 6.5rem - env(safe-area-inset-top) - env(safe-area-inset-bottom))))`
+              ? `clamp(${TRAY_COLLAPSED_HEIGHT_PX}px, ${Math.max(trayHeaderHeight, 72) + trayContentHeight + TRAY_BORDER_HEIGHT_PX}px, min(29.5rem, calc(${framed ? "100% - 5.5rem" : "100dvh - 6.5rem"} - env(safe-area-inset-top) - env(safe-area-inset-bottom))))`
               : "3.5rem",
             borderRadius: trayExpanded ? "18px" : "999px",
             transition: [
@@ -4618,7 +4644,7 @@ export function LocationImmersiveMap({
           </PersonSelectionSurface>
 
           <div
-            className={`min-h-0 flex-1 motion-reduce:transition-none ${
+            className={`flex min-h-0 flex-1 flex-col overflow-hidden motion-reduce:transition-none ${
               trayExpanded
                 ? "translate-y-0 opacity-100"
                 : "pointer-events-none translate-y-2 opacity-0"
@@ -4640,7 +4666,7 @@ export function LocationImmersiveMap({
               {/* Unconstrained by the scroll container's fixed height above,
                   so its offsetHeight is the content's true natural size,
                   padding included since that padding lives here now. */}
-              <div ref={trayContentRef} className="px-3 pb-3 pt-1">
+              <div ref={trayContentRef} className="px-3 pb-3.5 pt-2">
                 <label className="relative block">
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                   <span data-location-type-role="row-description" className="sr-only">Find a person</span>

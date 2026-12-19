@@ -694,6 +694,7 @@ export const LOCATION_FLOW_LABELS: Readonly<Record<string, string>> = {
   "temp-link": "Temporary link",
   "check-in": "Check in",
   sos: "Emergency SMS",
+  sms: "Emergency SMS",
   "sms-contacts": "Emergency contacts",
   settings: "Location settings",
   "active-shares": "Active shares",
@@ -2776,10 +2777,12 @@ export function OneLocationAgentPageContent({
     }
     const targetUserId = auth.userId;
     canonicalSharingStateSyncInFlightRef.current = true;
-    void updateLocationAccountSettings(vaultOwnerToken, {
-      sharingState: "on",
-      consentVersion: LOCATION_SHARING_CONSENT_VERSION,
-    })
+    void Promise.resolve(
+      updateLocationAccountSettings(vaultOwnerToken, {
+        sharingState: "on",
+        consentVersion: LOCATION_SHARING_CONSENT_VERSION,
+      }),
+    )
       .then((result) => {
         if (result?.settings) {
           LocationAccountSettingsResource.write(targetUserId, result.settings);
@@ -4009,7 +4012,8 @@ export function OneLocationAgentPageContent({
 
   const pendingSmsReadiness = smsRosterRecipients === null ||
     smsActionRecipients.filter(isSosShareReadyRecipient).length < smsContactUserIds.length;
-  const isSosViewForRepair = searchParams.get("action") === "sos";
+  const isSosViewForRepair =
+    searchParams.get("action") === "sos" || searchParams.get("action") === "sms";
   useEffect(() => {
     if (!auth.userId || !vaultOwnerToken || !isSosViewForRepair || !pendingSmsReadiness || busy === "sos" || sosIncident) return;
     // Entry already reads the exact roster. Catch newly published keys without
@@ -4319,23 +4323,29 @@ export function OneLocationAgentPageContent({
               "Refresh your session before loading location sharing.",
             );
           }
-          if (workspaceBootstrapUserRef.current !== activeUserId && !shouldSkipReviewerBackgroundWritesForAutomation()) {
-            await AccountIdentityService.syncCurrentUser(activeUser).catch(
-              (error) => {
-                console.warn(
-                  "[OneLocation] Failed to sync account identity:",
-                  error,
-                );
-              },
-            );
-            await bootstrapCurrentUserLocationRecipientKey({
-              userId: activeUserId,
-              vaultOwnerToken: activeVaultOwnerToken,
-              vaultKey,
-              strictRecovery: true,
-            });
-            workspaceBootstrapUserRef.current = activeUserId;
-          }
+          const needsBootstrap =
+            workspaceBootstrapUserRef.current !== activeUserId &&
+            !shouldSkipReviewerBackgroundWritesForAutomation();
+          const bootstrapPromise = needsBootstrap
+            ? AccountIdentityService.syncCurrentUser(activeUser)
+                .catch((error) => {
+                  console.warn(
+                    "[OneLocation] Failed to sync account identity:",
+                    error,
+                  );
+                })
+                .then(() =>
+                  bootstrapCurrentUserLocationRecipientKey({
+                    userId: activeUserId,
+                    vaultOwnerToken: activeVaultOwnerToken,
+                    vaultKey,
+                    strictRecovery: true,
+                  }),
+                )
+                .then(() => {
+                  workspaceBootstrapUserRef.current = activeUserId;
+                })
+            : Promise.resolve();
           const [nextPermission, nextState] = await Promise.all([
             OneLocationService.getPermissionState().catch(() => ({
               state: "unavailable" as const,
@@ -4345,6 +4355,7 @@ export function OneLocationAgentPageContent({
             OneLocationStateResource.load(activeUserId, () =>
               OneLocationService.getState(activeVaultOwnerToken),
             ),
+            bootstrapPromise,
           ]);
           setPermission(nextPermission);
           setCreatedPublicInvite((current) => {
@@ -4556,7 +4567,7 @@ export function OneLocationAgentPageContent({
   }, [auth.userId, openCircleIdForRepair, router, vaultOwnerToken]);
 
   const isAudienceViewForRepair = searchParams.get("view") === "people" ||
-    ["share", "ask", "sos", "sms-contacts"].includes(searchParams.get("action") || "");
+    ["share", "ask", "sos", "sms", "sms-contacts"].includes(searchParams.get("action") || "");
   useEffect(() => {
     if (!auth.userId || !vaultOwnerToken || !isAudienceViewForRepair || openCircleIdForRepair) {
       return;
@@ -14050,6 +14061,10 @@ export function OneLocationAgentPageContent({
     );
   }, [auth.userId, vaultOwnerToken]);
 
+  useEffect(() => {
+    handleLoadLocationAccountSettings();
+  }, [handleLoadLocationAccountSettings]);
+
   const handleLocationPrecisionChange = useCallback(
     async (precision: LocationPrecision) => {
       if (!auth.userId || !vaultOwnerToken) return;
@@ -14078,6 +14093,14 @@ export function OneLocationAgentPageContent({
   const handleTimedPauseLocationUpdates = useCallback(
     async (hours: number) => {
       if (!auth.userId || !vaultOwnerToken) return;
+      const previousSettings = LocationAccountSettingsResource.peek(auth.userId).settings;
+      if (previousSettings) {
+        LocationAccountSettingsResource.write(auth.userId, {
+          ...previousSettings,
+          is_paused: true,
+          paused_until: new Date(Date.now() + hours * 3_600_000).toISOString(),
+        });
+      }
       setAccountSettingsBusy(true);
       try {
         const updated = await pauseLocationUpdates(vaultOwnerToken, hours);
@@ -14091,6 +14114,9 @@ export function OneLocationAgentPageContent({
           `Location updates paused for ${hours === 1 ? "1 hour" : `${hours} hours`}. SMS stays ready.`,
         );
       } catch (error) {
+        if (previousSettings) {
+          LocationAccountSettingsResource.write(auth.userId, previousSettings);
+        }
         toast.error(
           oneLocationErrorMessage(error, "Could not pause location updates."),
         );
@@ -14103,6 +14129,14 @@ export function OneLocationAgentPageContent({
 
   const handleResumeTimedLocationUpdates = useCallback(async () => {
     if (!auth.userId || !vaultOwnerToken) return;
+    const previousSettings = LocationAccountSettingsResource.peek(auth.userId).settings;
+    if (previousSettings) {
+      LocationAccountSettingsResource.write(auth.userId, {
+        ...previousSettings,
+        is_paused: false,
+        paused_until: null,
+      });
+    }
     setAccountSettingsBusy(true);
     try {
       const updated = await resumeLocationUpdates(vaultOwnerToken);
@@ -14113,6 +14147,9 @@ export function OneLocationAgentPageContent({
       }));
       toast.success("Location updates resumed.");
     } catch (error) {
+      if (previousSettings) {
+        LocationAccountSettingsResource.write(auth.userId, previousSettings);
+      }
       toast.error(
         oneLocationErrorMessage(error, "Could not resume location updates."),
       );
@@ -14304,22 +14341,35 @@ export function OneLocationAgentPageContent({
       setSavedPlaceCaptureBusy(true);
       let attempt: Promise<boolean>;
       attempt = (async (): Promise<boolean> => {
+        const controlNow = readOneLocationControlState(userId);
+        const alreadyHeldPoint: PlainLocationPoint | null =
+          activateLocation &&
+          !retryCapture &&
+          !controlNow.paused &&
+          controlNow.selfPreviewEnabled &&
+          !observedLocationDenialRef.current &&
+          myLocationPoint
+            ? myLocationPoint
+            : null;
         // One shared acquisition: browsers prompt through capture; native bridges
         // request their OS permission when needed. The returned fix is reused.
-        const readiness = await ensureForegroundLocationReady({
-          capturePoint: activateLocation,
-          requirePoint: true,
-          requireMeasurement: true,
-          isStale: () => !intentIsCurrent(),
-          autoOpenSettings: false,
-          announce: showModal,
-          ...(!showModal ? { getMaxAgeMs: () => 0 } : {}),
-        });
+        const readiness = alreadyHeldPoint
+          ? { ready: true as const, point: alreadyHeldPoint }
+          : await ensureForegroundLocationReady({
+              capturePoint: activateLocation,
+              requirePoint: true,
+              requireMeasurement: true,
+              fastNetworkFallback: true,
+              isStale: () => !intentIsCurrent(),
+              autoOpenSettings: false,
+              announce: showModal,
+              ...(!showModal ? { getMaxAgeMs: () => 0 } : {}),
+            });
         if (!intentIsCurrent()) return false;
         // Setup only previews the point until Save & continue. Recover a
         // recent same-session measurement if the next acquisition timed out.
-        const recent = !activateLocation && !retryCapture && readiness.failure === "no-fix"
-          ? LocationBus.getRecentMeasuredFix(userId, 30_000)
+        const recent = !retryCapture && readiness.failure === "no-fix"
+          ? LocationBus.getRecentMeasuredFix(userId, 5 * 60_000) ?? myLocationPoint
           : null;
         const point: PlainLocationPoint | null = readiness.point ?? (recent
           ? { ...recent, sourcePlatform: recent.sourcePlatform ?? "unknown" }
@@ -14396,7 +14446,7 @@ export function OneLocationAgentPageContent({
 
       savedLocationPromptInFlightRef.current = attempt;
       return attempt;
-    }, [auth.userId, savedLocationSessionUserId, vaultOwnerToken, ensureForegroundLocationReady]);
+    }, [auth.userId, myLocationPoint, savedLocationSessionUserId, vaultOwnerToken, ensureForegroundLocationReady]);
 
   const handleSaveBannerLocation = useCallback(
     async (
@@ -14586,12 +14636,12 @@ export function OneLocationAgentPageContent({
       if (
         !auth.userId ||
         savedLocationSessionUserId !== auth.userId ||
-        savedLocationPointUserIdRef.current !== auth.userId ||
         !vaultOwnerToken ||
-        !saveLocationPoint
+        (!saveLocationPoint && !saveLocationModalOpen)
       ) {
         throw new Error("Capture a location before changing the place.");
       }
+      savedLocationPointUserIdRef.current = auth.userId;
       const sessionEpoch = savedLocationSessionEpochRef.current;
       const place = await OneLocationService.placeDetails({
         vaultOwnerToken,
@@ -14619,7 +14669,7 @@ export function OneLocationAgentPageContent({
       }
       savedLocationAddressResolutionIdRef.current += 1;
       const selectedPoint: PlainLocationPoint = {
-        ...saveLocationPoint,
+        ...(saveLocationPoint ?? { sourcePlatform: "web" as const }),
         latitude: place.latitude,
         longitude: place.longitude,
         accuracyM: null,
@@ -14634,6 +14684,7 @@ export function OneLocationAgentPageContent({
     },
     [
       auth.userId,
+      saveLocationModalOpen,
       saveLocationPoint,
       savedLocationSessionUserId,
       vaultOwnerToken,
