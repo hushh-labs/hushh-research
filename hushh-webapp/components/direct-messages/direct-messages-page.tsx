@@ -72,6 +72,7 @@ import {
 } from "./direct-message-media-gallery-dialog";
 import { DirectMessagePinnedBanner } from "./direct-message-pinned-banner";
 import {
+  clearMessageFromBookmarks,
   EMPTY_CONVERSATION_BOOKMARKS,
   loadConversationBookmarks,
   saveConversationBookmarks,
@@ -712,6 +713,9 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const currentThread = useRef(thread); currentThread.current = thread;
   const activeConversationId = thread.conversation?.id ?? null;
   const [bookmarks, setBookmarks] = useState<ConversationBookmarks>(EMPTY_CONVERSATION_BOOKMARKS);
+  const bookmarksRef = useRef<ConversationBookmarks>(EMPTY_CONVERSATION_BOOKMARKS);
+  bookmarksRef.current = bookmarks;
+  const bookmarksSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const [mediaGalleryOpen, setMediaGalleryOpen] = useState(false);
   const [mediaGalleryTab, setMediaGalleryTab] = useState<DirectMessageGalleryTab>("media");
   const vaultKey = vault?.vaultKey ?? null;
@@ -721,6 +725,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     const scopeKey = userId && activeConversationId ? `${userId}:${activeConversationId}` : null;
     bookmarksScopeRef.current = scopeKey;
     if (!scopeKey || !userId || !activeConversationId) {
+      bookmarksRef.current = EMPTY_CONVERSATION_BOOKMARKS;
       setBookmarks(EMPTY_CONVERSATION_BOOKMARKS);
       return;
     }
@@ -732,6 +737,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       isCurrent: () => active && bookmarksScopeRef.current === scopeKey,
     }).then((loaded) => {
       if (active && bookmarksScopeRef.current === scopeKey) {
+        bookmarksRef.current = loaded;
         setBookmarks(loaded);
       }
     });
@@ -744,35 +750,47 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     (next: ConversationBookmarks) => {
       if (!userId || !activeConversationId) return;
       const scopeKey = `${userId}:${activeConversationId}`;
-      void saveConversationBookmarks({
-        ownerId: userId,
-        conversationId: activeConversationId,
-        vaultKey,
-        bookmarks: next,
-        isCurrent: () => bookmarksScopeRef.current === scopeKey,
-      });
+      bookmarksSaveQueueRef.current = bookmarksSaveQueueRef.current.then(async () => {
+        if (bookmarksScopeRef.current !== scopeKey) return;
+        await saveConversationBookmarks({
+          ownerId: userId,
+          conversationId: activeConversationId,
+          vaultKey,
+          bookmarks: next,
+          isCurrent: () => bookmarksScopeRef.current === scopeKey,
+        });
+      }).catch(() => undefined);
     },
     [activeConversationId, userId, vaultKey],
   );
 
   const toggleStarMessage = useCallback(
     (messageId: string) => {
-      setBookmarks((current) => {
-        const next = toggleStarredMessage(current, messageId);
-        persistBookmarks(next);
-        return next;
-      });
+      const next = toggleStarredMessage(bookmarksRef.current, messageId);
+      bookmarksRef.current = next;
+      setBookmarks(next);
+      persistBookmarks(next);
     },
     [persistBookmarks],
   );
 
   const togglePinMessage = useCallback(
     (messageId: string) => {
-      setBookmarks((current) => {
-        const next = togglePinnedMessage(current, messageId);
-        persistBookmarks(next);
-        return next;
-      });
+      const next = togglePinnedMessage(bookmarksRef.current, messageId);
+      bookmarksRef.current = next;
+      setBookmarks(next);
+      persistBookmarks(next);
+    },
+    [persistBookmarks],
+  );
+
+  const clearBookmarkForMessage = useCallback(
+    (messageId: string) => {
+      const next = clearMessageFromBookmarks(bookmarksRef.current, messageId);
+      if (next === bookmarksRef.current) return;
+      bookmarksRef.current = next;
+      setBookmarks(next);
+      persistBookmarks(next);
     },
     [persistBookmarks],
   );
@@ -2414,6 +2432,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           reconcileReplyDrafts([], [message]);
           setMessages((current) => current.filter((item) => item.id !== message.id || item.conversationId !== message.conversationId));
         }
+        clearBookmarkForMessage(message.id);
         // The confirmed removal must disappear from previews even if the next
         // inbox read is slow or fails. This presentation marker grants no read
         // authority and is replaced by the authoritative conversation snapshot.
