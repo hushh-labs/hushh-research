@@ -22,7 +22,7 @@ import { isForeignSmsSystemCircle } from "@/lib/one-location/system-circles";
 import { ONE_LOCATION_SHARE_NOTE_MAX_LENGTH } from "@/lib/one-location/message-limits";
 import type { OneLocationCircleSummary, OneLocationRecipient } from "@/lib/one-location/types";
 import { LocationChatActionCard } from "./location-chat-action-card";
-import { captureChatLocation, chatLocationPermissionIssue, enableChatDeviceLocation, LocationChatPermissionRecovery, type ChatLocationPermissionIssue } from "./location-chat-permission";
+import { captureChatLocation, chatLocationPermissionIssue, detectBlockedChatLocationPermission, enableChatDeviceLocation, formatChatLocationPermissionBlock, LocationChatPermissionRecovery, useAutoResumeOnLocationPermissionGrant, type ChatLocationPermissionIssue } from "./location-chat-permission";
 import { locationReviewDecision, locationTextPage, nextLocationTextPage } from "@/lib/agent/main-chat-location-conversation";
 import { useLocationConversationTurn, type LocationConversationProps } from "./use-location-conversation-turn";
 
@@ -136,7 +136,15 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
     void (async () => {
       if (typeof OneLocationService.getPermissionState !== "function") return;
       const perm = await OneLocationService.getPermissionState().catch(() => null);
-      if (!active || perm?.state !== "granted") return;
+      if (!active) return;
+      const blocked = detectBlockedChatLocationPermission(perm);
+      if (blocked) {
+        setPermissionIssue(blocked);
+        setPermissionGranted(false);
+        return;
+      }
+      if (perm?.state !== "granted") return;
+      setPermissionIssue(null);
       setPermissionGranted(true);
       if (typeof OneLocationService.captureCurrentPosition === "function") {
         void OneLocationService.captureCurrentPosition({
@@ -366,17 +374,46 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
     }
     return true;
   }
-  const text = status || (error ? `${error}${action === "sos_review" && ready.length && !paused && !active ? " Reply yes or tap Try again to retry." : ""}` : "") || (action === "sms_contacts" ? closed ? "Cancelled." : busyKey ? "Updating emergency contacts…" : contactText : delivery ? [
+  const autoResumeOnGrant = Boolean(
+    allowReview &&
+      !closed &&
+      !editing &&
+      (permissionIssue === "denied" || permissionIssue === "services-off"),
+  );
+  useAutoResumeOnLocationPermissionGrant({
+    active: autoResumeOnGrant,
+    onGranted: () => {
+      if (!isCurrent()) return;
+      setPermissionIssue(null);
+      setPermissionGranted(true);
+      setError(undefined);
+      setDeviceReady(true);
+      if (typeof OneLocationService.captureCurrentPosition === "function") {
+        void OneLocationService.captureCurrentPosition({
+          maxAgeMs: 25_000,
+          fastNetworkFallback: true,
+        }).catch(() => undefined);
+      }
+    },
+  });
+
+  const text = status || (error
+    ? permissionIssue === "denied" || permissionIssue === "services-off"
+      ? formatChatLocationPermissionBlock(permissionIssue, { canAutoResume: false })
+      : `${error}${action === "sos_review" && ready.length && !paused && !active ? " Tap Try again to retry." : ""}`
+    : "") || (action === "sms_contacts" ? closed ? "Cancelled." : busyKey ? "Updating emergency contacts…" : contactText : delivery ? [
     ...deliveryFacts(delivery).map(({ label, value }) => `${label}: ${value}.`),
     delivery.error,
-  ].filter(Boolean).join(" ") : closed ? "Cancelled." : !review ? "Checking your SMS alert…"
-    : busyKey ? "Working on your SMS request…"
-      : action === "sos_stop" ? active ? "Stop your active SMS alert and its location shares? Reply yes to stop it." : "You have no active SMS alert."
-        : active ? "Your SMS alert is already active."
-          : !ready.length ? "You have no emergency contacts ready to receive an SMS alert."
-            : paused ? "Location updates are paused. Resume them on this device? Your existing shares can start updating again. Reply yes to resume."
-              : alertNote.length > ONE_LOCATION_SHARE_NOTE_MAX_LENGTH ? `Your note is too long. Reply note: with up to ${ONE_LOCATION_SHARE_NOTE_MAX_LENGTH} characters, or reply remove note.`
-              : `Send an SMS alert and share your live location with ${recipients}?${skipped ? ` ${skipped} emergency contact(s) can’t receive this alert.` : ""}${alertNote ? ` Your note is “${alertNote}”.` : ""} Tap Send SMS alert (or reply yes) to send, or reply note: followed by a message.`);
+  ].filter(Boolean).join(" ") : closed ? "Cancelled." : !review ? "Checking your Save My Soul (SMS) alert…"
+    : busyKey ? "Working on your Save My Soul (SMS) request…"
+      : action === "sos_stop" ? active ? "Stop your active Save My Soul (SMS) alert and its location shares? Tap Stop Save My Soul alert to confirm, or Cancel." : "You have no active Save My Soul (SMS) alert."
+        : active ? "Your Save My Soul (SMS) alert is already active."
+          : !ready.length ? "You have no emergency contacts ready to receive a Save My Soul (SMS) alert."
+            : paused ? "Location updates are paused. Resume them on this device? Your existing shares can start updating again. Tap Resume updates to confirm, or Cancel."
+              : permissionIssue === "denied" || permissionIssue === "services-off"
+                ? formatChatLocationPermissionBlock(permissionIssue, { canAutoResume: false })
+                : alertNote.length > ONE_LOCATION_SHARE_NOTE_MAX_LENGTH ? `Your note is too long. Enter up to ${ONE_LOCATION_SHARE_NOTE_MAX_LENGTH} characters, or clear the note.`
+                : `Send a Save My Soul (SMS) alert and share your live location with ${recipients}?${skipped ? ` ${skipped} emergency contact(s) can’t receive this alert.` : ""}${alertNote ? ` Your note is “${alertNote}”.` : ""} Tap Send Save My Soul alert to confirm, or Cancel.`);
   const showRoster = visibleRoster.length > 5 && !status && !error && !closed && !busyKey && !delivery && !contactEdit && (action === "sms_contacts" || (action === "sos_review" && !active && !paused));
   const displayedText = showRoster ? `${text}\n${rosterPage === null ? "Type “names” to see the contacts." : rosterDetails.text}` : text;
   useLocationConversationTurn({ onConversationReply, onConversationText }, allowReview ? displayedText : null, (reply) => {
@@ -427,11 +464,28 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
   });
   if (onConversationText) return <>
     <LocationChatPermissionRecovery issue={permissionIssue} />
+    {!hidden && allowReview && action === "sos_review" && review && !editing && !closed && !active && paused && ready.length > 0 &&
+      !delivery && !status
+      ? <LocationChatSend
+          host={sendHost}
+          label="Resume updates"
+          busy={Boolean(busyKey)}
+          onSend={() => {
+            setError(undefined);
+            void run("device", async () => {
+              await enableChatDeviceLocation(isCurrent);
+              if (!isCurrent()) return;
+              updateOneLocationControlState(ownerId, (control) => ({ ...control, paused: false }));
+              setDeviceReady(true);
+            });
+          }}
+          onCancel={close}
+        /> : null}
     {!hidden && allowReview && action === "sos_review" && review && !editing && !closed && !active && !paused && ready.length > 0 &&
       !delivery && !status
       ? <LocationChatSend
           host={sendHost}
-          label={error ? "Try again" : "Send SMS alert"}
+          label={error ? "Try again" : "Send Save My Soul alert"}
           busy={Boolean(busyKey)}
           disabled={alertNote.length > ONE_LOCATION_SHARE_NOTE_MAX_LENGTH}
           noteValue={alertNote}
@@ -444,7 +498,7 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
     {!hidden && allowReview && action === "sos_stop" && review && !closed && active && !status
       ? <LocationChatSend
           host={sendHost}
-          label={error ? "Try again" : "Stop SMS alert"}
+          label={error ? "Try again" : "Stop Save My Soul alert"}
           busy={Boolean(busyKey)}
           onSend={() => { setError(undefined); void stop(); }}
           onCancel={close}
