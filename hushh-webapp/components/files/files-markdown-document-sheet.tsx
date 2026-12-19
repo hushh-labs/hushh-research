@@ -46,7 +46,6 @@ import { snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy";
 import type { FileEntry, WikiPageDetail } from "@/lib/files/service";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
-import type { CoreAgentMarkdownId } from "@/lib/pkm/agent-core-markdown-files";
 import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
 import { cn } from "@/lib/utils";
 import { copyToClipboard } from "@/lib/utils/clipboard";
@@ -60,7 +59,10 @@ export type MarkdownSheetMode = "preview" | "source" | "edit";
 export type FilesMarkdownDocumentTarget =
   | {
       kind: "core";
-      docId: CoreAgentMarkdownId;
+      /** A core file, or any page of the single memory.md such as `career.md`. */
+      docId: string;
+      /** Opens Source at this line (a search match). */
+      focusLine?: number;
       title: string;
       subtitle: string;
       markdown: string;
@@ -134,7 +136,7 @@ export function FilesMarkdownDocumentSheet({
   initialMode?: MarkdownSheetMode;
   onClose: () => void;
   onSaveCore?: (params: {
-    docId: CoreAgentMarkdownId;
+    docId: string;
     markdown: string;
     expectedStoredMarkdown: string;
     expectedPersisted: boolean;
@@ -159,9 +161,10 @@ export function FilesMarkdownDocumentSheet({
     target?.kind === "core" ||
     target?.kind === "wiki" ||
     (target?.kind === "file" && Boolean(onSaveFile) && isEditableTextFilename(target.entry.name));
+  const focusLine = target?.kind === "core" ? target.focusLine : undefined;
   const targetKey = target
     ? target.kind === "core"
-      ? `core:${target.docId}:${target.updatedAt ?? ""}`
+      ? `core:${target.docId}:${target.updatedAt ?? ""}:${focusLine ?? ""}`
       : target.kind === "wiki"
         ? `wiki:${target.page.pageId}:${target.page.revision}`
         : `file:${target.entry.id}:${target.entry.revision}`
@@ -188,7 +191,7 @@ export function FilesMarkdownDocumentSheet({
 
   useEffect(() => {
     if (!target) return;
-    setMode(editable ? initialMode : "preview");
+    setMode(focusLine ? "source" : editable ? initialMode : "preview");
     setSourceFilter("");
     setFindQuery("");
     setReplaceQuery("");
@@ -208,7 +211,7 @@ export function FilesMarkdownDocumentSheet({
       setDraftSummary("");
       setDraftBody(target.text);
     }
-  }, [targetKey, open, editable, initialMode, target]);
+  }, [targetKey, open, editable, initialMode, target, focusLine]);
 
   const dirty = useMemo(() => {
     if (!target) return false;
@@ -603,7 +606,15 @@ export function FilesMarkdownDocumentSheet({
                   <p className="py-2 text-muted-foreground">No matching lines.</p>
                 ) : (
                   sourceLines.map((row) => (
-                    <div key={row.number} className="grid grid-cols-[2.5rem_1fr] gap-3">
+                    <div
+                      key={row.number}
+                      ref={row.number === focusLine
+                        ? (node) => node?.scrollIntoView?.({ block: "center" })
+                        : undefined}
+                      data-focus-line={row.number === focusLine ? "true" : undefined}
+                      className={cn("grid grid-cols-[2.5rem_1fr] gap-3",
+                        row.number === focusLine && "rounded bg-[color:var(--app-accent-tint)]")}
+                    >
                       <span className="select-none text-right text-muted-foreground/60 tabular-nums">
                         {row.number}
                       </span>

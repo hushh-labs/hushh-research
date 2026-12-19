@@ -401,6 +401,8 @@ async def resolve_hussh_reference_attachment(
             _default_core_file_markdown,
             _extract_pkm_section,
             active_core_files_port,
+            is_single_memory,
+            single_memory_page,
         )
         from hushh_mcp.one_adk.owner_style import resolve_owner_style
 
@@ -409,6 +411,21 @@ async def resolve_hussh_reference_attachment(
         ).strip()
         content: str | None = None
         source = "default_template"
+        if is_single_memory(state_get):
+            # One memory.md: the page itself, never an older copy or a template.
+            raw = state_get("hussh:pkm_context") if callable(state_get) else None
+            packet = resolve_request_secret(raw, preserve_whitespace=True) if raw else ""
+            page = "soul.md" if ref_target == "style.md" else ref_target
+            return (
+                {
+                    "id": uri,
+                    "name": page,
+                    "mimeType": "text/markdown",
+                    "referenceKind": "core",
+                    "source": "consented_turn",
+                },
+                (single_memory_page(packet, page) or "This page is empty.").encode("utf-8"),
+            )
         port = active_core_files_port()
         if port is not None and resolved_owner and ref_target in _EDITABLE_CORE_FILES:
             content = await port.get_override(resolved_owner, ref_target)

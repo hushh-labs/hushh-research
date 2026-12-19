@@ -209,6 +209,7 @@ import {
 } from "@/components/one-location/redesign/live-share-status-card";
 import { SosPanel, type SosDispatchStatus } from "@/components/one-location/redesign/sos-panel";
 import { SmsContactsFlow } from "@/components/one-location/redesign/sms-contacts-flow";
+import { PlaceRatings } from "@/components/location/ratings/place-ratings";
 import { PlacesVisitedFlow } from "@/components/one-location/redesign/places-visited-flow";
 import { CheckInFlow } from "@/components/one-location/redesign/check-in-flow";
 import { SavedLocationsSection } from "@/components/one-location/saved-locations-section";
@@ -871,6 +872,7 @@ type FlowKind =
   | "sms-contacts"
   | "settings"
   | "places-visited"
+  | "ratings"
   | "active-shares"
   | "shared-with-me"
   | "needs-review";
@@ -932,6 +934,7 @@ const FLOW_TO_ACTION: Record<Exclude<FlowKind, "none">, string> = {
   "sms-contacts": "sms-contacts",
   settings: "settings",
   "places-visited": "places-visited",
+  ratings: "ratings",
   "active-shares": "active-shares",
   "shared-with-me": "shared-with-me",
   "needs-review": "needs-review",
@@ -1969,6 +1972,8 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
           />
         ) : flow === "places-visited" ? (
           <PlacesVisitedFlow />
+        ) : flow === "ratings" ? (
+          <PlaceRatings />
         ) : // Every FlowKind above is matched, and `none` never reaches here.
         // This used to fall through to the temporary-link screen, so any
         // flow slug nobody had wired up quietly rendered "Share outside your

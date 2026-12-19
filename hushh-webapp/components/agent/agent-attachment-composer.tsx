@@ -68,11 +68,16 @@ import { withUnlockedFilesConnection } from "@/lib/files/use-files-connection";
 import {
   CORE_AGENT_MARKDOWN_IDS,
   CORE_AGENT_MARKDOWN_META,
+  coreAgentMarkdownIds,
   defaultCoreAgentMarkdown,
   loadCoreAgentMarkdownFile,
   peekCoreAgentMarkdownFile,
   type CoreAgentMarkdownId,
 } from "@/lib/pkm/agent-core-markdown-files";
+import { memoryPageFilename, memoryPagePreview } from "@/lib/pkm/memory-pages";
+import { isMemoryV2CorePage } from "@/lib/pkm/memory-v2";
+import { useMemoryFormat } from "@/lib/pkm/use-memory-format";
+import { useMemoryPages } from "@/lib/pkm/use-memory-pages";
 import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { ApiService } from "@/lib/services/api-service";
 import {
@@ -178,6 +183,18 @@ export function AgentAttachmentLeadingControls({
   const [wikiView, setWikiView] = useState(false);
   const [wikiLoading, setWikiLoading] = useState(false);
   const [wikiPages, setWikiPages] = useState<WikiSummaryPage[]>([]);
+  const memoryFormat = useMemoryFormat(ownerId, Boolean(vaultKey && vaultOwnerToken));
+  const { pages: memoryPageList } = useMemoryPages({
+    userId: ownerId, vaultKey: vaultKey ?? null, vaultOwnerToken: vaultOwnerToken ?? null,
+    enabled: memoryFormat === "v2",
+  });
+  // Confidential Sandbox: pages of the one memory.md. The core files are listed above them.
+  const shownWikiPages: WikiSummaryPage[] = memoryFormat === "v2"
+    ? memoryPageList.filter((page) => !isMemoryV2CorePage(page.slug)).map((page) => ({
+        pageId: page.slug, title: page.title, folder: page.folder ?? "notes",
+        tldr: memoryPagePreview(page), revision: 1, updatedAt: 0,
+      }))
+    : wikiPages;
   const [wikiError, setWikiError] = useState<string | null>(null);
   const [wikiAttachingId, setWikiAttachingId] = useState<string | null>(null);
   const [submenuHistoryCount, setSubmenuHistoryCount] = useState(0);
@@ -363,6 +380,10 @@ export function AgentAttachmentLeadingControls({
     setWikiView(true);
     setSubmenuHistoryCount((count) => count + 1);
     setWikiError(null);
+    if (memoryFormat === "v2") {
+      setWikiLoading(false);
+      return;
+    }
     const cacheKey = ownerId ?? "default";
     const warm = typeof peekFilesWikiOverviewCache === "function"
       ? peekFilesWikiOverviewCache(cacheKey)
@@ -403,7 +424,7 @@ export function AgentAttachmentLeadingControls({
         setWikiLoading(false);
       }
     }
-  }, [ownerId, vaultKey, vaultOwnerToken]);
+  }, [ownerId, vaultKey, vaultOwnerToken, memoryFormat]);
 
   const openPersonalWikiBrowser = useCallback(async () => {
     if (disabled || atLimit || !ensureUnlocked()) return;
@@ -471,6 +492,17 @@ export function AgentAttachmentLeadingControls({
     const referenceUri = `hussh://wiki/${page.pageId}`;
     const referenceHref = `/one/files?folder=personal-wiki&page=${encodeURIComponent(page.pageId)}`;
     const cacheKey = ownerId ?? "default";
+    const memoryPage = memoryFormat === "v2" ? memoryPageList.find((item) => item.slug === page.pageId) : undefined;
+    if (memoryPage) {
+      const markdown = `${memoryPage.body}\n`;
+      onSelectOneFile({
+        fileId: referenceUri, name: memoryPageFilename(memoryPage), mimeType: "text/markdown",
+        byteSize: new TextEncoder().encode(markdown).byteLength, lane: "workspace", source: "one_files",
+        promoted: true, referenceUri, referenceHref, inlineText: markdown,
+      });
+      setMenuOpen(false);
+      return;
+    }
     const warm = typeof peekFilesWikiPageCache === "function"
       ? peekFilesWikiPageCache(cacheKey, page.pageId)
       : null;
@@ -533,7 +565,7 @@ export function AgentAttachmentLeadingControls({
     } finally {
       setWikiAttachingId(null);
     }
-  }, [atLimit, disabled, ensureUnlocked, onSelectOneFile, ownerId, vaultKey, vaultOwnerToken]);
+  }, [atLimit, disabled, ensureUnlocked, onSelectOneFile, ownerId, vaultKey, vaultOwnerToken, memoryFormat, memoryPageList]);
 
   const keyboardModuleRef = useRef<typeof import("@capacitor/keyboard") | null>(null);
   useEffect(() => {
@@ -784,7 +816,7 @@ export function AgentAttachmentLeadingControls({
         data-ui-role="grouped-card"
         className="max-h-[42dvh] divide-y divide-[color:var(--app-separator)] overflow-y-auto rounded-[16px] border border-[color:var(--app-glass-border)] bg-background/60 dark:bg-white/[0.04]"
       >
-        {CORE_AGENT_MARKDOWN_IDS.map((docId) => {
+        {coreAgentMarkdownIds(memoryFormat).map((docId) => {
           const meta = CORE_AGENT_MARKDOWN_META[docId];
           const busy = wikiAttachingId === docId;
           return (
@@ -816,12 +848,12 @@ export function AgentAttachmentLeadingControls({
           );
         })}
 
-        {wikiLoading ? (
+        {wikiLoading && memoryFormat !== "v2" ? (
           <div className="flex items-center justify-center gap-2 py-5 text-xs text-muted-foreground">
             <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
             <span>Loading wiki pages...</span>
           </div>
-        ) : wikiError ? (
+        ) : wikiError && memoryFormat !== "v2" ? (
           <div className="flex items-center justify-between gap-2 px-3 py-2.5 text-xs text-muted-foreground">
             <span className="min-w-0 flex-1">{wikiError}</span>
             <button
@@ -833,7 +865,7 @@ export function AgentAttachmentLeadingControls({
             </button>
           </div>
         ) : (
-          wikiPages.map((page) => {
+          shownWikiPages.map((page) => {
             const busy = wikiAttachingId === page.pageId;
             return (
               <button

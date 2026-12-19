@@ -87,6 +87,7 @@ from api.routes.one.pod_maintenance import (
     scheduled_router as pod_scheduled_maintenance_router,  # noqa: E402
 )
 from api.routes.one.pod_memory import router as pod_memory_router  # noqa: E402
+from api.routes.one.pod_memory_document import router as pod_memory_document_router
 from api.routes.one.pod_migration import router as pod_migration_router  # noqa: E402
 from api.routes.one.pod_pkm_preparation import router as pod_pkm_preparation_router
 from api.routes.one.pod_plaid_vault import router as pod_plaid_vault_router
@@ -213,6 +214,7 @@ _POD_ROUTERS = (
     pod_session_router,
     pod_circle_rules_router,
     pod_goals_plan_router,
+    pod_memory_document_router,
     pod_files_router,
     pod_scheduled_tasks_router,
     pod_commands_router,

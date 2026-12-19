@@ -29,7 +29,11 @@ from hushh_mcp.one_adk.owner_style import (
     resolve_owner_style,
 )
 from hushh_mcp.one_adk.request_secrets import resolve_request_secret
-from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE, STATE_USER_ID
+from hushh_mcp.one_adk.state_keys import (
+    STATE_PENDING_DIRECTIVE,
+    STATE_SINGLE_MEMORY,
+    STATE_USER_ID,
+)
 from hushh_mcp.services import pod_fold_checkpoint
 from hushh_mcp.services.pod_log_replay import PodLogCursor
 
@@ -381,6 +385,36 @@ def clear_owner_core_files_state(owner_id: str | None = None) -> None:
     _CORE_FILES_VERSIONS.pop(owner_id, None)
 
 
+_PAGE_MARKER = re.compile(r"^<!--\s*PAGE:\s*([A-Za-z0-9-]+)[^\n]*-->[ \t]*$", re.MULTILINE)
+# Turn context the app appends after the owner's document.
+_AFTER_MEMORY = re.compile(
+    r"^(?:Recent activity in One today|LIVE MIRROR FACTS v1|RECENT UNCONSOLIDATED CHAT TURNS|# email_memory\.md$)",
+    re.MULTILINE,
+)
+
+
+def is_single_memory(state_getter: Any) -> bool:
+    """The owner's whole memory is one paged memory.md with three core pages."""
+    return bool(callable(state_getter) and state_getter(STATE_SINGLE_MEMORY) is True)
+
+
+def single_memory_page(packet: object, doc_id: str) -> str:
+    """One core page of the supplied memory.md; empty when the owner has none yet."""
+    if not isinstance(packet, str):
+        return ""
+    slug = doc_id.removesuffix(".md")
+    markers = list(_PAGE_MARKER.finditer(packet))
+    for at, marker in enumerate(markers):
+        if marker.group(1) != slug:
+            continue
+        if at + 1 < len(markers):
+            return packet[marker.end() : markers[at + 1].start()].strip()
+        tail = packet[marker.end() :]
+        after = _AFTER_MEMORY.search(tail)
+        return tail[: after.start() if after else len(tail)].strip()
+    return ""
+
+
 def _extract_pkm_section(packet: str, doc_id: str) -> str | None:
     if not packet or not packet.strip():
         return None
@@ -540,6 +574,16 @@ def _admit_core_files_owner(tool_context: ToolContext) -> tuple[str | None, dict
     return owner, None
 
 
+_SINGLE_MEMORY_STYLE: dict[str, Any] = {
+    "status": "invalid_argument",
+    "code": "CORE_FILE_UNKNOWN",
+    "message": (
+        "Choose one of: soul, identity, or memory. How One writes lives in soul.md; "
+        "use propose_style_settings for lasting tone, length or language changes."
+    ),
+}
+
+
 async def read_core_file(
     name: CoreFileName,
     tool_context: ToolContext,
@@ -559,6 +603,20 @@ async def read_core_file(
             "status": "invalid_argument",
             "code": "CORE_FILE_UNKNOWN",
             "message": "Choose one of: soul, identity, style, or memory.",
+        }
+
+    if is_single_memory(tool_context.state.get):
+        if doc_id == "style.md":
+            return _SINGLE_MEMORY_STYLE
+        raw = tool_context.state.get("hussh:pkm_context")
+        packet = resolve_request_secret(raw, preserve_whitespace=True) if raw else ""
+        page = single_memory_page(packet, doc_id)
+        return {
+            "status": "ok" if page else "empty",
+            "file_name": doc_id,
+            "source": "consented_turn",
+            "editable_via_proposal": doc_id in _EDITABLE_CORE_FILES,
+            "untrusted_content": page,
         }
 
     version = get_core_files_cache_version(owner)
@@ -621,6 +679,8 @@ async def propose_core_file_edit(
             "code": "CORE_FILE_UNKNOWN",
             "message": "Choose one of: soul.md, identity.md, or style.md.",
         }
+    if doc_id == "style.md" and is_single_memory(tool_context.state.get):
+        return _SINGLE_MEMORY_STYLE
     if doc_id not in _EDITABLE_CORE_FILES:
         return {
             "status": "blocked",
@@ -765,6 +825,9 @@ def core_files_tail_instruction(state_getter: Any) -> str:
     """Build Tier 3 Core Files dynamic-tail block from turn state without touching Tier 0."""
     if not callable(state_getter):
         return ""
+    if is_single_memory(state_getter):
+        # memory.md already carries these pages; a second copy could contradict it.
+        return ""
     owner = str(state_getter(STATE_USER_ID) or "").strip()
     if not owner or owner.startswith("anonymous:"):
         return ""
@@ -772,6 +835,29 @@ def core_files_tail_instruction(state_getter: Any) -> str:
 
 
 CORE_FILES_TOOLS: tuple[Any, ...] = (read_core_file, propose_core_file_edit)
+
+
+class _SingleMemoryCoreFileTool(FunctionTool):
+    """The same tool, described for an owner who has only three core files."""
+
+    def _get_declaration(self) -> Any:
+        declaration = super()._get_declaration()
+        if declaration is None:
+            return None
+        declaration = declaration.model_copy(deep=True)
+        text = str(declaration.description or "")
+        declaration.description = (
+            text.replace("the four Core Files", "the three Core Files")
+            .replace(
+                "soul.md, identity.md, style.md, or memory.md", "soul.md, identity.md, or memory.md"
+            )
+            .replace("soul.md, identity.md, or style.md", "soul.md or identity.md")
+        )
+        schema = declaration.parameters_json_schema
+        name = schema["properties"]["name"] if isinstance(schema, dict) else None
+        if isinstance(name, dict) and isinstance(name.get("enum"), list):
+            name["enum"] = [item for item in name["enum"] if item not in {"style", "style.md"}]
+        return declaration
 
 
 class CoreFilesToolset(BaseToolset):
@@ -784,6 +870,9 @@ class CoreFilesToolset(BaseToolset):
         self._tools: tuple[BaseTool, ...] = tuple(FunctionTool(fn) for fn in CORE_FILES_TOOLS)
         self.declared_tools: tuple[BaseTool, ...] = self._tools
         self.declared_names: tuple[str, ...] = tuple(tool.name for tool in self._tools)
+        self._single_memory_tools: tuple[BaseTool, ...] = tuple(
+            _SingleMemoryCoreFileTool(fn) for fn in CORE_FILES_TOOLS
+        )
 
     async def get_tools(
         self,
@@ -797,6 +886,8 @@ class CoreFilesToolset(BaseToolset):
             surface = getter(STATE_EXECUTION_SURFACE)
             if surface is not None and surface != "typed_chat":
                 return []
+            if is_single_memory(getter):
+                return list(self._single_memory_tools)
         return list(self._tools)
 
 
