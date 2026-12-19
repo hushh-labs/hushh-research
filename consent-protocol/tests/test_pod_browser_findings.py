@@ -413,3 +413,26 @@ async def test_task_list_marks_an_undelivered_result_for_the_hidden_continuation
     [delivered] = await f.runtime.list_tasks(f.owner)
     assert delivered.findings_pending is False
     await f.runtime.drain()
+
+
+def test_idle_closed_reason_uses_plain_recovery_copy():
+    from hushh_mcp.services.pod_browser.task_contracts import (
+        BrowserCapability,
+        BrowserTaskSnapshot,
+    )
+    from hushh_mcp.services.pod_browser.task_findings import plain_reason
+    from tests.helpers.pod_browser import binding
+
+    snap = BrowserTaskSnapshot(
+        binding=binding(),
+        phase="unavailable",
+        control_owner="stopped",
+        control_epoch=1,
+        next_sequence=1,
+        revision=1,
+        capability=BrowserCapability(available=True, code="BROWSER_QUALIFIED"),
+        code="BROWSER_IDLE_CLOSED",
+    )
+    reason = plain_reason(snap)
+    assert reason == "This session timed out. Continue where you left off."
+    assert "idle for too long" not in reason.lower()

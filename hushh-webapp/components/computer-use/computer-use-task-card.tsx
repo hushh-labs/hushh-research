@@ -331,6 +331,9 @@ export function ComputerUseTaskCard({
         interactiveSession ||
         (!sawAgentControl && snapshot.code !== "BROWSER_AGENT_HALTED")),
   );
+  const isTimedOut =
+    snapshot?.code === "BROWSER_IDLE_CLOSED" ||
+    snapshot?.code === "BROWSER_AUTHORIZATION_EXPIRED";
   const headerTitle =
     snapshot?.phase === "running"
       ? "Browser · Working"
@@ -339,7 +342,9 @@ export function ComputerUseTaskCard({
         : snapshot?.phase === "outcome_uncertain"
           ? "Browser · Needs review"
           : snapshot?.phase === "unavailable"
-            ? "Browser · Stopped"
+            ? isTimedOut
+              ? "Browser · Timed out"
+              : "Browser · Stopped"
             : interactiveReady
               ? "Browser · Ready"
               : snapshot?.code === "BROWSER_AGENT_HALTED" || snapshot?.controlOwner === "owner"
@@ -371,21 +376,22 @@ export function ComputerUseTaskCard({
             : snapshot?.code === "BROWSER_TIME_LIMIT"
               ? "Reached the 15-minute limit for one browser task. Start a new task to continue."
             : snapshot?.code === "BROWSER_AUTHORIZATION_EXPIRED" || snapshot?.code === "BROWSER_IDLE_CLOSED"
-              ? "This browser session timed out for safety. Launch browser to start a fresh one."
+              ? "This session timed out. Continue where you left off."
               : snapshot?.code === "BROWSER_SCREEN_PROCESSING_REFUSED" || snapshot?.code === "BROWSER_DESTINATION_REFUSED"
                 ? "That destination was blocked by your browser access boundary. Approve the site or start a fresh task."
                 : null;
   const message = state.verified === false && !state.pending ? "Couldn’t reach the browser. Check again to reconnect."
     : !state.verified ? "Checking browser availability…"
-    : snapshot?.credentialEntryActive ? "Signing in privately. AI screen viewing is paused."
+    : snapshot?.credentialEntryActive ? "Signing in. One pauses while you sign in."
     : snapshot?.code === "BROWSER_CREDENTIAL_SUBMITTED" ? "Sign-in submitted. Checking the website…"
     : snapshot?.code === "BROWSER_MODEL_RATE_LIMITED" ? "Your AI is busy. Try this task again later."
     : snapshot?.code === "BROWSER_WAITING_FOR_WORKER" ? "Waiting for current background work to finish…"
     : snapshot?.code === "BROWSER_DOWNLOAD_READY" ? "Download ready to save."
     : snapshot?.phase === "needs_owner" && stopReasonCopy ? stopReasonCopy
     : interactiveReady ? "Browser ready. Browse directly here or tell One what to do in chat."
-    : snapshot?.code === "BROWSER_AGENT_HALTED" ? "Paused on this page. Sign in privately, reply in chat to guide One, or resume."
+    : snapshot?.code === "BROWSER_AGENT_HALTED" ? "Paused on this page. Sign in, reply in chat to guide One, or resume."
     : snapshot?.controlOwner === "owner" ? "You’re in control. Agent paused."
+    : isTimedOut && stopReasonCopy ? stopReasonCopy
     : snapshot?.phase === "unavailable" && snapshot.capability === "ready"
       ? (snapshot.summary || stopReasonCopy || "This browser session stopped unexpectedly. Launch browser to start a fresh one.")
     : snapshot ? PHASE_COPY[snapshot.phase] : "Checking browser availability…";
@@ -459,7 +465,21 @@ export function ComputerUseTaskCard({
           disabled={state.pending}
           onClick={onLaunchBrowser}
         >
-          Launch browser
+          {isTimedOut ? "Continue session" : "Launch browser"}
+        </ShellActionSurface>
+      ) : isTimedOut ? (
+        <ShellActionSurface
+          variant="pill"
+          className={COMPACT_BROWSER_ACTION_CLASS}
+          contentClassName="gap-1.5 sm:gap-1.5"
+          disabled={state.pending}
+          onClick={() => {
+            void controller
+              .refresh()
+              .catch(() => morphyToast.error("Browser is unavailable. Try again in a moment."));
+          }}
+        >
+          Continue session
         </ShellActionSurface>
       ) : (
         <>
@@ -516,7 +536,7 @@ export function ComputerUseTaskCard({
         </>
       )}
     </div>
-  ), [canHaltInPlace, control, controller, interactiveReady, isTerminal, onLaunchBrowser, snapshot, state.pending, state.verified, usable]);
+  ), [canHaltInPlace, control, controller, interactiveReady, isTerminal, isTimedOut, onLaunchBrowser, snapshot, state.pending, state.verified, usable]);
 
   const loginCaptureNode = useMemo(
     () =>
@@ -768,7 +788,7 @@ export function ComputerUseTaskCard({
               disabled={state.pending}
               onClick={onLaunchBrowser}
             >
-              Launch browser
+              {isTimedOut ? "Continue session" : "Launch browser"}
             </ShellActionSurface>
             {onDismiss && !snapshot?.loginCapture ? (
               <ShellActionSurface
@@ -783,6 +803,21 @@ export function ComputerUseTaskCard({
               </ShellActionSurface>
             ) : null}
           </>
+        ) : isTimedOut ? (
+          <ShellActionSurface
+            variant="pill"
+            data-testid="browser-continue-session"
+            className={COMPACT_BROWSER_ACTION_CLASS}
+            contentClassName="gap-1.5 sm:gap-1.5"
+            disabled={state.pending}
+            onClick={() => {
+              void controller
+                .refresh()
+                .catch(() => morphyToast.error("Browser is unavailable. Try again in a moment."));
+            }}
+          >
+            Continue session
+          </ShellActionSurface>
         ) : (
           <ShellActionSurface variant="pill" className={COMPACT_BROWSER_ACTION_CLASS} contentClassName="gap-1.5 sm:gap-1.5" disabled={!canPreview}
             onClick={() => setOpen(true)} aria-expanded={open}>
@@ -809,10 +844,10 @@ export function ComputerUseTaskCard({
             <Lock className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
             <div className="min-w-0">
               <p className="text-[12.5px] font-medium leading-tight text-foreground">
-                {verifiedDomain ? `Waiting on ${verifiedDomain}` : "Protected sign-in or confirmation"}
+                {verifiedDomain ? `Waiting on ${verifiedDomain}` : "Sign in to continue"}
               </p>
               <p className="mt-0.5 text-[11.5px] leading-snug text-muted-foreground">
-                Model screen viewing stays off while you take control.
+                One pauses while you sign in.
               </p>
             </div>
           </div>
@@ -827,7 +862,7 @@ export function ComputerUseTaskCard({
                 control("takeover");
               }}
             >
-              Sign in privately
+              Sign in
             </ShellActionSurface>
           ) : null}
           {snapshot.savedLoginsAvailable && snapshot.credentialRequest ? (
