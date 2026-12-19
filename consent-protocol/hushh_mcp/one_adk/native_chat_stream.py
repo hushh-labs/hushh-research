@@ -293,10 +293,12 @@ async def native_chat_frames(
             is_terminal=lambda frame: frame.startswith(
                 (b"event: done\n", b"event: review\n", b"event: error\n")
             ),
+            is_settling=lambda frame: frame.startswith(b"event: settling\n"),
             busy_frame=lambda: _BUSY,
             error_frame=_exception_frame,
             transport=NATIVE_CHAT_TRANSPORT,
             restart_frame=lambda: SERVER_RESTARTING_NATIVE_FRAME,
+            stop_frame=lambda: _FINISHED,
         )
     ) as stream:
         async for frame in stream:

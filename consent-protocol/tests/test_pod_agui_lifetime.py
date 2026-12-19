@@ -174,15 +174,18 @@ async def test_stop_during_preparation_is_owner_bound_and_prevents_dispatch(monk
     async def read():
         return [frame async for frame in pod_chat_events(agent, _owner_input(), owner_id=USER_ID)]
 
+    from hushh_mcp.one_adk import pod_chat_transport as transport
+
+    monkeypatch.setattr(transport, "_STOP_SETTLE_TIMEOUT_SECONDS", 0.02)
     reader = asyncio.create_task(read())
     await asyncio.wait_for(prepared.wait(), 1)
     assert await pod_agent_chat.stop_agent_turn(
         THREAD_ID, owner=SimpleNamespace(owner="other")
-    ) == {"stopped": False, "returned": []}
+    ) == {"stopped": False, "returned": [], "reason": "not_owner"}
     assert not reader.done()
     assert await pod_agent_chat.stop_agent_turn(
         THREAD_ID, owner=SimpleNamespace(owner=USER_ID)
-    ) == {"stopped": True, "returned": []}
+    ) == {"stopped": True, "returned": [], "reason": "cancelled"}
     await asyncio.sleep(0)
     assert (await admission.status(incarnation="synthetic"))["activeWork"] == 1
     release.set()
