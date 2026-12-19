@@ -61,7 +61,7 @@ _DEFAULT_STORE_FACTORY: Callable[[], Any] | None = None
 _DEFAULT_REGISTRY_FACTORY: Callable[[], Any] | None = None
 _STORE_CACHE_LOCK = threading.Lock()
 _CACHED_GCS_STORE: tuple[tuple[str, str], GcsObjectStore] | None = None
-_READ_ADMISSION_TTL_S = 5.0
+_READ_ADMISSION_TTL_S = 0.0
 _READ_ADMISSION_CACHE: dict[tuple[str, str, int], float] = {}
 
 
@@ -152,7 +152,7 @@ async def _authorize_gateway_request(
 
     cache_key = (owner_id, hushh_id, token_epoch)
     now_mono = time.monotonic()
-    if allow_cached_admission and _DEFAULT_REGISTRY_FACTORY is None:
+    if allow_cached_admission and _READ_ADMISSION_TTL_S > 0.0 and _DEFAULT_REGISTRY_FACTORY is None:
         cached_until = _READ_ADMISSION_CACHE.get(cache_key, 0.0)
         if cached_until > now_mono:
             return clean_path, claims
@@ -179,7 +179,7 @@ async def _authorize_gateway_request(
         _READ_ADMISSION_CACHE.pop(cache_key, None)
         return Response(status_code=403, content=b"stale placement epoch")
 
-    if _DEFAULT_REGISTRY_FACTORY is None:
+    if _READ_ADMISSION_TTL_S > 0.0 and _DEFAULT_REGISTRY_FACTORY is None:
         if len(_READ_ADMISSION_CACHE) > 2048:
             _READ_ADMISSION_CACHE.clear()
         _READ_ADMISSION_CACHE[cache_key] = now_mono + _READ_ADMISSION_TTL_S
