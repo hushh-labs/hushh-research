@@ -1,0 +1,293 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Hussh
+"""The pod's sealed copy of the owner's one memory.md, and the turns that use it."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+from hushh_mcp.one_adk import pod_chat_memory, prompt_kernel
+from hushh_mcp.one_adk.state_keys import STATE_SINGLE_MEMORY
+from hushh_mcp.services import pod_memory_document as store
+from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog, PodLogFenced
+from hushh_mcp.services.pod_config import record_pod_config
+
+OWNER = {"hushh_id": "hid-1", "owner_user_id": "owner-1"}
+DOCUMENT = (
+    "<!-- PAGE: memory | updated: 2026-12-19 -->\n# memory.md\n- Likes tea\n\n"
+    "<!-- PAGE: identity -->\n# identity.md\n\n<!-- PAGE: soul -->\n# soul.md\n"
+)
+EARLY, LATE = "2026-01-19T10:00:00.000Z", "2026-01-19T11:00:00.000Z"
+
+
+@pytest.fixture
+def log(tmp_path):
+    return PodCommitLog(LocalObjectStore(str(tmp_path)), b"k" * 32, owner_id="hid-1")
+
+
+async def _save(log, markdown=DOCUMENT, updated_at=EARLY, **owner):
+    return await store.write_memory_document(
+        log, **{**OWNER, **owner}, markdown=markdown, updated_at=updated_at
+    )
+
+
+@pytest.mark.asyncio
+async def test_copy_is_sealed_replaced_in_place_and_never_goes_back(log, tmp_path):
+    assert await store.read_memory_document(log, **OWNER) is None
+    assert await _save(log)
+    assert (await store.read_memory_document(log, **OWNER)).markdown == DOCUMENT
+    stored = b"".join(path.read_bytes() for path in tmp_path.rglob("*") if path.is_file())
+    assert b"Likes tea" not in stored
+
+    newer = DOCUMENT.replace("tea", "coffee")
+    assert await _save(log, newer, LATE)
+    assert not await _save(log)  # a late, older save
+    assert (await store.read_memory_document(log, **OWNER)).markdown == newer
+    assert await _save(log, None, "2026-01-19T12:00:00Z")
+    cleared = await store.read_memory_document(log, **OWNER)
+    assert cleared is not None and cleared.markdown is None
+
+
+@pytest.mark.asyncio
+async def test_damaged_or_foreign_copy_gives_no_text_and_can_be_saved_again(log):
+    await log.object_store.put(store.MEMORY_DOCUMENT_KEY, b"x" * 64)
+    assert (await store.read_memory_document(log, **OWNER)).markdown is None
+    assert await _save(log)
+    other = await store.read_memory_document(log, hushh_id="hid-1", owner_user_id="someone-else")
+    assert other.markdown is None
+    with pytest.raises(store.MemoryDocumentRefused, match="OWNER_MISMATCH"):
+        await store.read_memory_document(log, hushh_id="hid-2", owner_user_id="owner-1")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "markdown",
+    ["- an unpaged note", DOCUMENT + "x" * 96_000],
+)
+async def test_invalid_documents_are_refused(log, markdown):
+    with pytest.raises(store.MemoryDocumentRefused):
+        await _save(log, markdown)
+    assert await store.read_memory_document(log, **OWNER) is None
+
+
+@pytest.mark.asyncio
+async def test_a_secret_is_masked_and_never_costs_the_owner_the_whole_copy(log):
+    # A real (Luhn-valid) test card is hidden; an ordinary 16-digit reference stays.
+    text = DOCUMENT + "\n- Card 4242 4242 4242 4242\n- Airline reference 1234567890123456\n"
+    assert await _save(log, text)
+    copy = (await store.read_memory_document(log, **OWNER)).markdown
+    assert "4242 4242" not in copy and "- Card [hidden]" in copy
+    assert "1234567890123456" in copy and "Likes tea" in copy
+
+
+@pytest.mark.asyncio
+async def test_a_wrong_device_clock_cannot_block_later_saves(log):
+    assert await _save(log, updated_at="2099-01-01T00:00:00Z")
+    stored = await store.read_memory_document(log, **OWNER)
+    assert not stored.updated_at.startswith("2099")
+    assert await _save(log, None, "2099-01-02T00:00:00Z")
+    assert (await store.read_memory_document(log, **OWNER)).markdown is None
+
+
+@pytest.mark.asyncio
+async def test_saving_the_same_text_again_still_moves_its_date(log):
+    await _save(log, updated_at=EARLY)
+    await _save(log, updated_at=LATE)
+    late_arrival = DOCUMENT.replace("tea", "old")
+    assert not await _save(log, late_arrival, "2026-01-19T10:30:00Z")
+    assert (await store.read_memory_document(log, **OWNER)).markdown == DOCUMENT
+
+
+def test_voice_gets_whole_pages_and_is_told_what_is_missing():
+    assert store.memory_excerpt(DOCUMENT, 20_000) == DOCUMENT
+    long = DOCUMENT.replace("- Likes tea", "- Likes tea\n" + "- filler\n" * 400)
+    long += "\n<!-- PAGE: travel | folder: lifestyle -->\n# Travel\n" + "- trip\n" * 400
+    excerpt = store.memory_excerpt(long, 2_000)
+    assert len(excerpt) < 2_200
+    assert "# identity.md" in excerpt and "# soul.md" in excerpt and "Likes tea" in excerpt
+    assert excerpt.endswith("(Pages not supplied in full here: memory, travel)")
+
+
+@pytest.mark.asyncio
+async def test_erasure_overwrites_the_stored_copy(log):
+    from hushh_mcp.services.pod_crypto_erase import ERASED_PROJECTION, _close_fences
+
+    await record_pod_config(log, hushh_id="hid-1", changes={"background_prep_enabled": True})
+    await _save(log)
+    await log.fence_for_erasure(owner_id="hid-1", attempt_id="attempt-1")
+    await _close_fences(log.object_store)
+    assert await log.object_store.get(store.MEMORY_DOCUMENT_KEY) == ERASED_PROJECTION
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "changes", [{"session_only_lockdown": True}, {"background_prep_enabled": False}]
+)
+async def test_background_reads_follow_the_owners_policy(log, changes):
+    await record_pod_config(log, hushh_id="hid-1", changes={"background_prep_enabled": True})
+    await _save(log)
+    allowed = await store.read_memory_document(log, **OWNER, background=True)
+    assert allowed.markdown == DOCUMENT
+    await record_pod_config(log, hushh_id="hid-1", changes=changes)
+    blocked = await store.read_memory_document(log, **OWNER, background=True)
+    assert blocked is not None and blocked.markdown is None
+
+
+@pytest.mark.asyncio
+async def test_erasure_closes_the_copy(log):
+    await record_pod_config(log, hushh_id="hid-1", changes={"background_prep_enabled": True})
+    await _save(log)
+    await log.fence_for_erasure(owner_id="hid-1", attempt_id="attempt-1")
+    with pytest.raises(PodLogFenced):
+        await store.read_memory_document(log, **OWNER)
+    with pytest.raises(PodLogFenced):
+        await _save(log, updated_at=LATE)
+
+
+@pytest.mark.asyncio
+async def test_route_needs_the_owner_and_reports_refusals(log, monkeypatch):
+    from api.routes.one import pod_memory_document as route
+
+    admit = AsyncMock(return_value="owner-1")
+    monkeypatch.setattr(route, "_admit_owner", admit)
+    monkeypatch.setattr(route, "_log", lambda: log)
+    monkeypatch.setattr(route, "_hushh_id", lambda: "hid-1")
+
+    def request(markdown):
+        return route.MemoryDocumentRequest(markdown=markdown, updatedAt=EARLY)
+
+    assert await route.put_memory_document(request(DOCUMENT), None, "Bearer s") == {"stored": True}
+    assert admit.await_args.kwargs == {"scope": route.SCOPE_POD_CONFIG, "held": True}
+    refused = await route.put_memory_document(request("no pages"), None, "Bearer s")
+    assert refused.status_code == 422
+
+
+def _context():
+    return SimpleNamespace(owner="owner-1", hushh_id="hid-1", require_access=AsyncMock())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("provider", "summarizes"), [("gemini", True), ("puppy", False)])
+async def test_single_memory_turn_reads_and_writes_no_other_memory(
+    monkeypatch, provider, summarizes
+):
+    from hushh_mcp.one_adk import rolling_horizon
+    from hushh_mcp.one_adk.chat_memory import is_shared_chat
+
+    digest = AsyncMock(return_value=True)
+    monkeypatch.setattr(rolling_horizon, "persist_rolling_horizon_post_turn", digest)
+    context = _context()
+    context.sessions = object()
+    memory, prepare = await pod_chat_memory.build_memory_hooks(
+        context, owner_model=None, provider=provider, model="m", single_memory=True
+    )
+    assert memory.service is None and memory.wiki_library is None
+    turn = SimpleNamespace(
+        thread_id="chat-1",
+        state={"hussh:memory_available": True, "temp:hussh:wiki_hot_digest": "old wiki"},
+    )
+    await prepare(turn)
+    assert turn.state["hussh:memory_available"] is False
+    assert turn.state["temp:hussh:wiki_hot_digest"] == ""
+    assert is_shared_chat(turn.state) is summarizes
+    assert await memory.commit(turn) is False
+    assert digest.await_count == (0 if summarizes else 1)
+
+
+def test_wiki_rules_leave_the_prompt_for_single_memory_turns(monkeypatch):
+    monkeypatch.setattr(prompt_kernel, "pod_files_wiki_enabled", lambda: True)
+    assert prompt_kernel._wiki_tools_ready({}.get)
+    assert not prompt_kernel._wiki_tools_ready({STATE_SINGLE_MEMORY: True}.get)
+
+
+def test_single_memory_roster_has_no_other_recall_tools(monkeypatch):
+    from hushh_mcp.one_adk import agent_tree
+
+    monkeypatch.setattr(agent_tree, "pod_mode", lambda: True)
+    monkeypatch.setenv("POD_FILES_ENABLED", "true")
+    recall = {"load_memory", "search_wiki", "read_wiki_page", "trace_claim"}
+    recall.add("optimize_personal_memory")
+
+    def names(**options):
+        tools = agent_tree._one_roster_tools(memory_available=True, **options)
+        return {getattr(tool, "name", None) or getattr(tool, "__name__", "") for tool in tools}
+
+    before, after = names(), names(single_memory=True)
+    assert recall <= before
+    assert before - after == recall
+
+
+PAGED = (
+    "<!-- PAGE: memory -->\n# memory.md\n\n- Likes tea\n\n"
+    "<!-- PAGE: identity | updated: 2026-12-19 | owner -->\n# identity.md\n\n- Legal name: Asha Rao\n\n"
+    "<!-- PAGE: soul -->\n# soul.md\n\n- Tone: Direct\n\n"
+    "RECENT UNCONSOLIDATED CHAT TURNS (owner-authored)\n- user: hello\n\n"
+    "Recent activity in One today (seen on this device)\n09:15 Opened Files"
+)
+
+
+def _typed_turn(**state):
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+    from hushh_mcp.one_adk.state_keys import STATE_USER_ID
+
+    values = {
+        STATE_USER_ID: "owner-1",
+        STATE_EXECUTION_SURFACE: "typed_chat",
+        STATE_SINGLE_MEMORY: True,
+        "hussh:pkm_context": PAGED,
+        **state,
+    }
+    return SimpleNamespace(state=values, user_id="owner-1")
+
+
+@pytest.mark.asyncio
+async def test_core_files_are_the_pages_of_the_one_memory(monkeypatch):
+    from hushh_mcp.one_adk import core_files_tools as tools
+
+    monkeypatch.setattr(tools, "resolve_request_secret", lambda value, **_: value)
+    # An older saved copy must not win over, or sit beside, memory.md.
+    monkeypatch.setitem(tools._CORE_FILES_OVERRIDES, "owner-1", {"identity.md": "Old Name"})
+    turn = _typed_turn()
+    identity = await tools.read_core_file("identity", turn)
+    assert identity["untrusted_content"] == "# identity.md\n\n- Legal name: Asha Rao"
+    soul = await tools.read_core_file("soul", turn)
+    assert soul["untrusted_content"] == "# soul.md\n\n- Tone: Direct"
+    assert tools.core_files_tail_instruction(turn.state.get) == ""
+    locked = await tools.read_core_file("identity", _typed_turn(**{"hussh:pkm_context": None}))
+    assert locked["status"] == "empty" and locked["untrusted_content"] == ""
+
+
+@pytest.mark.asyncio
+async def test_style_md_is_gone_for_single_memory_only():
+    from hushh_mcp.one_adk import core_files_tools as tools
+
+    turn = _typed_turn()
+    assert (await tools.read_core_file("style", turn))["status"] == "invalid_argument"
+    proposal = await tools.propose_core_file_edit("style", "- Tone: Warm", "Warmer", turn)
+    assert proposal["status"] == "invalid_argument"
+
+    def declared(single):
+        state = {**turn.state, STATE_SINGLE_MEMORY: single}
+        return tools.CoreFilesToolset().get_tools(SimpleNamespace(state=state))
+
+    single = [tool._get_declaration().model_dump_json() for tool in await declared(True)]
+    other = [tool._get_declaration().model_dump_json() for tool in await declared(False)]
+    assert len(single) == 2 and not any(
+        "style" in text.replace("style settings", "") for text in single
+    )
+    assert all("style.md" in text for text in other)
+
+
+def test_single_memory_prompt_names_three_core_pages_and_puts_the_document_first():
+    from hushh_mcp.one_adk import agent_tree
+
+    def prompt(**state):
+        return agent_tree._one_runtime_instruction(_typed_turn(**state))
+
+    text = prompt()
+    assert "The document is the current truth" in text
+    assert "style.md" not in text and "Personal Wiki" not in text.split("MEMORY: ")[1][:900]
+    assert "CORE FILES AND PERSONAL WIKI" in prompt(**{STATE_SINGLE_MEMORY: False})
