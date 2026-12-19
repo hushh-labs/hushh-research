@@ -728,8 +728,11 @@ async def test_pr2b_sentinel_context_cache_consent_safe_compaction_and_stub_reti
     root = LlmAgent(name="one", model="gemini-2.5-flash", instruction="Test root")
     app = chat_adk_app.build_native_visual_chat_app(root, app_name="one")
 
+    from hushh_mcp.one_adk.agui_turn_timing import ToolOutcomeTelemetryPlugin
+
     plugin_types = [type(p) for p in app.plugins]
     assert plugin_types == [
+        ToolOutcomeTelemetryPlugin,
         SafeSchemaRetryToolPlugin,
         PodMultimodalAttachmentPlugin,
     ]
