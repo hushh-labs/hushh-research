@@ -103,6 +103,38 @@ it("reads legacy PKM history and keeps only the latest new result on this device
   }
 });
 
+it("#10926: reads the latest saved decision per ticker from this device only, never the network", async () => {
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  vi.stubGlobal("crypto", webcrypto);
+  const bytes = new TextEncoder().encode("");
+  vi.stubGlobal("Uint8Array", bytes.constructor);
+  vi.stubGlobal("ArrayBuffer", bytes.buffer.constructor);
+  try {
+    const { CacheSyncService } = await import("@/lib/cache/cache-sync-service");
+    const owner = { userId: "holding-decision-owner", vaultKey: "cd".repeat(32) };
+    pkm.load.mockClear();
+    await expect(KaiHistoryService.getLocalLatestDecisions(owner)).resolves.toEqual({});
+    const stale = entry({ ticker: "META", decision: "sell", final_statement: "Old view.", raw_card: { debate_run_id: "old" } });
+    CacheSyncService.onAnalysisHistoryStored(owner.userId, { META: [stale] });
+    const fresh = entry({
+      ticker: "META", decision: "buy", final_statement: "Add on weakness.",
+      timestamp: "2026-12-16T12:00:00.000Z", raw_card: { debate_run_id: "fresh" },
+    });
+    await expect(KaiHistoryService.saveAnalysis({ ...owner, entry: fresh, isCurrent: () => true })).resolves.toBe(true);
+
+    await expect(KaiHistoryService.getLocalLatestDecisions(owner)).resolves.toEqual({
+      META: { decision: "buy", summary: "Add on weakness.", timestamp: "2026-12-16T12:00:00.000Z" },
+    });
+    // Another vault key cannot read this device history; only the in-memory snapshot remains.
+    await expect(KaiHistoryService.getLocalLatestDecisions({ ...owner, vaultKey: "de".repeat(32) })).resolves.toEqual({
+      META: { decision: "sell", summary: "Old view.", timestamp: stale.timestamp },
+    });
+    expect(pkm.load).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 describe("analysis history storage shape", () => {
   it("keeps replay text without duplicating decision metrics into the transcript", () => {
     const compacted = compactAnalysisHistoryEntryForStorage(

@@ -441,9 +441,13 @@ class GoogleConnectionService:
                 error_payload = response.json()
             except ValueError:
                 error_payload = {}
-            if (
-                isinstance(error_payload, dict)
-                and _clean(error_payload.get("error")) == "invalid_grant"
+            oauth_error = (
+                _clean(error_payload.get("error")) if isinstance(error_payload, dict) else ""
+            )
+            # A refresh token revoked, expired or minted for another OAuth client
+            # can only be fixed by reconnecting (same rule as pod_google_oauth._grant).
+            if oauth_error == "invalid_grant" or (
+                oauth_error == "unauthorized_client" and data.get("grant_type") == "refresh_token"
             ):
                 raise GoogleConnectionError(
                     "Google connection needs reauthorization", status_code=401

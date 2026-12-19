@@ -1212,6 +1212,52 @@ def test_saved_goal_view_guidance_travels_with_the_chat_tool(monkeypatch):
         assert review("goal", "view", tool_context=context) == {"status": "invalid_proposal"}
 
 
+def test_schedule_review_truth_rule_reaches_typed_chat_in_every_environment(monkeypatch):
+    """#10928: UAT One told the owner to tap a card that never rendered, then looped.
+
+    The Dev-only goal conversation gate stays as it is. The schedule review rule
+    (never point at a card, re-propose when the owner confirms in words) is a
+    truthfulness invariant, so it reaches typed Chat on every environment.
+    """
+    from hushh_mcp.one_adk import agent_tree
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+    from hushh_mcp.one_adk.goal_plan_proposal import (
+        goal_conversation_enabled,
+        goal_conversation_instruction,
+    )
+    from hushh_mcp.one_adk.pod_schedule_proposal import (
+        SCHEDULE_REVIEW_INSTRUCTION,
+        schedule_review_instruction,
+    )
+
+    class _Context:
+        def __init__(self, surface: str) -> None:
+            self.state = {STATE_EXECUTION_SURFACE: surface}
+
+    for rule in (
+        "proposal_ready",
+        "Never mention a card",
+        "nothing is scheduled yet",
+        "call propose_pod_schedule once with the agreed terms",
+        "review_pod_schedule_control",
+    ):
+        assert rule in SCHEDULE_REVIEW_INSTRUCTION
+    for environment in ("dev", "uat", "stage_dark", "production"):
+        monkeypatch.setenv("HUSHH_DEPLOY_ENV", environment)
+        typed = _Context("typed_chat")
+        assert goal_conversation_enabled(typed.state.get) is (environment == "dev")
+        assert schedule_review_instruction(typed.state.get) == SCHEDULE_REVIEW_INSTRUCTION
+        rendered = agent_tree._one_runtime_instruction(typed)
+        assert rendered.count(SCHEDULE_REVIEW_INSTRUCTION) == 1
+        # The gated Dev planning text must not carry a second, divergent card rule.
+        assert "Confirm schedule" not in goal_conversation_instruction(typed.state.get)
+        for surface in ("voice", "scheduled_task"):
+            other = _Context(surface)
+            assert schedule_review_instruction(other.state.get) == ""
+            assert SCHEDULE_REVIEW_INSTRUCTION not in agent_tree._one_runtime_instruction(other)
+    assert schedule_review_instruction(None) == ""
+
+
 def test_saved_goal_workspace_is_an_owner_review_offer_only(monkeypatch):
     from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
     from hushh_mcp.one_adk.goal_plan_proposal import (
