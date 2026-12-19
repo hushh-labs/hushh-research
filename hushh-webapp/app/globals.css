@@ -953,6 +953,17 @@ html.native-keyboard-inset.kb-open
    * e2e/app-shell-bottom-clearance.layout.spec.ts.
    */
   --app-page-content-bottom-gap: 16px;
+  /*
+   * The chat "Jump to latest" pill floats in one fixed slot above the dock:
+   * its height plus its lift. The transcript's bottom inset
+   * (`--agent-chat-transcript-bottom-inset`, CHAT_TRANSCRIPT_CLASSNAME) and
+   * every reveal (TRANSCRIPT_JUMP_SLOT_PX = 50) reserve the whole slot, so the
+   * latest answer's choice chips end above the pill and the composer.
+   * Declared on :root because the pill is portalled into the bottom shell.
+   */
+  --agent-chat-jump-height: 2.25rem;
+  --agent-chat-jump-gap: 0.875rem;
+  --agent-chat-jump-slot: calc(var(--agent-chat-jump-height) + var(--agent-chat-jump-gap));
 }
 
 @media (min-width: 640px) {

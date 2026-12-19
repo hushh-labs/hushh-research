@@ -1223,7 +1223,7 @@ export function NearbyCheckInSheet({
         setSearchResults([]);
         setSelectedPlaceId("");
         setLocationError(
-          "We couldn't get a location reading just now. This is usually momentary — try again in a second.",
+          "Couldn't get your location. Check that Location is on, then tap Try again.",
         );
       } finally {
         if (

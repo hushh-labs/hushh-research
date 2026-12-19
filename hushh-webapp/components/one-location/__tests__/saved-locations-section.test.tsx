@@ -482,6 +482,25 @@ describe("SavedLocationsSection", () => {
     expect(mocks.addSavedLocation).not.toHaveBeenCalled();
   });
 
+  it("re-captures before Add place when the held position is too old to save (#11252)", async () => {
+    updateOneLocationControlState("user-123", (current) => ({ ...current, selfPreviewEnabled: true }));
+    const held = (capturedAt: string) => vi.spyOn(LocationBus, "getState").mockReturnValue({
+      ...LocationBus.getState(),
+      permission: "granted",
+      snapshot: { latitude: 1, longitude: 2, accuracyM: 5, capturedAt, sourcePlatform: "web" },
+    } as ReturnType<typeof LocationBus.getState>);
+    const stale = held(new Date(Date.now() - 30 * 60_000).toISOString());
+    try {
+      render(<SavedLocationsSection />);
+      await screen.findByText("Kasturba Road, Bengaluru");
+      fireEvent.click(screen.getByRole("button", { name: /add place/i }));
+      await screen.findByTestId("save-location-modal");
+      expect(mocks.captureCurrentPosition).toHaveBeenCalledTimes(1);
+    } finally {
+      stale.mockRestore();
+    }
+  });
+
   it("discards a saved-place capture when Location is paused in flight", async () => {
     let resolveCapture: (point: {
       latitude: number;
@@ -829,7 +848,8 @@ describe("SavedLocationsSection", () => {
         latitude: 25.1825,
         longitude: 75.8648,
         accuracyM: 12,
-        capturedAt: "2026-12-17T22:00:00.000Z",
+        // Fresh by construction: only a position under the fresh bound is reused.
+        capturedAt: new Date().toISOString(),
         sourcePlatform: "web",
       },
       error: null,

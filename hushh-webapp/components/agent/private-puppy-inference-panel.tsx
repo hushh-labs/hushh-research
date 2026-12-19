@@ -363,7 +363,7 @@ export function PrivatePuppyInferencePanel({
       </div>
       {active && away && turns.length > 0 ? (
         <AgentDockExtrasPortal enabled={sharedDock} active={active}>
-          <div className={cn("pointer-events-none flex w-full justify-center", sharedDock && "one-card-swap-enter absolute inset-x-0 bottom-full z-20 mx-auto mb-3.5")}>
+          <div className={cn("pointer-events-none flex w-full justify-center", sharedDock && "one-card-swap-enter absolute inset-x-0 bottom-full z-20 mx-auto mb-[var(--agent-chat-jump-gap)]")}>
             <button type="button" onClick={jump} className={CHAT_JUMP_CLASSNAME}>
               Jump to latest <ChevronDown className="h-4 w-4" aria-hidden />
             </button>

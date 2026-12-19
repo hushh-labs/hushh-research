@@ -757,6 +757,48 @@ def make_location_chat_proposal(intent: LocationChatIntent) -> LocationChatPropo
     return LocationChatProposal(id=str(uuid4()), **intent.model_dump())
 
 
+# Cards still choosing who sees the location; their terms are not yet reviewed.
+_PRE_AUDIENCE_STEPS = frozenset({"visibility", "audience"})
+_PRIVATE_SHARE_FAMILY = frozenset({"share_options", "share_private", "share_live"})
+
+
+def _card_family(action: object) -> str | None:
+    if action in _PRIVATE_SHARE_FAMILY:
+        return "share"
+    return "ask" if action == "ask" else None
+
+
+def carried_audience_step_duration(
+    state: Any, action: str
+) -> tuple[float | None, DurationMode | None]:
+    """Return the duration the person already gave on the card they are answering.
+
+    "Share my location for 2 hours" opens an audience step that holds those
+    2 hours. The reply that names the recipient completes the same request,
+    so its proposal keeps the stated duration instead of asking again (UAT-26).
+    Only a pre-audience card of the same action family carries terms; a review,
+    receipt, or duration step never leaks into a new request.
+    """
+    card = state.get(STATE_LOCATION_CHAT_CONTINUATION) if state is not None else None
+    if not isinstance(card, dict) or card.get("step") not in _PRE_AUDIENCE_STEPS:
+        return None, None
+    family = _card_family(action)
+    if family is None or _card_family(card.get("action")) != family:
+        return None, None
+    if card.get("durationMode") == "until_stopped":
+        # Only a live share accepts an open-ended term; others ask how long.
+        return (None, "until_stopped") if action == "share_live" else (None, None)
+    hours = card.get("durationHours")
+    if (
+        isinstance(hours, int | float)
+        and not isinstance(hours, bool)
+        and math.isfinite(hours)
+        and MIN_LOCATION_SHARE_HOURS <= hours <= MAX_LOCATION_SHARE_HOURS
+    ):
+        return float(hours), None
+    return None, None
+
+
 def propose_location_action(
     action: OfferedLocationChatAction,
     people: list[str] | None = None,
@@ -903,6 +945,14 @@ def propose_location_action(
             "status": "invalid_proposal",
             "message": "One offers live location sharing. Ask if they would like a timed live share.",
         }
+    if (
+        conversational
+        and duration_hours is None
+        and duration_mode is None
+        and ends_at is None
+        and share_mode != "static_pin"
+    ):
+        duration_hours, duration_mode = carried_audience_step_duration(tool_context.state, action)
     if action == "emergency_share" and tool_context is not None:
         from hushh_mcp.one_adk.external_read_boundary import STATE_EXTERNAL_READ
 
