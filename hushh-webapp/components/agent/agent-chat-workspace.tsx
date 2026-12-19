@@ -513,6 +513,7 @@ import {
   InformationRequestReceiptError,
   recordAgentChatInformationRequestWithRetry,
   prepareAgentChatConnectorConfigurations,
+  GENERIC_AGENT_CHAT_ERROR,
 } from "@/lib/services/agent-chat-client";
 import { runConnectedSystemDirective } from "@/lib/agent/connected-system-directive-runtime";
 import {
@@ -10754,7 +10755,7 @@ export function AgentChatWorkspace({
       const rawMessage =
         error instanceof Error && error.message
           ? error.message
-          : "Agent chat request failed.";
+          : GENERIC_AGENT_CHAT_ERROR;
       const isCanceledError =
         (typeof DOMException !== "undefined" &&
           error instanceof DOMException &&
@@ -11210,7 +11211,7 @@ export function AgentChatWorkspace({
         const message =
           error instanceof Error && error.message
             ? error.message
-            : "Agent chat request failed.";
+            : GENERIC_AGENT_CHAT_ERROR;
         // A refused enrollment precedes dispatch. Neither consent history nor the
         // conversation list can reconcile it without repeating the refused POST.
         if (consentBundleId && !(error instanceof ChatEnrollmentRefusal)) {
@@ -11464,7 +11465,7 @@ export function AgentChatWorkspace({
         const message =
           error instanceof Error && error.message
             ? error.message
-            : "Agent chat request failed.";
+            : GENERIC_AGENT_CHAT_ERROR;
         updateIntroMessage(assistantMessageId, (current) =>
           settleAssistantMessageError(current, message, error),
         );
