@@ -1,7 +1,9 @@
 "use client";
 
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { Capacitor } from "@capacitor/core";
 import { Button } from "@/components/ui/button";
+import type { HushhLocationPermissionState } from "@/lib/capacitor";
 import { resolveLocationRecoveryGuide } from "@/lib/one-location/location-permission-recovery";
 import {
   isLocationPermissionDeniedError,
@@ -19,9 +21,150 @@ class ChatLocationBlocked extends Error {
 
 export function chatLocationPermissionIssue(error: unknown) {
   if (error instanceof ChatLocationBlocked) return error.reason;
-  return isLocationPermissionDeniedError(error) ? "denied" as const : null;
+  return isLocationPermissionDeniedError(error) ? ("denied" as const) : null;
 }
 export type ChatLocationPermissionIssue = ReturnType<typeof chatLocationPermissionIssue>;
+
+export function detectBlockedChatLocationPermission(
+  permission: HushhLocationPermissionState | null | undefined,
+): ChatLocationPermissionIssue {
+  if (!permission) return null;
+  const blocked = locationBlockReason(permission);
+  if (blocked) return blocked;
+  return permission.state === "denied" ? "denied" : null;
+}
+
+export function formatChatLocationPermissionBlock(
+  issue: ChatLocationPermissionIssue,
+  options?: { canAutoResume?: boolean },
+): string {
+  if (!issue) return "";
+  if (issue === "restricted" || issue === "unsupported") {
+    return LOCATION_BLOCK_MESSAGE[issue];
+  }
+  const guide = resolveLocationRecoveryGuide({
+    userAgent: typeof navigator !== "undefined" ? navigator.userAgent : "",
+    isNativeApp: Capacitor.isNativePlatform(),
+    nativePlatform: Capacitor.getPlatform(),
+  });
+  const resumeSuffix = options?.canAutoResume
+    ? " Return here and your pending share will resume automatically."
+    : " Return here once allowed.";
+  if (issue === "services-off") {
+    return guide.canOpenSettings
+      ? `Location Services are off on this device. Tap Open Settings to turn them on.${resumeSuffix}`
+      : `Location Services are off on this device. Turn on Location Services in your device settings.${resumeSuffix}`;
+  }
+  if (guide.canOpenSettings) {
+    return `Location permission was denied — ${guide.title}. Tap Open Settings to allow Location.${resumeSuffix}`;
+  }
+  const browserSteps = guide.steps
+    .filter((step) => !step.startsWith("Come back here") && !step.startsWith("Reload this page"))
+    .join(" ");
+  return `Location permission was denied — ${guide.title}.${browserSteps ? ` ${browserSteps}` : ""}${resumeSuffix}`;
+}
+
+/**
+ * Watch for the owner returning from iOS/Android Settings or toggling browser
+ * site permissions and invoke `onGranted` once Location permission is granted.
+ */
+export function useAutoResumeOnLocationPermissionGrant({
+  active,
+  onGranted,
+}: {
+  active: boolean;
+  onGranted: () => void;
+}) {
+  const onGrantedRef = useRef(onGranted);
+  useLayoutEffect(() => {
+    onGrantedRef.current = onGranted;
+  }, [onGranted]);
+  const checkingRef = useRef(false);
+  const firedRef = useRef(false);
+
+  useEffect(() => {
+    if (!active) {
+      firedRef.current = false;
+      checkingRef.current = false;
+      return;
+    }
+    let cancelled = false;
+
+    const check = async () => {
+      if (cancelled || checkingRef.current || firedRef.current) return;
+      if (typeof OneLocationService.getPermissionState !== "function") return;
+      checkingRef.current = true;
+      try {
+        const perm = await OneLocationService.getPermissionState().catch(() => null);
+        if (cancelled || firedRef.current) return;
+        if (perm?.state === "granted" && !locationBlockReason(perm)) {
+          firedRef.current = true;
+          onGrantedRef.current();
+        }
+      } finally {
+        checkingRef.current = false;
+      }
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void check();
+    };
+    const onFocus = () => {
+      void check();
+    };
+
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+
+    let removeAppListener: (() => void) | null = null;
+    if (Capacitor.isNativePlatform()) {
+      void import("@capacitor/app")
+        .then(({ App }) =>
+          App.addListener("appStateChange", ({ isActive }) => {
+            if (isActive) void check();
+          }),
+        )
+        .then((handle) => {
+          if (cancelled) {
+            void handle.remove();
+          } else {
+            removeAppListener = () => {
+              void handle.remove();
+            };
+          }
+        })
+        .catch(() => undefined);
+    }
+
+    let permStatus: PermissionStatus | null = null;
+    const onPermChange = () => {
+      if (permStatus?.state === "granted") void check();
+    };
+    if (
+      !Capacitor.isNativePlatform() &&
+      typeof navigator !== "undefined" &&
+      navigator.permissions &&
+      typeof navigator.permissions.query === "function"
+    ) {
+      void navigator.permissions
+        .query({ name: "geolocation" as PermissionName })
+        .then((status) => {
+          if (cancelled) return;
+          permStatus = status;
+          status.addEventListener?.("change", onPermChange);
+        })
+        .catch(() => undefined);
+    }
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+      removeAppListener?.();
+      permStatus?.removeEventListener?.("change", onPermChange);
+    };
+  }, [active]);
+}
 
 export async function enableChatDeviceLocation(current: () => boolean) {
   const permission = await OneLocationService.getPermissionState().catch(() => null);
@@ -56,26 +199,46 @@ export async function captureChatLocation() {
   }
 }
 
-export function LocationChatPermissionRecovery({ issue }: { issue: ChatLocationPermissionIssue }) {
+export function LocationChatPermissionRecovery({
+  issue,
+  autoResume = false,
+  onOpenSettings,
+}: {
+  issue: ChatLocationPermissionIssue;
+  autoResume?: boolean;
+  onOpenSettings?: () => void;
+}) {
   if (!issue || issue === "restricted" || issue === "unsupported") return null;
   const guide = resolveLocationRecoveryGuide({
-    userAgent: navigator.userAgent,
+    userAgent: typeof navigator !== "undefined" ? navigator.userAgent : "",
     isNativeApp: Capacitor.isNativePlatform(),
     nativePlatform: Capacitor.getPlatform(),
   });
   const servicesOff = issue === "services-off";
-  const steps = servicesOff ? ["Turn on Location Services for your device."] :
-    guide.steps.filter((step) => !step.startsWith("Come back here") && !step.startsWith("Reload this page"));
-  return <div className="space-y-2 rounded-xl bg-muted/50 p-3 text-sm">
-    <p className="font-medium">{servicesOff ? "Location Services are off" : guide.title}</p>
-    <ol className="list-decimal space-y-1 pl-5">
-      {steps.map((step) => <li key={step}>{step}</li>)}
-      <li>Return to this chat and try again.</li>
-    </ol>
-    {guide.canOpenSettings ? <Button type="button" variant="outline" onClick={(event) => {
-      if (!event.nativeEvent.isTrusted) return;
-      const openSettings = servicesOff ? OneLocationService.openLocationSettings : OneLocationService.openAppSettings;
-      void openSettings().catch(() => undefined);
-    }}>Open device settings</Button> : null}
-  </div>;
+  const steps = servicesOff
+    ? ["Turn on Location Services for your device."]
+    : guide.steps.filter((step) => !step.startsWith("Come back here") && !step.startsWith("Reload this page"));
+  return (
+    <div className="space-y-2 rounded-xl border border-border/70 bg-muted/50 p-3 text-sm" role="status">
+      <p className="font-medium">{servicesOff ? "Location Services are off" : guide.title}</p>
+      <ol className="list-decimal space-y-1 pl-5">
+        {steps.map((step) => <li key={step}>{step}</li>)}
+        <li>{autoResume ? "Return to this chat — your pending request will resume automatically." : "Return to this chat and try again."}</li>
+      </ol>
+      {guide.canOpenSettings ? (
+        <Button
+          type="button"
+          size="sm"
+          className="min-h-11 rounded-full px-4"
+          onClick={() => {
+            onOpenSettings?.();
+            const openSettings = servicesOff ? OneLocationService.openLocationSettings : OneLocationService.openAppSettings;
+            void Promise.resolve(openSettings?.()).catch(() => undefined);
+          }}
+        >
+          Open Settings
+        </Button>
+      ) : null}
+    </div>
+  );
 }

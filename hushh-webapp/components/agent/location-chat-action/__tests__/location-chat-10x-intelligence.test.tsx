@@ -1,7 +1,9 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { Capacitor } from "@capacitor/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LocationChatActionPanel } from "@/components/agent/location-chat-action-panel";
 import { LocationChatConversationText } from "@/components/agent/location-chat-action/location-chat-conversation-text";
+import { LocationChatSafety } from "@/components/agent/location-chat-action/location-chat-safety";
 import { isShareableLocationCircle } from "@/lib/one-location/system-circles";
 import { LocationChatE2eActions } from "@/components/agent/location-chat-action/location-chat-e2e-actions";
 import {
@@ -12,15 +14,18 @@ import {
 import {
   parseQuickAudienceReply,
   parseShareAudienceModeReply,
+  preserveLiveLocationMessages,
   sanitizeHistoricalLocationText,
   type LocationConversationReply,
 } from "@/lib/agent/main-chat-location-conversation";
 import {
+  executeMainLocationPlan,
   prepareMainLocationPlan,
   resolveMainLocationChoices,
   restoreMainLocationPlans,
 } from "@/lib/agent/main-chat-location";
 import { getLocationAccountSettings, updateLocationAccountSettings } from "@/lib/location/account-settings";
+import { loadChatSosActiveReview, loadChatSosReview } from "@/lib/one-location/chat-sos";
 import { OneLocationService } from "@/lib/one-location/service";
 import { forgetOneLocationControlPreference } from "@/lib/one-location/location-control-state";
 
@@ -45,6 +50,13 @@ vi.mock("@/lib/location/account-settings", () => ({
   },
 }));
 
+vi.mock("@/lib/one-location/chat-sos", () => ({
+  loadChatSosReview: vi.fn(),
+  loadChatSosActiveReview: vi.fn(),
+  sendChatSos: vi.fn(),
+  stopChatSos: vi.fn(),
+}));
+
 vi.mock("@/lib/one-location/service", () => ({
   OneLocationService: {
     getState: vi.fn(),
@@ -55,6 +67,9 @@ vi.mock("@/lib/one-location/service", () => ({
     nearbyPlaces: vi.fn(),
     getPermissionState: vi.fn(async () => ({ state: "granted", precise: true })),
     captureCurrentPosition: vi.fn(),
+    invalidateCapturedPosition: vi.fn(),
+    openAppSettings: vi.fn(async () => ({ opened: true })),
+    openLocationSettings: vi.fn(async () => ({ opened: true })),
     revokeAllOwnerGrants: vi.fn(),
     reverseGeocode: vi.fn(async () => ({ name: null, formattedAddress: null })),
   },
@@ -644,5 +659,291 @@ describe("Location Chat 10x Intelligence, Checkout & Dual-Mode Regression Suite"
     await waitFor(() => expect(onConversationText).toHaveBeenCalledWith("nearby-close-fast", "Cancelled."));
     expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
     resolveNearby?.([]);
+  });
+
+  it("D11 / Item 14: states OS permission block immediately with one-tap Open Settings and auto-resumes pending share (person + duration) on grant", async () => {
+    const isNativeSpy = vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(true);
+    const platformSpy = vi.spyOn(Capacitor, "getPlatform").mockReturnValue("ios");
+    try {
+      const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveKey"]);
+      const publicKeyJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+      const target = { label: "Neelesh Meena", personUserId: "u-neelesh" };
+      const plan = {
+        planId: "plan-d11-30m",
+        action: "share_live" as const,
+        status: "pending" as const,
+        personUserId: "u-neelesh",
+        personDisplayLabel: "Neelesh Meena",
+        durationHours: 0.5,
+        durationMode: "timed" as const,
+        expiresAt: new Date(Date.now() + 600_000).toISOString(),
+        recipientKey: { keyId: "neelesh-key", publicKeyJwk },
+      };
+      vi.mocked(resolveMainLocationChoices).mockResolvedValueOnce([
+        { label: "Neelesh Meena", targets: [target], exactMatch: true, requiresSelection: false },
+      ]);
+      vi.mocked(prepareMainLocationPlan).mockResolvedValueOnce(plan);
+      vi.mocked(executeMainLocationPlan).mockResolvedValueOnce({ ...plan, status: "executed" });
+      vi.mocked(OneLocationService.getPermissionState).mockResolvedValue({
+        state: "denied",
+        precise: false,
+        locationServicesEnabled: true,
+      } as never);
+      vi.mocked(OneLocationService.captureCurrentPosition).mockResolvedValue({
+        latitude: 18.52,
+        longitude: 73.85,
+        capturedAt: new Date().toISOString(),
+        sourcePlatform: "ios",
+      } as never);
+
+      const transcript = vi.fn();
+      render(
+        <LocationChatActionPanel
+          proposal={{
+            id: "share-d11",
+            action: "share_live",
+            conversation: true,
+            people: ["Neelesh Meena"],
+            durationHours: 0.5,
+          }}
+          ownerId={ownerId}
+          token="tok-1"
+          allowReview
+          isFreshProposal
+          onUnlock={() => {}}
+          onConversationText={transcript}
+        />,
+      );
+
+      // OS block and one-tap Open Settings appear immediately without a blind retry loop.
+      const openSettingsBtn = await screen.findByRole("button", { name: "Open Settings" });
+      expect(openSettingsBtn).toBeVisible();
+      await waitFor(() =>
+        expect(transcript.mock.lastCall?.[1]).toMatch(/iPhone Settings is blocking location for Hussh.*Open Settings/i),
+      );
+      expect(transcript.mock.lastCall?.[1]).not.toMatch(/Tap Try again/i);
+
+      fireEvent.click(openSettingsBtn);
+      expect(OneLocationService.openAppSettings).toHaveBeenCalledTimes(1);
+
+      // Simulate returning to app after granting Location permission in iOS Settings.
+      vi.mocked(OneLocationService.getPermissionState).mockResolvedValue({
+        state: "granted",
+        precise: true,
+        locationServicesEnabled: true,
+      } as never);
+      act(() => {
+        window.dispatchEvent(new Event("focus"));
+      });
+
+      await waitFor(() =>
+        expect(executeMainLocationPlan).toHaveBeenCalledExactlyOnceWith(
+          "tok-1",
+          "plan-d11-30m",
+          expect.objectContaining({ recipientKeyId: "neelesh-key", ciphertext: expect.any(String) }),
+        ),
+      );
+      await waitFor(() =>
+        expect(transcript).toHaveBeenLastCalledWith(
+          "share-d11",
+          "Shared your live location with Neelesh Meena for 30 min.",
+        ),
+      );
+    } finally {
+      isNativeSpy.mockRestore();
+      platformSpy.mockRestore();
+    }
+  });
+
+  it("D11 / Item 14: surfaces permission recovery when commit rejects with denial and auto-resumes on grant", async () => {
+    const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveKey"]);
+    const publicKeyJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+    const target = { label: "Ankit Kumar Singh", personUserId: "u-ankit" };
+    const plan = {
+      planId: "plan-d11-commit",
+      action: "share_live" as const,
+      status: "pending" as const,
+      personUserId: "u-ankit",
+      personDisplayLabel: "Ankit Kumar Singh",
+      durationHours: 1,
+      durationMode: "timed" as const,
+      expiresAt: new Date(Date.now() + 600_000).toISOString(),
+      recipientKey: { keyId: "ankit-key", publicKeyJwk },
+    };
+    vi.mocked(resolveMainLocationChoices).mockResolvedValueOnce([
+      { label: "Ankit Kumar Singh", targets: [target], exactMatch: true, requiresSelection: false },
+    ]);
+    vi.mocked(prepareMainLocationPlan).mockResolvedValueOnce(plan);
+    vi.mocked(executeMainLocationPlan).mockResolvedValueOnce({ ...plan, status: "executed" });
+    vi.mocked(OneLocationService.getPermissionState).mockResolvedValue({
+      state: "prompt",
+      precise: null,
+      locationServicesEnabled: true,
+    } as never);
+    vi.mocked(OneLocationService.captureCurrentPosition)
+      .mockRejectedValueOnce(Object.assign(new Error("Denied"), { name: "LocationPermissionDeniedError" }))
+      .mockResolvedValueOnce({
+        latitude: 18.52,
+        longitude: 73.85,
+        capturedAt: new Date().toISOString(),
+        sourcePlatform: "web",
+      } as never);
+
+    const transcript = vi.fn();
+    render(
+      <LocationChatActionPanel
+        proposal={{
+          id: "share-d11-commit",
+          action: "share_live",
+          conversation: true,
+          people: ["Ankit Kumar Singh"],
+          durationHours: 1,
+        }}
+        ownerId={ownerId}
+        token="tok-1"
+        allowReview
+        isFreshProposal
+        onUnlock={() => {}}
+        onConversationText={transcript}
+      />,
+    );
+
+    const sendBtn = await screen.findByRole("button", { name: "Share live location" });
+    fireEvent.click(sendBtn);
+
+    await waitFor(() =>
+      expect(transcript.mock.lastCall?.[1]).toMatch(/Location permission was denied.*resume automatically/i),
+    );
+    expect(executeMainLocationPlan).not.toHaveBeenCalled();
+
+    // Permission granted after user updates browser site settings and refocuses tab.
+    vi.mocked(OneLocationService.getPermissionState).mockResolvedValue({
+      state: "granted",
+      precise: true,
+      locationServicesEnabled: true,
+    } as never);
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+
+    await waitFor(() =>
+      expect(executeMainLocationPlan).toHaveBeenCalledExactlyOnceWith(
+        "tok-1",
+        "plan-d11-commit",
+        expect.objectContaining({ recipientKeyId: "ankit-key" }),
+      ),
+    );
+  });
+
+  it("minimize/restore seam: strips stale boilerplate instead of repeating 'This Location request was proposed in an earlier turn.' and preserves active live Location rows", () => {
+    expect(sanitizeHistoricalLocationText("")).toBe("");
+    expect(sanitizeHistoricalLocationText("Checking Location…")).toBe("");
+    expect(sanitizeHistoricalLocationText("Tap Send Save My Soul alert to confirm, or Cancel.")).toBe("");
+
+    const current = [
+      {
+        id: "old-1",
+        restoredFromHistory: true,
+        locationChatProposal: { id: "prop-old" },
+        locationChatText: "Shared your live location with Maya for 15 min.",
+      },
+      {
+        id: "live-1",
+        restoredFromHistory: false,
+        locationComposerProposal: true,
+        locationChatProposal: { id: "prop-live" },
+        locationChatText: "Location permission was denied — iPhone Settings is blocking location for Hussh.",
+      },
+      {
+        id: "reply-1",
+        locationReplyFor: "prop-live",
+        text: "30 minutes",
+      },
+    ];
+    const incomingFromHistory = [
+      { id: "old-1", restoredFromHistory: true, locationChatProposal: { id: "prop-old" } },
+      { id: "live-1", restoredFromHistory: true, locationChatProposal: { id: "prop-live" } },
+    ];
+
+    const preserved = preserveLiveLocationMessages(incomingFromHistory, current, "prop-live");
+    expect(preserved).toHaveLength(3);
+    expect(preserved[0]).toMatchObject({
+      id: "old-1",
+      restoredFromHistory: true,
+      locationChatText: "Shared your live location with Maya for 15 min.",
+    });
+    expect(preserved[1]).toMatchObject({
+      id: "live-1",
+      restoredFromHistory: false,
+      locationComposerProposal: true,
+      locationChatText: "Location permission was denied — iPhone Settings is blocking location for Hussh.",
+    });
+    expect(preserved[2]).toMatchObject({ id: "reply-1", locationReplyFor: "prop-live" });
+  });
+
+  it("Save My Soul (SMS) aligns chat review/stop copy 1-to-1 with Send/Stop Save My Soul alert buttons and omits 'reply yes'", async () => {
+    const review = {
+      ownerId,
+      generation: 0,
+      contactUserIds: ["u-neelesh"],
+      activeGrants: [],
+      incident: null,
+      recipients: [
+        {
+          userId: "u-neelesh",
+          displayName: "Neelesh Meena",
+          canReceiveLocation: true,
+          keyId: "k-nm",
+          publicKeyJwk: { kty: "EC" },
+        },
+      ],
+    } as Awaited<ReturnType<typeof loadChatSosReview>>;
+    vi.mocked(loadChatSosReview).mockResolvedValueOnce(review);
+
+    const reviewTranscript = vi.fn();
+    const { unmount } = render(
+      <LocationChatSafety
+        action="sos_review"
+        ownerId={ownerId}
+        token="tok-1"
+        allowReview
+        onConversationText={(text) => reviewTranscript("sms-copy-review", text)}
+      />,
+    );
+
+    const sendBtn = await screen.findByRole("button", { name: "Send Save My Soul alert" });
+    expect(sendBtn).toBeVisible();
+    await waitFor(() =>
+      expect(reviewTranscript.mock.lastCall?.[1]).toContain(
+        "Tap Send Save My Soul alert to confirm, or Cancel.",
+      ),
+    );
+    expect(reviewTranscript.mock.lastCall?.[1]).not.toMatch(/reply yes/i);
+    expect(reviewTranscript.mock.lastCall?.[1]).not.toMatch(/\bSOS\b/);
+    unmount();
+
+    vi.mocked(loadChatSosActiveReview).mockResolvedValueOnce({
+      ...review,
+      activeGrants: [{ id: "g-sms-1" }],
+      incident: { grantIds: ["g-sms-1"], startedAt: new Date().toISOString(), ownerUserId: ownerId },
+    } as never);
+    const stopTranscript = vi.fn();
+    render(
+      <LocationChatSafety
+        action="sos_stop"
+        ownerId={ownerId}
+        token="tok-1"
+        allowReview
+        onConversationText={(text) => stopTranscript("sms-copy-stop", text)}
+      />,
+    );
+
+    expect(await screen.findByRole("button", { name: "Stop Save My Soul alert" })).toBeVisible();
+    await waitFor(() =>
+      expect(stopTranscript.mock.lastCall?.[1]).toContain(
+        "Tap Stop Save My Soul alert to confirm, or Cancel.",
+      ),
+    );
+    expect(stopTranscript.mock.lastCall?.[1]).not.toMatch(/reply yes/i);
   });
 });
