@@ -226,7 +226,7 @@ function OrderedList({ children, start }: { children?: ReactNode; start?: number
   return (
     <ol
       start={start}
-      className="my-2.5 list-decimal space-y-1.5 pl-5 leading-[1.6] tabular-nums marker:font-semibold marker:tabular-nums marker:text-[color:var(--app-accent-deep)] dark:marker:text-[color:var(--app-accent-bright)] first:mt-0 last:mb-0"
+      className="my-2.5 list-decimal space-y-1.5 pl-7 leading-[1.6] tabular-nums marker:font-semibold marker:tabular-nums marker:text-[color:var(--app-accent-deep)] dark:marker:text-[color:var(--app-accent-bright)] first:mt-0 last:mb-0"
     >
       {children}
     </ol>
