@@ -55,14 +55,15 @@ def test_alias_resolves_to_the_switched_model(monkeypatch: pytest.MonkeyPatch) -
 def test_both_releases_share_the_flash_contract_and_have_a_vertex_location() -> None:
     assert gemini_config.is_gemini_flash_v3("gemini-4-hydrogen")
     assert gemini_config.is_gemini_flash_v3("models/gemini-4-hydrogen")
-    assert gemini_config.is_gemini_flash_v3("gemini-3.8-flash")
+    assert gemini_config.is_gemini_flash_v3("gemini-helium")
+    assert not gemini_config.is_gemini_flash_v3("gemini-3.8-flash")
     assert not gemini_config.is_gemini_flash_v3("gemini-3.7-flash")
     assert not gemini_config.is_gemini_flash_v3("gemini-3.6-flash")
     assert not gemini_config.is_gemini_flash_v3("gemini-embedding-001")
     assert not gemini_config.is_gemini_flash_v3("gemini-3.8-flash-live-preview")
     for model, locations in (
         ("gemini-4-hydrogen", ("global",)),
-        ("gemini-3.8-flash", ("global",)),
+        ("gemini-helium", ("global",)),
     ):
         entry = registry.resolve_model_entry("gemini", model)
         assert entry.supported_vertex_locations == locations
@@ -91,21 +92,30 @@ def test_vertex_readiness_probe_never_probes_the_alias(monkeypatch: pytest.Monke
 
 def test_registry_holds_exactly_the_last_two_gemini_releases() -> None:
     """Founder rule 2026-09-14: exactly two Gemini releases, never a third. Owner
-    decision 2026-11-14 advances the supported pair to Gemini 4 Hydrogen and 3.8 Flash.
-    The embedding model is retrieval, not generation, and stays beside them."""
+    decision 2026-12-18 replaces the 3.8 Flash slot with Gemini Helium; Gemini 4 Hydrogen
+    stays the default. The embedding model is retrieval, not generation, and stays
+    beside them."""
     gemini_rows = [entry for entry in registry._MODELS if entry.provider == "gemini"]
     assert gemini_rows[0].aliases == ("gemini-default", "default")
     assert gemini_rows[0].model == GEMINI_MODEL
     generation_ids = [
         entry.model for entry in gemini_rows[1:] if not entry.supports_native_realtime
     ]
-    assert generation_ids == ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-embedding-001"]
+    assert generation_ids == ["gemini-4-hydrogen", "gemini-helium", "gemini-embedding-001"]
+    # Both slots serve on global with prompt caching; the alias row is the lane default.
+    for model_id in ("gemini-4-hydrogen", "gemini-helium"):
+        entry = registry.resolve_model_entry("gemini", model_id)
+        assert entry.supported_vertex_locations == ("global",)
+        assert entry.supports_prompt_caching is True
+    assert registry.default_model_for_provider("gemini") == "gemini-4-hydrogen"
+    assert gemini_config.SUPPORTED_GEMINI_TEXT_MODELS == ("gemini-4-hydrogen", "gemini-helium")
     # Owner decision 2026-11-14: One offers Gemini 4 Hydrogen only, preserving no picker.
     assert model_catalog.FLEET_TEXT_MODEL_CHOICES == ("gemini-4-hydrogen",)
     assert FLEET_TEXT_MODEL_DEFAULT == "gemini-4-hydrogen"
     assert set(model_catalog._LABELS) == set(model_catalog.FLEET_TEXT_MODEL_CHOICES)
     assert FLEET_TEXT_MODEL_DEFAULT in model_catalog.FLEET_TEXT_MODEL_CHOICES
     for retired in (
+        "gemini-3.8-flash",
         "gemini-3.7-flash",
         "gemini-3.6-flash",
         "gemini-3.5-flash",
