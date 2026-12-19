@@ -1,18 +1,22 @@
-"""Stable calling facade; every operation keeps one durable transaction."""
+"""Stable calling facade and transaction-bound calling authority."""
 
 from __future__ import annotations
 
 import os
 import time
+from uuid import uuid4
 
 from sqlalchemy import text
 
 from db.db_client import get_db
 from hushh_mcp.services import direct_call_admission as admission
+from hushh_mcp.services import direct_call_tasks as tasks
 from hushh_mcp.services import direct_call_voip as voip
+from hushh_mcp.services import direct_call_wake as wake
 from hushh_mcp.services.direct_call_authority import CallAuthority, canonical
 from hushh_mcp.services.direct_call_authority import proof_bytes as proof_bytes
 from hushh_mcp.services.direct_call_authority import verify_proof as verify_proof
+from hushh_mcp.services.direct_call_cloudflare import CloudflareRelay
 from hushh_mcp.services.direct_call_lifecycle import clear_call, expire_call
 from hushh_mcp.services.direct_call_policy import (
     LEASE_SECONDS,
@@ -24,20 +28,27 @@ from hushh_mcp.services.direct_call_policy import (
 )
 
 
-def relay_config() -> RelayConfig:
+def relay_config() -> RelayConfig | CloudflareRelay:
+    provider = os.getenv("DIRECT_CALLS_TURN_PROVIDER", "legacy")
+    if provider == "cloudflare":
+        return CloudflareRelay(
+            os.getenv("DIRECT_CALLS_CLOUDFLARE_TURN_KEY_ID", ""),
+            os.getenv("DIRECT_CALLS_CLOUDFLARE_TURN_API_TOKEN", ""),
+        )
+    if provider != "legacy":
+        raise CallError("CALL_RELAY_UNAVAILABLE", "Calling relay is unavailable.", 503)
     return RelayConfig(
         os.getenv("DIRECT_CALLS_TURN_HOST", ""), os.getenv("DIRECT_CALLS_TURN_SECRET", "")
     )
 
 
 def release_available() -> bool:
-    # Separate release attestations: a working TURN host does not qualify the
-    # historical-message migration or physical native call lifetime.
+    # Voice has its own qualification; text-message migration is independent.
+    # The native calling qualification remains required for this pilot.
     return all(
         os.getenv(key) == "1"
         for key in (
             "DIRECT_CALLS_ENABLED",
-            "DIRECT_MESSAGES_E2EE_QUALIFIED",
             "DIRECT_CALLS_NATIVE_QUALIFIED",
         )
     )
@@ -55,11 +66,12 @@ class DirectCallsService:
                 relay_config()
             except CallError:
                 available = False
+        platforms = wake.capabilities(available)
         return {
             "available": available,
-            "iosAvailable": available
-            and os.getenv("DIRECT_CALLS_VOIP_WORKER_QUALIFIED") == "1"
-            and voip.available(),
+            # Keep the legacy field for already-shipped native builds.
+            "iosAvailable": platforms["ios"]["available"],
+            "platforms": platforms,
             "relayOnly": True,
             "agentParticipation": False,
             "reason": None if available else "Calling is awaiting release verification.",
@@ -95,9 +107,116 @@ class DirectCallsService:
 
     def offer(self, user: str, payload: dict, proof: dict) -> dict:
         self._require_release()
+        staged = tasks.enabled()
         with self.db.engine.begin() as conn:
             authority = CallAuthority(conn)
-            return admission.offer(authority, user, payload, proof)
+            result = admission.offer(authority, user, payload, proof, staged=staged)
+            pending = (
+                conn.execute(
+                    text(
+                        "SELECT device_id,token_generation FROM direct_call_voip_outbox WHERE call_id=CAST(:id AS UUID)"
+                    ),
+                    {"id": result["id"]},
+                ).all()
+                if staged
+                else []
+            )
+            staged_tokens = {(item[0], str(item[1])) for item in pending}
+            if staged and not pending:
+                row = authority.one(
+                    "UPDATE direct_calls SET state='ringing',revision=revision+1 WHERE id=CAST(:id AS UUID) RETURNING *",
+                    {"id": result["id"]},
+                )
+                return authority.project(row, user)
+        if not pending:
+            return result
+
+        try:
+            # A staged call remains preparing until both tasks exist. Provider
+            # IO runs outside all call, device and relationship transactions.
+            task_config = tasks.TaskConfig.load()
+            tasks.enqueue(result["id"], result["expiresAt"], str(uuid4()))
+            self._require_release()
+            if not tasks.enabled() or tasks.TaskConfig.load() != task_config:
+                raise CallError("CALL_VOIP_UNAVAILABLE", "Calling delivery is unavailable.", 503)
+            with self.db.engine.begin() as conn:
+                authority = CallAuthority(conn)
+                row = authority.call(user, result["id"])
+                call = authority.snapshot(row)
+                if (
+                    call.state != "preparing"
+                    or call.caller != user
+                    or call.caller_device != proof["deviceId"]
+                    or row["caller_proof"].get("proof", {}).get("nonce") != proof["nonce"]
+                    or canonical(row["offers"]) != canonical(payload["offers"])
+                    or int(time.time()) >= call.expires_at
+                ):
+                    raise CallError("CALL_ACTION_INVALID", "This call can no longer ring.")
+                authority.endpoints_active(call)
+                caller = authority.one(
+                    "SELECT device_public_key FROM trusted_devices WHERE user_id=:owner AND device_id=:device AND status='active' FOR UPDATE",
+                    {"owner": user, "device": proof["deviceId"]},
+                )
+                if not caller:
+                    raise CallError(
+                        "CALL_DEVICE_REVOKED", "A call device is no longer authorized.", 403
+                    )
+                verify_proof(
+                    caller["device_public_key"], user, "offer", payload, proof, int(time.time())
+                )
+                devices = (
+                    conn.execute(
+                        text("""SELECT k.device_id,k.key_id FROM direct_communication_keys k
+                    JOIN trusted_devices d ON d.device_id=k.device_id AND d.user_id=k.user_id
+                    WHERE k.user_id=:peer AND d.status='active' ORDER BY k.device_id FOR UPDATE OF d"""),
+                        {"peer": call.callee},
+                    )
+                    .mappings()
+                    .all()
+                )
+                expected = {(device["device_id"], str(device["key_id"])) for device in devices}
+                supplied = {(offer["deviceId"], offer["keyId"]) for offer in payload["offers"]}
+                if not expected or expected != supplied:
+                    raise CallError("CALL_ROSTER_CHANGED", "The recipient devices changed.")
+                tokens = conn.execute(
+                    text("""SELECT o.device_id,o.token_generation FROM direct_call_voip_outbox o
+                    JOIN direct_call_voip_tokens t ON t.device_id=o.device_id AND t.generation=o.token_generation
+                    WHERE o.call_id=CAST(:id AS UUID) FOR UPDATE OF t"""),
+                    {"id": call.id},
+                ).all()
+                if {(item[0], str(item[1])) for item in tokens} != staged_tokens:
+                    raise CallError(
+                        "CALL_VOIP_UNAVAILABLE", "Calling delivery is unavailable.", 503
+                    )
+                row = authority.one(
+                    "UPDATE direct_calls SET state='ringing',revision=revision+1 WHERE id=CAST(:id AS UUID) RETURNING *",
+                    {"id": call.id},
+                )
+                return authority.project(row, user)
+        except Exception:
+            # Commit terminal cleanup separately; never revive a concurrently
+            # cancelled or expired call, including when a task was accepted.
+            with self.db.engine.begin() as conn:
+                authority = CallAuthority(conn)
+                try:
+                    row = authority.call(user, result["id"], allow_finished=True)
+                except CallError as exc:
+                    if exc.code == "CALL_NOT_FOUND":
+                        row = None
+                    else:
+                        raise
+                if row and (
+                    row["state"] == "preparing"
+                    and row["caller_proof"].get("proof", {}).get("nonce") == proof["nonce"]
+                ):
+                    conn.execute(
+                        text(
+                            "UPDATE direct_calls SET state='cancelled',revision=revision+1 WHERE id=CAST(:id AS UUID)"
+                        ),
+                        {"id": result["id"]},
+                    )
+                    clear_call(conn, result["id"])
+            raise
 
     def read(self, user: str, payload: dict, proof: dict) -> dict:
         self._require_release()
@@ -282,6 +401,7 @@ class DirectCallsService:
 
     def credentials(self, user: str, payload: dict, proof: dict) -> dict:
         self._require_release()
+        relay = relay_config()
         with self.db.engine.begin() as conn:
             authority = CallAuthority(conn)
             row = authority.call(user, payload["callId"])
@@ -298,6 +418,47 @@ class DirectCallsService:
             from hushh_mcp.services.direct_call_policy import CALL_SECONDS
 
             deadline = int(row["created_at"].timestamp()) + CALL_SECONDS
-            return relay_config().credentials(
-                call_id=call.id, device_id=device, now=int(time.time()), expires_at=deadline
+            if isinstance(relay, RelayConfig):
+                return relay.credentials(
+                    call_id=call.id, device_id=device, now=int(time.time()), expires_at=deadline
+                )
+
+        # Provider I/O must not hold call, relationship or device locks. The
+        # one-use proof is committed before the request; retries need a new proof.
+        credentials = relay.credentials(
+            call_id=call.id, device_id=device, now=int(time.time()), expires_at=deadline
+        )
+        self._require_release()
+        if relay_config() != relay:
+            raise CallError("CALL_RELAY_UNAVAILABLE", "Calling relay is unavailable.", 503)
+        with self.db.engine.begin() as conn:
+            authority = CallAuthority(conn)
+            current = authority.snapshot(authority.call(user, payload["callId"]))
+            authority.endpoints_active(current)
+            device_row = authority.one(
+                """SELECT device_public_key FROM trusted_devices
+                WHERE device_id=:device AND user_id=:owner AND status='active' FOR UPDATE""",
+                {"device": proof["deviceId"], "owner": user},
             )
+            if not device_row:
+                raise CallError("CALL_DEVICE_REVOKED", "This device is no longer authorized.", 403)
+            verify_proof(
+                device_row["device_public_key"],
+                user,
+                "credentials",
+                payload,
+                proof,
+                int(time.time()),
+            )
+            selected = current.caller_device if user == current.caller else current.callee_device
+            if (
+                selected != device
+                or current.caller_device != call.caller_device
+                or current.callee_device != call.callee_device
+                or current.created_at != call.created_at
+                or current.state in TERMINAL_STATES
+            ):
+                raise CallError("CALL_DEVICE_MISMATCH", "Use the device in this call.", 403)
+            if expired(current, int(time.time())) or int(time.time()) >= credentials["expiresAt"]:
+                raise CallError("CALL_EXPIRED", "This call has expired.")
+        return credentials

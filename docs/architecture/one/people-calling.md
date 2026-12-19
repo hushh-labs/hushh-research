@@ -186,16 +186,34 @@ APNs provider configuration is server-only: `DIRECT_CALLS_APNS_TEAM_ID`,
 (`sandbox` or `production`). iOS capability additionally requires
 `DIRECT_CALLS_VOIP_WORKER_QUALIFIED=1` and valid provider configuration. No keys,
 provisioning profiles, secrets or deployment flags are installed by this PR.
-Supervise the retry worker in the same environment/backend authority:
+The existing legacy configuration supervises the retry worker in the same
+environment/backend authority:
 
 ```bash
 cd consent-protocol
 python -m hushh_mcp.services.direct_call_voip --watch
 ```
 
-Post-offer delivery retries are also triggered in the backend threadpool; the
-supervised worker recovers the commit-to-background-task crash window. Qualify
-its restart behavior and APNs receipt before enabling the native capability.
+With `DIRECT_CALLS_TASKS_ENABLED=1`, the API commits the signed offer and outbox
+while the call remains `preparing`. It creates an initial and a delayed recovery
+Cloud Task outside database transactions, then revalidates authority and the
+device roster before marking the call `ringing`. If either task fails, terminal
+cleanup clears the call and outbox; an early task cannot ring a preparing call.
+Each publication attempt uses a fresh delivery ID. A crash before task creation
+can leave the call preparing until expiration and maintenance. Tasks recheck
+canonical state and stop at the call deadline. Both tasks and provider
+attempts are bounded: prolonged outages can exhaust them before a wake succeeds,
+so this is not a guaranteed independent recovery sweep. Delivery is at least once:
+an APNs acceptance followed by a database failure can produce a duplicate push,
+and a worker request can outlive its Cloud Tasks deadline while processing a
+batch. Duplicate delivery, prolonged outage and actual device behavior must be
+qualified before rollout. Task and retention endpoints accept
+only their respective environment-bound Google OIDC identities. Configure the
+reviewed origin with `DIRECT_CALLS_TASK_ORIGIN`; install the separate scheduler
+only after its endpoint and identity are deployed. Neither configuration alone nor
+provider acceptance proves APNs receipt. The legacy threadpool and worker remain
+the default until the serverless path is qualified. Qualify retry, crash, restart
+and device receipt before enabling the native capability.
 Physical two-account iPhone foreground/background/locked/cold answer,
 interruption, logout, changed keys, revocation and relay failure remain required;
 an Xcode/simulator pass cannot establish those outcomes.
@@ -250,17 +268,30 @@ Existing account-erasure guards and actor/device/conversation FK cascades apply.
 
 ## Release gates and remaining agreed scope
 
-Capability admission requires `DIRECT_CALLS_ENABLED`,
-`DIRECT_MESSAGES_E2EE_QUALIFIED`, and `DIRECT_CALLS_NATIVE_QUALIFIED` all equal `1`,
-plus a valid environment `DIRECT_CALLS_TURN_HOST` and server-only
-`DIRECT_CALLS_TURN_SECRET`. Defaults remain unavailable. These are admission
-controls, not qualification evidence. Deployment workflows do not set them here.
+Capability admission requires `DIRECT_CALLS_ENABLED` and
+`DIRECT_CALLS_NATIVE_QUALIFIED` both equal `1`, plus an explicitly valid relay.
+The legacy relay uses `DIRECT_CALLS_TURN_HOST` and `DIRECT_CALLS_TURN_SECRET`.
+When `DIRECT_CALLS_TURN_PROVIDER=cloudflare`, the server instead needs the
+environment's `DIRECT_CALLS_CLOUDFLARE_TURN_KEY_ID` and
+`DIRECT_CALLS_CLOUDFLARE_TURN_API_TOKEN`. The server requests bounded short-lived
+credentials, filters the response to approved TURN endpoints and rechecks the
+device, relationship and live call before returning them. Provider credentials
+and identifiers never appear in application logs. A request timeout does not
+cancel a DNS lookup already running in the resolver executor; saturation and
+shutdown behavior need operational qualification. Leave the existing UAT relay
+unchanged until managed TURN is qualified on the deployed candidate. Defaults
+remain unavailable. These are admission
+controls, not qualification evidence. Message encryption qualification is tracked
+separately and does not attest to voice security. Deployment workflows do not set
+these calling controls here. Before deployment, review the effective calling
+settings: an environment with these controls already qualified and a valid relay
+can become available when the unrelated message gate is removed.
 
-Remaining release blockers:
+People text and attachment E2EE, historical migration, recovery, previews and
+navigation-key compatibility remain separate People Messaging work. Existing
+messages remain server-readable and their history is unchanged.
 
-- Implement/verify People text and attachment E2EE, historical migration and
-  recovery, client-produced previews and navigation-key compatibility. Existing
-  messages remain server-readable and their history is unchanged.
+Remaining calling release blockers:
 - Qualify the implemented iOS media/signaling, CallKit/PushKit and native auth
   recovery on physical devices after the scoped background-audio integration
   above. Implement Android Telecom plus foreground-service

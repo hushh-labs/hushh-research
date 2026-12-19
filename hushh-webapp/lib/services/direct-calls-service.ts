@@ -13,7 +13,8 @@ export type SignedCallPayload = { payload: Record<string, unknown>; proof: CallP
 export type DirectCallRead = DirectCall & { offers: CallEnvelope[]; offerProof: SignedCallPayload;
   signals: { sequence: number; senderDeviceId: string; envelope: CallEnvelope; proof: SignedCallPayload }[] };
 export type CallIdentity = Awaited<ReturnType<typeof communicationIdentity>>;
-export type CallCapabilities = { available: boolean; relayOnly: true; agentParticipation: false; reason: string | null };
+export type CallCapabilities = { available: boolean; iosAvailable?: boolean; relayOnly: true; agentParticipation: false; reason: string | null;
+  platforms?: { web: { available: boolean; incoming: "active-session" }; ios: { available: boolean; incoming: "pushkit" }; android: { available: boolean; incoming: "not-implemented" } } };
 export type CallRelay = { iceTransportPolicy: "relay"; iceServers: RTCIceServer[]; expiresAt: number };
 const root = "/api/one/messages/calls";
 

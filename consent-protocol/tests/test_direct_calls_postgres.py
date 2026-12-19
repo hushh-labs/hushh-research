@@ -6,6 +6,7 @@ Uses the canonical CI PostgreSQL fixture; never points at an application DB.
 import base64
 import os
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -101,6 +102,9 @@ def calls(monkeypatch):
         ):
             monkeypatch.setenv(env, "1")
         monkeypatch.setenv("DIRECT_CALLS_TURN_HOST", "turn.synthetic.example.test")
+        monkeypatch.setenv("ENVIRONMENT", "uat")
+        monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "hushh-pda-uat")
+        monkeypatch.setenv("DIRECT_CALLS_TASK_ORIGIN", "https://api.uat.hushh.ai")
         monkeypatch.setenv(
             "DIRECT_CALLS_TURN_SECRET", "synthetic-relay-secret-used-only-by-tests-32chars"
         )
@@ -215,6 +219,116 @@ def test_answer_race_revocation_cleanup_and_retention(calls):
     assert purge_batch(db=service.db)["compacted"] == 1
 
 
+@pytest.mark.parametrize("change", ["end", "revoke", "key", "block", "expire", "provider"])
+def test_managed_relay_rechecks_authority_after_provider_request(calls, monkeypatch, change):
+    from hushh_mcp.services.direct_call_cloudflare import CloudflareRelay
+
+    _service, engine, invoke = calls
+    call = ring(invoke)
+    monkeypatch.setenv("DIRECT_CALLS_TURN_PROVIDER", "cloudflare")
+    monkeypatch.setenv("DIRECT_CALLS_CLOUDFLARE_TURN_KEY_ID", "fakekey")
+    monkeypatch.setenv("DIRECT_CALLS_CLOUDFLARE_TURN_API_TOKEN", "fake-token")
+
+    def mint(self, **kwargs):
+        if change == "end":
+            invoke(
+                "tdv_alice",
+                "action",
+                {"callId": call["id"], "action": "end", "revision": call["revision"]},
+            )
+        elif change == "provider":
+            monkeypatch.setenv("DIRECT_CALLS_CLOUDFLARE_TURN_KEY_ID", "newkey")
+        else:
+            with engine.begin() as conn:
+                if change == "revoke":
+                    conn.execute(
+                        text(
+                            "UPDATE trusted_devices SET status='revoked' WHERE device_id='tdv_alice'"
+                        )
+                    )
+                elif change == "key":
+                    key = (
+                        ec.generate_private_key(ec.SECP256R1())
+                        .public_key()
+                        .public_bytes(
+                            serialization.Encoding.DER,
+                            serialization.PublicFormat.SubjectPublicKeyInfo,
+                        )
+                    )
+                    conn.execute(
+                        text(
+                            "UPDATE trusted_devices SET device_public_key=:key WHERE device_id='tdv_alice'"
+                        ),
+                        {"key": base64.b64encode(key).decode()},
+                    )
+                elif change == "block":
+                    conn.execute(text("INSERT INTO direct_message_blocks VALUES('bob','alice')"))
+                else:
+                    conn.execute(
+                        text(
+                            "UPDATE direct_calls SET expires_at=clock_timestamp()-interval '1 second'"
+                        )
+                    )
+        return {
+            "expiresAt": int(time.time()) + 300,
+            "iceTransportPolicy": "relay",
+            "iceServers": [],
+        }
+
+    monkeypatch.setattr(CloudflareRelay, "credentials", mint)
+    with pytest.raises(CallError):
+        invoke("tdv_alice", "credentials", {"callId": call["id"]})
+
+
+def test_managed_relay_never_mints_for_unselected_device(calls, monkeypatch):
+    from hushh_mcp.services.direct_call_cloudflare import CloudflareRelay
+
+    _service, _engine, invoke = calls
+    call = ring(invoke)
+    monkeypatch.setenv("DIRECT_CALLS_TURN_PROVIDER", "cloudflare")
+    monkeypatch.setenv("DIRECT_CALLS_CLOUDFLARE_TURN_KEY_ID", "fakekey")
+    monkeypatch.setenv("DIRECT_CALLS_CLOUDFLARE_TURN_API_TOKEN", "fake-token")
+    minted = []
+    monkeypatch.setattr(CloudflareRelay, "credentials", lambda *args, **kwargs: minted.append(True))
+    with pytest.raises(CallError):
+        invoke("tdv_bob_one", "credentials", {"callId": call["id"]})
+    assert not minted
+
+
+@pytest.mark.parametrize("provider_fails", [False, True])
+def test_managed_relay_consumes_proof_even_when_provider_fails(calls, monkeypatch, provider_fails):
+    from hushh_mcp.services.direct_call_cloudflare import CloudflareRelay
+
+    _service, _engine, invoke = calls
+    call = ring(invoke)
+    monkeypatch.setenv("DIRECT_CALLS_TURN_PROVIDER", "cloudflare")
+    monkeypatch.setenv("DIRECT_CALLS_CLOUDFLARE_TURN_KEY_ID", "fakekey")
+    monkeypatch.setenv("DIRECT_CALLS_CLOUDFLARE_TURN_API_TOKEN", "fake-token")
+    nonce = uuid4()
+    monkeypatch.setattr(sys.modules[__name__], "uuid4", lambda: nonce)
+    minted = []
+
+    def mint(self, **kwargs):
+        minted.append(True)
+        if provider_fails:
+            raise CallError("CALL_RELAY_UNAVAILABLE", "Calling relay is unavailable.", 503)
+        return {"expiresAt": int(time.time()) + 30, "iceTransportPolicy": "relay", "iceServers": []}
+
+    monkeypatch.setattr(CloudflareRelay, "credentials", mint)
+    if provider_fails:
+        with pytest.raises(CallError, match="unavailable"):
+            invoke("tdv_alice", "credentials", {"callId": call["id"]})
+    else:
+        assert (
+            invoke("tdv_alice", "credentials", {"callId": call["id"]})["iceTransportPolicy"]
+            == "relay"
+        )
+    with pytest.raises(CallError) as replay:
+        invoke("tdv_alice", "credentials", {"callId": call["id"]})
+    assert replay.value.code == "CALL_PROOF_REPLAYED"
+    assert len(minted) == 1
+
+
 def test_busy_and_block_boundaries_preserve_existing_history(calls):
     _service, engine, invoke = calls
     call = ring(invoke)
@@ -285,6 +399,359 @@ class SyntheticAPNS:
         if self.invalid_json:
             return httpx.Response(self.status, content=b"{")
         return httpx.Response(self.status, json={"reason": self.reason})
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_task_publication_stages_offer_and_cleans_failure(calls, monkeypatch, fail):
+    from hushh_mcp.services import direct_call_tasks
+
+    _service, engine, invoke = calls
+    native_tokens(monkeypatch, invoke)
+    monkeypatch.setenv("DIRECT_CALLS_TASKS_ENABLED", "1")
+    attempts = []
+
+    def enqueue(call_id, expires_at, delivery_id):
+        # The committed offer and outbox are staged while the call prepares.
+        with engine.connect() as conn:
+            state = conn.execute(
+                text("SELECT state FROM direct_calls WHERE id=CAST(:id AS UUID)"), {"id": call_id}
+            ).scalar_one()
+        attempts.append((state, expires_at, delivery_id))
+        if fail:
+            raise CallError("CALL_VOIP_UNAVAILABLE", "Calling delivery is unavailable.", 503)
+
+    monkeypatch.setattr(direct_call_tasks, "enqueue", enqueue)
+    if fail:
+        with pytest.raises(CallError):
+            ring(invoke)
+    else:
+        assert ring(invoke)["state"] == "ringing"
+    assert len(attempts) == 1 and attempts[0][0] == "preparing"
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM direct_call_voip_outbox")).scalar_one() == (
+            0 if fail else 2
+        )
+        assert conn.execute(text("SELECT state FROM direct_calls")).scalar_one() == (
+            "cancelled" if fail else "ringing"
+        )
+
+
+def test_task_publication_releases_call_and_device_locks(calls, monkeypatch):
+    from hushh_mcp.services import direct_call_tasks
+
+    _service, engine, invoke = calls
+    native_tokens(monkeypatch, invoke)
+    monkeypatch.setenv("DIRECT_CALLS_TASKS_ENABLED", "1")
+    started, release = threading.Event(), threading.Event()
+    staged = {}
+
+    def enqueue(call_id, expires_at, delivery_id):
+        staged.update(call_id=call_id, delivery_id=delivery_id)
+        started.set()
+        assert release.wait(10)
+
+    monkeypatch.setattr(direct_call_tasks, "enqueue", enqueue)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(ring, invoke)
+        try:
+            assert started.wait(10)
+            with engine.begin() as conn:
+                conn.execute(text("SET LOCAL lock_timeout='1s'"))
+                call = (
+                    conn.execute(
+                        text(
+                            "SELECT state,offers FROM direct_calls WHERE id=CAST(:id AS UUID) FOR UPDATE"
+                        ),
+                        {"id": staged["call_id"]},
+                    )
+                    .mappings()
+                    .one()
+                )
+                devices = (
+                    conn.execute(
+                        text(
+                            "SELECT device_id FROM trusted_devices WHERE user_id='bob' ORDER BY device_id FOR UPDATE"
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                assert call["state"] == "preparing" and len(devices) == 2
+                staged_offers = call["offers"]
+            assert invoke("tdv_bob_one", "inbox", {})["items"] == []
+            with pytest.raises(CallError):
+                invoke("tdv_alice", "offer", {"callId": staged["call_id"], "offers": staged_offers})
+        finally:
+            release.set()
+        assert future.result(timeout=10)["state"] == "ringing"
+
+
+def test_each_failed_call_uses_a_fresh_delivery_id(calls, monkeypatch):
+    from hushh_mcp.services import direct_call_tasks
+
+    _service, _engine, invoke = calls
+    native_tokens(monkeypatch, invoke)
+    monkeypatch.setenv("DIRECT_CALLS_TASKS_ENABLED", "1")
+    ids = []
+
+    def enqueue(_call_id, _expires_at, delivery_id):
+        ids.append(delivery_id)
+        raise CallError("CALL_VOIP_UNAVAILABLE", "Calling delivery is unavailable.", 503)
+
+    monkeypatch.setattr(direct_call_tasks, "enqueue", enqueue)
+    for _ in range(2):
+        with pytest.raises(CallError):
+            ring(invoke)
+    assert len(ids) == 2 and ids[0] != ids[1]
+
+
+def test_partial_task_publication_cannot_ring_and_cleans_call(calls, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from api.routes.one import direct_call_worker as worker
+    from hushh_mcp.services import direct_call_tasks, direct_call_voip
+
+    service, engine, invoke = calls
+    native_tokens(monkeypatch, invoke)
+    for key, value in {
+        "DIRECT_CALLS_TASKS_ENABLED": "1",
+        "DIRECT_CALLS_TASK_ORIGIN": "https://api.uat.hushh.ai",
+        "ENVIRONMENT": "uat",
+        "GOOGLE_CLOUD_PROJECT": "hushh-pda-uat",
+    }.items():
+        monkeypatch.setenv(key, value)
+    config = direct_call_tasks.TaskConfig.load()
+    monkeypatch.setattr(
+        worker,
+        "_verify",
+        lambda *_: {
+            "email": config.worker,
+            "email_verified": True,
+            "aud": config.origin,
+            "iss": "https://accounts.google.com",
+        },
+    )
+    apns = SyntheticAPNS()
+    original_drain, original_pending = direct_call_voip.drain, direct_call_voip.pending
+    monkeypatch.setattr(
+        worker.direct_call_voip, "drain", lambda **kw: original_drain(service.db, client=apns, **kw)
+    )
+    monkeypatch.setattr(
+        worker.direct_call_voip, "pending", lambda call_id: original_pending(call_id, db=service.db)
+    )
+    monkeypatch.setattr(direct_call_tasks.google.auth, "default", lambda **_: (object(), None))
+    app = FastAPI()
+    app.include_router(worker.router)
+    headers = {"Authorization": "Bearer synthetic"}
+    task_bodies = []
+    with TestClient(app) as client:
+
+        class Session:
+            def __init__(self, _credentials):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                pass
+
+            def post(self, _url, **kwargs):
+                import json
+
+                body = json.loads(base64.b64decode(kwargs["json"]["task"]["httpRequest"]["body"]))
+                task_bodies.append(body)
+                if len(task_bodies) == 1:
+                    return SimpleNamespace(status_code=201)
+                assert invoke("tdv_bob_one", "inbox", {})["items"] == []
+                with pytest.raises(CallError):
+                    invoke(
+                        "tdv_bob_one",
+                        "action",
+                        {"callId": body["callId"], "action": "accept", "revision": 0},
+                    )
+                assert (
+                    client.post(
+                        "/api/internal/direct-calls/dispatch", json=body, headers=headers
+                    ).status_code
+                    == 503
+                )
+                assert apns.requests == []
+                return SimpleNamespace(status_code=503)
+
+        monkeypatch.setattr(direct_call_tasks, "AuthorizedSession", Session)
+        with pytest.raises(CallError, match="unavailable"):
+            ring(invoke)
+        with engine.connect() as conn:
+            assert conn.execute(text("SELECT state FROM direct_calls")).scalar_one() == "cancelled"
+            assert (
+                conn.execute(text("SELECT count(*) FROM direct_call_voip_outbox")).scalar_one() == 0
+            )
+            assert conn.execute(text("SELECT count(*) FROM direct_call_slots")).scalar_one() == 0
+        assert (
+            client.post(
+                "/api/internal/direct-calls/dispatch", json=task_bodies[0], headers=headers
+            ).status_code
+            == 200
+        )
+        assert apns.requests == []
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "cancel",
+        "revoke",
+        "block",
+        "expire",
+        "roster",
+        "key",
+        "token",
+        "disabled",
+        "origin",
+        "deleted",
+    ],
+)
+def test_staged_offer_never_resurrects_after_authority_changes(calls, monkeypatch, change):
+    from hushh_mcp.services import direct_call_tasks
+
+    _service, engine, invoke = calls
+    native_tokens(monkeypatch, invoke)
+    monkeypatch.setenv("DIRECT_CALLS_TASKS_ENABLED", "1")
+
+    def enqueue(call_id, _expires_at, _delivery_id):
+        if change == "cancel":
+            assert (
+                invoke(
+                    "tdv_alice", "action", {"callId": call_id, "action": "cancel", "revision": 0}
+                )["state"]
+                == "cancelled"
+            )
+        elif change == "disabled":
+            monkeypatch.setenv("DIRECT_CALLS_TASKS_ENABLED", "0")
+        elif change == "origin":
+            monkeypatch.setenv("DIRECT_CALLS_TASK_ORIGIN", "https://invalid.example")
+        else:
+            with engine.begin() as conn:
+                if change == "revoke":
+                    conn.execute(
+                        text(
+                            "UPDATE trusted_devices SET status='revoked' WHERE device_id='tdv_alice'"
+                        )
+                    )
+                elif change == "block":
+                    conn.execute(text("INSERT INTO direct_message_blocks VALUES('alice','bob')"))
+                elif change == "expire":
+                    conn.execute(
+                        text(
+                            "UPDATE direct_calls SET expires_at=clock_timestamp()-interval '1 second' WHERE id=CAST(:id AS UUID)"
+                        ),
+                        {"id": call_id},
+                    )
+                elif change == "roster":
+                    conn.execute(
+                        text(
+                            "UPDATE trusted_devices SET status='revoked' WHERE device_id='tdv_bob_one'"
+                        )
+                    )
+                elif change == "key":
+                    conn.execute(
+                        text(
+                            "UPDATE trusted_devices SET device_public_key=(SELECT device_public_key FROM trusted_devices WHERE device_id='tdv_bob_one') WHERE device_id='tdv_alice'"
+                        )
+                    )
+                elif change == "token":
+                    conn.execute(
+                        text("DELETE FROM direct_call_voip_tokens WHERE device_id='tdv_bob_one'")
+                    )
+                else:
+                    conn.execute(
+                        text("DELETE FROM direct_calls WHERE id=CAST(:id AS UUID)"), {"id": call_id}
+                    )
+
+    monkeypatch.setattr(direct_call_tasks, "enqueue", enqueue)
+    with pytest.raises(CallError):
+        ring(invoke)
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT state FROM direct_calls")).scalar_one_or_none() == (
+            None if change == "deleted" else "cancelled"
+        )
+        assert conn.execute(text("SELECT count(*) FROM direct_call_voip_outbox")).scalar_one() == 0
+        assert conn.execute(text("SELECT count(*) FROM direct_call_slots")).scalar_one() == 0
+
+
+@pytest.mark.parametrize("transient", [False, True])
+def test_task_dispatch_revalidates_outbox_and_does_not_repeat_accepted_pushes(
+    calls, monkeypatch, transient
+):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from api.routes.one import direct_call_worker as worker
+    from hushh_mcp.services import direct_call_tasks, direct_call_voip
+
+    service, engine, invoke = calls
+    native_tokens(monkeypatch, invoke)
+    monkeypatch.setenv("DIRECT_CALLS_TASKS_ENABLED", "1")
+    monkeypatch.setenv("DIRECT_CALLS_TASK_ORIGIN", "https://api.uat.hushh.ai")
+    monkeypatch.setenv("ENVIRONMENT", "uat")
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "hushh-pda-uat")
+    queued = []
+    monkeypatch.setattr(direct_call_tasks, "enqueue", lambda *args: queued.append(args))
+    call = ring(invoke)
+    assert len(queued) == 1 and queued[0][0] == call["id"]
+
+    config = direct_call_tasks.TaskConfig.load()
+    monkeypatch.setattr(
+        worker,
+        "_verify",
+        lambda *_: {
+            "email": config.worker,
+            "email_verified": True,
+            "aud": config.origin,
+            "iss": "https://accounts.google.com",
+        },
+    )
+    original_pending = direct_call_voip.pending
+    monkeypatch.setattr(
+        worker.direct_call_voip, "pending", lambda call_id: original_pending(call_id, db=service.db)
+    )
+    apns = SyntheticAPNS(status=503 if transient else 200)
+    original_drain = direct_call_voip.drain
+    monkeypatch.setattr(
+        worker.direct_call_voip,
+        "drain",
+        lambda **kwargs: original_drain(service.db, client=apns, **kwargs),
+    )
+    app = FastAPI()
+    app.include_router(worker.router)
+    body = {"callId": call["id"], "expiresAt": call["expiresAt"]}
+    headers = {"Authorization": "Bearer synthetic"}
+    with TestClient(app) as client:
+        first = client.post("/api/internal/direct-calls/dispatch", json=body, headers=headers)
+        assert first.status_code == (503 if transient else 200)
+        if transient:
+            with engine.begin() as conn:
+                conn.execute(
+                    text("UPDATE direct_call_voip_outbox SET next_attempt_at=clock_timestamp()")
+                )
+            apns.status = 200
+            assert (
+                client.post(
+                    "/api/internal/direct-calls/dispatch", json=body, headers=headers
+                ).status_code
+                == 200
+            )
+        accepted_count = len(apns.requests)
+        assert accepted_count == (4 if transient else 2)
+        assert (
+            client.post(
+                "/api/internal/direct-calls/dispatch", json=body, headers=headers
+            ).status_code
+            == 200
+        )
+        assert len(apns.requests) == accepted_count
 
 
 def test_native_outbox_is_atomic_opaque_once_and_fenced_to_registration(calls, monkeypatch):
@@ -392,7 +859,6 @@ def test_native_registration_rejects_other_platform_and_wrong_environment(calls,
     "disabled",
     [
         "DIRECT_CALLS_ENABLED",
-        "DIRECT_MESSAGES_E2EE_QUALIFIED",
         "DIRECT_CALLS_NATIVE_QUALIFIED",
         "DIRECT_CALLS_TURN_SECRET",
     ],
@@ -434,6 +900,20 @@ def test_pausing_admission_preserves_signed_end_and_device_scoped_unregister(
     with engine.connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM direct_call_slots")).scalar_one() == 0
         assert conn.execute(text("SELECT count(*) FROM direct_call_voip_outbox")).scalar_one() == 0
+
+
+def test_call_admission_and_relay_do_not_require_message_e2ee(calls, monkeypatch):
+    _service, _engine, invoke = calls
+    monkeypatch.delenv("DIRECT_MESSAGES_E2EE_QUALIFIED", raising=False)
+    call = ring(invoke)
+    invoke(
+        "tdv_bob_one",
+        "action",
+        {"callId": call["id"], "action": "accept", "revision": call["revision"]},
+    )
+    assert (
+        invoke("tdv_alice", "credentials", {"callId": call["id"]})["iceTransportPolicy"] == "relay"
+    )
 
 
 @pytest.mark.parametrize("reconcile", ["heartbeat", "read", "create", "retention"])
