@@ -73,14 +73,29 @@ export type SavedLocationInitialDraft = {
   longitude?: number;
 };
 
-function draftCategoryForLabel(label?: string): { category: SavedLocationCategory; label: string } {
+export function draftCategoryForLabel(label?: string): { category: SavedLocationCategory; label: string } {
   const trimmed = (label ?? "").trim();
   const normalized = trimmed.toLowerCase();
   if (normalized === "home" || normalized === "my home") return { category: "home", label: "Home" };
-  if (normalized === "work" || normalized === "office" || normalized === "my work") {
-    return { category: "work", label: "Work" };
-  }
+  if (normalized === "work" || normalized === "my work") return { category: "work", label: "Work" };
   return { category: "other", label: trimmed };
+}
+
+export function saveLocationFailureMessage(error: unknown): string {
+  if (error instanceof DuplicateSavedLocationError) {
+    return error.message;
+  }
+  const raw = error instanceof Error ? error.message.trim() : "";
+  if (/vault|unlock|passphrase|key/i.test(raw)) {
+    return "Unlock your vault to save this place.";
+  }
+  if (/network|fetch|timeout|offline|abort/i.test(raw)) {
+    return "Could not reach your vault to save this place. Check your connection and try again.";
+  }
+  if (/address|coordinate|latitude|longitude|label/i.test(raw) && raw.length <= 140) {
+    return raw;
+  }
+  return "Could not save this location. Please try again.";
 }
 
 export function SavedLocationsSection({
@@ -742,10 +757,7 @@ export function SavedLocationsSection({
       } catch (error) {
         if (!isCurrentVaultSession(session)) return;
         console.error("[SavedLocationsSection] Save place failed:", error);
-        const message =
-          error instanceof DuplicateSavedLocationError
-            ? error.message
-            : "Could not save this location. Please try again.";
+        const message = saveLocationFailureMessage(error);
         setSaveLocationError(message);
         toast.error(message, { className: connectTypography.toast });
       } finally {

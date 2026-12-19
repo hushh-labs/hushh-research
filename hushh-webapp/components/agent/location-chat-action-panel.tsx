@@ -1510,8 +1510,13 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
       : reviewedText || "I couldn’t verify the recipients. Please send the request again.";
     if (stage === "settled") question = standaloneStatus || receiptText;
     if (stage === "settled" && isReadList(intent.action)) {
-      question = activityPage.total ? `${titles[intent.action]}\n${activityPage.text}`
-        : intent.action === "list_shares" ? "There are no active location shares, temporary links, or check-ins." : "There are no location requests.";
+      question = activityPage.total
+        ? `${titles[intent.action]}\n${activityPage.text}`
+        : intent.action === "list_shares"
+          ? intent.direction === "incoming"
+            ? "No one is currently sharing their location with you."
+            : "There are no active location shares, temporary links, or check-ins."
+          : "There are no location requests.";
     }
     if (stage === "cancelled" && allowReview) question = "Cancelled.";
     if (stage === "device-permission") question = "Allow this device to use Location? Reply yes to check its permission.";
