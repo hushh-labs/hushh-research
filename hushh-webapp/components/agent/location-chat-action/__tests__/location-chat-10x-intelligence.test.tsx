@@ -1,10 +1,10 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LocationChatActionPanel } from "@/components/agent/location-chat-action-panel";
+import { LocationChatConversationText } from "@/components/agent/location-chat-action/location-chat-conversation-text";
 import { LocationChatE2eActions } from "@/components/agent/location-chat-action/location-chat-e2e-actions";
 import {
   discardLocationChatDirectory,
-  invalidateLocationChatDirectory,
   loadLocationChatDirectory,
   peekLocationChatDirectory,
 } from "@/lib/agent/location-chat-cache";
@@ -87,7 +87,7 @@ describe("Location Chat 10x Intelligence, Checkout & Dual-Mode Regression Suite"
 
   beforeEach(() => {
     vi.clearAllMocks();
-    invalidateLocationChatDirectory(ownerId);
+    discardLocationChatDirectory(ownerId);
     forgetOneLocationControlPreference(ownerId);
     vi.mocked(getLocationAccountSettings).mockResolvedValue({
       user_id: ownerId,
@@ -318,11 +318,15 @@ describe("Location Chat 10x Intelligence, Checkout & Dual-Mode Regression Suite"
     sendHost.remove();
   });
 
-  it("stopAll pre-checks live shares and never renders a red destructive card when 0 shares exist", async () => {
+  it("stopAll pre-checks live shares, never flashes the red destructive card while loading, and avoids duplicate cards in conversational mode", async () => {
+    let resolveState!: (value: unknown) => void;
+    vi.mocked(OneLocationService.getState).mockImplementationOnce(
+      () => new Promise((resolve) => { resolveState = resolve; }) as never,
+    );
     const transcript = vi.fn();
-    render(
+    const { container, unmount } = render(
       <LocationChatE2eActions
-        proposal={{ id: "stop-none", action: "stop", stopAll: true }}
+        proposal={{ id: "stop-none-conv", action: "stop", stopAll: true }}
         ownerId={ownerId}
         token="tok-1"
         allowReview
@@ -330,10 +334,145 @@ describe("Location Chat 10x Intelligence, Checkout & Dual-Mode Regression Suite"
       />,
     );
 
+    // While getState() is in flight, NEVER flash the red destructive "Stop all shares" review card!
+    expect(screen.queryByRole("button", { name: "Stop all shares" })).toBeNull();
+    expect(screen.queryByTestId("location-chat-action-card")).toBeNull();
+
+    await act(async () => {
+      resolveState({
+        ownerGrants: [],
+        receivedGrants: [],
+        requests: [],
+        publicInvites: [],
+        recipients: [],
+      });
+    });
+
+    // In conversational mode, publishes text cleanly once via onConversationText with ZERO duplicate card below.
+    await waitFor(() =>
+      expect(transcript).toHaveBeenCalledWith(
+        "You’re not actively sharing your location or any public links right now.",
+      ),
+    );
+    expect(screen.queryByRole("button", { name: "Stop all shares" })).toBeNull();
+    expect(screen.queryByTestId("location-chat-action-card")).toBeNull();
+    expect(container).toBeEmptyDOMElement();
+    unmount();
+
+    // Non-conversational standalone mode still renders the result card (and no destructive button).
+    vi.mocked(OneLocationService.getState).mockResolvedValueOnce({
+      ownerGrants: [],
+      receivedGrants: [],
+      requests: [],
+      publicInvites: [],
+      recipients: [],
+    } as never);
+    render(
+      <LocationChatE2eActions
+        proposal={{ id: "stop-none-card", action: "stop", stopAll: true }}
+        ownerId={ownerId}
+        token="tok-1"
+        allowReview
+      />,
+    );
     expect(
       await screen.findByText(/You’re not actively sharing your location or any public links right now/i),
     ).toBeVisible();
     expect(screen.queryByRole("button", { name: "Stop all shares" })).toBeNull();
+  });
+
+  it("preserves user-selected Connections picker and Public link stage across prop/token/proposal-clone re-renders (kills post-Ready click race)", async () => {
+    const transcript = vi.fn();
+    const proposalBase = { id: "share-stable-1", action: "share_live" as const, conversation: true };
+    const { rerender } = render(
+      <LocationChatActionPanel
+        proposal={proposalBase}
+        ownerId={ownerId}
+        token="tok-1"
+        allowReview
+        isFreshProposal
+        onUnlock={() => {}}
+        onConversationText={transcript}
+      />,
+    );
+
+    const connectionsBtn = await screen.findByRole("button", { name: /From my connections/i });
+    fireEvent.click(connectionsBtn);
+    expect(await screen.findByRole("button", { name: /Neelesh Meena/i })).toBeVisible();
+
+    // Simulate stream settlement re-rendering with a cloned proposal object & refreshed token/callbacks.
+    rerender(
+      <LocationChatActionPanel
+        proposal={{ ...proposalBase }}
+        ownerId={ownerId}
+        token="tok-2"
+        allowReview
+        isFreshProposal
+        claimDirectShare={() => null}
+        onUnlock={() => {}}
+        onConversationText={transcript}
+      />,
+    );
+
+    // Connections picker MUST remain open — never reset back to mode pills!
+    expect(screen.getByRole("button", { name: /Neelesh Meena/i })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /From my connections/i })).toBeNull();
+  });
+
+  it("keeps a closed view_self ('Where am I?') card dismissed across unmount/remount tab switches", async () => {
+    const proposal = { id: "view-self-dismiss-1", action: "view_self" as const };
+    const first = render(
+      <LocationChatActionPanel
+        proposal={proposal}
+        ownerId={ownerId}
+        token="tok-1"
+        allowReview
+        onUnlock={() => {}}
+      />,
+    );
+
+    const closeBtn = await screen.findByRole("button", { name: "Close" });
+    fireEvent.click(closeBtn);
+    expect(await screen.findByText("Cancelled")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Show current location/i })).toBeNull();
+
+    // Simulate navigating to /one/location and returning to One tab (unmount + remount).
+    first.unmount();
+    render(
+      <LocationChatActionPanel
+        proposal={proposal}
+        ownerId={ownerId}
+        token="tok-1"
+        allowReview
+        onUnlock={() => {}}
+      />,
+    );
+
+    expect(await screen.findByText("Cancelled")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Show current location/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+  });
+
+  it("omits data-agent-settled-row on live LocationChatConversationText to prevent post-Ready 88px content-visibility bounce", () => {
+    const live = render(
+      <LocationChatConversationText
+        message={{ id: "live-1", status: "done", sentAtMs: Date.now(), restoredFromHistory: false }}
+        text="Which person or circle would you like to share your location with?"
+      />,
+    );
+    const liveRow = live.container.querySelector('[data-message-id="live-1"]');
+    expect(liveRow).not.toBeNull();
+    expect(liveRow?.getAttribute("data-agent-settled-row")).toBeNull();
+    live.unmount();
+
+    const restored = render(
+      <LocationChatConversationText
+        message={{ id: "hist-1", status: "done", sentAtMs: Date.now(), restoredFromHistory: true }}
+        text="Cancelled."
+      />,
+    );
+    const histRow = restored.container.querySelector('[data-message-id="hist-1"]');
+    expect(histRow?.getAttribute("data-agent-settled-row")).toBe("true");
   });
 
   it("offers Pick from connections and Create temporary public link fallbacks when recipient is unknown", async () => {

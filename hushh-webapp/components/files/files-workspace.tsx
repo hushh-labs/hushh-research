@@ -40,6 +40,7 @@ import {
   classifyMediaPreviewKind,
   type FilesMediaPreviewTarget,
 } from "./files-media-preview-sheet";
+import { MemoryPagesPanel } from "./memory-pages-panel";
 import { PersonalWikiPanel } from "./personal-wiki-panel";
 import { FilesLinkNotice } from "./files-link-notice";
 import { FilesEmptyTrash } from "./files-delete-forever";
@@ -74,6 +75,9 @@ import {
   peekFilesWikiOverviewCache,
   peekFilesWikiPageCache,
 } from "@/lib/files/files-cache";
+import { memoryPagePreview, searchMemoryPages } from "@/lib/pkm/memory-pages";
+import { useMemoryFormat } from "@/lib/pkm/use-memory-format";
+import { useMemoryPages } from "@/lib/pkm/use-memory-pages";
 
 const PERSONAL_WIKI_FOLDER_ID = "__personal_wiki__";
 
@@ -166,12 +170,23 @@ export function FilesWorkspace({
   const inWikiFolder = parent === PERSONAL_WIKI_FOLDER_ID && !trash;
   const vaultUnlocked = Boolean(userId && vaultKey && vaultOwnerToken);
   const available = Boolean(vaultUnlocked && hosting);
+  const memoryFormat = useMemoryFormat(userId, vaultUnlocked);
+  const { pages: memoryPageList } = useMemoryPages({
+    userId, vaultKey, vaultOwnerToken, enabled: memoryFormat === "v2",
+  });
   const trimmedQuery = query.trim().toLocaleLowerCase();
   const visibleEntries = entries.filter((entry) =>
     entry.name.toLocaleLowerCase().includes(trimmedQuery),
   );
   const wikiSearchHits = useMemo(() => {
     if (!trimmedQuery || !userId || inWikiFolder || trash) return [];
+    if (memoryFormat === "v2") {
+      return searchMemoryPages(memoryPageList, trimmedQuery).slice(0, 5).map(({ page, lines }) => ({
+        pageId: page.slug,
+        title: page.title,
+        tldr: lines[0]?.text.trim() ?? memoryPagePreview(page),
+      }));
+    }
     const overview = peekFilesWikiOverviewCache(userId);
     if (!overview?.pages?.length) return [];
     return overview.pages
@@ -185,7 +200,7 @@ export function FilesWorkspace({
           .includes(trimmedQuery);
       })
       .slice(0, 5);
-  }, [inWikiFolder, trash, trimmedQuery, userId]);
+  }, [inWikiFolder, trash, trimmedQuery, userId, memoryFormat, memoryPageList]);
   const [slowColdLoad, setSlowColdLoad] = useState(false);
   const showColdSkeleton =
     loading && !hydratingCache && entries.length === 0 && !inWikiFolder;
@@ -212,6 +227,7 @@ export function FilesWorkspace({
     owner: userId,
     entries,
     enabled: available && !trash && parent === "root",
+    includeWiki: memoryFormat === "v1",
   });
   const switchFilesSection = useCallback((value: "files" | "wiki") => {
     setSelectMode(false);
@@ -1055,6 +1071,19 @@ export function FilesWorkspace({
                   aria-label="Personal wiki folder"
                   data-testid="files-personal-wiki-view"
                 >
+                  {memoryFormat === null && vaultUnlocked ? (
+                    <p role="status" className="px-1 text-xs text-muted-foreground">Opening Personal wiki…</p>
+                  ) : memoryFormat === "v2" ? (
+                  <MemoryPagesPanel
+                    key={`memory-inline:${userId}`}
+                    ownerId={userId ?? undefined}
+                    initialPage={selectedWikiPageFromSearch ?? routeDoc ?? routePage}
+                    onInitialSelectionConsumed={() => {
+                      if (selectedWikiPageFromSearch) setSelectedWikiPageFromSearch(null);
+                      if (routeDoc || routePage) onInitialSelectionConsumed?.();
+                    }}
+                  />
+                  ) : (
                   <PersonalWikiPanel
                     key={`wiki-inline:${userId}`}
                     ownerId={userId ?? undefined}
@@ -1072,6 +1101,7 @@ export function FilesWorkspace({
                       }
                     }}
                   />
+                  )}
                 </div>
               ) : (
               <div
