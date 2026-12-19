@@ -911,3 +911,99 @@ def test_sentinel_live_websocket_upgrade_auth_location_and_bidirectional_tunnel(
     finally:
         runtime.stop()
         srv.close()
+
+
+def test_sentinel_model_gateway_allows_hosted_embedding_predict_and_blocks_other_predict(
+    monkeypatch,
+) -> None:
+    """Sentinel :8082 forwards regional gemini-embedding-001:predict and refuses other :predict paths."""
+    from hushh_mcp.runtime_providers import managed_azure
+    from hushh_mcp.services import hosted_retrieval_embedding as hosted
+
+    captured_upstream: list[tuple[str, str, dict[str, str], bytes]] = []
+
+    def fake_model_upstream(
+        url: str, method: str, headers: Mapping[str, str], body: bytes
+    ) -> tuple[int, dict[str, str], Iterable[bytes]]:
+        captured_upstream.append((url, method, dict(headers), body))
+        payload = {
+            "predictions": [
+                {"embeddings": {"values": [2.0] + [0.0] * (hosted.HOSTED_EMBEDDING_DIMENSIONS - 1)}}
+            ]
+        }
+        return 200, {"Content-Type": "application/json"}, [json.dumps(payload).encode("utf-8")]
+
+    ctrl_token = "test-control-value-embed"
+    runtime = SentinelProxyRuntime(
+        hmac_key=b"E" * 32,
+        control_token=ctrl_token,
+        proxy_port=0,
+        control_port=0,
+        model_gateway_port=0,
+        vertex_token_provider=lambda: "stub-embed-upstream-value",
+        model_upstream_transport=fake_model_upstream,
+    )
+    runtime.start_background()
+    try:
+        ctrl = SentinelControlClient(
+            base_url=f"http://127.0.0.1:{runtime.control_port}",
+            control_token=ctrl_token,
+        )
+        assert ctrl.set_lease_policy_with_ip(
+            lease_id="lease_embed_1", owner_id="hushh_owner_embed", pod_ip="127.0.0.1"
+        )
+        surrogate = ctrl.mint_model_surrogate(
+            lease_id="lease_embed_1", owner_id="hushh_owner_embed", ttl_seconds=3600
+        )
+
+        # Negative control 1: non-embedding model :predict is rejected with 403.
+        conn = http.client.HTTPConnection("127.0.0.1", runtime.model_gateway_port, timeout=5)
+        conn.request(
+            "POST",
+            "/v1beta1/projects/hushh-pda-dev/locations/us-central1/publishers/google/models/gemini-4-hydrogen:predict",
+            body=b"{}",
+            headers={"Authorization": f"Bearer {surrogate}", "Content-Type": "application/json"},
+        )
+        assert conn.getresponse().status == 403
+        conn.close()
+
+        # Negative control 2: global location :predict is rejected with 403.
+        conn = http.client.HTTPConnection("127.0.0.1", runtime.model_gateway_port, timeout=5)
+        conn.request(
+            "POST",
+            "/v1beta1/projects/hushh-pda-dev/locations/global/publishers/google/models/gemini-embedding-001:predict",
+            body=b"{}",
+            headers={"Authorization": f"Bearer {surrogate}", "Content-Type": "application/json"},
+        )
+        assert conn.getresponse().status == 403
+        conn.close()
+        assert captured_upstream == []
+
+        # Positive path: HostedEmbeddingClient in pod mode embeds end-to-end via Sentinel :8082.
+        gw_url = f"http://127.0.0.1:{runtime.model_gateway_port}"
+        monkeypatch.setenv("HUSSH_POD_MODE", "1")
+        monkeypatch.setenv("HUSSH_MODEL_GATEWAY_URL", gw_url)
+        monkeypatch.setenv("HUSSH_MODEL_GATEWAY_TOKEN", surrogate)
+        monkeypatch.setenv("HUSSH_SENTINEL_VERTEX_PROJECT", "hushh-pda-dev")
+        monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:1")
+        monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:1")
+        monkeypatch.setattr(
+            managed_azure.ManagedAzureBinding, "from_environment", classmethod(lambda cls: None)
+        )
+
+        embedder = hosted.HostedEmbeddingClient()
+        vector = embedder.embed_query("open my calendar")
+        assert len(vector) == hosted.HOSTED_EMBEDDING_DIMENSIONS
+        assert vector[0] == pytest.approx(1.0)
+        assert len(captured_upstream) == 1
+        upstream_url, upstream_method, upstream_headers, upstream_body = captured_upstream[0]
+        assert upstream_method == "POST"
+        assert (
+            upstream_url
+            == "https://us-central1-aiplatform.googleapis.com/v1beta1/projects/hushh-pda-dev/locations/us-central1/publishers/google/models/gemini-embedding-001:predict"
+        )
+        assert upstream_headers["Authorization"] == "Bearer stub-embed-upstream-value"
+        assert surrogate not in upstream_headers["Authorization"]
+        assert b"open my calendar" in upstream_body
+    finally:
+        runtime.stop()

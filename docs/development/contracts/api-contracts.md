@@ -487,6 +487,8 @@ defaults on in Dev and UAT and off in Production until native cross-device sign-
 Unattended scheduled private-agent runs hydrate the owner's Core Files, Personal Wiki
 hot digest, Pod Memory digest, Pod-local PKM grounding, and Agent-Custody active Goals
 and Tasks projection ephemerally in memory after verifying `session_only_lockdown` is off.
+When the sandbox holds the owner's `memory.md` copy, that copy replaces the Personal Wiki
+and Pod Memory digests.
 
 `GET /api/one/pod/goals-plan`, `PUT /api/one/pod/goals-plan`, and
 `DELETE /api/one/pod/goals-plan` open strictly through the owner-local app-role Pod
