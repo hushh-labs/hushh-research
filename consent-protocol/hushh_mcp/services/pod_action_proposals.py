@@ -97,6 +97,8 @@ def _fold_proposals(
                     "at_ms": payload.get("atMs"),
                     "sequence": record["seq"],
                 }
+            if payload.get("status") == "executed" and isinstance(payload.get("receipt"), dict):
+                entry["receipt"] = payload["receipt"]
             state[proposal_id] = entry
         return state
 
@@ -428,8 +430,54 @@ class PodActionProposalStore:
             }
         return copy.deepcopy(list(receipts.values()))
 
+    async def executed_receipt(
+        self, *, proposal_id: str, owner_id: str, kind: str
+    ) -> Optional[dict[str, Any]]:
+        """Return the stored execution receipt for an already-executed proposal of this owner.
+
+        Returns None for unknown, pending/expired, failed/cancelled, executing, wrong-kind,
+        or wrong-owner proposals so only genuinely executed owner actions replay idempotently.
+        """
+        state, _ = await self._snapshot(self._log())
+        held = state.get(proposal_id)
+        if held is None or held["status"] != "executed":
+            return None
+        proposal = held["proposal"]
+        if proposal.get("ownerId") != owner_id or proposal.get("kind") != kind:
+            return None
+        stored = held.get("receipt")
+        if isinstance(stored, dict):
+            return copy.deepcopy(stored)
+        payload = proposal.get("payload") or {}
+        plan = payload.get("plan") if isinstance(payload.get("plan"), dict) else {}
+        action = str(payload.get("action") or "create")
+        booking_info = held.get("calendar_booking")
+        event_id = (
+            booking_info.get("event_id")
+            if isinstance(booking_info, dict) and isinstance(booking_info.get("event_id"), str)
+            else plan.get("event_id")
+        )
+        event: dict[str, Any] = {
+            **({"id": event_id} if event_id else {}),
+            **({"title": plan["title"]} if plan.get("title") else {}),
+            **({"start": plan["start_at"]} if plan.get("start_at") else {}),
+            **({"end": plan["end_at"]} if plan.get("end_at") else {}),
+            "status": "cancelled" if action == "cancel" else "confirmed",
+        }
+        return {
+            "action": action,
+            "account_id": plan.get("account_id") or "default",
+            "calendar_id": plan.get("calendar_id") or "primary",
+            "event": event,
+        }
+
     async def settle(
-        self, *, proposal_id: str, status: str, calendar_event_id: str | None = None
+        self,
+        *,
+        proposal_id: str,
+        status: str,
+        calendar_event_id: str | None = None,
+        receipt: dict[str, Any] | None = None,
     ) -> None:
         """Record ``executed`` or ``failed``. Best effort: a claimed proposal never reruns."""
         if status not in TERMINAL:
@@ -438,6 +486,8 @@ class PodActionProposalStore:
             settlement = self._settled(proposal_id, status)
             if status == "executed" and calendar_event_id:
                 settlement["calendar_event_id"] = calendar_event_id
+            if status == "executed" and isinstance(receipt, dict):
+                settlement["receipt"] = copy.deepcopy(receipt)
             await self._log().append(SETTLED_KIND, settlement)
         except Exception as exc:  # noqa: BLE001 - the action's outcome already stands
             logger.warning("pod_action_proposals.settle_failed reason=%s", type(exc).__name__)
