@@ -2,7 +2,7 @@
 
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 
-import { TaskAlertDialogContent } from "@/lib/morphy-ux/ui/task-surfaces";
+import { TaskAlertDialogContent } from "@hushh/morphy/ui/task-surfaces";
 
 /**
  * The one stop-sharing confirmation for every path (Active row, grant detail,

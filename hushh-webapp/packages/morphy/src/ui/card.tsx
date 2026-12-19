@@ -13,8 +13,8 @@ import {
   CardTitle as StockCardTitle,
 } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
-import { type MorphyCardBaseProps } from "@/lib/morphy-ux/types";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { type MorphyCardBaseProps } from "./types";
+import { MaterialRipple } from "./material-ripple";
 
 export type CardType = "apple" | "legacy";
 

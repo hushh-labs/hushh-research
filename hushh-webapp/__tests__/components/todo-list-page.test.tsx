@@ -134,7 +134,7 @@ vi.mock("@/lib/services/pkm-write-coordinator", () => ({
   PkmWriteCoordinator: { saveMergedDomain: vi.fn() },
 }));
 
-vi.mock("@/lib/morphy-ux/morphy", () => ({
+vi.mock("@hushh/morphy/ui/morphy", () => ({
   morphyToast: { promise: vi.fn(), error: vi.fn() },
 }));
 vi.mock("@/components/vault/vault-unlock-dialog", () => ({

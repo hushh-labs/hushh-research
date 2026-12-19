@@ -17,7 +17,7 @@ import { KaiFinancialResourceService, type KaiFinancialResource } from "@/lib/fi
 import { normalizeMarketSymbol } from "@/lib/finance/market-symbol";
 import { formatSavedPortfolioMoney } from "@/lib/finance/market-value-format";
 import { activePortfolioChatView, rememberPortfolioCard } from "@/lib/finance/portfolio-chat-context";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { subscribeToPkmDomainChanges } from "@/lib/pkm/pkm-domain-change-events";
 import { cn } from "@/lib/utils";
 import { useVault } from "@/lib/vault/vault-context";

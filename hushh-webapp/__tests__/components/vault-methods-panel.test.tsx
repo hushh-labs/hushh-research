@@ -33,7 +33,7 @@ vi.mock("@/lib/services/vault-service", () => ({ VaultService: {
   getWrapperByMethod: (state: { wrappers: VaultWrapper[] }, method: string) => state.wrappers.find(wrapper => wrapper.method === method),
   getPrimaryWrapper: (state: { wrappers: VaultWrapper[]; primaryMethod: string }) => state.wrappers.find(wrapper => wrapper.method === state.primaryMethod),
 } }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: { info: modelMocks.info, dismiss: modelMocks.dismiss,
+vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: { info: modelMocks.info, dismiss: modelMocks.dismiss,
   promise: (operation: Promise<boolean>, labels: { isCurrent: () => boolean; success: string; error: string }) => {
     modelMocks.feedback(operation, labels);
     void operation.then(() => { if (labels.isCurrent()) modelMocks.outcomes.push("success"); },

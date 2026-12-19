@@ -30,7 +30,7 @@ test.beforeAll(async () => {
           for (const candidate of scanner.scanFiles([{ content: source, extension: "tsx" }])) candidates.add(candidate);
         }
       } }],
-      resolve: { alias: { "@": root } },
+      resolve: { alias: { "@hushh/morphy": root + "/packages/morphy/src", "@": root } },
       define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
       build: { outDir, lib: { entry: path.join(root, "e2e/fixtures/shortcut-icon-motion.tsx"), formats: ["iife"], name: "ShortcutFixture", fileName: () => "fixture.js" } },
     });

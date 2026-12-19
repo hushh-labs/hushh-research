@@ -9,7 +9,7 @@ import { Capacitor } from "@capacitor/core";
 import { HushhOAuthReturn, isNativeCustomConnectorReturnUri } from "@/lib/capacitor/oauth-return";
 import { rememberRefreshedMcpCatalog } from "@/lib/connections/custom-mcp-catalog-handoff";
 import { advanceVaultSessionEpoch, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 vi.mock("@/lib/services/external-connector-service", () => ({
   ExternalConnectorService: { refreshMcpCatalog: vi.fn(), verifyStripeAccount: vi.fn(), privateMcpOAuth: vi.fn() },
   McpCatalogAuthenticationError: class extends Error {},
@@ -34,8 +34,8 @@ vi.mock("@/lib/connections/custom-connector-configuration", async (importOrigina
     removeInvalidCustomConnectorConfiguration: vi.fn(),
   };
 });
-vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: { promise: vi.fn(), promiseText: vi.fn() } }));
-vi.mock("@/lib/morphy-ux/button", () => ({ Button: ({ children, size, variant: _v, effect: _e, ...props }: any) => <button data-size={size} {...props}>{children}</button> }));
+vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: { promise: vi.fn(), promiseText: vi.fn() } }));
+vi.mock("@hushh/morphy/ui/button", () => ({ Button: ({ children, size, variant: _v, effect: _e, ...props }: any) => <button data-size={size} {...props}>{children}</button> }));
 const access = { userId: "synthetic-owner", vaultKey: "synthetic-key", vaultOwnerToken: "synthetic-owner-token" };
 beforeEach(() => {
   vi.restoreAllMocks();

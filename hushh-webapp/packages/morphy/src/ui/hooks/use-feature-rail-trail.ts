@@ -3,12 +3,12 @@
 import { useEffect, useLayoutEffect } from "react";
 import type { MutableRefObject } from "react";
 
-import { getGsap, prefersReducedMotion } from "@/lib/morphy-ux/gsap";
+import { getGsap, prefersReducedMotion } from "../gsap";
 import {
   ensureMorphyGsapReady,
   getMorphyEaseName,
-} from "@/lib/morphy-ux/gsap-init";
-import { getMotionCssVars } from "@/lib/morphy-ux/motion";
+} from "../gsap-init";
+import { getMotionCssVars } from "../../tokens/motion";
 
 type RailRefs = {
   activeLineEl: MutableRefObject<HTMLElement | null>;

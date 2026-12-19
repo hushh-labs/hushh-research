@@ -12,8 +12,8 @@ import {
   type AgentIconProps,
 } from "@/components/icons/agents";
 import { SettingsGroup, SettingsRow, SettingsDetailPanel } from "@/components/app-ui/settings-ui";
-import { AndroidIcon, AppleIcon } from "@/lib/morphy-ux/social-icons";
-import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
+import { AndroidIcon, AppleIcon } from "@hushh/morphy/ui/social-icons";
+import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
 import { cn } from "@/lib/utils";
 import type { VaultMethod, VaultWrapper } from "@/lib/services/vault-service";
 import {

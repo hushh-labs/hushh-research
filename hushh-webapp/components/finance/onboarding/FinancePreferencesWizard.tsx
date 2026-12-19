@@ -8,7 +8,7 @@ import { OnboardingStepper } from "@/components/app-ui/onboarding-stepper";
 import { RadioGroup } from "@/components/ui/radio-group";
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { cn } from "@/lib/utils";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { Button as ActionButton } from "@/components/ui/button";
 import { useKaiPreferencesWizard, type KaiPreferencesWizardModel, type WizardAnswers, type WizardCompletePayload } from "./use-finance-preferences-wizard";
 import {

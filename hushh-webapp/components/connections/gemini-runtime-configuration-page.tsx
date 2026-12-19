@@ -13,7 +13,7 @@ import { PrivateAgentCard } from "@/components/connections/private-agent-card";
 import { GeminiRuntimeSettingsCard } from "@/components/connections/gemini-runtime-settings-card";
 import { SetupCompletionFooter } from "@/components/onboarding/setup/setup-completion-footer";
 import setupStyles from "@/components/onboarding/setup/one-setup-hub.module.css";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 import { useAuth } from "@/hooks/use-auth";
 import {

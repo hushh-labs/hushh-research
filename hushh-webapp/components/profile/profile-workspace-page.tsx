@@ -207,11 +207,11 @@ import {
   sanitizeGmailUserMessage,
 } from "@/lib/profile/mail-flow";
 import { usePersonaState } from "@/lib/persona/persona-context";
-import { Icon } from "@/lib/morphy-ux/ui";
-import { SegmentedControl } from "@/lib/morphy-ux/ui/segmented-control";
+import { Icon } from "@hushh/morphy/ui";
+import { SegmentedControl } from "@hushh/morphy/ui/segmented-control";
 import { Button as ActionButton } from "@/components/ui/button";
-import { TaskAlertDialogContent, TaskDialogContent, TaskSurfaceBody } from "@/lib/morphy-ux/ui/task-surfaces";
-import { Button, morphyToast } from "@/lib/morphy-ux/morphy";
+import { TaskAlertDialogContent, TaskDialogContent, TaskSurfaceBody } from "@hushh/morphy/ui/task-surfaces";
+import { Button, morphyToast } from "@hushh/morphy/ui/morphy";
 import { getProvider, ProviderIcon } from "@/components/profile/provider-identity";
 import { EmailIdentityMark } from "@/components/app-ui/email-identity-mark";
 import { useScrollReset } from "@/lib/navigation/use-scroll-reset";

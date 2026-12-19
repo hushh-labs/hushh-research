@@ -3,7 +3,7 @@
 import { AgentUpdateProgress } from "@/components/agent/agent-update-progress";
 import { AzureUpdateSignInPrompt } from "@/components/profile/azure-update-sign-in-prompt";
 import type { AgentUpdateStatus } from "@/lib/feed/agent-update-status";
-import { Button } from "@/lib/morphy-ux/morphy";
+import { Button } from "@hushh/morphy/ui/morphy";
 import { UPDATE_POPUP_CLOSED_NOTICE } from "@/lib/one/azure-sign-in";
 import { AZURE_UPDATE_COPY, azureUpdatedLabel } from "@/lib/one/azure-update-outcome";
 import type { AzureUpdateProgressState } from "@/lib/one/use-azure-update-progress";

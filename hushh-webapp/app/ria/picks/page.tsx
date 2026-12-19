@@ -49,7 +49,7 @@ import {
   type TickerUniverseRow,
 } from "@/lib/finance/ticker-universe-cache";
 import { useStaleResource } from "@/lib/cache/use-stale-resource";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { ROUTES } from "@/lib/navigation/routes";
 import { usePersonaState } from "@/lib/persona/persona-context";
 import { RIA_COPY } from "@/lib/ria/ria-screen-copy";

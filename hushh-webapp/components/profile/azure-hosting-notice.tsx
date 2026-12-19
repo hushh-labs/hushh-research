@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { Button } from "@/lib/morphy-ux/morphy";
+import { Button } from "@hushh/morphy/ui/morphy";
 import { useAzureSetupStartedSignal, useAzureSignIn } from "@/lib/one/azure-sign-in";
 import { ApiService } from "@/lib/services/api-service";
 import type { AzureHosting } from "@/lib/services/azure-byoc-contract";

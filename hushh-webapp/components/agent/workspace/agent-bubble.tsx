@@ -16,7 +16,7 @@ import {
 import { Capacitor } from "@capacitor/core";
 import { openProfilePane } from "@/lib/navigation/profile-pane";
 import { ownerPodTurnRecoveryAction } from "@/lib/agent/owner-pod-turn-errors";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { isAndroid } from "@/lib/capacitor/platform";
 import { cn } from "@/lib/utils";

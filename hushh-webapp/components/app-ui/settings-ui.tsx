@@ -54,9 +54,9 @@ import {
   TrailingValue,
 } from "@/components/app-ui/typography";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
-import { Icon, SegmentedTabs } from "@/lib/morphy-ux/ui";
-import { TaskSheetContent, TaskDialogContent, TaskSurfaceBody, TaskSurfaceFooter } from "@/lib/morphy-ux/ui/task-surfaces";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
+import { Icon, SegmentedTabs } from "@hushh/morphy/ui";
+import { TaskSheetContent, TaskDialogContent, TaskSurfaceBody, TaskSurfaceFooter } from "@hushh/morphy/ui/task-surfaces";
 import { cn } from "@/lib/utils";
 
 const INTERACTIVE_HTML_TAGS = new Set([

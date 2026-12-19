@@ -19,8 +19,8 @@ import {
 } from "@/components/connect/nearby-directory-ui";
 import { OfficeDetailSurface } from "@/components/connect/office-detail-surface";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
-import { Button } from "@/lib/morphy-ux/button";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui";
+import { Button } from "@hushh/morphy/ui/button";
+import { SegmentedTabs } from "@hushh/morphy/ui";
 import { useCurrentLocation } from "@/lib/one-location/use-current-location";
 import {
   ADVISOR_PAGE_SIZE,

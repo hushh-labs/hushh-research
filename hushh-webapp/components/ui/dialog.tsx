@@ -4,10 +4,10 @@ import * as React from "react"
 import { XIcon } from "@/components/icons"
 import { Dialog as DialogPrimitive } from "radix-ui"
 
-import { useTypographyScope } from "@/lib/morphy-ux/ui/typography-scope"
+import { useTypographyScope } from "@hushh/morphy/ui/typography-scope"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple"
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple"
 import { useNativeNavigationOverlayRef } from "@/lib/capacitor/native-navigation"
 
 function Dialog({

@@ -8,7 +8,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
-import { Button, morphyToast as toast } from "@/lib/morphy-ux/morphy";
+import { Button, morphyToast as toast } from "@hushh/morphy/ui/morphy";
 import { formatCents } from "@/lib/services/slice-pricing-service";
 import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge-model-service";
 import { publishPublicProfileForPermission } from "@/lib/personal-knowledge-model/slice-publishing";
@@ -20,7 +20,7 @@ import {
   OneMarketplaceService,
   type MarketplaceRequest,
 } from "@/lib/one-marketplace/service";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 
 /** Honest posture until a payment rail exists: approving grants access, not money. */
 function PaymentsComingSoonChip() {

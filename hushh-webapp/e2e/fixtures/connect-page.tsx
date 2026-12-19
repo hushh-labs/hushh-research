@@ -6,7 +6,7 @@ import { usePathname, useSearchParams, useRouter } from "./connect-page-boundari
 import { navigateTopShellBack } from "../../lib/navigation/top-shell-back";
 import { PersonProfilePreview } from "../../components/connections/person-profile-preview";
 import { useWebHistoryBack } from "../../lib/navigation/web-history-back";
-import { useRouteTransition } from "../../lib/morphy-ux/hooks/use-route-transition";
+import { useRouteTransition } from "../../packages/morphy/src/ui/hooks/use-route-transition";
 import {
   resolveSignedInShellContentOffset,
   resolveTopShellGeometryStyle,

@@ -15,7 +15,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { usePersonaState } from "@/lib/persona/persona-context";
 import { ROUTES } from "@/lib/navigation/routes";
 import { RIA_COPY } from "@/lib/ria/ria-screen-copy";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 
 import {
   AppPageContentRegion,

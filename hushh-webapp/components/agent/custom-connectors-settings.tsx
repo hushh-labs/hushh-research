@@ -3,11 +3,11 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Capacitor } from "@capacitor/core";
 import { Input } from "@/components/ui/input";
-import { Button } from "@/lib/morphy-ux/button";
-import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
+import { Button } from "@hushh/morphy/ui/button";
+import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { ConnectorVectorGlyph } from "@/components/agent/connector-brand-mark";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { ExternalConnectorService, McpCatalogAuthenticationError } from "@/lib/services/external-connector-service";
 import { loadCustomConnectorSnapshot, saveCustomConnectorConfiguration, removeCustomConnectorConfiguration, removeInvalidCustomConnectorConfiguration, type CustomConnectorConfiguration, type InvalidCustomConnector } from "@/lib/connections/custom-connector-configuration";
 import { beginCustomConnectorSignIn, ConnectorSetupError, newCustomConnectorConfiguration, verifyAndSaveCustomConnector } from "@/lib/connections/custom-connector-setup";

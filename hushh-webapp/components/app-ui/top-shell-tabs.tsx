@@ -23,7 +23,7 @@ import {
   useTopShellTabSwipeState,
 } from "@/lib/navigation/top-shell-tab-swipe-progress";
 import { useInteractionIntents } from "@/lib/interaction/interaction-intent-coordinator";
-import { beginRouteTransition } from "@/lib/morphy-ux/hooks/use-route-transition";
+import { beginRouteTransition } from "@hushh/morphy/ui/hooks/use-route-transition";
 import { resetKaiBottomChromeVisibility } from "@/lib/navigation/finance-bottom-chrome-visibility";
 import { scrollAppToTop } from "@/lib/navigation/use-scroll-reset";
 import { cn } from "@/lib/utils";

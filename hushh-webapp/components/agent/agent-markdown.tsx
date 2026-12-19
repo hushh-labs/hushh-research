@@ -8,7 +8,7 @@ import { AgentChatActionContext, ChatMarkdownLink, useCopyConfirmation } from "@
 import { Check, Copy } from "@/components/icons";
 import { chatUrlTransform, remarkChatPhoneLinks } from "@/lib/agent/chat-links";
 import { remarkChatTextSpacing } from "@/lib/agent/chat-text-spacing";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { cn } from "@/lib/utils";
 
 type HastElement = NonNullable<ExtraProps["node"]>;

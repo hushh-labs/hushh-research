@@ -1,4 +1,4 @@
-import { Card, CardContent } from "@/lib/morphy-ux/card";
+import { Card, CardContent } from "@hushh/morphy/ui/card";
 import { formatImportNumber } from "@/lib/finance/import/extraction-progress";
 
 interface PortfolioReviewSummaryProps {

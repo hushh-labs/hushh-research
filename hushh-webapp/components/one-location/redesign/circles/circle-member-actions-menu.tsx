@@ -58,7 +58,7 @@ import { DirectMessageLink } from "@/components/direct-messages/direct-message-l
  *   +--------------------------+
  */
 
-import { TaskDrawerContent as UnscopedTaskDrawerContent, TaskAlertDialogContent as UnscopedTaskAlertDialogContent, TaskSurfaceBody } from "@/lib/morphy-ux/ui/task-surfaces";
+import { TaskDrawerContent as UnscopedTaskDrawerContent, TaskAlertDialogContent as UnscopedTaskAlertDialogContent, TaskSurfaceBody } from "@hushh/morphy/ui/task-surfaces";
 import { useState, useSyncExternalStore } from "react";
 import {
   MessageCircle,

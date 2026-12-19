@@ -1,7 +1,7 @@
 "use client";
 
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import {
   agencyStatusLabel,
   formatAgentHours,

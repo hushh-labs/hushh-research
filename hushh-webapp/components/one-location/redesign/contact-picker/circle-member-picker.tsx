@@ -15,7 +15,7 @@ import {
 } from "@/lib/one-location/contact-picker-controls";
 import type { CircleRecipientSelection } from "@/lib/one-location/circle-recipient-selection";
 import type { OneLocationCircleSummary } from "@/lib/one-location/types";
-import { roleClasses } from "@/lib/morphy-ux/tokens/semantic-roles";
+import { roleClasses } from "@hushh/morphy/tokens/semantic-roles";
 import { circleMemberCountLabel } from "@/lib/one-location/circle-member-count";
 import { cn } from "@/lib/utils";
 

@@ -1,6 +1,6 @@
 import { authMock, vaultMock, serviceMock, trackEventMock, makeCards, fillCard } from "./wallet-workspace-fixture";
 import { WalletWorkspace } from "@/components/wallet/wallet-workspace";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";

@@ -8,7 +8,7 @@ import {
   Lock,
   ShieldCheck,
 } from "@/components/icons";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Icon } from "@hushh/morphy/ui";
 
 type LiveKnockPreviewState = "pending" | "approved" | "revoked" | "declined";
 

@@ -30,7 +30,7 @@ import {
   consentEntryInformationLabel,
   consentInformationLabel,
 } from "@/lib/consent/consent-owner-copy";
-import { SEMANTIC_ROLE_CLASSES } from "@/lib/morphy-ux/tokens/semantic-roles";
+import { SEMANTIC_ROLE_CLASSES } from "@hushh/morphy/tokens/semantic-roles";
 import type { ConsentCenterEntry } from "@/lib/services/consent-center-service";
 import { cn } from "@/lib/utils";
 

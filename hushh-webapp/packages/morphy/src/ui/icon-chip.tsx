@@ -4,7 +4,7 @@ import * as React from "react";
 import type { LucideIcon } from "@/components/icons";
 
 import { cn } from "@/lib/utils";
-import { Icon } from "@/lib/morphy-ux/ui/icon";
+import { Icon } from "./icon";
 
 export type IconChipTone = "blue" | "green" | "orange";
 export type IconChipState = "muted" | "active";

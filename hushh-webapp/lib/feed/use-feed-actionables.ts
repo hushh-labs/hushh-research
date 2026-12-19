@@ -131,7 +131,7 @@ import {
   type OwnerConsentUnlockPrompt,
 } from "@/lib/consent/use-owner-consent-decision";
 import { OneLocationService } from "@/lib/one-location/service";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
 import { isAndroid } from "@/lib/capacitor/platform";
 import type {
   OneLocationAccessRequest,

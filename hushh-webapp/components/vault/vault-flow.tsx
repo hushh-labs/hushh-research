@@ -16,7 +16,7 @@ import {
 } from "react";
 import { snapshotValidatedAuthSessionPrincipal, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
 import { Capacitor } from "@capacitor/core";
-import { Button, Card } from "@/lib/morphy-ux/morphy";
+import { Button, Card } from "@hushh/morphy/ui/morphy";
 import {
   Lock,
   Loader2,
@@ -42,12 +42,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Switch } from "@/components/ui/switch";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
 import { User } from "firebase/auth";
 
 import { useVault } from "@/lib/vault/vault-context";
 import { HushhLoader } from "@/components/app-ui/hushh-loader";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Icon } from "@hushh/morphy/ui";
 import {
   ProfilePanePreviewIcon,
   ProfilePanePreviewOffIcon,

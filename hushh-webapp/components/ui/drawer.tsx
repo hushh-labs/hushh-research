@@ -4,7 +4,7 @@ import * as React from "react"
 import { XIcon } from "@/components/icons"
 import { Drawer as DrawerPrimitive } from "vaul"
 
-import { useTypographyScope } from "@/lib/morphy-ux/ui/typography-scope"
+import { useTypographyScope } from "@hushh/morphy/ui/typography-scope"
 import { cn } from "@/lib/utils"
 import { useNativeNavigationOverlayRef } from "@/lib/capacitor/native-navigation"
 

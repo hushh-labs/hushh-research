@@ -97,8 +97,8 @@ test.beforeAll(async () => {
     "lib/services/personal-knowledge-model-service.ts":
       "PersonalKnowledgeModelService,GEMINI_RUNTIME_CREDENTIAL_REF,GEMINI_RUNTIME_TRANSPORT_REF,GEMINI_VERTEX_LOCATION_REF,GEMINI_VERTEX_PROJECT_REF,RUNTIME_CREDENTIAL_MODE_REF",
     "lib/services/pkm-write-coordinator.ts": "PkmWriteCoordinator",
-    "lib/morphy-ux/morphy.ts": "morphyToast",
-    "lib/morphy-ux/morphy.tsx": "morphyToast",
+    "packages/morphy/src/ui/morphy.ts": "morphyToast",
+    "packages/morphy/src/ui/morphy.tsx": "morphyToast",
     "components/app-ui/app-page-shell.tsx":
       "AppPageShell,AppPageHeaderRegion,AppPageContentRegion",
   };
@@ -106,7 +106,7 @@ test.beforeAll(async () => {
     configFile: false,
     logLevel: "error",
     oxc: { jsx: { runtime: "automatic" } },
-    resolve: { alias: [{ find: "@", replacement: root }] },
+    resolve: { alias: [{ find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root }] },
     define: {
       "process.env.NODE_ENV": JSON.stringify("production"),
       "process.env": "{}",

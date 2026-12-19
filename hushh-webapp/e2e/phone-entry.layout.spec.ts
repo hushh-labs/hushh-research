@@ -38,7 +38,7 @@ test.beforeAll(async () => {
       { find: "@/components/auth/phone-recovery-review", replacement: path.join(root, "e2e/fixtures/phone-entry-boundaries.tsx") },
       { find: "@/lib/services/auth-service", replacement: path.join(root, "e2e/fixtures/phone-entry-boundaries.tsx") },
       { find: /^\.\/auth-service$/, replacement: path.join(root, "e2e/fixtures/phone-entry-boundaries.tsx") },
-      { find: "@", replacement: root },
+      { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
     ] },
     define: {
       "process.env.NODE_ENV": JSON.stringify("production"),

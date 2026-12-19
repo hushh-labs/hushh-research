@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { beginRouteTransition } from "@/lib/morphy-ux/hooks/use-route-transition";
+import { beginRouteTransition } from "@hushh/morphy/ui/hooks/use-route-transition";
 const feedback = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/capacitor/app-haptics", () => ({ appHaptic: feedback }));
 

@@ -9,7 +9,7 @@ import {
   CardHeader,
   CardTitle,
   type CardProps,
-} from "@/lib/morphy-ux/card";
+} from "./card";
 import { cn } from "@/lib/utils";
 
 export type SurfaceTone = "default" | "feature" | "warning" | "success" | "critical";

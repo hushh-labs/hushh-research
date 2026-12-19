@@ -9,7 +9,7 @@ import { useVault } from "@/lib/vault/vault-context";
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 import { OneLocationService } from "@/lib/one-location/service";
 import { openWalletCardShare, type SharedPaymentCard } from "@/lib/wallet/wallet-card-share";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { useSharedCardPrivacy } from "@/lib/wallet/use-shared-card-privacy";
 import presentationStyles from "./wallet-connect-presentation.module.css";
 

@@ -11,8 +11,8 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Icon } from "@/lib/morphy-ux/ui";
-import { SegmentedControl } from "@/lib/morphy-ux/ui/segmented-control";
+import { Icon } from "@hushh/morphy/ui";
+import { SegmentedControl } from "@hushh/morphy/ui/segmented-control";
 import {
   commitThemeTransition,
   resolveThemePreference,

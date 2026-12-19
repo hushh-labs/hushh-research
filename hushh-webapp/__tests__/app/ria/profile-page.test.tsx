@@ -203,7 +203,7 @@ vi.mock("@/lib/services/device-resource-cache-service", () => ({
     },
   },
 }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: mocks.toast }));
+vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: mocks.toast }));
 vi.mock("@/lib/navigation/routes", () => ({
   ROUTES: { RIA_ONBOARDING: "/ria/onboarding", ONE_HOME: "/one" },
 }));

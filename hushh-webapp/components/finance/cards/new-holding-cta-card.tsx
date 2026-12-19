@@ -2,9 +2,9 @@
 
 import { Plus, Upload } from "@/components/icons";
 
-import { Button } from "@/lib/morphy-ux/button";
-import { Card, CardContent } from "@/lib/morphy-ux/card";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Button } from "@hushh/morphy/ui/button";
+import { Card, CardContent } from "@hushh/morphy/ui/card";
+import { Icon } from "@hushh/morphy/ui";
 
 interface NewHoldingCtaCardProps {
   onAddHolding: () => void;

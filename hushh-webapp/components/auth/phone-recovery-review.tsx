@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { User } from "firebase/auth";
 import { useRouter } from "next/navigation";
 import { FullscreenFlowShell } from "@/components/app-ui/fullscreen-flow-shell";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { LostVaultDeletePanel } from "@/components/vault/lost-vault-delete-panel";
 import TrustedDevicesPage from "@/components/profile/trusted-devices-page";
 import { useTrustedDevicesModel } from "@/components/profile/use-trusted-devices-model";

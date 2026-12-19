@@ -1,7 +1,7 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { OneSetupHub } from "../../components/onboarding/setup/one-setup-hub";
-import { Button } from "../../lib/morphy-ux/button";
+import { Button } from "../../packages/morphy/src/ui/button";
 createRoot(document.getElementById("root")!).render(<>
   <div data-app-scroll-root="true" className="h-dvh overflow-y-auto overflow-x-hidden">
     <OneSetupHub />

@@ -37,17 +37,17 @@ import { useAuth } from "@/hooks/use-auth";
 import { publishPointToGrants } from "@/lib/location/publisher";
 import { hrefForLocationAction } from "@/lib/location/screen-ids";
 import { useLocationSharingState } from "@/lib/location/sharing-state";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import {
   CARD_SURFACE,
   MUTED_TEXT,
   SUBCARD_SURFACE,
-} from "@/lib/morphy-ux/tokens/surfaces";
+} from "@hushh/morphy/tokens/surfaces";
 import {
   EmptyState,
   StatusPill,
   TaskFlowHeader,
-} from "@/lib/morphy-ux/ui/surface-primitives";
+} from "@hushh/morphy/ui/surface-primitives";
 import { stopSosShares } from "@/lib/one-location/command-sos";
 import { encryptLocationForRecipient } from "@/lib/one-location/encryption";
 import { ONE_LOCATION_SHARE_NOTE_MAX_LENGTH } from "@/lib/one-location/message-limits";

@@ -168,7 +168,7 @@ test.describe("production Manage sharing comparison and Now banner", () => {
           for (const candidate of scanner.scanFiles([{ content: source, extension: "tsx" }])) candidates.add(candidate);
         }
       } }],
-      resolve: { alias: [{ find: "@", replacement: root }] },
+      resolve: { alias: [{ find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root }] },
       define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
       build: { outDir, emptyOutDir: false, lib: {
         entry: path.join(root, "e2e/fixtures/location-sharing.tsx"), name: "SharingFixture", formats: ["iife"], fileName: () => "fixture.js",

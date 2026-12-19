@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
-import { SwipeViews } from "@/lib/morphy-ux/ui/swipe-views";
+import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import { ROUTES } from "@/lib/navigation/routes";
 
 import styles from "./mail-workspace.module.css";

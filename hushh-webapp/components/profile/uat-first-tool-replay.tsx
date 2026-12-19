@@ -12,7 +12,7 @@ import {
   subscribeAuthSessionGeneration,
   type AuthSessionOwnerSnapshot,
 } from "@/lib/auth/session-owner";
-import { Button } from "@/lib/morphy-ux/morphy";
+import { Button } from "@hushh/morphy/ui/morphy";
 import {
   replayCaseIds,
   replayFirstTool,

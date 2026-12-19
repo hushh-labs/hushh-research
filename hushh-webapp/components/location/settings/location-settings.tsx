@@ -43,9 +43,9 @@ import {
   LOCATION_VOICE_SCREEN_IDS,
   hrefForLocationAction,
 } from "@/lib/location/screen-ids";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
-import { TaskFlowHeader } from "@/lib/morphy-ux/ui/surface-primitives";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
+import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
+import { TaskFlowHeader } from "@hushh/morphy/ui/surface-primitives";
 import { ROUTES } from "@/lib/navigation/routes";
 import { useOneLocationMapPreferences } from "@/lib/one-location/use-one-location-map-preferences";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";

@@ -87,7 +87,7 @@ import {
   SurfaceCardTitle,
 } from "@/components/app-ui/surfaces";
 import { RowDescription, RowLabel } from "@/components/app-ui/typography";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
+import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
 import {
   readA2uiBinding,
   readA2uiString,

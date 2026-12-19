@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { BodyText, HelperText } from "@/components/app-ui/typography";
 import { InformationExchangeCard } from "@/components/consent/information-exchange-card";
 import { useAuth } from "@/hooks/use-auth";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import {
   InformationExchangeError,
   InformationExchangeService,

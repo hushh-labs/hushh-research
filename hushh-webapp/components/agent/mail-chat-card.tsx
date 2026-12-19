@@ -23,7 +23,7 @@ import {
   type ReceiptSetupExperience,
 } from "@/lib/agent/mail-chat-experiences";
 import { formatRelativeTime } from "@/lib/format/relative-time";
-import { SEMANTIC_ROLE_CLASSES } from "@/lib/morphy-ux/tokens/semantic-roles";
+import { SEMANTIC_ROLE_CLASSES } from "@hushh/morphy/tokens/semantic-roles";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { buildGmailWorkspaceRoute } from "@/lib/navigation/routes";
 import { cn } from "@/lib/utils";

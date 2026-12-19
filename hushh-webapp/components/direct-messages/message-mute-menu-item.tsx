@@ -14,7 +14,7 @@ import {
   subscribeVaultSessionEpoch,
 } from "@/lib/vault/session-epoch";
 import { DirectMessagePreferencesService } from "@/lib/services/direct-message-preferences-service";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 
 type State = { scope: object; phase: "loading" | "saving" | "ready" | "error" | "retired"; muted?: boolean; favorite?: boolean };
 

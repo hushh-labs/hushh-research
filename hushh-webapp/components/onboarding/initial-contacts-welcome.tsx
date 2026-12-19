@@ -26,7 +26,7 @@ import { buildInviteToOneShare } from "@/lib/connect/invite-to-one";
 import { shareLink } from "@/lib/share/share-link";
 import { ROUTES, initialContactsWelcomeDestination } from "@/lib/navigation/routes";
 import { useBackLayer } from "@/lib/navigation/back-layers";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
 import { useOneConversationSession } from "@/lib/agent/one-conversation-session";
 import type { InvitationShare } from "@/lib/services/contact-invitations-service";

@@ -1,5 +1,5 @@
 import { flushSync } from "react-dom";
-import { flushAmbientChromeSampleSync } from "@/lib/morphy-ux/ambient-chrome";
+import { flushAmbientChromeSampleSync } from "@hushh/morphy/ui/ambient-chrome";
 
 export type ThemePreference = "light" | "dark" | "system";
 export type EffectiveColorScheme = "light" | "dark";

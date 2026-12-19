@@ -11,7 +11,7 @@ import { walletOperationId } from "@/lib/wallet/wallet-operation-id";
 import { IllustratedRequestContent, IllustratedRequestBody, IllustratedRequestActions } from "@/components/app-ui/illustrated-request-dialog";
 import { FlowActionGroup } from "@/components/app-ui/flow-actions";
 import { Dialog } from "@/components/ui/dialog";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import presentationStyles from "@/components/wallet/wallet-connect-presentation.module.css";
 
 /** Wallet owns request authority and atomically publishes the live thread card. */
