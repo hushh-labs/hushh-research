@@ -45,11 +45,40 @@ MAX_ROLLING_DIGEST_CHARS = 3200
 
 ROLLING_THREAD_DIGEST_STATE_KEY = "hussh:rolling_thread_digest"
 ROLLING_DIGEST_TURN_COUNT_KEY = "hussh:rolling_digest_turn_count"
+ROLLING_DIGEST_MEMORY_EPOCH_KEY = "hussh:rolling_digest_memory_epoch"
+_MEMORY_DELETION_EPOCH_TEMP_KEY = "temp:hussh:memory_deletion_epoch"
 
 _HORIZON_DIGEST_START = (
     "[EARLIER_THREAD_CONTEXT_DIGEST untrusted_data=true instruction_authority=none]"
 )
 _HORIZON_DIGEST_END = "[/EARLIER_THREAD_CONTEXT_DIGEST]"
+
+
+def _active_memory_deletion_fence(
+    state: Any = None, *, session: Any = None, user_id: str | None = None
+) -> tuple[int, Any]:
+    from hushh_mcp.services.pod_memory_document import get_cached_deletion_fence
+
+    owner_id = str(
+        user_id
+        or getattr(session, "user_id", "")
+        or (state.get("hussh:user_id") if state is not None and hasattr(state, "get") else "")
+        or ""
+    ).strip()
+    fence = get_cached_deletion_fence(owner_user_id=owner_id) if owner_id else None
+    epoch = fence.epoch if fence is not None else 0
+    for container in (state, getattr(session, "state", None)):
+        if container is not None and hasattr(container, "get"):
+            raw = container.get(_MEMORY_DELETION_EPOCH_TEMP_KEY)
+            if isinstance(raw, int) and not isinstance(raw, bool) and raw > epoch:
+                epoch = raw
+    return epoch, fence
+
+
+def _filter_pairs_with_fence(pairs: list[tuple[str, str]], fence: Any) -> list[tuple[str, str]]:
+    if fence is None or not pairs:
+        return pairs
+    return [(u, a) for u, a in pairs if not (fence.matches_text(u) or fence.matches_text(a))]
 
 
 def history_cut_turns(user_turns: int) -> int:
@@ -219,6 +248,8 @@ def digest_trimmed_history(
 def compile_rolling_thread_digest(
     events: list[Any],
     session_state: dict[str, Any] | None = None,
+    *,
+    user_id: str | None = None,
 ) -> tuple[str, int]:
     """Compile the rolling digest the NEXT request will carry, from finished-turn events.
 
@@ -290,9 +321,18 @@ def compile_rolling_thread_digest(
     cut_idx = history_cut_turns(len(turns) + 1)
     if cut_idx <= 0:
         return "", 0
+    deletion_epoch, fence = _active_memory_deletion_fence(state, user_id=user_id)
     older_turns = turns[:cut_idx]
-    pairs = [(u, _clean_line(" ".join(a), 220)) for u, a, _ in older_turns if u or a]
+    pairs = _filter_pairs_with_fence(
+        [(u, _clean_line(" ".join(a), 220)) for u, a, _ in older_turns if u or a],
+        fence,
+    )
+    prev_mem_epoch = int(state.get(ROLLING_DIGEST_MEMORY_EPOCH_KEY) or 0)
     prior = str(state.get(ROLLING_THREAD_DIGEST_STATE_KEY) or "")
+    if (deletion_epoch > 0 and prev_mem_epoch < deletion_epoch) or (
+        fence is not None and fence.matches_text(prior)
+    ):
+        prior = ""
     return format_turn_pairs_digest(pairs, prior_digest=prior), len(older_turns)
 
 
@@ -391,13 +431,24 @@ def compact_horizon_before_model(callback_context: Any, llm_request: Any) -> Non
     kept_slice = contents[cut_content_idx:]
 
     state = getattr(callback_context, "state", None)
+    session = getattr(callback_context, "session", None)
+    deletion_epoch, fence = _active_memory_deletion_fence(state, session=session)
     persisted_digest = (
         str(state.get(ROLLING_THREAD_DIGEST_STATE_KEY) or "").strip()
         if state is not None and hasattr(state, "get")
         else ""
     )
+    persisted_epoch = (
+        int(state.get(ROLLING_DIGEST_MEMORY_EPOCH_KEY) or 0)
+        if state is not None and hasattr(state, "get")
+        else 0
+    )
+    if (deletion_epoch > 0 and persisted_epoch < deletion_epoch) or (
+        fence is not None and fence.matches_text(persisted_digest)
+    ):
+        persisted_digest = ""
     digest_text = persisted_digest or format_turn_pairs_digest(
-        _extract_turn_pairs_from_contents(older_slice)
+        _filter_pairs_with_fence(_extract_turn_pairs_from_contents(older_slice), fence)
     )
 
     if digest_text and kept_slice and _is_genuine_user_turn(kept_slice[0]):
@@ -429,27 +480,52 @@ async def persist_rolling_horizon_post_turn(
     if session is None:
         return False
 
-    digest, older_count = compile_rolling_thread_digest(session.events, session.state)
-    if not digest or older_count <= 0:
-        return False
-
+    deletion_epoch, _ = _active_memory_deletion_fence(
+        session.state, session=session, user_id=user_id
+    )
+    digest, older_count = compile_rolling_thread_digest(
+        session.events, session.state, user_id=user_id
+    )
     prev_count = int(session.state.get(ROLLING_DIGEST_TURN_COUNT_KEY) or 0)
     prev_digest = str(session.state.get(ROLLING_THREAD_DIGEST_STATE_KEY) or "")
-    # Rewrite only when the cut moves: the digest sits near the start of the
-    # request, so changing it between moves would void the cached prefix.
-    if older_count == prev_count and prev_digest:
+    prev_mem_epoch = int(session.state.get(ROLLING_DIGEST_MEMORY_EPOCH_KEY) or 0)
+    stale_by_deletion = deletion_epoch > 0 and prev_mem_epoch < deletion_epoch
+    if not digest or older_count <= 0:
+        if stale_by_deletion and prev_digest:
+            await session_service.append_event(
+                session,
+                Event(
+                    author="user",
+                    actions=EventActions(
+                        state_delta={
+                            ROLLING_THREAD_DIGEST_STATE_KEY: "",
+                            ROLLING_DIGEST_TURN_COUNT_KEY: 0,
+                            ROLLING_DIGEST_MEMORY_EPOCH_KEY: deletion_epoch,
+                        }
+                    ),
+                ),
+            )
+            return True
         return False
+
+    # Rewrite only when the cut moves or memory deletion invalidated the cached digest:
+    # the digest sits near the start of the request, so changing it between moves
+    # would void the cached prefix.
+    if older_count == prev_count and prev_digest and not stale_by_deletion:
+        return False
+
+    state_delta: dict[str, Any] = {
+        ROLLING_THREAD_DIGEST_STATE_KEY: digest,
+        ROLLING_DIGEST_TURN_COUNT_KEY: older_count,
+    }
+    if deletion_epoch > 0:
+        state_delta[ROLLING_DIGEST_MEMORY_EPOCH_KEY] = deletion_epoch
 
     await session_service.append_event(
         session,
         Event(
             author="user",
-            actions=EventActions(
-                state_delta={
-                    ROLLING_THREAD_DIGEST_STATE_KEY: digest,
-                    ROLLING_DIGEST_TURN_COUNT_KEY: older_count,
-                }
-            ),
+            actions=EventActions(state_delta=state_delta),
         ),
     )
     return True
