@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LocationChatActionPanel } from "@/components/agent/location-chat-action-panel";
 import { LocationChatConversationText } from "@/components/agent/location-chat-action/location-chat-conversation-text";
+import { isShareableLocationCircle } from "@/lib/one-location/system-circles";
 import { LocationChatE2eActions } from "@/components/agent/location-chat-action/location-chat-e2e-actions";
 import {
   discardLocationChatDirectory,
@@ -602,5 +603,46 @@ describe("Location Chat 10x Intelligence, Checkout & Dual-Mode Regression Suite"
     await pending;
 
     expect(peekLocationChatDirectory("owner-lock-test")).toBeNull();
+  });
+
+  it("excludes Trusted and foreign SMS circles while keeping ordinary Member circles and own SMS circle shareable", () => {
+    expect(isShareableLocationCircle({ isSystem: false, role: "owner", systemKind: "trusted" })).toBe(false);
+    expect(isShareableLocationCircle({ isSystem: false, role: "member", systemKind: "trusted" })).toBe(false);
+    expect(isShareableLocationCircle({ isSystem: true, role: "member", systemKind: "sms" })).toBe(false);
+    expect(isShareableLocationCircle({ isSystem: true, role: "owner", systemKind: "sms" })).toBe(true);
+    expect(isShareableLocationCircle({ isSystem: false, role: "member", systemKind: null })).toBe(true);
+    expect(isShareableLocationCircle({ isSystem: false, role: "owner", systemKind: null })).toBe(true);
+  });
+
+  it("keeps Nearby check-in Close button immediately enabled while venues are loading asynchronously", async () => {
+    let resolveNearby: ((value: never[]) => void) | undefined;
+    vi.mocked(OneLocationService.getNearbyPresence).mockResolvedValueOnce({
+      presence: null,
+      attendees: [],
+    });
+    vi.mocked(OneLocationService.nearbyPlaces).mockImplementationOnce(
+      () => new Promise((resolve) => { resolveNearby = resolve; }) as never,
+    );
+
+    const onConversationText = vi.fn();
+    render(
+      <LocationChatActionPanel
+        proposal={{ id: "nearby-close-fast", action: "nearby_check_in", conversation: true }}
+        ownerId={ownerId}
+        token="tok-1"
+        allowReview
+        isFreshProposal
+        onUnlock={() => {}}
+        onConversationText={onConversationText}
+      />,
+    );
+
+    const closeBtn = await screen.findByRole("button", { name: "Close" });
+    expect(closeBtn).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
+    fireEvent.click(closeBtn);
+    await waitFor(() => expect(onConversationText).toHaveBeenCalledWith("nearby-close-fast", "Cancelled."));
+    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+    resolveNearby?.([]);
   });
 });
