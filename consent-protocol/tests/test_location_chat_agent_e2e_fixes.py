@@ -543,3 +543,54 @@ def test_p2_location_family_holds_sos_checkin_and_place_reads():
     summary, names = TOOL_FAMILIES["location"]
     assert {"get_last_sos_summary", "get_location_checkin_history", "get_my_location"} <= names
     assert f"- location: {summary}" in (load_tools.__doc__ or "")
+
+
+def test_audience_reply_keeps_the_duration_already_given_uat26():
+    """UAT-26: a duration stated before the audience is never asked again.
+
+    "Share my location for 2 hours" opens the audience step with 2 hours on the
+    card. When the person then names the recipient, the next proposal must keep
+    those 2 hours even if the model omits them. A negative control proves a
+    finished or duration-step card never leaks its terms into a new request.
+    """
+    from hushh_mcp.one_adk.location_chat_proposal import STATE_LOCATION_CHAT_CONTINUATION
+
+    def ctx(card: dict | None) -> SimpleNamespace:
+        state: dict = {STATE_LOCATION_CHAT_CONVERSATION: True}
+        if card is not None:
+            state[STATE_LOCATION_CHAT_CONTINUATION] = card
+        return SimpleNamespace(state=state)
+
+    audience_card = {"step": "audience", "action": "share_live", "durationHours": 2.0}
+    carried = propose_location_action(
+        "share_live", people=["Alex"], terms_check="as_requested", tool_context=ctx(audience_card)
+    )
+    assert carried["status"] == "proposal_ready"
+    assert carried["durationHours"] == 2.0
+
+    until_card = {"step": "audience", "action": "share_live", "durationMode": "until_stopped"}
+    until = propose_location_action(
+        "share_live", people=["Alex"], terms_check="as_requested", tool_context=ctx(until_card)
+    )
+    assert until["durationMode"] == "until_stopped" and "durationHours" not in until
+
+    # An explicitly restated duration always wins over the card.
+    restated = propose_location_action(
+        "share_live",
+        people=["Alex"],
+        duration_hours=0.5,
+        terms_check="explicit_replacement",
+        tool_context=ctx(audience_card),
+    )
+    assert restated["durationHours"] == 0.5
+
+    # Negative controls: a receipt, a review, or another action family carries nothing.
+    for card in (
+        {"step": "receipt", "action": "share_live", "durationHours": 2.0},
+        {"step": "review", "action": "share_live", "durationHours": 2.0},
+        {"step": "audience", "action": "ask", "durationHours": 2.0},
+    ):
+        fresh = propose_location_action(
+            "share_live", people=["Alex"], terms_check="as_requested", tool_context=ctx(card)
+        )
+        assert "durationHours" not in fresh, card

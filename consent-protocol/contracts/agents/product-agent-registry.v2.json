@@ -2580,7 +2580,7 @@
         "voice": false,
         "web": true
       },
-      "system_instruction_sha256": "39ddc4262a31d4703e7e2179f0cf444eba1b2ad9663b7dd0ff0ba710bdfcac5a",
+      "system_instruction_sha256": "e87cef990cf66934941a82b779f8780b9492604853c2f93c57048bc528e23685",
       "telemetry_namespace": "agent.email",
       "tools": [
         {
