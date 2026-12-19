@@ -8,6 +8,9 @@
  * middle: the rewrite becomes a short list of changes first, so a removal or a
  * correction can be shown to the owner before anything is saved. Only the
  * listed changes are applied; the rest of memory.md is left as it was.
+ *
+ * Confidential Sandbox owners have one paged memory.md and no wiki, so the wiki
+ * steps are skipped for them.
  */
 import { loadWikiPages } from "@/lib/files/wiki/load-pages";
 import { searchWords } from "@/lib/files/wiki/word-search";
@@ -17,18 +20,36 @@ import {
   replaceChatMarkdownMemory,
   replaceMarkdownMemoryDocument,
 } from "@/lib/pkm/markdown-memory";
+import { resolveMemoryFormat } from "@/lib/pkm/memory-format";
+import {
+  isMemoryV2CorePage,
+  isMemoryV2Markdown,
+  MEMORY_V2_MAX_PAGES,
+  parseMemoryV2,
+  readMemoryV2Page,
+  repairMemoryV2,
+  serializeMemoryV2,
+  stampMemoryV2,
+  validateMemoryV2Rewrite,
+  type MemoryV2Page,
+} from "@/lib/pkm/memory-v2";
 import { omitCredentialsFromMemory } from "@/lib/pkm/secret-span-guard";
 import { rewriteChatMemory } from "./chat-memory-rewrite";
 import type { ChatMemoryMessage, ChatMemorySession } from "./chat-memory-runtime";
 
+/** Where a new fact goes in the one paged memory.md. */
+type MemoryEditPage = { slug: string; title: string; folder?: string };
+
 export type MemoryEditChange =
-  | { kind: "add"; text: string; section: string }
+  | { kind: "add"; text: string; section: string; page?: MemoryEditPage }
   | { kind: "change"; before: string; text: string; section: string }
   | { kind: "remove"; before: string };
 
 export type MemoryEditExchange = { request: string; reply: string };
 
 export type MemoryEditProposal = {
+  /** Pages of the one memory.md kept as the owner wrote them. */
+  keptPages?: string[];
   changes: MemoryEditChange[];
   /** Wiki files that could not be read, so a fact in them may be missed. */
   uncheckedFiles: number;
@@ -44,7 +65,8 @@ const HEADING_RE = /^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/;
 const BULLET_RE = /^(\s*(?:[-*+]|\d+[.)])\s+)(.*)$/;
 const FILLER = new Set(["a", "an", "the", "is", "are", "was", "and", "of", "to", "in", "on", "at", "my", "i"]);
 
-type Fact = { text: string; section: string };
+type Fact = { text: string; section: string; page?: MemoryEditPage };
+const PAGE_RE = /^<!--\s*PAGE:\s*([a-z0-9-]+)(?:.*?\|\s*folder:\s*([a-z-]+))?/i;
 
 /** One identity for a fact, whether it sits in memory.md or in a wiki file. */
 export function memoryFactKey(value: string): string {
@@ -68,15 +90,27 @@ function factText(line: string): string {
 function readFacts(markdown: string): Map<string, Fact> {
   const facts = new Map<string, Fact>();
   let section = "";
+  let page: MemoryEditPage | undefined;
   for (const line of markdown.split(/\r?\n/)) {
+    const marker = PAGE_RE.exec(line);
+    if (marker) {
+      page = { slug: marker[1]!.toLowerCase(), title: "", ...(marker[2] ? { folder: marker[2].toLowerCase() } : {}) };
+      section = "";
+      continue;
+    }
     const heading = headingOf(line);
     if (heading !== null) {
+      if (page && /^\s{0,3}#\s/.test(line)) {
+        page.title = heading;
+        section = "";
+        continue;
+      }
       section = /^#\s/.test(line.trim()) && /^(memory(\.md)?|personal memory)$/i.test(heading) ? "" : heading;
       continue;
     }
     const text = factText(line);
     const key = memoryFactKey(text);
-    if (key && !facts.has(key)) facts.set(key, { text, section });
+    if (key && !facts.has(key)) facts.set(key, { text, section, ...(page ? { page } : {}) });
   }
   return facts;
 }
@@ -131,6 +165,42 @@ export function patchMemoryMarkdown(
   return next ? `${next}\n` : "";
 }
 
+/** The same listed changes on the one paged memory.md; every other page stays byte for byte. */
+export function patchPagedMemory(markdown: string, changes: readonly MemoryEditChange[]): string {
+  const parsed = parseMemoryV2(repairMemoryV2(markdown));
+  if (!parsed.ok) throw new MemoryEditError("Your memory couldn't be opened. Try again.");
+  let pages = parsed.pages;
+  const holds = (page: MemoryV2Page, key: string) =>
+    page.body.split("\n").some((line) => headingOf(line) === null && memoryFactKey(line) === key);
+  for (const change of changes) {
+    if (change.kind === "add") {
+      const slug = change.page?.slug ?? "memory";
+      if (!pages.some((page) => page.slug === slug)) {
+        const title = change.page?.title || slug;
+        pages = [...pages, { slug, title, folder: (change.page?.folder ?? "notes") as MemoryV2Page["folder"],
+          updated: null, owner: false, body: `# ${title}` }];
+      }
+      pages = pages.map((page) => page.slug !== slug ? page : { ...page, body: change.section
+        ? patchMemoryMarkdown(page.body, [change]).trim() : `${page.body.trimEnd()}\n- ${change.text}` });
+      continue;
+    }
+    const key = memoryFactKey(change.before);
+    let replaced = false;
+    pages = pages.flatMap((page) => {
+      if (!holds(page, key)) return [page];
+      const body = patchMemoryMarkdown(page.body, [
+        change.kind === "change" && !replaced ? change : { kind: "remove", before: change.before },
+      ]).trim();
+      replaced = true;
+      const empty = !body.split("\n").some((line) => line.trim() && headingOf(line) === null);
+      return empty && !isMemoryV2CorePage(page.slug) ? [] : [{ ...page, body }];
+    });
+  }
+  if (pages.length > MEMORY_V2_MAX_PAGES)
+    throw new MemoryEditError("Your memory already has 30 pages. Merge or remove some first.");
+  return stampMemoryV2(markdown, serializeMemoryV2(pages));
+}
+
 function meaningfulWords(text: string): string[] {
   return searchWords(text).filter((word) => !FILLER.has(word));
 }
@@ -169,7 +239,8 @@ export function diffMemoryMarkdown(before: string, after: string): MemoryEditCha
       changes.push({ kind: "change", before: from.text, text: to.text, section: to.section || DEFAULT_SECTION });
   }
   for (const fact of added) {
-    if (!used.has(fact)) changes.push({ kind: "add", text: fact.text, section: fact.section || DEFAULT_SECTION });
+    if (!used.has(fact)) changes.push({ kind: "add", text: fact.text, section: fact.section || (fact.page ? "" : DEFAULT_SECTION),
+      ...(fact.page ? { page: fact.page } : {}) });
   }
   return changes;
 }
@@ -205,6 +276,56 @@ function assertCurrent(session: ChatMemorySession): void {
   }
 }
 
+const message = (role: "user" | "assistant", content: string): ChatMemoryMessage => ({
+  id: crypto.randomUUID(),
+  conversationId: CONVERSATION_ID,
+  role,
+  content,
+});
+
+/** Sandbox owners: the one memory.md is everything there is to read and to change. */
+async function proposePagedEdit(
+  { session, signal, previous, request: raw }: Parameters<typeof proposeMemoryEdit>[0],
+  request: string,
+  memory: Awaited<ReturnType<typeof loadMarkdownMemory>>,
+): Promise<MemoryEditProposal> {
+  signal?.throwIfAborted();
+  assertCurrent(session);
+  if (!memory || !isMemoryV2Markdown(memory.markdown))
+    throw new MemoryEditError("Your memory couldn't be opened. Try again.");
+  const earlier = previous ? omitCredentialsFromMemory(previous.request) : null;
+  const rewritten = await rewriteChatMemory(session, {
+    currentMarkdown: memory.markdown,
+    messages: [
+      ...(previous && earlier ? [message("user", earlier), message("assistant", previous.reply)] : []),
+      message("user", request),
+    ],
+    maxTokens: 24_000,
+    signal,
+    format: "v2",
+    mode: "edit",
+  });
+  signal?.throwIfAborted();
+  assertCurrent(session);
+  const verdict = validateMemoryV2Rewrite({
+    previous: memory.markdown,
+    proposed: omitCredentialsFromMemory(rewritten.markdown),
+    mode: "edit",
+    ownerText: [...(earlier ? [earlier] : []), request],
+    ownerRequests: rewritten.ownerRequests,
+  });
+  if (!verdict.ok)
+    throw new MemoryEditError(verdict.reason === "too_many_pages"
+      ? "Your memory already has 30 pages. Merge or remove some first."
+      : "I couldn't make that change safely, so nothing changed. Try wording it differently.");
+  return {
+    changes: diffMemoryMarkdown(memory.markdown, verdict.markdown),
+    uncheckedFiles: 0,
+    credentialsOmitted: request !== raw.trim(),
+    keptPages: verdict.restoredPages,
+  };
+}
+
 /** Works out what would change. Saves nothing. */
 export async function proposeMemoryEdit(input: {
   session: ChatMemorySession;
@@ -214,10 +335,9 @@ export async function proposeMemoryEdit(input: {
 }): Promise<MemoryEditProposal> {
   const { session, signal } = input;
   const request = omitCredentialsFromMemory(input.request).trim();
-  const [memory, wiki] = await Promise.all([
-    loadMarkdownMemory({ ...session, forceRefresh: true }),
-    readWiki(session, { signal }),
-  ]);
+  const loading = loadMarkdownMemory({ ...session, forceRefresh: true });
+  if (await resolveMemoryFormat(session.userId) === "v2") return proposePagedEdit(input, request, await loading);
+  const [memory, wiki] = await Promise.all([loading, readWiki(session, { signal })]);
   signal?.throwIfAborted();
   assertCurrent(session);
   if (!memory) throw new MemoryEditError("Your memory couldn't be opened. Try again.");
@@ -246,12 +366,6 @@ export async function proposeMemoryEdit(input: {
     });
   const current = patchMemoryMarkdown(memory.markdown, included);
 
-  const message = (role: "user" | "assistant", content: string): ChatMemoryMessage => ({
-    id: crypto.randomUUID(),
-    conversationId: CONVERSATION_ID,
-    role,
-    content,
-  });
   const rewritten = await rewriteChatMemory(session, {
     currentMarkdown: current,
     messages: [
@@ -278,11 +392,25 @@ export async function proposeMemoryEdit(input: {
   };
 }
 
-/** Commits the listed changes to the encrypted memory.md. */
+/** A saved name or style choice on identity.md or soul.md takes effect in chat too. */
+async function afterPagedMemorySaved(session: ChatMemorySession, previousMarkdown: string, markdown: string): Promise<void> {
+  const [{ clearCoreAgentMarkdownCache, syncStyleFromMemoryV2 }, { clearAgentPkmContext }] = await Promise.all([
+    import("@/lib/pkm/agent-core-markdown-files"),
+    import("./agent-pkm-memory"),
+  ]);
+  clearCoreAgentMarkdownCache(session.userId);
+  clearAgentPkmContext(session.userId, { preserveMarkdown: true });
+  const { userId, vaultKey, vaultOwnerToken } = session;
+  await syncStyleFromMemoryV2({ userId, vaultKey, vaultOwnerToken, previousMarkdown, markdown,
+    changedPages: ["identity", "soul"].filter((slug) =>
+      readMemoryV2Page(previousMarkdown, slug)?.body !== readMemoryV2Page(markdown, slug)?.body) });
+}
+
+/** Commits the listed changes to the encrypted memory.md. `wiki`: the wiki files still need the same changes. */
 export async function saveMemoryEdit(
   session: ChatMemorySession,
   changes: readonly MemoryEditChange[],
-): Promise<void> {
+): Promise<{ wiki: boolean }> {
   const beforeEffect = async () => assertCurrent(session);
   const confirmed = changes.some((change) => change.kind !== "add");
   for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -296,11 +424,12 @@ export async function saveMemoryEdit(
       conversations: {},
       requests: [],
     };
-    const markdown = patchMemoryMarkdown(
+    const paged = isMemoryV2Markdown(memory.markdown);
+    const markdown = (paged ? patchPagedMemory : patchMemoryMarkdown)(
       memory.markdown,
       changes.filter((change) => change.kind !== "add" || !present.has(memoryFactKey(change.text))),
     );
-    if (markdown.trim() === memory.markdown.trim()) return;
+    if (markdown.trim() === memory.markdown.trim()) return { wiki: !paged };
     const document = {
       userId: session.userId,
       vaultKey: session.vaultKey,
@@ -319,10 +448,17 @@ export async function saveMemoryEdit(
           ...document,
           expectedCheckpoint: checkpoint,
           checkpoint,
+          revisionReason: "owner_edit",
           confirmation: { confirmedByUser: true, surface: "web", source: "pkm_memory_edited_button" },
         });
-    if (result.success) return;
+    if (result.success) {
+      if (paged) await afterPagedMemorySaved(session, memory.markdown, result.markdown ?? markdown).catch(() => undefined);
+      return { wiki: !paged };
+    }
     if (!result.conflict) {
+      if (result.message?.includes("too long")) {
+        throw new MemoryEditError("Your memory is full. Remove something you no longer need, then try again.");
+      }
       throw new MemoryEditError("Your latest memories are still saving. Try again in a moment.");
     }
   }
