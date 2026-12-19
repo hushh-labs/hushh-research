@@ -5167,7 +5167,7 @@ export async function deleteAgentChatConversation(input: {
 export function chatDeleteFailureCause(error: unknown): string {
   if (error instanceof ChatKeyRefusalError) return "Unlock your vault, then try again.";
   if (!(error instanceof AgentChatDeleteError)) {
-    return "Your private agent did not answer. Check your connection and try again.";
+    return "Your private agent did not answer. Check your connection.";
   }
   if (error.status === 401 || error.status === 403) return "Your session expired. Unlock again, then try again.";
   if (error.status === 404) return "This chat was not found. Refresh your chats and try again.";
