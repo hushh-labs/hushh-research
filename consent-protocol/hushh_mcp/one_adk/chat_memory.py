@@ -31,12 +31,40 @@ from hushh_mcp.one_adk.portfolio_context_contract import (
 
 logger = logging.getLogger(__name__)
 CHECKPOINT_KEY = "hussh:chat_stm_v1"
+MEMORY_DELETION_EPOCH_KEY = "temp:hussh:memory_deletion_epoch"
 USAGE_KEY = "temp:hussh:chat_context_usage"
 _CALIBRATION_KEY = "hussh:chat_token_calibration_v1"
 _REQUEST_BYTES_KEY = "temp:hussh:chat_context_request_bytes"
 _PENDING: dict[tuple[str, str, str], asyncio.Task] = {}
 _MAX_PENDING = 64
 _RECENT_TURNS = 4
+
+
+def cancel_pending_summaries_for_owner(owner_id: str) -> int:
+    """Cancel any in-flight rolling-summary tasks for ``owner_id`` after memory deletion."""
+    if not owner_id:
+        return 0
+    cancelled = 0
+    for key, task in tuple(_PENDING.items()):
+        if key[1] == owner_id and not task.done():
+            task.cancel()
+            cancelled += 1
+    return cancelled
+
+
+def _active_deletion_fence(session: Any, state: Any = None) -> tuple[int, Any]:
+    from hushh_mcp.services.pod_memory_document import get_cached_deletion_fence
+
+    owner_id = str(getattr(session, "user_id", "") or "")
+    fence = get_cached_deletion_fence(owner_user_id=owner_id) if owner_id else None
+    epoch = fence.epoch if fence is not None else 0
+    for container in (state, getattr(session, "state", None)):
+        if container is not None and hasattr(container, "get"):
+            raw = container.get(MEMORY_DELETION_EPOCH_KEY)
+            if isinstance(raw, int) and not isinstance(raw, bool) and raw > epoch:
+                epoch = raw
+    return epoch, fence
+
 
 # Typed chat for owners on the one memory.md. The hub route sets this flag on
 # every request, and the Confidential Sandbox sets it when the app asks for single
@@ -199,10 +227,21 @@ def _consent_digest(state: Any, events: list[Any]) -> str:
     )
 
 
-def checkpoint_prefix(session: Any, checkpoint: Any) -> list[Any] | None:
+def checkpoint_prefix(session: Any, checkpoint: Any, *, state: Any = None) -> list[Any] | None:
     if not isinstance(checkpoint, dict) or checkpoint.get("version") != 1:
         return None
     if not isinstance(checkpoint.get("summary"), str) or not checkpoint["summary"].strip():
+        return None
+    deletion_epoch, fence = _active_deletion_fence(session, state)
+    if deletion_epoch > 0:
+        ckpt_epoch = checkpoint.get("memoryDeletionEpoch")
+        if (
+            not isinstance(ckpt_epoch, int)
+            or isinstance(ckpt_epoch, bool)
+            or ckpt_epoch < deletion_epoch
+        ):
+            return None
+    if fence is not None and fence.matches_text(checkpoint["summary"]):
         return None
     for index, event in enumerate(session.events):
         if _event_identity(event) != checkpoint.get("cutoff"):
@@ -359,6 +398,7 @@ def summary_snapshot(session: Any, *, boundary: int | None = None) -> dict[str, 
     prefix = session.events[:boundary]
     if not prefix or not _event_identity(prefix[-1]):
         return None
+    deletion_epoch, fence = _active_deletion_fence(session)
     expected = session.state.get(CHECKPOINT_KEY)
     previous = expected
     previous_prefix = checkpoint_prefix(session, previous)
@@ -371,11 +411,13 @@ def summary_snapshot(session: Any, *, boundary: int | None = None) -> dict[str, 
     messages = [
         {"role": "user" if event.author == "user" else "assistant", "content": text}
         for event in prefix[offset:]
-        if event.invocation_id not in tagged and (text := _text(event))
+        if event.invocation_id not in tagged
+        and (text := _text(event))
+        and (fence is None or not fence.matches_text(text))
     ]
     if not messages or offset >= len(prefix):
         return None
-    return {
+    result = {
         "version": 1,
         "cutoff": _event_identity(prefix[-1]),
         "prefixDigest": prefix_digest(prefix),
@@ -385,13 +427,16 @@ def summary_snapshot(session: Any, *, boundary: int | None = None) -> dict[str, 
         "messages": messages,
         "previousSummary": previous["summary"] if previous else "",
     }
+    if deletion_epoch > 0:
+        result["memoryDeletionEpoch"] = deletion_epoch
+    return result
 
 
-def _apply_checkpoint(request: Any, session: Any) -> bool:
+def _apply_checkpoint(request: Any, session: Any, *, state: Any = None) -> bool:
     from hushh_mcp.one_adk.consent_redaction import _align_turns
 
     checkpoint = session.state.get(CHECKPOINT_KEY)
-    prefix = checkpoint_prefix(session, checkpoint)
+    prefix = checkpoint_prefix(session, checkpoint, state=state)
     if not prefix:
         return False
     covered = {event.invocation_id for event in prefix if event.invocation_id}
@@ -564,9 +609,21 @@ async def _summarize(
         if callable(resolver):
             model = await resolver(invocation)
         result = await generate_summary(model=model, owner=identity["user_id"], snapshot=snapshot)
+        from hushh_mcp.services.pod_memory_document import get_cached_deletion_fence
+
+        live_fence = get_cached_deletion_fence(owner_user_id=str(identity.get("user_id") or ""))
+        snap_epoch = int(snapshot.get("memoryDeletionEpoch") or 0)
+        if live_fence is not None and live_fence.epoch > snap_epoch:
+            logger.info("one.chat_stm outcome=superseded_by_memory_deletion")
+            return
+        if live_fence is not None and live_fence.matches_text(result.summary):
+            logger.info("one.chat_stm outcome=blocked_deleted_fact_in_summary")
+            return
         checkpoint = {
             key: snapshot[key] for key in ("version", "cutoff", "prefixDigest", "consentDigest")
         }
+        if snap_epoch > 0:
+            checkpoint["memoryDeletionEpoch"] = snap_epoch
         checkpoint["summary"] = result.summary[:_SUMMARY_KEEP_CHARS]
         await service.commit_chat_summary(
             **identity,
@@ -657,7 +714,7 @@ def chat_memory_before_model(callback_context: Any, llm_request: Any) -> None:
     reserve = getattr(llm_request.config, "max_output_tokens", None) or budget.output
     state = callback_context.state
     ratio = _calibration_ratio(llm_request, state)
-    applied = _apply_checkpoint(llm_request, session)
+    applied = _apply_checkpoint(llm_request, session, state=state)
     estimated_bytes = estimate_request_tokens(llm_request)
     pending = False
     method = "calibrated_estimate" if ratio != 1.0 else "conservative_utf8_bytes"

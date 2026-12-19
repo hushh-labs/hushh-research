@@ -14,8 +14,39 @@ _memory_replay: tuple[Any, Any] | None = None
 _WIKI_HYGIENE_MIN_INTERVAL_SECONDS = 300.0
 _LAST_WIKI_HYGIENE_AT: dict[str, float] = {}
 _CATCH_UP_REVIEW_TASK_TIMEOUT_SECONDS = 45.0
+_FRESH_INCARNATION_CATCH_UP_WAIT_SECONDS = 4.0
 _BACKGROUND_REVIEW_TASKS: set[asyncio.Task[Any]] = set()
 _ACTIVE_OWNER_REVIEW_TASKS: dict[str, asyncio.Task[Any]] = {}
+_CAUGHT_UP_INCARNATIONS: set[tuple[str, Any]] = set()
+
+
+async def _hydrate_memory_deletion_fence(context: Any) -> Any:
+    """Warm the owner's durable encrypted deletion fence on a cold pod incarnation."""
+    from hushh_mcp.services.pod_memory_document import (
+        get_cached_deletion_fence,
+        load_memory_deletion_fence,
+    )
+
+    owner = str(getattr(context, "owner", "") or "").strip()
+    hushh_id = str(getattr(context, "hushh_id", "") or "").strip()
+    if not owner:
+        return None
+    cached = get_cached_deletion_fence(owner_user_id=owner, hushh_id=hushh_id or None)
+    if cached is not None:
+        return cached
+    if not hushh_id:
+        return None
+    try:
+        from hushh_mcp.services.pod_memory_service import _resolve_log
+
+        log = getattr(getattr(getattr(context, "authority", None), "_store", None), "log", None)
+        if log is None:
+            log = await asyncio.to_thread(_resolve_log)
+        if log is None:
+            return None
+        return await load_memory_deletion_fence(log, hushh_id=hushh_id, owner_user_id=owner)
+    except Exception:  # noqa: BLE001 - cold-pod fence lookup must never fail a turn
+        return None
 
 
 async def cancel_pending_catch_up_reviews() -> int:
@@ -27,15 +58,37 @@ async def cancel_pending_catch_up_reviews() -> int:
         await asyncio.gather(*pending, return_exceptions=True)
     _BACKGROUND_REVIEW_TASKS.clear()
     _ACTIVE_OWNER_REVIEW_TASKS.clear()
+    _CAUGHT_UP_INCARNATIONS.clear()
     return len(pending)
 
 
 class PodChatMemory(BaseMemoryService):
-    def __init__(self, context: Any, service: Any, *, wiki_library: Any = None) -> None:
+    def __init__(
+        self,
+        context: Any,
+        service: Any,
+        *,
+        wiki_library: Any = None,
+        catch_up_wait_seconds: float = _FRESH_INCARNATION_CATCH_UP_WAIT_SECONDS,
+    ) -> None:
         self.context, self.service = context, service
         self.wiki_library = wiki_library
         self._prior_event_ids: set[str] = set()
         self._catch_up_task: asyncio.Task[Any] | None = None
+        self._catch_up_wait_seconds = max(0.0, float(catch_up_wait_seconds))
+
+    def _should_await_fresh_incarnation_catch_up(self) -> bool:
+        """Await bounded catch-up once per fresh pod incarnation so restart-recall works on v1/BYOC."""
+        authority = getattr(self.context, "authority", None)
+        incarnation = getattr(authority, "epoch", None)
+        if incarnation is None or self._catch_up_wait_seconds <= 0:
+            return False
+        owner_key = str(getattr(self.context, "hushh_id", "") or getattr(self.context, "owner", ""))
+        incarnation_key = (owner_key, incarnation)
+        if incarnation_key in _CAUGHT_UP_INCARNATIONS:
+            return False
+        _CAUGHT_UP_INCARNATIONS.add(incarnation_key)
+        return True
 
     def _schedule_catch_up_memory_review(
         self,
@@ -211,29 +264,55 @@ class PodChatMemory(BaseMemoryService):
             return digest
 
         async def classic_digest(
-            wiki_hot_read: asyncio.Task[str], migration_read: asyncio.Task[str]
+            wiki_hot_read: asyncio.Task[str],
+            migration_read: asyncio.Task[str],
+            catch_up_task: asyncio.Task[Any] | None,
+            await_catch_up: bool,
         ) -> str | None:
             """The classic digest, read only when the turn will use it.
 
             A primary Personal Wiki with a hot digest replaces it, so it waits
             for those two reads and is never fetched just to be dropped. With
-            no hot digest it starts as soon as that read returns.
+            no hot digest it starts as soon as that read returns. On a fresh
+            pod incarnation with unreviewed events, awaits a bounded catch-up
+            window so restart-recall sees facts persisted before restart.
             """
             if self.service is None:
                 return None
             if await wiki_hot_read and is_wiki_serving_primary(await migration_read):
                 return None
+            if await_catch_up and catch_up_task is not None and not catch_up_task.done():
+                try:
+                    await asyncio.wait_for(
+                        asyncio.shield(catch_up_task),
+                        timeout=self._catch_up_wait_seconds,
+                    )
+                except TimeoutError:
+                    logger.info(
+                        "pod_chat.fresh_incarnation_catch_up_wait_elapsed owner=%s timeout_s=%.1f",
+                        str(
+                            getattr(self.context, "hushh_id", "")
+                            or getattr(self.context, "owner", "")
+                        ),
+                        self._catch_up_wait_seconds,
+                    )
+                except Exception:  # noqa: BLE001 - catch-up errors must never block digest reads
+                    pass
             return await _memory_digest(self.service)
 
         await self.context.require_access()
+        from hushh_mcp.one_adk.chat_memory import MEMORY_DELETION_EPOCH_KEY
+
+        catch_up_task: asyncio.Task[Any] | None = None
+        await_catch_up = False
         if self.service is not None:
-            # Schedule catch-up review asynchronously off the pre-turn critical path so
-            # first-token latency is never blocked waiting on background memory review.
-            self._schedule_catch_up_memory_review(
+            catch_up_task = self._schedule_catch_up_memory_review(
                 model=model,
                 provider=provider,
                 model_id=model_id,
             )
+            if catch_up_task is not None and not catch_up_task.done():
+                await_catch_up = self._should_await_fresh_incarnation_catch_up()
         # Owner reads, each a storage round trip or more, run together: the turn
         # waits for the slowest instead of their sum (Dev 2026-12-18: 1,975 ms in
         # sequence). The digests fail closed to empty; a session read failure
@@ -247,15 +326,21 @@ class PodChatMemory(BaseMemoryService):
                         session_id=input.thread_id,
                     )
                 )
+                fence_read = reads.create_task(_hydrate_memory_deletion_fence(self.context))
                 wiki_hot_read = reads.create_task(wiki_hot_digest())
                 migration_read = reads.create_task(read_pod_wiki_migration_state(self.wiki_library))
-                classic_read = reads.create_task(classic_digest(wiki_hot_read, migration_read))
+                classic_read = reads.create_task(
+                    classic_digest(wiki_hot_read, migration_read, catch_up_task, await_catch_up)
+                )
         except BaseExceptionGroup as failed:
             # Keep the caller's contract: the original refusal, never a group.
             error = failed.exceptions[0]
             raise error from error.__cause__
         previous = previous_read.result()
         self._prior_event_ids = {event.id for event in previous.events} if previous else set()
+        fence = fence_read.result()
+        if fence is not None and fence.epoch > 0:
+            input.state[MEMORY_DELETION_EPOCH_KEY] = fence.epoch
         wiki_hot = wiki_hot_read.result()
         classic = classic_read.result()
 
@@ -355,21 +440,23 @@ class PodSingleMemoryChat(PodChatMemory):
 
     async def prepare_turn(self, input) -> None:
         from hushh_mcp.one_adk.agent_tree import STATE_MEMORY_AVAILABLE, STATE_MEMORY_DIGEST
-        from hushh_mcp.one_adk.chat_memory import SHARED_CHAT_KEY
+        from hushh_mcp.one_adk.chat_memory import MEMORY_DELETION_EPOCH_KEY, SHARED_CHAT_KEY
         from hushh_mcp.one_adk.state_keys import STATE_SINGLE_MEMORY
         from hushh_mcp.one_adk.wiki_recall_tools import STATE_WIKI_HOT_DIGEST
 
         await self.context.require_access()
-        input.state.update(
-            {
-                STATE_SINGLE_MEMORY: True,
-                SHARED_CHAT_KEY: self.summarizes,
-                # Saved session state: an earlier turn may have switched these on.
-                STATE_MEMORY_AVAILABLE: False,
-                STATE_MEMORY_DIGEST: "",
-                STATE_WIKI_HOT_DIGEST: "",
-            }
-        )
+        fence = await _hydrate_memory_deletion_fence(self.context)
+        updates: dict[str, Any] = {
+            STATE_SINGLE_MEMORY: True,
+            SHARED_CHAT_KEY: self.summarizes,
+            # Saved session state: an earlier turn may have switched these on.
+            STATE_MEMORY_AVAILABLE: False,
+            STATE_MEMORY_DIGEST: "",
+            STATE_WIKI_HOT_DIGEST: "",
+        }
+        if fence is not None and fence.epoch > 0:
+            updates[MEMORY_DELETION_EPOCH_KEY] = fence.epoch
+        input.state.update(updates)
 
     async def commit(self, input) -> bool:
         if not self.summarizes:
