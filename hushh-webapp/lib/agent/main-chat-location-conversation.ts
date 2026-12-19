@@ -121,17 +121,96 @@ export function parseQuickAudienceReply(text: string): {
 /**
  * Remove stale interactive button/reply CTAs when rendering restored historical
  * Location messages where live review buttons are no longer mounted.
+ * Returns empty string when no meaningful historical content remains so
+ * minimize/restore never renders repeating boilerplate rows.
  */
 export function sanitizeHistoricalLocationText(text: string): string {
   const cleaned = text
     .replace(/\s*Tap [^.]+ to confirm,\s*or Cancel\.?/gi, "")
+    .replace(/\s*Tap [^.]+ to continue,\s*or Cancel\.?/gi, "")
     .replace(/\s*Confirm below,\s*or Cancel\.?/gi, "")
     .replace(/\s*Reply yes to ask or no to cancel\.?/gi, "")
+    .replace(/\s*Reply yes or tap Try again[^.]*\.?/gi, "")
     .replace(/\s*Reply yes to [^.]+?\./gi, "")
+    .replace(/\s*Tap Try again[^.]*\.?/gi, "")
+    .replace(/\s*Tap Send (?:Save My Soul|SMS) alert[^.]*\.?/gi, "")
+    .replace(/\s*Tap Stop (?:Save My Soul|SMS) alert[^.]*\.?/gi, "")
     .replace(/\s*Review [^.]+ below\.?/gi, "")
     .replace(/\s*Choose an option below or type a name\.?/gi, "")
+    .replace(/^(?:Checking Location…|Checking your (?:Save My Soul|SMS) alert…|Working on your (?:Save My Soul|SMS) request…|Opening Location setup…)$/gi, "")
     .trim();
-  return cleaned || "This Location request was proposed in an earlier turn.";
+  return cleaned;
+}
+
+export type LiveLocationMessageLike = {
+  id: string;
+  role?: string;
+  text?: string;
+  restoredFromHistory?: boolean;
+  locationChatProposal?: { id: string } | null;
+  locationChatText?: string;
+  locationTextScope?: LocationConversationScope;
+  locationComposerProposal?: boolean;
+  locationReplyFor?: string;
+};
+
+/**
+ * Preserve active in-memory Location proposal liveness and client-authored
+ * `locationChatText` when the same conversation reconciles with history cache
+ * or backend transcript (e.g. after minimizing to iOS Settings and restoring).
+ */
+export function preserveLiveLocationMessages<T extends LiveLocationMessageLike>(
+  nextMessages: T[],
+  currentMessages: readonly T[],
+  activeProposalId?: string | null,
+): T[] {
+  if (!currentMessages.length || !nextMessages.length) return nextMessages;
+  const byId = new Map<string, T>();
+  const byProposalId = new Map<string, T>();
+  for (const row of currentMessages) {
+    byId.set(row.id, row);
+    if (row.locationChatProposal?.id) {
+      byProposalId.set(row.locationChatProposal.id, row);
+    }
+  }
+  const merged = nextMessages.map((incoming) => {
+    const existing =
+      byId.get(incoming.id) ??
+      (incoming.locationChatProposal?.id ? byProposalId.get(incoming.locationChatProposal.id) : undefined);
+    if (!existing) return incoming;
+    const isActiveLiveProposal = Boolean(
+      activeProposalId &&
+        incoming.locationChatProposal?.id === activeProposalId &&
+        !existing.restoredFromHistory,
+    );
+    const keepText = !incoming.locationChatText && Boolean(existing.locationChatText);
+    if (!isActiveLiveProposal && !keepText) return incoming;
+    return {
+      ...incoming,
+      ...(keepText
+        ? {
+            locationChatText: existing.locationChatText,
+            locationTextScope: incoming.locationTextScope ?? existing.locationTextScope,
+          }
+        : {}),
+      ...(isActiveLiveProposal
+        ? {
+            restoredFromHistory: false,
+            locationComposerProposal: existing.locationComposerProposal ?? incoming.locationComposerProposal,
+          }
+        : {}),
+    };
+  });
+  if (activeProposalId) {
+    const seenIds = new Set(merged.map((row) => row.id));
+    const localReplyRows = currentMessages.filter(
+      (row) => row.locationReplyFor === activeProposalId && !seenIds.has(row.id),
+    );
+    if (localReplyRows.length) {
+      return [...merged, ...localReplyRows];
+    }
+  }
+  return merged;
 }
 
 const ORDINAL_CHOICE_WORDS: Readonly<Record<string, number>> = {
