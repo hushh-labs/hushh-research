@@ -478,15 +478,21 @@ class RIAIntelligenceStage1LookupAdapter:
         status_code: int,
         payload: dict[str, Any] | None,
     ) -> NameVerificationResult | None:
+        # Auth and rate-limit refusals say nothing about the advisor. Never turn
+        # them into a cached "not verified" answer.
+        if status_code in {401, 403, 429}:
+            return None
         reason = ""
         if isinstance(payload, dict):
             profile_reason = cls._not_found_reason(payload)
             detail = payload.get("detail") or payload.get("message") or payload.get("error")
             reason = str(detail or profile_reason or "").strip()
+
+        # Only the provider's own words can signal a no-match; the fallback copy
+        # below must not classify an unexplained error as one.
+        normalized_reason = reason.lower()
         if not reason:
             reason = "No confident FINRA or SEC match was found for the query."
-
-        normalized_reason = reason.lower()
         is_no_match = status_code == 404 or any(
             marker in normalized_reason
             for marker in (

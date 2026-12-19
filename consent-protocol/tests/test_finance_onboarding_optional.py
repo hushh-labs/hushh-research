@@ -2,10 +2,27 @@
 
 from __future__ import annotations
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.routes.finance import router as kai_router
+
+
+@pytest.fixture(autouse=True)
+def active_fixture_vault_owner_grant(monkeypatch, shared_hub_owner):
+    """Locally issued tokens belong to a live Confidential Sandbox owner.
+
+    Real signature/scope/owner enforcement stays; only the DB grant read and the
+    placement/lifecycle reads (via ``shared_hub_owner``) are stubbed, matching
+    ``tests/test_finance_auth_matrix.py``.
+    """
+    from hushh_mcp.services.consent_db import ConsentDBService
+
+    async def _active(self, user_id, scope, agent_id=None, *, token_id=None) -> bool:
+        return True
+
+    monkeypatch.setattr(ConsentDBService, "is_token_active", _active)
 
 
 def _auth(token: str) -> dict[str, str]:

@@ -1906,3 +1906,13 @@ tests/test_empty_reply_retry.py
 
 # Booking link tools describe links in plain words.
 tests/test_booking_tool_plain_words.py
+# Regression proofs for defects found outside the manifest on 2026-12-19:
+# provider refusals must not read as "no FINRA/SEC match", investor input
+# list bounds and UTC stamps, the payment-submit refusal in the browser skill,
+# and the progressive-disclosure size budgets for skills.
+tests/test_ria_verification_intelligence.py
+tests/test_investors_tickers_marketplace_bounds_cwe400.py
+tests/test_utc_aware_datetimes.py
+tests/test_plane_c_wallet_checkout_broker_and_autowriter.py
+tests/test_harness_model_agnostic_kernel.py
+tests/test_wave2b_adk_skill_toolset_and_prefix_cache.py

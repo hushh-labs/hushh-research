@@ -21,6 +21,7 @@ import pytest
 
 from hushh_mcp.consent.token import _sign, issue_token, validate_token, validate_token_with_db
 from hushh_mcp.constants import CONSENT_TOKEN_PREFIX, ConsentScope
+from hushh_mcp.services.account_deletion_lifecycle_service import AccountDeletionLifecycleService
 from hushh_mcp.services.consent_db import ConsentDBService
 
 USER_ID = "user_test"
@@ -160,6 +161,8 @@ class TestRequireCommercialGate:
             return True
 
         monkeypatch.setattr(ConsentDBService, "is_token_active", _active)
+        # Admission checks the account tombstone first (e750227868); keep it offline.
+        monkeypatch.setattr(AccountDeletionLifecycleService, "is_tombstoned", lambda _uid: False)
 
         token = issue_token(USER_ID, AGENT_ID, SCOPE, commercial=True)
         valid, reason, parsed = await validate_token_with_db(

@@ -31,11 +31,16 @@ def test_legacy_ria_picks_are_retired_without_exporting_their_values() -> None:
         tables = contract["required_tables"]
         assert contract["expected_migration_version"] >= 129
         assert "ria_pick_uploads" not in tables
-        assert tables["ria_pick_legacy_retirements"] == [
-            "legacy_upload_id",
-            "ria_profile_id",
-            "owner_user_id",
-            "top_pick_count",
-            "retired_at",
-            "reason",
-        ]
+        # Generated contracts list columns alphabetically; the exact column set
+        # is the contract (no exported pick values).
+        assert sorted(tables["ria_pick_legacy_retirements"]) == sorted(
+            [
+                "legacy_upload_id",
+                "ria_profile_id",
+                "owner_user_id",
+                "top_pick_count",
+                "retired_at",
+                "reason",
+            ]
+        )
+        assert len(tables["ria_pick_legacy_retirements"]) == 6
