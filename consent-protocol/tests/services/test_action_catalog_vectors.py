@@ -350,6 +350,79 @@ def test_a_non_adc_runtime_never_builds_a_hosted_client(monkeypatch):
     binding.build_direct_client.assert_not_called()
 
 
+def test_pod_mode_without_sentinel_fails_closed_immediately_without_metadata(monkeypatch):
+    """Pod mode without Sentinel :8082 must refuse in 0ms instead of hanging on blocked metadata."""
+    from hushh_mcp.runtime_providers import factory, managed_azure
+
+    binding = SimpleNamespace(auth_mode=factory.VERTEX_ADC_AUTH_MODE, build_direct_client=Mock())
+    monkeypatch.setenv("HUSSH_POD_MODE", "1")
+    monkeypatch.delenv("HUSSH_MODEL_GATEWAY_URL", raising=False)
+    monkeypatch.delenv("HUSSH_POD_SENTINEL_MODEL_URL", raising=False)
+    monkeypatch.delenv("HUSSH_MODEL_GATEWAY_TOKEN", raising=False)
+    monkeypatch.setattr(
+        factory.ManagedGeminiRuntimeBinding, "from_environment", classmethod(lambda cls: binding)
+    )
+    monkeypatch.setattr(
+        managed_azure.ManagedAzureBinding, "from_environment", classmethod(lambda cls: None)
+    )
+
+    with pytest.raises(hosted.HostedEmbeddingUnavailable):
+        hosted.HostedEmbeddingClient().embed_query("open my calendar")
+    binding.build_direct_client.assert_not_called()
+
+
+def test_pod_sentinel_mode_routes_embeddings_via_sentinel_and_tracks_token_rotation(monkeypatch):
+    """Inside a Confidential Sandbox pod, embeddings route through Sentinel :8082 on a regional location."""
+    from hushh_mcp.runtime_providers import factory, managed_azure, sentinel_gemini
+
+    direct_binding = SimpleNamespace(
+        auth_mode=factory.VERTEX_ADC_AUTH_MODE,
+        locations_for_model=lambda _m: ("us-central1",),
+        build_direct_client=Mock(
+            side_effect=AssertionError("must not bypass Sentinel in pod mode")
+        ),
+    )
+    monkeypatch.setenv("HUSSH_POD_MODE", "1")
+    monkeypatch.setenv("HUSSH_MODEL_GATEWAY_URL", "http://127.0.0.1:8082")
+    monkeypatch.setenv("HUSSH_MODEL_GATEWAY_TOKEN", "stub-surrogate-one")
+    monkeypatch.setenv("HUSSH_SENTINEL_VERTEX_PROJECT", "hushh-pda-dev")
+    monkeypatch.setattr(
+        factory.ManagedGeminiRuntimeBinding,
+        "from_environment",
+        classmethod(lambda cls: direct_binding),
+    )
+    monkeypatch.setattr(
+        managed_azure.ManagedAzureBinding, "from_environment", classmethod(lambda cls: None)
+    )
+
+    built: list[tuple[str | None, float]] = []
+
+    def _fake_sentinel_client(*, location: str | None = None, timeout_s: float = 120.0):
+        built.append((location, timeout_s))
+        models = Mock()
+        models.embed_content.return_value = SimpleNamespace(
+            embeddings=[SimpleNamespace(values=[1.0] + [0.0] * (DIM - 1))]
+        )
+        return SimpleNamespace(models=models)
+
+    monkeypatch.setattr(sentinel_gemini, "build_sentinel_genai_client", _fake_sentinel_client)
+
+    client = hosted.HostedEmbeddingClient()
+    vec1 = client.embed_query("open my calendar")
+    assert len(vec1) == DIM and vec1[0] == pytest.approx(1.0)
+    assert built == [("us-central1", hosted._SENTINEL_EMBED_HTTP_TIMEOUT_S)]
+
+    # Same token reuses client.
+    client.embed_query("show calendar")
+    assert len(built) == 1
+
+    # Surrogate rotation rebuilds client cleanly instead of reusing a stale lease token.
+    monkeypatch.setenv("HUSSH_MODEL_GATEWAY_TOKEN", "stub-surrogate-two")
+    client.embed_query("open my calendar")
+    assert len(built) == 2
+    direct_binding.build_direct_client.assert_not_called()
+
+
 # -- Image -----------------------------------------------------------------------
 
 

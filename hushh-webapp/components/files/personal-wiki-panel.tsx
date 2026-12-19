@@ -1166,7 +1166,7 @@ export function PersonalWikiPanel({
           expectedStoredMarkdown,
           expectedPersisted,
         }) => {
-          if (!ownerId || !vaultKey || !vaultOwnerToken) return false;
+          if (!ownerId || !vaultKey || !vaultOwnerToken || !isCoreAgentMarkdownId(docId)) return false;
           const epoch = snapshotVaultSessionEpoch();
           let savedOk = false;
           await act(
