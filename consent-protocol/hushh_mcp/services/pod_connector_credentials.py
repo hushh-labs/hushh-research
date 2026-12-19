@@ -52,7 +52,7 @@ STATUS_CONNECTED = "connected"
 STATUS_NEEDS_REAUTH = "needs_reauth"
 STATUS_ABSENT = "absent"
 HUB_BRIDGED_PROFILE = "hub_bridged"
-_HUB_GRANT_TTL_S = 15.0
+_HUB_GRANT_TTL_S = 0.0
 _HUB_GRANT_CACHE: dict[str, tuple[Optional["ConnectorCredential"], float]] = {}
 _APPEND_ATTEMPTS = 3
 
@@ -523,9 +523,10 @@ def _hub_bridged_credential(
         return None
     slot = credential_key(connector_id, account_id)
     now = time.monotonic()
-    cached = _HUB_GRANT_CACHE.get(slot)
-    if cached is not None and cached[1] > now:
-        return cached[0]
+    if _HUB_GRANT_TTL_S > 0.0:
+        cached = _HUB_GRANT_CACHE.get(slot)
+        if cached is not None and cached[1] > now:
+            return cached[0]
     try:
         body = PodHubClient().broker_google_connector_token(
             service=connector_id,
@@ -536,7 +537,10 @@ def _hub_bridged_credential(
         raise ConnectorCredentialsUnavailable("Google connection lookup unavailable") from None
     status = str(body.get("status") or STATUS_ABSENT)
     if status not in {STATUS_CONNECTED, STATUS_NEEDS_REAUTH}:
-        _HUB_GRANT_CACHE[slot] = (None, now + 5.0)
+        if _HUB_GRANT_TTL_S > 0.0:
+            _HUB_GRANT_CACHE[slot] = (None, now + min(5.0, _HUB_GRANT_TTL_S))
+        else:
+            _HUB_GRANT_CACHE.pop(slot, None)
         return None
     bridged = ConnectorCredential(
         credential_id=str(body.get("credentialId") or f"hub-{connector_id}"),
@@ -554,7 +558,10 @@ def _hub_bridged_credential(
         account_id=account_id or "",
         account_email=str(body.get("accountEmail") or ""),
     )
-    _HUB_GRANT_CACHE[slot] = (bridged, now + _HUB_GRANT_TTL_S)
+    if _HUB_GRANT_TTL_S > 0.0:
+        _HUB_GRANT_CACHE[slot] = (bridged, now + _HUB_GRANT_TTL_S)
+    else:
+        _HUB_GRANT_CACHE.pop(slot, None)
     return bridged
 
 
