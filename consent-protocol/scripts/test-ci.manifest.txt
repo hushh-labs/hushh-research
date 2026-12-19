@@ -1411,6 +1411,7 @@ tests/test_owner_direct_widen_postgres.py
 tests/test_personal_agent_direct_ingress_route.py
 tests/test_phone_verify_resume_runs_in_background.py
 tests/test_pod_action_proposals.py
+tests/test_calendar_insights_memory_fold.py
 tests/test_pod_actions.py
 tests/test_pod_agent_chat_connectors.py
 tests/test_pod_agent_chat_runs.py
