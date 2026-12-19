@@ -35,6 +35,8 @@ PASSAGE_TASK_TYPE = "RETRIEVAL_DOCUMENT"
 
 _QUERY_TIMEOUT_MS = 1_500
 _PASSAGE_TIMEOUT_MS = 30_000
+_SENTINEL_EMBED_HTTP_TIMEOUT_S = 5.0
+_DEFAULT_EMBED_LOCATION = "us-central1"
 _CIRCUIT_FAILURES = 2
 _CIRCUIT_SECONDS = 30.0
 
@@ -43,16 +45,62 @@ class HostedEmbeddingUnavailable(RuntimeError):
     """The hosted embedding could not be produced; rank by keywords instead."""
 
 
+def _sentinel_client_cache_key() -> tuple[str, str, str] | None:
+    """Track active Sentinel gateway identity so lease/token rotation rebuilds the client."""
+    from hushh_mcp.runtime_providers.sentinel_gemini import sentinel_vertex_project
+    from hushh_mcp.runtime_settings import (
+        pod_model_gateway_token,
+        pod_model_gateway_url,
+        pod_sentinel_model_enabled,
+    )
+
+    if not pod_sentinel_model_enabled():
+        return None
+    return (pod_model_gateway_url(), pod_model_gateway_token(), sentinel_vertex_project())
+
+
+def _resolve_regional_embedding_location() -> str:
+    """Pick a regional Vertex location for ``gemini-embedding-001`` (never ``global``)."""
+    from hushh_mcp.runtime_providers.factory import ManagedGeminiRuntimeBinding
+
+    try:
+        binding = ManagedGeminiRuntimeBinding.from_environment()
+        for loc in binding.locations_for_model(HOSTED_EMBEDDING_MODEL):
+            clean = str(loc or "").strip()
+            if clean and clean != "global":
+                return clean
+    except Exception:  # noqa: BLE001 - fall back to default regional endpoint
+        pass
+    return _DEFAULT_EMBED_LOCATION
+
+
 def _build_owner_cloud_client() -> Any:
-    """Build the native GenAI client for the owner's Vertex project, or refuse."""
+    """Build the native GenAI client for the owner's Vertex project, or refuse.
+
+    Inside a network-isolated Confidential Sandbox pod, direct GCE metadata
+    (`169.254.169.254`) and direct Vertex egress are blocked by NetworkPolicy;
+    calling direct ADC there stalls synchronously on the event loop for ~73s.
+    Route through in-cluster Sentinel :8082 when enabled, and fail closed
+    immediately in pod mode if Sentinel is unavailable.
+    """
     from hushh_mcp.runtime_providers.factory import (
         VERTEX_ADC_AUTH_MODE,
         ManagedGeminiRuntimeBinding,
     )
     from hushh_mcp.runtime_providers.managed_azure import ManagedAzureBinding
+    from hushh_mcp.runtime_settings import pod_mode, pod_sentinel_model_enabled
 
     if ManagedAzureBinding.from_environment() is not None:
         raise HostedEmbeddingUnavailable("hosted catalog vectors are Vertex embeddings")
+    if pod_sentinel_model_enabled():
+        from hushh_mcp.runtime_providers.sentinel_gemini import build_sentinel_genai_client
+
+        return build_sentinel_genai_client(
+            location=_resolve_regional_embedding_location(),
+            timeout_s=_SENTINEL_EMBED_HTTP_TIMEOUT_S,
+        )
+    if pod_mode():
+        raise HostedEmbeddingUnavailable("hosted embedding requires Sentinel model gateway")
     binding = ManagedGeminiRuntimeBinding.from_environment()
     if binding.auth_mode != VERTEX_ADC_AUTH_MODE:
         raise HostedEmbeddingUnavailable("hosted embedding requires managed Vertex ADC")
@@ -93,16 +141,20 @@ class HostedEmbeddingClient:
     model_id = HOSTED_EMBEDDING_MODEL
 
     def __init__(self, *, client_factory: Callable[[], Any] | None = None) -> None:
+        self._custom_factory = client_factory is not None
         self._client_factory = client_factory or _build_owner_cloud_client
         self._genai_client: Any = None
+        self._client_key: tuple[str, str, str] | None = None
         self._lock = threading.Lock()
         self._failures = 0
         self._open_until = 0.0
 
     def _client(self) -> Any:
+        key = None if self._custom_factory else _sentinel_client_cache_key()
         with self._lock:
-            if self._genai_client is None:
+            if self._genai_client is None or key != self._client_key:
                 self._genai_client = self._client_factory()
+                self._client_key = key
             return self._genai_client
 
     def _allow(self) -> bool:

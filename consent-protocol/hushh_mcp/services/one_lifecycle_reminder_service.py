@@ -698,7 +698,6 @@ async def unsubscribe_lifecycle_reminders(token: str) -> dict[str, Any]:
                        action_reminders_enabled = FALSE,
                        nudges_and_guides_enabled = FALSE,
                        revision = revision + 1,
-                       chosen_at = NOW(),
                        updated_at = NOW()
                  WHERE user_id = $1
                    AND (enabled OR action_reminders_enabled OR nudges_and_guides_enabled)
@@ -715,7 +714,6 @@ async def unsubscribe_lifecycle_reminders(token: str) -> dict[str, Any]:
                    SET action_reminders_enabled = FALSE,
                        enabled = nudges_and_guides_enabled,
                        revision = revision + 1,
-                       chosen_at = NOW(),
                        updated_at = NOW()
                  WHERE user_id = $1
                    AND action_reminders_enabled
@@ -732,7 +730,6 @@ async def unsubscribe_lifecycle_reminders(token: str) -> dict[str, Any]:
                    SET nudges_and_guides_enabled = FALSE,
                        enabled = action_reminders_enabled,
                        revision = revision + 1,
-                       chosen_at = NOW(),
                        updated_at = NOW()
                  WHERE user_id = $1
                    AND nudges_and_guides_enabled
@@ -750,7 +747,6 @@ async def unsubscribe_lifecycle_reminders(token: str) -> dict[str, Any]:
                          SELECT DISTINCT x FROM unnest(array_append(muted_subagents, $2)) AS x
                        ),
                        revision = revision + 1,
-                       chosen_at = NOW(),
                        updated_at = NOW()
                  WHERE user_id = $1
                    AND NOT ($2 = ANY(muted_subagents))
@@ -1012,7 +1008,10 @@ async def update_lifecycle_email_preference(
               revision = EXCLUDED.revision,
               generation = EXCLUDED.generation,
               email_hash = COALESCE(EXCLUDED.email_hash, one_lifecycle_email_preferences.email_hash),
-              chosen_at = NOW(),
+              chosen_at = CASE
+                WHEN $11 THEN NOW()
+                ELSE COALESCE(one_lifecycle_email_preferences.chosen_at, NOW())
+              END,
               updated_at = NOW()
             RETURNING *
             """,
@@ -1026,6 +1025,7 @@ async def update_lifecycle_email_preference(
             next_revision,
             next_gen,
             address_hash,
+            bool(renewed),
             timeout=5,
         )
 
