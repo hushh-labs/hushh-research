@@ -1284,6 +1284,39 @@ _RECEIPT_FUNCTIONS_STEP = (
 )
 
 
+_PRIVATE_AGENT_CONNECTIONS_STEP = (
+    "Nothing was read. In this private agent, read connections now with list_my_connections "
+    "(who the owner is connected with, with a count) and list_pending_connection_requests "
+    "(direction incoming or outgoing). Changes use the connect.* app actions with the owner's "
+    "confirmation. Answer only from those results."
+)
+
+
+def _private_agent_connections_handoff(
+    availability_payload: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Name the owner-feed reads when Nav's Connections child cannot run in a private agent.
+
+    The child is declared hub-only in POD_SPECIALIST_EXECUTION, so the pod's Nav
+    refuses it before reading anything. Returning that refusal left One with no
+    connection information at all. This is a deployment fact, not a reading of
+    the request: the declaration alone decides, and the owner-feed tools keep
+    their own owner admission.
+    """
+    from hushh_mcp.services.pod_specialist_runtime import POD_SPECIALIST_EXECUTION
+
+    declared = POD_SPECIALIST_EXECUTION.get("agent_connections") or {}
+    if declared.get("executes_in_pod") is not False:
+        return None
+    return {
+        "status": "use_direct_tool",
+        "reason": "connections_read_in_private_agent",
+        "availability": availability_payload,
+        "message": _PRIVATE_AGENT_CONNECTIONS_STEP,
+        "is_complete": False,
+    }
+
+
 async def _specialist_turn(
     agent_id: str,
     request: str,
@@ -1382,6 +1415,10 @@ async def _specialist_turn(
             "availability": availability_payload,
             "message": f"{specialist_label(agent_id)} is not available for that request right now.",
         }
+    if pod_mode() and availability_agent_id == "agent_connections":
+        direct = _private_agent_connections_handoff(availability_payload)
+        if direct is not None:
+            return direct
     task = await _task_from_context(
         tool_context, request, agent_id=agent_id, specialist_target=specialist_target
     )
