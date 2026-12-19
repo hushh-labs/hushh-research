@@ -40,7 +40,7 @@ const Toaster = ({ style: suppliedStyle, ...props }: ToasterProps) => {
       toastOptions={{
         classNames: {
           toast:
-            "w-full rounded-[20px] border border-border/70 px-4 py-3 text-center shadow-lg shadow-black/5 sm:max-w-[22rem] sm:text-left",
+            "w-full rounded-[20px] border border-border/70 px-4 py-3 pe-11 text-center shadow-lg shadow-black/5 sm:max-w-[22rem] sm:text-left",
           // Clamped, and this is the only place a toast's height is
           // actually bounded. `toast.error("...")` sets the TITLE, which is
           // nearly every toast in this app, and the title used to have no
@@ -59,7 +59,7 @@ const Toaster = ({ style: suppliedStyle, ...props }: ToasterProps) => {
             "line-clamp-1 text-[12px] leading-5 text-muted-foreground text-center sm:text-left",
           content: "flex-1 gap-1.5 text-center sm:text-left",
           closeButton:
-            "left-auto right-3 top-3 border-border/70 bg-background/90 text-muted-foreground hover:bg-muted hover:text-foreground",
+            "left-auto! right-3! top-3! transform-none! border-border/70 bg-background/90 text-muted-foreground hover:bg-muted hover:text-foreground",
         },
       }}
       style={

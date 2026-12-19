@@ -18,6 +18,7 @@ import OneHomePage from "@/app/one/page";
 import { AgentChatWorkspace } from "@/components/agent/agent-chat-workspace";
 import { PhoneMandateGuard } from "@/components/auth/phone-mandate-guard";
 import { NativeTestBeacon } from "@/components/app-ui/native-test-beacon";
+import { RetainedTabActiveProvider } from "@/components/app-ui/retained-tab-activity-context";
 import { WorkspaceSurfaceErrorBoundary } from "@/components/app-ui/route-error-boundary";
 import {
   resolveSignedInShellContentOffset,
@@ -193,14 +194,16 @@ function RetainedTabSlotPane({
             data-app-shell-content={active ? "true" : undefined}
             className={contentClassName}
           >
-            <Activity mode={active ? "visible" : "hidden"}>
-              <WorkspaceSurfaceErrorBoundary
-                surfaceId={`tab-${paneId}`}
-                surfaceLabel={SLOT_SURFACE_LABELS[paneId]}
-              >
-                {children}
-              </WorkspaceSurfaceErrorBoundary>
-            </Activity>
+            <RetainedTabActiveProvider active={active}>
+              <Activity mode={active ? "visible" : "hidden"}>
+                <WorkspaceSurfaceErrorBoundary
+                  surfaceId={`tab-${paneId}`}
+                  surfaceLabel={SLOT_SURFACE_LABELS[paneId]}
+                >
+                  {children}
+                </WorkspaceSurfaceErrorBoundary>
+              </Activity>
+            </RetainedTabActiveProvider>
           </div>
         </div>
       </div>

@@ -1096,12 +1096,12 @@ describe("Connect — People", () => {
   it("restores a roster profile return without redirecting its search to discovery", async () => {
     mocks.searchParams = new URLSearchParams("tab=all&view=connections&directory=advisors&q=Retained");
     const page = render(<ConnectPageClient />);
-    expect(screen.getByRole("tab", { name: /My RIAs/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: /^Connections$/ })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByLabelText("Search my connections by name, email or phone")).toHaveValue("Retained");
     mocks.searchParams = new URLSearchParams("tab=all&view=connections&directory=advisors&q=Changed");
     page.rerender(<ConnectPageClient />);
     await waitFor(() => expect(screen.getByLabelText("Search my connections by name, email or phone")).toHaveValue("Changed"));
-    expect(screen.getByRole("tab", { name: /My RIAs/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: /^Connections$/ })).toHaveAttribute("aria-selected", "true");
   });
 
   it("shows a safe label for a contact-synced connection whose name is an SSO account ID", async () => {
@@ -2749,12 +2749,13 @@ describe("Connect — People", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: "Find people", exact: true }), { button: 0, ctrlKey: false });
     chooseDirectory("RIAs");
-    fireEvent.click(await screen.findByRole("tab", { name: /My RIAs/ }), { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole("tab", { name: /^Connections$/ }), { button: 0, ctrlKey: false });
 
     // The heading counts the list it is actually showing. Counting one list
     // and rendering another is the exact shape of the original Connect search
     // bug, so the count is asserted here alongside the rows.
-    expect(await screen.findByRole("tab", { name: /^My RIAs$/ })).toBeTruthy();
+    expect(await screen.findByRole("tab", { name: /^Connections$/ })).toBeTruthy();
+    expect(screen.getByText("1 RIA")).toBeTruthy();
     expect(screen.getByText("Verified Adviser")).toBeTruthy();
     expect(screen.queryByText("Ordinary Person")).toBeNull();
     fireEvent.change(screen.getByRole("searchbox", { name: "Search my connections by name, email or phone" }), { target: { value: "Verified" } });
@@ -2790,9 +2791,10 @@ describe("Connect — People", () => {
     expect(await screen.findByText("People Only Row")).toBeTruthy();
     fireEvent.click(screen.getByRole("tab", { name: "Find people", exact: true }), { button: 0, ctrlKey: false });
     chooseDirectory("RIAs");
-    fireEvent.click(await screen.findByRole("tab", { name: /My RIAs/ }), { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole("tab", { name: /^Connections$/ }), { button: 0, ctrlKey: false });
 
-    expect(await screen.findByRole("tab", { name: /^My RIAs$/ })).toBeTruthy();
+    expect(await screen.findByRole("tab", { name: /^Connections$/ })).toBeTruthy();
+    expect(screen.getByText("Could not refresh connections")).toBeTruthy();
     expect(screen.queryByText("People Only Row")).toBeNull();
   });
 
@@ -2815,9 +2817,9 @@ describe("Connect — People", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: "Find people", exact: true }), { button: 0, ctrlKey: false });
     chooseDirectory("RIAs");
-    fireEvent.click(await screen.findByRole("tab", { name: /My RIAs/ }), { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole("tab", { name: /^Connections$/ }), { button: 0, ctrlKey: false });
 
-    expect(await screen.findByRole("tab", { name: /^My RIAs$/ })).toBeTruthy();
+    expect(await screen.findByRole("tab", { name: /^Connections$/ })).toBeTruthy();
     expect(screen.queryByText("Unannotated Person")).toBeNull();
     expect(screen.getByText("No RIAs yet")).toBeTruthy();
   });
@@ -4003,5 +4005,23 @@ describe("Connect saved view entry and removal", () => {
     expect(mocks.removeConnection).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove", exact: true }));
     await waitFor(() => expect(mocks.removeConnection).toHaveBeenCalledExactlyOnceWith({ idToken: "id-token", connectionId: "off-page-id" }));
+  });
+
+  it("clamps Find people search to 160 characters with a helper hint and keeps the Connections tab stable (CON-04, CON-12, CON-14)", async () => {
+    render(<ConnectPageClient />);
+    const searchField = screen.getByLabelText("Search people") as HTMLInputElement;
+    expect(searchField).toHaveAttribute("maxLength", "160");
+    const iconWrapper = searchField.previousElementSibling;
+    expect(iconWrapper).toHaveClass("z-10");
+
+    const overlong = "a".repeat(175);
+    fireEvent.change(searchField, { target: { value: overlong } });
+    expect(searchField.value).toHaveLength(160);
+    expect(screen.getByText("Search is limited to 160 characters.")).toBeVisible();
+    await waitFor(() =>
+      expect(mocks.searchDirectory).toHaveBeenLastCalledWith(
+        expect.objectContaining({ query: "a".repeat(160) }),
+      ),
+    );
   });
 });

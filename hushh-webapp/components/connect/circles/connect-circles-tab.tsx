@@ -1194,13 +1194,14 @@ export function ConnectCirclesTab({
             <span className="sr-only">Search your and joined circles</span>
             <Search
               aria-hidden="true"
-              className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+              className="pointer-events-none absolute left-3.5 top-1/2 z-10 size-4 -translate-y-1/2 text-[color:var(--app-secondary-label)]"
             />
             <Input
               type="search"
               placeholder="Circle name"
               value={circleQuery}
-              onChange={(event) => setCircleQuery(event.target.value)}
+              maxLength={160}
+              onChange={(event) => setCircleQuery(event.target.value.slice(0, 160))}
             />
           </label>
           <ConnectCircleHeading

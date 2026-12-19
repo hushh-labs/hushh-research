@@ -1290,7 +1290,8 @@ export function Providers({ children, enableRetainedPrimaryTabs = false }: Provi
  * Every notice drops in at the top centre, on a phone and on a desktop alike, just under the header.
  * It used to sit in the bottom right corner on a desktop, away from where the owner was looking.
  */
-const TOAST_TOP_OFFSET = "calc(var(--top-inset, 0px) + var(--agent-chat-header-row-height, 64px) + 12px)";
+const TOAST_TOP_OFFSET =
+  "calc(max(var(--top-shell-reserved-height, 0px), var(--top-inset, 0px) + var(--agent-chat-header-row-height, 64px) + 16px) + 12px)";
 
 function ResponsiveToaster() {
   return (

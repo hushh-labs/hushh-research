@@ -375,4 +375,10 @@ describe("OneAppNotificationBanner", () => {
     expect(screen.getByTestId("one-app-notification-banner")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
   });
+
+  it("suppresses the reconnect banner on /people/[id] routes", () => {
+    setPermission("granted");
+    render(<OneAppNotificationBanner pathname="/people/person-123" />);
+    expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
+  });
 });

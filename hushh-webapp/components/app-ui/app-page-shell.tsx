@@ -7,6 +7,7 @@ import {
   type NativeTestAuthState,
   type NativeTestDataState,
 } from "@/components/app-ui/native-test-beacon";
+import { RetainedMainElement } from "@/components/app-ui/retained-tab-activity-context";
 import { cn } from "@/lib/utils";
 
 export type AppPageShellWidth =
@@ -89,7 +90,8 @@ export function AppPageShell<T extends ElementType = "main">({
   children,
   ...props
 }: AppPageShellProps<T>) {
-  const Component = as ?? "main";
+  const Component: ElementType =
+    !as || as === "main" ? RetainedMainElement : as;
 
   return (
     <Component
