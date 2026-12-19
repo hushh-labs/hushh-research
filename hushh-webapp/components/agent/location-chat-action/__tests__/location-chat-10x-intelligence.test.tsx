@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LocationChatActionPanel } from "@/components/agent/location-chat-action-panel";
+import { LocationChatConversationText } from "@/components/agent/location-chat-action/location-chat-conversation-text";
 import { LocationChatE2eActions } from "@/components/agent/location-chat-action/location-chat-e2e-actions";
 import {
   discardLocationChatDirectory,
@@ -450,6 +451,28 @@ describe("Location Chat 10x Intelligence, Checkout & Dual-Mode Regression Suite"
     expect(await screen.findByText("Cancelled")).toBeVisible();
     expect(screen.queryByRole("button", { name: /Show current location/i })).toBeNull();
     expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+  });
+
+  it("omits data-agent-settled-row on live LocationChatConversationText to prevent post-Ready 88px content-visibility bounce", () => {
+    const live = render(
+      <LocationChatConversationText
+        message={{ id: "live-1", status: "done", sentAtMs: Date.now(), restoredFromHistory: false }}
+        text="Which person or circle would you like to share your location with?"
+      />,
+    );
+    const liveRow = live.container.querySelector('[data-message-id="live-1"]');
+    expect(liveRow).not.toBeNull();
+    expect(liveRow?.getAttribute("data-agent-settled-row")).toBeNull();
+    live.unmount();
+
+    const restored = render(
+      <LocationChatConversationText
+        message={{ id: "hist-1", status: "done", sentAtMs: Date.now(), restoredFromHistory: true }}
+        text="Cancelled."
+      />,
+    );
+    const histRow = restored.container.querySelector('[data-message-id="hist-1"]');
+    expect(histRow?.getAttribute("data-agent-settled-row")).toBe("true");
   });
 
   it("offers Pick from connections and Create temporary public link fallbacks when recipient is unknown", async () => {
