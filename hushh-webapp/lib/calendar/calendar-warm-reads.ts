@@ -108,7 +108,9 @@ export async function readActivityPage(params: {
     accountId: params.accountId, accountEmail: params.accountEmail, today: params.today, timeZone: params.zone,
     getIdToken: params.getIdToken, signal, mode: params.mode,
   }));
-  storeInsightsSnapshot(params.key, page);
+  // Only a whole answer is remembered: a partial one would put its warning on screen again the next time Insights
+  // opens, before the fresh read can replace it.
+  if (page.complete !== false && page.memory_complete !== false) storeInsightsSnapshot(params.key, page);
   return page;
 }
 

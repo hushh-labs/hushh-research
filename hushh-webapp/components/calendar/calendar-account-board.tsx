@@ -135,6 +135,13 @@ function accountEmailParts(email: string | null): [string, string] {
   return at > 0 ? [value.slice(0, at), value.slice(at)] : [value, ""];
 }
 
+/** The day is empty only when every connected account on screen has read it and none lists anything. */
+export function invitationsEmpty(accounts: GoogleCalendarAccount[], date: string, summaries: Record<string, InvitationSummary>) {
+  if (!accounts.length) return false;
+  const entries = accounts.map(account => summaries[account.account_id]);
+  return entries.every(entry => Boolean(entry) && entry!.date === date && entry!.ready && !entry!.failed && entry!.total === 0);
+}
+
 /** `4 invitations need your reply` over `2 overlap with your calendar`, summed over the accounts on screen for the day shown. */
 function InvitationsSummary({ accounts, date, summaries }: { accounts: GoogleCalendarAccount[]; date: string; summaries: Record<string, InvitationSummary> }) {
   const entries = accounts.map(account => summaries[account.account_id]).filter((entry): entry is InvitationSummary => Boolean(entry) && entry!.date === date);
@@ -517,7 +524,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     <p>{account.google_email || "Calendar account"} needs to be reconnected.</p>
     <Button size="compact" variant="outline" onClick={() => onReconnectAccount(account.account_id)}>Reconnect</Button>
   </div>;
-  const content = <AppPageShell ref={nativeFrame} width="agent" headerContentSpacing="compact" fitContent className={`${styles.shell} ${presentationStyles.scope}${tab === "insights" ? ` ${insightsPalette.palette} ${styles.insightsCanvas}` : ""}`} data-one-type-scale="16-14-12" data-connect-type-scale="page" nativeTest={{ routeId: ROUTES.CALENDAR, marker: "native-route-calendar", authState: "authenticated", dataState: loading ? "loading" : error ? "error" : board?.complete ? "loaded" : "unavailable-valid" }}>
+  const content = <AppPageShell ref={nativeFrame} width="agent" headerContentSpacing="compact" fitContent className={`${styles.shell} ${presentationStyles.scope} ${insightsPalette.palette} ${styles.canvas}`} data-one-type-scale="16-14-12" data-connect-type-scale="page" nativeTest={{ routeId: ROUTES.CALENDAR, marker: "native-route-calendar", authState: "authenticated", dataState: loading ? "loading" : error ? "error" : board?.complete ? "loaded" : "unavailable-valid" }}>
     <AppPageHeaderRegion>
       {/* The app's top bar names the screen; the account chip and menu sit beside the profile, as in Mail, on every tab. */}
       {coverageWarning && <p role="status">{coverageWarning}</p>}
@@ -547,6 +554,8 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
 
         {/* One date for every account on screen. `18 December 2026` opens the same Choose date dialog as the Schedule's month. */}
         <div className={styles.invitationDate}><CalendarDateField date={invitationDate} today={today} onChange={setInvitationDate} /></div>
+        {invitationsEmpty(visibleAccounts.filter(account => account.connected), invitationDate, invitationSummaries)
+          ? <p className={styles.empty}>No invitations {invitationDate === today ? "today" : "on this day"}.</p> : null}
         {visibleAccounts.map(account => account.connected ? <CalendarInvitationsBoard key={account.account_id} userId={userId}
           accountId={account.account_id} accountEmail={account.google_email} zone={zone} now={now} getIdToken={getIdToken}
           accountDot={ACCOUNT_DOTS[accountSlot((status.accounts || []).map(item => item.account_id), account.account_id)]} hideNeedsTitle onSummary={reportInvitations}
@@ -576,7 +585,6 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
             onReviewFollowupMeeting={followupBooking.get(insightsAccount)} /> : undefined} />
       </section>}
       </div>
-      <div className={styles.footer}><Button onClick={() => onChat()} disabled={busy}>Try Calendar Agent with One</Button></div>
       {booking ? <CalendarBookingDialog key={`${booking.start_at}:${booking.end_at}:${booking.accountId || "all"}:${booking.followupRequest?.id || ""}`} opening={booking} accounts={bookingAccounts} people={calendarPeople} accountPeople={people} userId={userId} token={token} getIdToken={getIdToken} timeZone={booking.timeZoneHint || zone} privateOwner={privateOwner} alternatives={board?.shared_free_windows || []} clashFor={(slot, day, tz) => board && board.date === day && board.time_zone === tz ? clashesFor(board, slot) : null} onClose={closeBooking} onConflict={() => setRevision(value => value + 1)} onRequireWrite={accountId => accountId === "default" ? onConnect("manage", true) : onReconnectAccount(accountId)} onConfirmed={async (result, startAt, accountId, accountEmail) => {
         const reservedTask = focusTask.current; focusTask.current = null;
         const created = result.event;

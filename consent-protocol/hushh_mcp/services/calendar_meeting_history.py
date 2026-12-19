@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -11,6 +11,11 @@ from zoneinfo import ZoneInfo
 from hushh_mcp.services.calendar_invitations import event_bounds
 from hushh_mcp.services.calendar_schedule_service import CalendarScheduleService, day_window
 from hushh_mcp.services.google_connection_contract import GoogleConnectionError
+
+# Roles that can list event details. A free/busy-only calendar can never be read for
+# meeting history, so it is out of scope here rather than a failure to retry.
+_READABLE_ROLES = frozenset({"owner", "writer", "reader", "writerWithoutPrivateAccess"})
+_SCOPE_EXEMPT_ROLES = frozenset({"freeBusyReader"})
 
 
 async def calendar_history(
@@ -26,19 +31,64 @@ async def calendar_history(
     present: Callable[[dict[str, Any]], dict[str, Any]],
     history_ready: bool = True,
     canonical_primary: bool = False,
+    pending_receipts: Awaitable[tuple[list[dict[str, Any]], bool]] | None = None,
+) -> dict[str, Any]:
+    """Read bounded history.
+
+    ``pending_receipts`` lets the caller load cancellation receipts while the
+    calendar pages are in flight: it resolves to ``(receipts, ready)`` and is
+    awaited after the pages, so a slow receipt store no longer adds to Google's time.
+    """
+    receipt_task = asyncio.ensure_future(pending_receipts) if pending_receipts else None
+    try:
+        return await _calendar_history(
+            schedule,
+            owner=owner,
+            binding=binding,
+            day=day,
+            zone=zone,
+            query=query,
+            offset=offset,
+            receipts=receipts,
+            present=present,
+            history_ready=history_ready,
+            canonical_primary=canonical_primary,
+            receipt_task=receipt_task,
+        )
+    finally:
+        if receipt_task is not None and not receipt_task.done():
+            receipt_task.cancel()
+
+
+async def _calendar_history(
+    schedule: CalendarScheduleService,
+    *,
+    owner: str,
+    binding: tuple[str, ...],
+    day: str,
+    zone: str,
+    query: str,
+    offset: int,
+    receipts: list[dict[str, Any]],
+    present: Callable[[dict[str, Any]], dict[str, Any]],
+    history_ready: bool,
+    canonical_primary: bool,
+    receipt_task: asyncio.Future[tuple[list[dict[str, Any]], bool]] | None,
 ) -> dict[str, Any]:
     end_date = date.fromisoformat(day) - timedelta(days=90 * offset)
     first_date = end_date - timedelta(days=89)
     start, _ = day_window(first_date.isoformat(), zone)
     _, end = day_window(end_date.isoformat(), zone)
-    end = min(end, datetime.now(UTC))
+    # Whole minutes keep the upstream request identical across quick reopens, so the
+    # read cache and in-flight sharing can recognise a repeat of the same question.
+    end = min(end, datetime.now(UTC).replace(second=0, microsecond=0))
     calendars = await schedule._included_calendars(owner, binding=binding)
     primary_id = next((calendar["id"] for calendar in calendars if calendar.get("primary")), None)
     readable = [
-        calendar["id"]
-        for calendar in calendars
-        if calendar.get("access_role")
-        in {"owner", "writer", "reader", "writerWithoutPrivateAccess"}
+        calendar["id"] for calendar in calendars if calendar.get("access_role") in _READABLE_ROLES
+    ]
+    in_scope = [
+        calendar for calendar in calendars if calendar.get("access_role") not in _SCOPE_EXEMPT_ROLES
     ]
     limit = asyncio.Semaphore(6)
 
@@ -74,6 +124,9 @@ async def calendar_history(
     pages = await asyncio.gather(
         *(page(calendar_id) for calendar_id in readable), return_exceptions=True
     )
+    if receipt_task is not None:
+        receipts, receipts_ready = await receipt_task
+        history_ready = history_ready and receipts_ready
 
     def key_for(event: dict[str, Any]) -> tuple[str, str]:
         calendar_id = event["calendar_id"]
@@ -155,7 +208,7 @@ async def calendar_history(
     )
     return {
         "meetings": items[:200],
-        "complete": len(readable) == len(calendars)
+        "complete": len(readable) == len(in_scope)
         and history_ready
         and len(items) <= 200
         and all(isinstance(result, tuple) and result[1] for result in pages),

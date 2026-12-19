@@ -33,6 +33,7 @@ from api.routes.one.pod_calendar_schedule import (
 from api.routes.one.pod_todo_sources import _admit, _door, _key, _refuse
 from api.utils.private_no_store import PrivateNoStoreRoute
 from hushh_mcp.one_feature_settings import one_private_meeting_files_enabled
+from hushh_mcp.services.calendar_read_runtime import read_cache_active, read_cache_scope
 
 router = APIRouter(prefix="/api/one/pod", tags=["personal-agent"], route_class=PrivateNoStoreRoute)
 
@@ -155,7 +156,21 @@ def _files(detail: dict[str, Any], account: str) -> dict[str, Any]:
 async def _read_calendar_insights(
     read: CalendarActivityRead | MeetingLibraryRead, **door: Any
 ) -> dict[str, Any]:
-    """Calendar-only Insights on the bound account, independent of meeting-file access."""
+    """Calendar-only Insights on the bound account, independent of meeting-file access.
+
+    Every mode here is a display-only read, so identical Google calls inside the short window
+    are shared (the middleware already opens this scope for ``/insights``; the meeting-library
+    door is not on its list). Calendar writes drop the owner's copies.
+    """
+    if read_cache_active():
+        return await _read_calendar_insights_now(read, **door)
+    with read_cache_scope():
+        return await _read_calendar_insights_now(read, **door)
+
+
+async def _read_calendar_insights_now(
+    read: CalendarActivityRead | MeetingLibraryRead, **door: Any
+) -> dict[str, Any]:
     from hushh_mcp.services.calendar_insights_service import CalendarInsightsService
 
     owner = await _admit(door)
