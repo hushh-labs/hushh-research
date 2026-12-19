@@ -11,8 +11,8 @@ import {
 } from "@/components/ui/alert-dialog";
 import { ShellActionSurface, SHELL_PILL_TRIGGER_CLASSNAME } from "@/components/app-ui/shell-action-surface";
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
-import { SwipeViews } from "@/lib/morphy-ux/ui/swipe-views";
+import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
+import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import { buildDirectMessageRoute } from "@/lib/navigation/routes";
 import { AdvisorReviewService } from "@/lib/advisor-review/service";
 import type {

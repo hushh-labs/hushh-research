@@ -2,9 +2,9 @@
 
 import { BarChart3, Pencil, Trash2 } from "@/components/icons";
 
-import { Button } from "@/lib/morphy-ux/button";
-import { Card, CardContent } from "@/lib/morphy-ux/card";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Button } from "@hushh/morphy/ui/button";
+import { Card, CardContent } from "@hushh/morphy/ui/card";
+import { Icon } from "@hushh/morphy/ui";
 
 import { formatSavedPortfolioMoney as formatCurrency } from "@/lib/finance/market-value-format";
 export interface HoldingPosition {

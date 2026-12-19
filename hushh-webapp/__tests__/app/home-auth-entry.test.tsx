@@ -91,7 +91,7 @@ vi.mock("@/components/app-ui/hushh-loader", () => ({
     <div data-loader-stage={stage ?? ""}>{label}</div>
   ),
 }));
-vi.mock("@/lib/morphy-ux/button", () => ({
+vi.mock("@hushh/morphy/ui/button", () => ({
   Button: ({ children }: { children: React.ReactNode }) => (
     <button>{children}</button>
   ),

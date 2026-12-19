@@ -61,9 +61,9 @@ vi.mock("@/lib/agent/local-onboarding-actions", () => ({ useLocalOnboardingActio
 vi.mock("@/lib/finance/actions/voice-surface-metadata", () => ({ usePublishVoiceSurfaceMetadata: () => undefined }));
 vi.mock("@/lib/observability/client", () => ({ trackEvent: () => undefined }));
 vi.mock("@/lib/observability/growth", () => ({ resolveGrowthEntrySurface: () => "login", resolveGrowthJourneyForPath: () => null, trackGrowthFunnelStepCompleted: () => undefined }));
-vi.mock("@/lib/morphy-ux/ui", () => ({ Icon: () => null }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: { error: vi.fn() } }));
-vi.mock("@/lib/morphy-ux/ui/hushh-mark", () => ({ HushhMark: () => null }));
+vi.mock("@hushh/morphy/ui", () => ({ Icon: () => null }));
+vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: { error: vi.fn() } }));
+vi.mock("@hushh/morphy/ui/hushh-mark", () => ({ HushhMark: () => null }));
 vi.mock("@/components/app-ui/hushh-loader", () => ({ HushhLoader: () => null }));
 vi.mock("@/components/auth/session-verification-recovery", () => ({ SessionVerificationRecovery: () => null }));
 vi.mock("@/components/onboarding/OnboardingHeroBackground", () => ({ OnboardingHeroBackground: () => null }));
@@ -204,6 +204,22 @@ describe("AuthStep committed provider settlement", () => {
     expect(settlement.route).not.toHaveBeenCalled();
     expect(settlement.router.push).not.toHaveBeenCalled();
     expect(settlement.router.replace).not.toHaveBeenCalled();
+  });
+});
+
+// QA 18 Dec Fx3: a signed-out Files link landed on a generic sign-in with no
+// Files wording. The sign-in now names where the link leads.
+describe("AuthStep signed-out destination", () => {
+  afterEach(() => { cleanup(); });
+
+  it("says the sign-in opens Files when a Files link sent the person here", async () => {
+    await act(async () => { render(createElement(AuthStep, { redirectPath: "/one/files?folder=root" })); });
+    expect(screen.getByTestId("auth-sign-in-destination")).toHaveTextContent("Sign in to open Files.");
+  });
+
+  it("keeps the plain welcome for a sign-in with no named destination", async () => {
+    await act(async () => { render(createElement(AuthStep, { redirectPath: "/one" })); });
+    expect(screen.queryByTestId("auth-sign-in-destination")).toBeNull();
   });
 });
 

@@ -8,7 +8,7 @@ import {
   TrashIcon as Trash2,
 } from "@/components/icons";
 import { Input } from "@/components/ui/input";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { ROUTES } from "@/lib/navigation/routes";
 import type { AgentAiReadiness } from "@/lib/one/ai-selection-agent";
 

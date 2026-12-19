@@ -962,7 +962,7 @@ Recordings, This week, Follow-ups and Meeting detail), `calendar-insights-illust
 | Area | Contract |
 | --- | --- |
 | Shell | Same `max-w-[880px]` Calendar shell and the same tab bar and account switcher. While Insights is open the board shell paints the `#F6F8FB` canvas edge to edge (dark mode adapts), so there is no seam under the sticky header. |
-| After meetings | Heading, then the lavender **From One** card: the shush badge, the soonest open follow-up as the headline, "Meeting title, Due today" (or the due date) below, then **View request** (filled blue) and **Mark done**. With nothing open the card says so in plain words and keeps its size. |
+| After meetings | Heading, then the lavender **From One** card: the shared `HushhMark` brand image (`/brand/hushh-mark.png?v=7727c968`, loaded with `priority`), the soonest open follow-up as the headline, "Meeting title, Due today" (or the due date) below, then **View request** (filled blue) and **Mark done**. With nothing open the card says so in plain words and keeps its size. |
 | Follow-ups | Heading with "N open" and a chevron. It opens the follow-ups sheet. N counts open follow-ups the owner already keeps. |
 | Notes and Recordings | Two tiles, yellow and blue, 22 pixel radius, each with its vector illustration, the title and a count such as "3 meetings". A zero count says "No meetings yet", and "Checking" while the first read runs. |
 | This week | Mint strip: "N missed, N waiting closed, time saved" and **Details**. Five minutes saved per follow-up closed this week. |

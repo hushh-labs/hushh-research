@@ -82,7 +82,7 @@ vi.mock("@/lib/finance/actions/voice-surface-metadata", () => ({
 vi.mock("@/lib/one-voice/session-store", () => ({
   useVoiceToolEffects: () => undefined,
 }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: harness.toast }));
+vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: harness.toast }));
 
 import { LocationSettings } from "@/components/location/settings/location-settings";
 

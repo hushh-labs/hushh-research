@@ -13,7 +13,7 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams("request=oar_0123456789abcdef0123456789abcdef"),
 }));
 vi.mock("@/lib/services/api-service", () => ({ ApiService: { apiFetch } }));
-vi.mock("@/lib/morphy-ux/button", () => ({
+vi.mock("@hushh/morphy/ui/button", () => ({
   Button: ({ children, onClick, disabled }: ButtonHTMLAttributes<HTMLButtonElement>) => (
     <button onClick={onClick} disabled={disabled}>{children}</button>
   ),

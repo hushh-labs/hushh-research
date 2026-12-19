@@ -15,8 +15,8 @@ import { AdvisorReviewHub } from "@/components/finance/advisor/advisor-review-hu
 import { SettingsGroup, SegmentedTabs } from "@/components/profile/settings-ui";
 import { Badge } from "@/components/ui/badge";
 import { useAuth } from "@/hooks/use-auth";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
-import { Button } from "@/lib/morphy-ux/button";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
+import { Button } from "@hushh/morphy/ui/button";
 import { buildRiaClientWorkspaceRoute, ROUTES } from "@/lib/navigation/routes";
 import { usePersonaState } from "@/lib/persona/persona-context";
 import { useStaleResource } from "@/lib/cache/use-stale-resource";

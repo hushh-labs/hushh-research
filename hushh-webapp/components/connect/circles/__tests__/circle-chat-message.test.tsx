@@ -7,7 +7,7 @@ import { CircleMembershipEventPill } from "../circle-chat-system-event";
 const api = vi.hoisted(() => ({ react: vi.fn(), image: vi.fn(), copy: vi.fn(), copied: vi.fn(), copyFailed: vi.fn() }));
 vi.mock("@/lib/services/circle-chat-service", () => ({ CircleChatService: api }));
 vi.mock("@/lib/utils/clipboard", () => ({ copyToClipboard: api.copy }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: { success: api.copied, error: api.copyFailed } }));
+vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: { success: api.copied, error: api.copyFailed } }));
 
 const session = { circleId: "circle-1", userId: "alice", vaultOwnerToken: "token", vaultKey: "key" };
 const message: OpenChatMessage = {

@@ -11,7 +11,7 @@ import {
   nativePrivacyObservation,
   subscribeNativePrivacyObservation,
 } from "@/lib/capacitor/session-privacy";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import {
   detectLocalIanaTimeZone,
   LifecycleEmailPreferenceService,

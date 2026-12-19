@@ -22,8 +22,8 @@ import {
 } from "@/components/ui/alert-dialog";
 import mailStyles from "./mail-workspace.module.css";
 import { MailActionButton as Button } from "./mail-action-button";
-import { Button as MorphyButton } from "@/lib/morphy-ux/button";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
+import { Button as MorphyButton } from "@hushh/morphy/ui/button";
+import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
 import { useOneConversationSession } from "@/lib/agent/one-conversation-session";
 import { navigateToAgentChat } from "@/lib/navigation/agent-navigation";
 import {

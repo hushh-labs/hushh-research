@@ -24,7 +24,7 @@ import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { useAuth } from "@/lib/firebase/auth-context";
 import { useReferralStream } from "@/lib/referral/use-referral-stream";
-import { Button, morphyToast } from "@/lib/morphy-ux/morphy";
+import { Button, morphyToast } from "@hushh/morphy/ui/morphy";
 import { apiErrorCode } from "@/lib/services/api-client";
 import {
   ReferralService,

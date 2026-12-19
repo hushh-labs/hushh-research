@@ -21,8 +21,8 @@ import { useAuth } from "@/hooks/use-auth";
 import { snapshotValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { ApiService } from "@/lib/services/api-service";
 import { AuthService } from "@/lib/services/auth-service";
-import { AppleIcon, GoogleIcon } from "@/lib/morphy-ux/social-icons";
-import { Button as MorphyButton } from "@/lib/morphy-ux/button";
+import { AppleIcon, GoogleIcon } from "@hushh/morphy/ui/social-icons";
+import { Button as MorphyButton } from "@hushh/morphy/ui/button";
 import {
   buildIntegrationModes,
   buildMcpSnippets,

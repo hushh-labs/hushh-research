@@ -2011,3 +2011,65 @@ def test_pod_drive_discovery_requires_exact_singleton_provider_and_read_budget(m
     del ctx.state[boundary.STATE_CHAINED_READ_COUNT]
     refused(tool, args)
     assert before_external_read_tool(FunctionTool(discover_workspace_tools), args, ctx) is None
+
+
+def test_repeat_mail_read_after_results_tells_one_to_answer_from_them():
+    """UAT QA 2026-12-18 (private pod, delegated Email): a first read showed 12
+    messages, a repeat read was refused as "blocked ... did not reach the
+    provider", and One told the owner mail was unavailable. The refusal must
+    say, typed, that results are ready, and the activity row must not read
+    "Needs Gmail access." while Gmail had just worked."""
+    from hushh_mcp.one_adk.drive_result_privacy import (
+        _validated_adk_trace,
+        extract_safe_adk_trace,
+    )
+    from hushh_mcp.one_adk.external_read_boundary import after_external_read_tool
+
+    mail = FunctionTool(agent_tree.ask_email_agent)
+    mutation = FunctionTool(agent_tree.propose_gmail_mailbox_change)
+    context = SimpleNamespace(
+        invocation_id="turn", state={STATE_EXECUTION_SURFACE: "typed_chat"}, user_id="owner"
+    )
+    args = {"request": "Mail from Alex this week"}
+
+    assert before_external_read_tool(mail, args, context) is None
+    after_external_read_tool(mail, args, context, {"status": "ok", "count": 12})
+    repeat = before_external_read_tool(mail, {"request": "Newer mail from Alex"}, context)
+
+    assert repeat is not None
+    assert repeat["status"] == "blocked"
+    assert repeat["reason"] == "connector_read_complete"
+    assert repeat["resultsReady"] is True
+    assert "did not reach the provider" not in repeat["message"]
+    trace = extract_safe_adk_trace("ask_email_agent", repeat)
+    assert trace == {
+        "tool": "ask_email_agent",
+        "provider": "gmail",
+        "status": "blocked",
+        "error_code": "connector_read_complete",
+    }
+    assert _validated_adk_trace({"adk_trace": trace}) == trace
+
+    # A refused mutation is not a read: it never claims results are ready.
+    refused_action = before_external_read_tool(mutation, {}, context)
+    assert refused_action is not None
+    assert "resultsReady" not in refused_action
+
+
+def test_repeat_read_without_returned_results_keeps_the_plain_refusal():
+    from hushh_mcp.one_adk.drive_result_privacy import extract_safe_adk_trace
+    from hushh_mcp.one_adk.external_read_boundary import after_external_read_tool
+
+    mail = FunctionTool(agent_tree.ask_email_agent)
+    context = SimpleNamespace(
+        invocation_id="turn", state={STATE_EXECUTION_SURFACE: "typed_chat"}, user_id="owner"
+    )
+    args = {"request": "Mail from Alex"}
+    assert before_external_read_tool(mail, args, context) is None
+    after_external_read_tool(mail, args, context, {"status": "failed"})
+    repeat = before_external_read_tool(mail, args, context)
+
+    assert repeat is not None
+    assert "resultsReady" not in repeat
+    assert "did not reach the provider" in repeat["message"]
+    assert "error_code" not in (extract_safe_adk_trace("ask_email_agent", repeat) or {})

@@ -44,15 +44,14 @@ Only suggest reconnecting after current Calendar evidence explicitly confirms re
 - Select listed events by `event_ordinal` (matching each event's returned `ordinal`) and listed openings by `slot_ordinal`, never a guessed provider event ID. Use `recent_booking=true` only when the owner explicitly refers to a meeting booked earlier in this conversation.
 - Preserve duration across midnight (for example, `23:30` plus `30` minutes ends next-day `00:00`). Ensure prose and proposal intervals match exactly.
 - Ask missing date, zone, times, duration, or guests when unstated; `"at 8pm"` alone is not today. Resolve relative dates from the current turn clock or `get_current_time`.
+- "Now", "ASAP" or "earliest available" is a complete time: call `calendar_free_slots` without `start_at`/`end_at`, then propose `opening_ordinal=1`. Explain any delay from `next_day_note` or `conflicts_summary`.
 - Keep any supplied title; otherwise use `'Meeting with <verified owner name>'` or `'Meeting invitation'` (never a guest's name as fallback title). Describe inviter and exact date/time/zone.
 - Creation supports all-day dates (`start_date` / `end_date`) and bounded weekly recurrence; ask to clarify unbounded recurrence.
 - For metadata-only reschedules/edits, omit both start and end times; use `add_attendees` and `add_reminder_minutes` to preserve unnamed fields. Name overlapping events explicitly by title and exact time window (never a vague conflict notice) and claim completion only after browser settlement.
 
 ## Guest & Connection Resolution
-- Pass real email addresses in `attendees` and bare human names in `attendee_names` so the server resolves connected people and Google Contacts automatically without guessing addresses.
-- In owner-cloud or Personal Sandbox pods with Contacts enabled, call `search_my_contacts(queries=[...], for_calendar=true)` for named guests without addresses and pass the numbered choices via `propose_calendar_event(contact_ordinals=[...])`; never copy a contact address directly into `attendees`. If multiple people or addresses match, ask the owner to choose with numbered names and mailbox hints.
-- If the owner asked for open times with a window and duration, include those exact availability arguments in the initial Contacts lookup and pass the same arguments to `calendar_free_slots`, stating which availability scope was returned and carrying `slot_ordinal` into the proposal.
-- For guests from an inspected event detail, pass `event_attendee_ordinals`. To schedule with the sender of a selected inbound Gmail message, pass `mail_sender_ordinal` (and `mail_reply_body` when asked to both schedule and reply so the owner reviews both effects together).
+- Pass real email addresses in `attendees` and bare human names in `attendee_names` so the server resolves connected people and Google Contacts without guessing addresses. Never copy a contact address into `attendees` yourself.
+- For Contacts lookups in a pod, guests from an inspected event, or scheduling with a Gmail sender, call `load_skill_resource("calendar-scheduling", "guests-and-contacts.md")` first.
 
 ## Deep References (Load On Demand via `load_skill_resource`)
 - For weekly load analysis (`calendar_insights`), change feeds (`calendar_changes`), or meeting notes/transcripts with evidence verification (`calendar_meeting_notes` + `calendar_evidence_check`), call `load_skill_resource("calendar-scheduling", "insights-changes-and-notes.md")`.

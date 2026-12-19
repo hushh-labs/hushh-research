@@ -34,7 +34,7 @@ import advisorStyles from "@/components/ria/onboarding/onboarding-native.module.
 import { useAuth } from "@/hooks/use-auth";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { toNanpDigits } from "@/lib/ria/ria-claim-entry";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { normalizeInternalRouteHref, ROUTES } from "@/lib/navigation/routes";
 import { usePersonaState } from "@/lib/persona/persona-context";
 import { PreVaultUserStateService } from "@/lib/services/pre-vault-user-state-service";

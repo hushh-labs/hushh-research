@@ -17,7 +17,7 @@ import { forwardRef } from "react";
 import { WalletCardFace } from "@/components/wallet/wallet-card-face";
 import { cardNetworkLabel } from "@/components/wallet/card-network-mark";
 import type { WalletCardSummary } from "@/lib/services/wallet-service";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import {
   formatCardExpiry,
   stackCardPlacement,

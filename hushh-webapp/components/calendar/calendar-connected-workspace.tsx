@@ -20,13 +20,12 @@ import { PageHeader } from "@/components/app-ui/page-sections";
 import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
 import { SurfaceCard } from "@/components/app-ui/surfaces";
-import { AskOneButton } from "@/components/agent/ask-one-button";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
+import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
 import { useVault } from "@/lib/vault/vault-context";
 import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
@@ -445,7 +444,7 @@ function ConnectedSchedule({ userId, status, busy, onConnect, onAllowMeetingFile
   const scheduleLoading = view === "today" ? eventsLoading : availabilityLoading;
   const reconnectRequired = [eventsError, availabilityError].some(error => error instanceof GoogleCalendarError && (error.recovery === "reconnect" || error.recovery === "connect"));
 
-  const calendarFooter = <div className="mx-auto flex w-full max-w-[420px] flex-col items-center gap-2 pt-4"><AskOneButton showIcon={false} disabled={busy || submitting} onClick={() => onChat()} className="!h-[50px] !w-full rounded-full !bg-[color:var(--app-accent)] !text-[color:var(--app-accent-fg)]">Try Calendar Agent with One</AskOneButton><button type="button" disabled={busy || submitting} className={`${presentationStyles.utility} w-full px-3 text-destructive hover:text-destructive/80 focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]`} onClick={onDisconnect}>Disconnect Calendar</button></div>;
+  const calendarFooter = <div className="mx-auto flex w-full max-w-[420px] flex-col items-center gap-2 pt-4"><button type="button" disabled={busy || submitting} className={`${presentationStyles.utility} w-full px-3 text-destructive hover:text-destructive/80 focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]`} onClick={onDisconnect}>Disconnect Calendar</button></div>;
 
   return <AppPageShell width="agent" headerContentSpacing="compact" fitContent className={`relative isolate ${presentationStyles.scope}`} data-one-type-scale="16-14-12" data-connect-type-scale="page" nativeTest={{ routeId: ROUTES.CALENDAR, marker: "native-route-calendar", authState: "authenticated", dataState: view === "today" ? eventsLoading ? "loading" : eventsError ? "error" : events?.length ? "loaded" : "empty-valid" : availabilityLoading ? "loading" : availabilityError ? "error" : availability ? availability.windows.length ? "loaded" : "empty-valid" : "unavailable-valid" }}>
     <div className={`${presentationStyles.workspace} mx-auto w-full space-y-[var(--page-header-section-gap)]`} data-calendar-workspace data-calendar-presentation>

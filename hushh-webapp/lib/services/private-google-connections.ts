@@ -255,7 +255,10 @@ export async function disconnectPrivateGoogle(connector: GoogleConnector): Promi
 
 export async function confirmPrivateGoogleAction(proposalId: string, kind: 'calendar' | 'gmail_mailbox', reviewContract?: 1, accountId?: string): Promise<Record<string, unknown>> {
   const prefix = kind === 'calendar' ? 'gcal' : 'gmod';
-  if (!new RegExp(`^${prefix}_[A-Za-z0-9_-]{16,64}$`).test(proposalId)) throw new Error('This action belongs to a different agent. Ask your private agent again.');
+  const serviceLabel = kind === 'calendar' ? 'Google Calendar' : 'Gmail';
+  if (!new RegExp(`^${prefix}_[A-Za-z0-9_-]{16,64}$`).test(proposalId)) {
+    throw new Error('This confirmation is no longer valid. Ask One to prepare it again.');
+  }
   const response = await ApiService.ownerPodRequest(`actions/${proposalId}/confirm`, {
     method: 'POST',
     ...(kind === 'calendar' && (reviewContract === 1 || accountId !== undefined) ? {
@@ -269,10 +272,13 @@ export async function confirmPrivateGoogleAction(proposalId: string, kind: 'cale
       throw Object.assign(new Error('The existing booking changed or was cancelled. Review it again.'), { reasonCode: code });
     }
   }
-  if (!response.ok) throw new Error('Your private agent could not confirm this change. Check the provider before trying again.');
+  if (!response.ok) {
+    throw new Error(`Could not save this ${serviceLabel} change right now. Check ${serviceLabel} before trying again.`);
+  }
   const value = await response.json() as { proposalId?: string; kind?: string; result?: unknown };
-  if (value.proposalId !== proposalId || value.kind !== kind || !value.result || typeof value.result !== 'object' || Array.isArray(value.result))
-    throw new Error('Your private agent could not confirm the outcome. Check the provider before trying again.');
+  if (value.proposalId !== proposalId || value.kind !== kind || !value.result || typeof value.result !== 'object' || Array.isArray(value.result)) {
+    throw new Error(`Could not verify whether this ${serviceLabel} change went through. Check ${serviceLabel} before trying again.`);
+  }
   return value.result as Record<string, unknown>;
 }
 

@@ -215,7 +215,7 @@ test.describe("Place-saving flow with persistent app chrome", () => {
       resolve: { alias: [
         { find: "@/lib/capacitor/platform", replacement: "\0fixture-platform" },
         { find: "@capacitor/google-maps", replacement: "\0fixture-maps" },
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ] },
       define: {
         "process.env.NODE_ENV": JSON.stringify("production"),

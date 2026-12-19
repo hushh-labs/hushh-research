@@ -19,7 +19,7 @@ import { peekPrivateGoogleConnectorStatuses } from "@/lib/cache/connector-status
 import { usePrivateMailSession } from "@/lib/mail/private-mail-session";
 import { knownConnectorCustody } from "@/lib/one/connector-custody";
 import { useGmailConnectorStatus } from "@/lib/profile/gmail-connector-store";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { navigateToAgentChat } from "@/lib/navigation/agent-navigation";
 import { ROUTES } from "@/lib/navigation/routes";
 import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";

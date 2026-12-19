@@ -5,8 +5,8 @@ import { useEffect } from "react";
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy";
 import { usePathname } from "next/navigation";
 
-import { createPointerVelocityTracker } from "@/lib/motion/closed-form-spring";
-import { createFrameWriter } from "@/lib/motion/gesture-frame";
+import { createPointerVelocityTracker } from "@hushh/morphy/physics/closed-form-spring";
+import { createFrameWriter } from "@hushh/morphy/physics/gesture-frame";
 import { previewProfilePane, requestProfilePaneOpen } from "@/lib/navigation/profile-pane";
 import { normalizeStaticExportPathname, ROUTES } from "@/lib/navigation/routes";
 

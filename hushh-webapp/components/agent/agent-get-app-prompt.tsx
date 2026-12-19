@@ -21,7 +21,7 @@ import {
   appDownloadTargets,
   type AppDownloadTarget,
 } from "@/lib/app-download/official-app-links";
-import { HushhMark } from "@/lib/morphy-ux/ui/hushh-mark";
+import { HushhMark } from "@hushh/morphy/ui/hushh-mark";
 import { cn } from "@/lib/utils";
 
 export const GET_APP_TITLE = "Take One with you";

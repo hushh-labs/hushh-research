@@ -10,7 +10,7 @@ import {
   startOfWeek,
 } from "date-fns";
 import { ChevronLeft, ChevronRight } from "@/components/icons";
-import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
+import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
 import { cn } from "@/lib/utils";
 
 const MONTHS = Array.from({ length: 12 }, (_, month) =>

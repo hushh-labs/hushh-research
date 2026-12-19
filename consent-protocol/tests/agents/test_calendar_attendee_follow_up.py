@@ -64,3 +64,31 @@ async def test_everyone_found_needs_no_question(monkeypatch):
     )
     assert follow_up is None
     assert emails == ["guest@example.org", "asha@example.com"]
+
+
+@pytest.mark.parametrize(
+    "tool", [calendar_tools.propose_calendar_event, calendar_tools.propose_calendar_reschedule]
+)
+def test_booking_tools_tell_one_to_invite_people_by_name(tool):
+    """UAT-20: One asked for an email because no model-facing contract named attendee_names."""
+    from google.adk.tools.function_tool import FunctionTool
+
+    description = FunctionTool(tool)._get_declaration().description
+    assert "attendee_names" in description
+    assert "connections" in description
+
+
+def test_owner_calendar_cue_names_people_by_name_without_contacts():
+    from hushh_mcp.one_adk import prompt_kernel
+
+    surface = prompt_kernel.STATE_EXECUTION_SURFACE
+    cue = prompt_kernel._build_mail_calendar_cue(
+        lambda key: "typed_chat" if key == surface else None,
+        mail_admitted=False,
+        providers=frozenset({"calendar"}),
+        timezone_val="UTC",
+        include_clock=False,
+        pinned_instant=None,
+        is_owner_pod=True,
+    )
+    assert "attendee_names" in cue

@@ -48,7 +48,7 @@ test.beforeAll(async () => {
         { find: /^next\/link$/, replacement: boundary },
         { find: /^next\/navigation$/, replacement: boundary },
         { find: /^@\/lib\/firebase\/config$/, replacement: boundary },
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ],
     },
     define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env.NEXT_PUBLIC_APP_ENV": JSON.stringify("development"), "process.env": "{}" },

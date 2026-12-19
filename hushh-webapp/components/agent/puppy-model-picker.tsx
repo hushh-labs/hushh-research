@@ -17,7 +17,7 @@ import {
   type PuppyModelOptions,
 } from "@/lib/services/puppy-one-service";
 import { cn } from "@/lib/utils";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 
 /**
  * Pick the model and reasoning effort Puppy One answers with.

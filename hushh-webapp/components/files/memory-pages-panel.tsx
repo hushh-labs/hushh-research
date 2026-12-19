@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { CORE_AGENT_MARKDOWN_META, isCoreAgentMarkdownId, saveMemoryPage } from "@/lib/pkm/agent-core-markdown-files";
 import { loadMemoryV2Revisions, peekMarkdownMemory } from "@/lib/pkm/markdown-memory";
 import {
@@ -268,7 +268,7 @@ export function MemoryPagesPanel({ ownerId, initialPage, onInitialSelectionConsu
           <Button type="button" variant="outline" size="compact" disabled={disabled} aria-haspopup="dialog"
             onClick={() => { setTarget(null); setEditing(true); }}>
             <Pencil className="mr-1.5 size-3.5" aria-hidden="true" />
-            Edit memory
+            Update with One
           </Button>
           <Button type="button" variant="outline" size="compact" disabled={disabled} onClick={() => fileInput.current?.click()}>
             <Upload className="mr-1.5 size-3.5" aria-hidden="true" />

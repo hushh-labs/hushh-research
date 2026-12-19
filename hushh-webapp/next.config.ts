@@ -108,6 +108,13 @@ const config: NextConfig = {
               destination: "/calendar/book#:code",
               permanent: false,
             },
+            // A guest's private booking receipt: /b/r/<link code>.<booking code>. The code opens the same page
+            // as the long receipt link, which keeps working.
+            {
+              source: "/b/r/:code([A-Za-z0-9_-]{10}\\.[A-Za-z0-9_-]{10})",
+              destination: "/calendar/book#:code",
+              permanent: false,
+            },
           ];
         },
       }),

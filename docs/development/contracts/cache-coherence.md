@@ -105,6 +105,30 @@ No invitation contents or credentials are persisted to device storage. RSVP revi
 and confirmation, along with explicit invitation requests in chat, continue to
 use live provider requests.
 
+## Calendar warm reads and the hub read copy
+
+Once the Schedule has painted, Calendar reads the other two tabs quietly. It reads
+the next 60 days of invitations and the first Insights page for each connected
+account (at most three) and keeps them in the same memory-only snapshots, keyed
+by owner, account, time zone and window. Invitations and Insights then open on
+real data. A read of the same key already in flight is shared, never repeated.
+Confirmed Calendar changes, vault epoch changes and sign-out purge these
+snapshots like the rest of the Calendar stores. Nothing is written to device
+storage.
+
+On the hub, identical display reads in flight share one Google call, and a short
+in-process copy (`CALENDAR_READ_CACHE_TTL_SECONDS`, default 30, `0` turns it off)
+answers repeats. The copy applies only to the display read routes
+(`board/day`, `board/range`, `schedule/today`, `invitations`,
+`invitations/day-view`, `insights`), never to write preparation. Its key carries
+the owner and the exact account grant, so one owner's or account's answer is
+never served to another. Every Calendar write drops that owner's copies before
+and after it lands. Because the hub can run several instances, the browser adds
+`?refresh=1` to display reads for 60 seconds after its own change, so a read that
+lands on another instance skips the copy. Calendar routes report their hops in a
+`Server-Timing` header (`auth`, `token`, `authority`, `google_api`, `cache`,
+`total`) so a slow screen can be attributed from the network panel.
+
 ## Calendar follow-up snapshots
 
 Follow-ups uses the existing memory cache for the selected account’s first page.

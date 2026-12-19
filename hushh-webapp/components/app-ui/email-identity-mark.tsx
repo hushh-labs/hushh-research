@@ -4,8 +4,8 @@ import { useState } from "react";
 import Image from "next/image";
 
 import { UserRound } from "@/components/icons";
-import { Icon } from "@/lib/morphy-ux/ui";
-import { AppleIcon, GoogleIcon } from "@/lib/morphy-ux/social-icons";
+import { Icon } from "@hushh/morphy/ui";
+import { AppleIcon, GoogleIcon } from "@hushh/morphy/ui/social-icons";
 import { resolveEmailDomainBrand } from "@/lib/profile/email-domain-brands";
 import { shouldUseGoogleBrandMark } from "@/lib/profile/profile-auth-provider-presentation";
 

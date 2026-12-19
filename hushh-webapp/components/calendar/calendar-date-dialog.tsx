@@ -3,8 +3,8 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { ChevronDown } from "@/components/icons";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import { MorphyCombobox, type MorphyComboboxOption } from "@/lib/morphy-ux/ui/searchable-combobox";
-import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
+import { MorphyCombobox, type MorphyComboboxOption } from "@hushh/morphy/ui/searchable-combobox";
+import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import { monthFirst, monthGrid, shiftMonth } from "@/lib/calendar/calendar-schedule-model";
 import presentationStyles from "./calendar-presentation.module.css";
 import styles from "./calendar-date-dialog.module.css";

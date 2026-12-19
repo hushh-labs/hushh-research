@@ -2,18 +2,23 @@
 
 All tests run without DB, network, or LLM.
 Covers that out-of-range limit/offset values are rejected with 422 before any
-auth or service call is made.
+service call is made.
 """
 
 from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.middleware import require_vault_owner_token
 from api.routes.finance.chat import router
+
+# Hub content admission (account lifecycle + placement) is the real guard; the
+# shared fixture admits a live Confidential Sandbox owner so bounds are reached.
+pytestmark = pytest.mark.usefixtures("shared_hub_owner")
 
 # App fixture with auth override
 

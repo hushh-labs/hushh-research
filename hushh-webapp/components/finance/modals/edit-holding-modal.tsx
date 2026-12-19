@@ -23,7 +23,7 @@ import financeStyles from "@/components/finance/shared/finance-workspace.module.
 import { cn } from "@/lib/utils";
 import { formatSavedPortfolioMoney as formatCurrency } from "@/lib/finance/market-value-format";
 import { Button } from "@/components/ui/button";
-import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
+import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
 import {
   getTickerUniverseSnapshot,
   preloadTickerUniverse,

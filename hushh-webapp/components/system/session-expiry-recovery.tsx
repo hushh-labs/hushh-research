@@ -3,7 +3,7 @@
 import { LogIn, ShieldAlert } from "@/components/icons";
 import Link from "next/link";
 
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { ROUTES } from "@/lib/navigation/routes";
 
 type SessionExpiryRecoveryProps = {

@@ -1,7 +1,7 @@
 import * as React from "react"
 import { Slot } from "@radix-ui/react-slot"
 import { Loader2 } from "@/components/icons"
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple"
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple"
 import { cn } from "@/lib/utils"
 import {
   buttonVariants,

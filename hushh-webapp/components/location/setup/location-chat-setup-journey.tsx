@@ -13,7 +13,7 @@ import {
   updateLocationAccountSettings,
 } from "@/lib/location/account-settings";
 import { LOCATION_SHARING_CONSENT_VERSION } from "@/lib/location/setup-progress";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { bootstrapCurrentUserLocationRecipientKey } from "@/lib/one-location/key-bootstrap";
 import { ROUTES } from "@/lib/navigation/routes";
 import { useVault } from "@/lib/vault/vault-context";

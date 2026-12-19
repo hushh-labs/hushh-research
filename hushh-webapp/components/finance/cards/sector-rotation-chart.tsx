@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Button } from "@/lib/morphy-ux/button";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
+import { Button } from "@hushh/morphy/ui/button";
+import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
 import { useLocalOnboardingActionHandler } from "@/lib/agent/local-onboarding-actions";
 import type { KaiHomeSectorItem } from "@/lib/services/api-service";
 import type { VoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";

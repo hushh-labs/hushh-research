@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { SetupCompletionFooter } from "@/components/onboarding/setup/setup-completion-footer";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 
 describe("SetupCompletionFooter shared primary action", () => {
   it.each([{}, {disabled:true}, {blocked:true}, {busy:true}])("matches the shared CTA and honors readiness %j", (state) => {

@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 
 import type { KaiHomeMover, KaiHomeMovers } from "@/lib/services/api-service";
-import { Card, CardContent } from "@/lib/morphy-ux/card";
+import { Card, CardContent } from "@hushh/morphy/ui/card";
 import { cn } from "@/lib/utils";
 
 type MoversTabKey = "gainers" | "losers" | "active";

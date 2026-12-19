@@ -15,7 +15,7 @@ import {
 } from "@/lib/services/wallet-card-access-service";
 import { walletOperationId } from "@/lib/wallet/wallet-operation-id";
 import { useLocalOnboardingActionHandler } from "@/lib/agent/local-onboarding-actions";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import {
   Dialog,
 } from "@/components/ui/dialog";

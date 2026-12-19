@@ -50,7 +50,7 @@ import {
   humanizeA2uiStatusLabel,
 } from "@/lib/a2ui/humanize-a2ui";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { Button as MorphyButton } from "@/lib/morphy-ux/button";
+import { Button as MorphyButton } from "@hushh/morphy/ui/button";
 import { SurfaceDataTableShell } from "@/components/app-ui/surfaces";
 import { RowDescription, RowLabel } from "@/components/app-ui/typography";
 import { CheckIcon, ExternalLink, FileText, Globe } from "@/components/icons";

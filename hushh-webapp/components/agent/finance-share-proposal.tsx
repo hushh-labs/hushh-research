@@ -9,7 +9,7 @@ import { useFinanceShareContext } from "@/lib/finance-sharing/use-finance-share-
 import type { FinanceSource } from "@/lib/finance-sharing/contract";
 import { KaiFinancialResourceService } from "@/lib/finance/finance-financial-resource";
 import type { FinanceShareContext } from "@/lib/services/finance-sharing-service";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 
 const FinanceShareFlow = dynamic(() =>
   import("@/components/finance/sharing/finance-share-flow").then(module => module.FinanceShareFlow),

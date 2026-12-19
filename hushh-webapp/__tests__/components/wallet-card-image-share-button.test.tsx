@@ -6,7 +6,7 @@ import { shareFile } from "@/lib/share/share-file";
 
 vi.mock("@/lib/wallet/wallet-card-image", () => ({ createWalletCardImageFile: vi.fn() }));
 vi.mock("@/lib/share/share-file", () => ({ shareFile: vi.fn(async () => "web-share") }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({ Button: ({ loading: _loading, effect: _effect, ...props }: Record<string, unknown>) => <button {...props} />, morphyToast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("@hushh/morphy/ui/morphy", () => ({ Button: ({ loading: _loading, effect: _effect, ...props }: Record<string, unknown>) => <button {...props} />, morphyToast: { success: vi.fn(), error: vi.fn() } }));
 
 describe("card image share readiness", () => {
   it("never shares the previous owner or rotated QR while the new image is preparing", async () => {
@@ -41,7 +41,7 @@ describe("card image share readiness", () => {
     rerender(<WalletCardImageShareButton cardId="agent-one-profile" profile={{ ...profile, ownerId: "second" }} />);
     expect(current?.()).toBe(false);
     await act(async () => rejectShare(new Error("late failure")));
-    const { morphyToast } = await import("@/lib/morphy-ux/morphy");
+    const { morphyToast } = await import("@hushh/morphy/ui/morphy");
     expect(morphyToast.error).not.toHaveBeenCalled();
   });
 

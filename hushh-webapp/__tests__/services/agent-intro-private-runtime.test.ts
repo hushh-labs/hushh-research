@@ -166,7 +166,7 @@ describe("the hub turn relay has no client", () => {
   it("no webapp source composes /api/one/u/{id}/turn or its close door", () => {
     const root = join(__dirname, "..", "..");
     const door = /\/api\/one\/u\/\$\{[^}]*\}\/(?:turn\b|conversation\/)/;
-    const offenders = ["lib", "components", "app", "hooks"]
+    const offenders = ["lib", "components", "app", "hooks", "packages"]
       .flatMap((dir) => sources(join(root, dir)))
       .filter((path) => door.test(readFileSync(path, "utf8")));
     expect(offenders).toEqual([]);

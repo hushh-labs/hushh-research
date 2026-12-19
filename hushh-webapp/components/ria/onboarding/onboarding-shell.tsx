@@ -6,7 +6,7 @@ import styles from "./onboarding-native.module.css";
 import { ChevronLeft, User } from "@/components/icons";
 import { cn } from "@/lib/utils";
 import { useScrollReset } from "@/lib/navigation/use-scroll-reset";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 
 export function OnboardingShell({
   currentStepIndex,

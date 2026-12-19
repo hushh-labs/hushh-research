@@ -1,6 +1,6 @@
 "use client";
 
-import { SegmentedPill, type SegmentedPillOption } from "@/lib/morphy-ux/ui";
+import { SegmentedPill, type SegmentedPillOption } from "@hushh/morphy/ui";
 import { cn } from "@/lib/utils";
 
 /** One visual slot. The existing Navbar owns navigation and native admission. */

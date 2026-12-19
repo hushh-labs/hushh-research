@@ -12,8 +12,8 @@
 
 import { MapPin, Users } from "@/components/icons";
 
-import { AvatarBubble } from "@/lib/morphy-ux/ui/surface-primitives";
-import { roleClasses } from "@/lib/morphy-ux/tokens/semantic-roles";
+import { AvatarBubble } from "@hushh/morphy/ui/surface-primitives";
+import { roleClasses } from "@hushh/morphy/tokens/semantic-roles";
 import type { EntityCardPayload } from "@/lib/one-voice/protocol";
 import { cn } from "@/lib/utils";
 

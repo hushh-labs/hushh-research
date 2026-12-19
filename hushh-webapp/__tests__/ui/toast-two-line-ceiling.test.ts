@@ -143,7 +143,7 @@ describe("toast two-line ceiling", () => {
   it("keeps every literal toast string inside that ceiling", () => {
     const offenders: string[] = [];
 
-    for (const dir of ["app", "components", "lib"]) {
+    for (const dir of ["app", "components", "lib", "packages"]) {
       for (const file of sourceFiles(join(WEBAPP, dir))) {
         const src = readFileSync(file, "utf8");
         const relative = file.slice(WEBAPP.length + 1);
@@ -184,7 +184,7 @@ describe("toast two-line ceiling", () => {
     // begin with.
     const offenders: string[] = [];
 
-    for (const dir of ["app", "components", "lib"]) {
+    for (const dir of ["app", "components", "lib", "packages"]) {
       for (const file of sourceFiles(join(WEBAPP, dir))) {
         const src = readFileSync(file, "utf8");
         for (const call of src.matchAll(/\btoast(?:\.\w+)?\s*\(/g)) {

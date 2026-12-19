@@ -16,6 +16,7 @@ import type { BriefState } from "./use-schedule-brief";
 import type { CalendarBoardAccount, CalendarBoardDay, CalendarBoardRange, CalendarEventSummary, CalendarOpening, GoogleCalendarAccount, GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
 import { calendarResponse, meetingProvider } from "./calendar-schedule-presentation";
 import { CalendarDateDialog, CalendarDateTrigger, calendarMonthTitle } from "./calendar-date-dialog";
+import { CalendarHeroBanner } from "./calendar-hero-banner";
 import { CalendarDayTimeline, CalendarDayTimelineSkeleton } from "./calendar-day-timeline";
 import { CalendarFreeTimeCard } from "./calendar-free-time-card";
 import { canChangeMeeting } from "./calendar-meeting-inspector";
@@ -189,14 +190,14 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
 
   return <div className={styles.schedule} data-calendar-schedule data-period={period} data-split={split || undefined}>
     <section className={styles.sheet} aria-labelledby="schedule-heading">
-      <header className={styles.dateHeader}>
-        {/* The month is the one date control: it opens Choose date, shared with Invitations. The day strip below glides across weeks. */}
-        <h2 id="schedule-heading"><CalendarDateTrigger size="title" disabled={props.disabled} onClick={() => setPicking(true)}>
-          <time dateTime={date.slice(0, 7)}>{calendarMonthTitle(date)}</time></CalendarDateTrigger></h2>
-      </header>
+      {/* The hero: the month is the one date control (it opens Choose date, shared with Invitations) and the day strip glides across weeks inside it. */}
+      <CalendarHeroBanner kind="schedule" trailing={<h2 id="schedule-heading"><CalendarDateTrigger size="title" disabled={props.disabled} onClick={() => setPicking(true)}>
+        <time dateTime={date.slice(0, 7)}>{calendarMonthTitle(date)}</time></CalendarDateTrigger></h2>}>
+        {period === "month" || period === "week" ? null
+          : <WeekStrip banner date={date} today={today} zone={zone} events={stripEvents} onPick={props.onDate} open read={props.range ? { from: props.range.start_date, to: props.range.end_date } : { from: date, to: date }} />}
+      </CalendarHeroBanner>
       {period === "month" ? <MonthGrid date={date} today={today} zone={zone} events={stripEvents} onPick={props.onDate} />
-        : period === "week" ? <WeekBoard date={date} today={today} zone={zone} events={stripEvents} onPick={props.onDate} onOpenEvent={(event, trigger) => props.onOpenEvent(event, trigger)} onOpenGroup={props.onOpenGroup} />
-        : <WeekStrip date={date} today={today} zone={zone} events={stripEvents} onPick={props.onDate} open read={props.range ? { from: props.range.start_date, to: props.range.end_date } : { from: date, to: date }} />}
+        : period === "week" ? <WeekBoard date={date} today={today} zone={zone} events={stripEvents} onPick={props.onDate} onOpenEvent={(event, trigger) => props.onOpenEvent(event, trigger)} onOpenGroup={props.onOpenGroup} /> : null}
       {period !== "free" ? <header className={styles.agendaHead}>
         <div><h2>{date === today ? "Today's schedule" : dateText(date, { weekday: "long", day: "numeric", month: "long" })}</h2>
           {/* Holds its line while the day loads, so the heading does not move when the count arrives. */}

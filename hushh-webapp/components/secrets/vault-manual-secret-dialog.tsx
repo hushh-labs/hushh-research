@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Eye, EyeOff } from "@/components/icons";
-import { TaskDialogContent } from "@/lib/morphy-ux/ui/task-surfaces";
+import { TaskDialogContent } from "@hushh/morphy/ui/task-surfaces";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,

@@ -149,7 +149,7 @@ async function fixtureServer(backendPort, authPort) {
     resolve: { alias: [
       { find: "@/hooks/use-auth", replacement: path.join(web, "e2e/fixtures/direct-calls-shell.ts") },
       { find: "next/navigation", replacement: path.join(web, "e2e/fixtures/direct-calls-shell.ts") },
-      { find: "@", replacement: web },
+      { find: "@hushh/morphy", replacement: web + "/packages/morphy/src" }, { find: "@", replacement: web },
     ], dedupe: ["react", "react-dom"] },
     server: { host: "127.0.0.1", port: await unusedPort(), strictPort: true,
       fs: { allow: [web, temporary] }, proxy: { "/api": `http://127.0.0.1:${backendPort}` } } });

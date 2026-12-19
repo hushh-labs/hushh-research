@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Button, morphyToast } from "@/lib/morphy-ux/morphy";
+import { Button, morphyToast } from "@hushh/morphy/ui/morphy";
 import { ApiService } from "@/lib/services/api-service";
 import { dispatchFeedStateChanged } from "@/lib/feed/feed-events";
 import {

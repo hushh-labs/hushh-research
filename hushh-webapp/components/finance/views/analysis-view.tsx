@@ -15,11 +15,11 @@
 
 import { useState } from "react";
 import { ArrowLeft, TrendingUp, TrendingDown, Minus, Search, AlertTriangle } from "@/components/icons";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
+import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
 import { cn } from "@/lib/utils";
 import { APP_MEASURE_STYLES } from "@/components/app-ui/app-page-shell";
-import { Button as MorphyButton } from "@/lib/morphy-ux/button";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Button as MorphyButton } from "@hushh/morphy/ui/button";
+import { Icon } from "@hushh/morphy/ui";
 import {
   SurfaceCard,
   SurfaceCardContent,

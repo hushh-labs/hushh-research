@@ -30,7 +30,7 @@ async function buildScript(root: string, outDir: string) {
         "@/lib/services/pkm-upgrade-orchestrator", "@/lib/services/pkm-upgrade-service"].map(find => ({
           find, replacement: path.join(root, "e2e/fixtures/onboarding-name-boundaries.ts"),
         })),
-      { find: "@", replacement: root },
+      { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
     ] },
     define: {
       "process.env.NODE_ENV": JSON.stringify("production"),

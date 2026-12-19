@@ -45,7 +45,9 @@ class TestTokenLogFingerprint:
         from unittest.mock import MagicMock, patch
 
         service_path = "hushh_mcp.services.consent_db.ConsentDBService._get_db"
-        with caplog.at_level(logging.ERROR, logger="hushh_mcp.services.consent_db"):
+        # The refusal is logged by the canonical storage adapter that
+        # store_consent_export now delegates to.
+        with caplog.at_level(logging.ERROR, logger="hushh_mcp.services.consent_export_storage"):
             with patch(service_path) as mock_sb:
                 # Force the wrapped-key-bundle guard to log by passing None bundle
                 mock_sb.return_value = MagicMock()
@@ -61,7 +63,9 @@ class TestTokenLogFingerprint:
                         encrypted_data="enc",
                         iv="iv",
                         tag="tag",
+                        export_key=None,
                         wrapped_key_bundle=None,
+                        scope="attr.financial.*",
                         expires_at_ms=9999999999999,
                     )
                 )

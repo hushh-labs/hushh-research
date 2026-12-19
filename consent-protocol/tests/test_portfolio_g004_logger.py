@@ -20,6 +20,9 @@ from api.middleware import require_vault_owner_token
 
 VALID_UID = "test-uid"
 
+# The hub content guard admits a live Confidential Sandbox owner so the handler runs.
+pytestmark = pytest.mark.usefixtures("shared_hub_owner")
+
 
 @pytest.fixture(scope="module")
 def client() -> TestClient:

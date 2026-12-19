@@ -13,8 +13,8 @@ import { PersonSelectionSurface } from "@/components/connections/person-selectio
 import { useId } from "react";
 import { Check, MapPin, Users } from "@/components/icons";
 
-import { AvatarBubble } from "@/lib/morphy-ux/ui/surface-primitives";
-import { roleClasses } from "@/lib/morphy-ux/tokens/semantic-roles";
+import { AvatarBubble } from "@hushh/morphy/ui/surface-primitives";
+import { roleClasses } from "@hushh/morphy/tokens/semantic-roles";
 import type { CandidatePublic } from "@/lib/one-voice/protocol";
 import type { CandidatePickerView } from "@/lib/one-voice/session-types";
 import { cn } from "@/lib/utils";

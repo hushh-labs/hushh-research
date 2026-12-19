@@ -92,7 +92,7 @@ async def test_market_data_falls_back_from_finnhub_to_pmp(monkeypatch):
 async def test_fmp_quote_budget_counts_every_attempt_once(monkeypatch, failure):
     monkeypatch.setenv("PMP_API_KEY", "fixture-key")
     monkeypatch.setattr(fetchers, "_provider_in_cooldown", lambda _key: False)
-    monkeypatch.setattr(fetchers, "_mark_provider_cooldown", lambda *_args: None)
+    monkeypatch.setattr(fetchers, "_mark_provider_cooldown", lambda *_args, **_kwargs: None)
     recorded = []
     monkeypatch.setattr(fetchers, "record_fmp_call", lambda **kwargs: recorded.append(kwargs))
 

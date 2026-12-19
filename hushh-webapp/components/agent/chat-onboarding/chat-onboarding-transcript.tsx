@@ -34,7 +34,7 @@ import {
   type ChatOnboardingConnectAction,
 } from "@/lib/agent/chat-onboarding/chat-onboarding-script";
 import { normalizeOneName, ONE_NAME_MAX_LENGTH } from "@/lib/agent/one-name-preference";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { cn } from "@/lib/utils";
 
 /** Structurally a subset of the workspace's `AgentMessage`. */

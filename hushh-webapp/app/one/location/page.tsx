@@ -133,7 +133,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
+import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
 
 import { useRequireAuth } from "@/hooks/use-auth";
 import { useEffectiveAvatarUrl } from "@/hooks/use-effective-avatar-url";
@@ -351,6 +351,7 @@ import {
   mergeSosGrantIds,
   reconcileSosIncident,
   saveSosIncident,
+  sosAlertSentMessage,
   type SosIncident,
 } from "@/lib/one-location/sos-incident";
 import {
@@ -6240,12 +6241,11 @@ export function OneLocationAgentPageContent({
         });
         if (isStale()) return;
         setSosIncident(incident);
-        setSosSentRecipientNames(
-          incident.delivery
-            .filter((outcome) => !outcome.failed)
-            .map((outcome) => outcome.displayName)
-            .filter(Boolean),
-        );
+        const sentNames = incident.delivery
+          .filter((outcome) => !outcome.failed)
+          .map((outcome) => outcome.displayName)
+          .filter(Boolean);
+        setSosSentRecipientNames(sentNames);
         const skipped = totalSelected - readyRecipients.length;
         // Report per-contact outcomes so missing alerts are visible.
         const unreachable = incident.delivery
@@ -6265,9 +6265,7 @@ export function OneLocationAgentPageContent({
           setBusy((current) => current === "sos" ? null : current);
         }
         if (shared > 0) {
-          toast.success(
-            lastKnown ? "SMS alert sent with your last known location." : "SMS alert sent.",
-          );
+          toast.success(sosAlertSentMessage(sentNames, { lastKnown }));
         }
 
         // Await the independent backup outcome for telemetry; Stop stays available.
@@ -6311,7 +6309,11 @@ export function OneLocationAgentPageContent({
         if (!anyDelivered) {
           toast.error("Delivery could not be confirmed. Call for help directly.");
         } else if (shared === 0 && mail.emailed > 0) {
-          toast.success("SMS alert sent.");
+          toast.success(sosAlertSentMessage(
+            incident.delivery
+              .map((outcome) => outcome.displayName)
+              .filter((name) => name && !mail.withoutEmail.includes(name)),
+          ));
         }
         void refresh().catch(() => null);
       } catch (error) {
@@ -6441,7 +6443,7 @@ export function OneLocationAgentPageContent({
           setBusy((current) => (current === "sos" ? null : current));
         }
         if (shared > 0) {
-          toast.success("SMS alert sent.");
+          toast.success(sosAlertSentMessage(sentNames));
         }
         const mail = sendIntent.isCurrent()
           ? await OneLocationService.sendSosEmails({
@@ -6478,7 +6480,11 @@ export function OneLocationAgentPageContent({
           status: anyDelivered ? "sent" : "unconfirmed",
         });
         if (shared === 0 && mail.emailed > 0) {
-          toast.success("SMS alert sent.");
+          toast.success(sosAlertSentMessage(
+            incident.delivery
+              .map((outcome) => outcome.displayName)
+              .filter((name) => name && !mail.withoutEmail.includes(name)),
+          ));
         }
         void refresh().catch(() => null);
       } catch (error) {

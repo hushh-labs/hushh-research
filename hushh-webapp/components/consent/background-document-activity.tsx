@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { BodyText, HelperText } from "@/components/app-ui/typography";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { requireDocumentSession, type DocumentSession } from "@/lib/services/document-hosting-service";
 import { type OneCopyActivity, type OneCopyActivityPage } from "@/lib/services/one-copy-service";
 import { OneCopyPresentationService } from "@/lib/services/one-copy-presentation-service";

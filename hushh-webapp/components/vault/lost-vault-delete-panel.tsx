@@ -3,8 +3,8 @@
 import { useEffect, useState } from "react";
 import type { User } from "firebase/auth";
 import { AuthProviderButton } from "@/components/onboarding/AuthProviderButton";
-import { AppleIcon, GoogleIcon } from "@/lib/morphy-ux/social-icons";
-import { Button } from "@/lib/morphy-ux/morphy";
+import { AppleIcon, GoogleIcon } from "@hushh/morphy/ui/social-icons";
+import { Button } from "@hushh/morphy/ui/morphy";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { CountryPicker } from "@/components/auth/country-picker";

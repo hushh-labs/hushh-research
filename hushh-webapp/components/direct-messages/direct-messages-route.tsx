@@ -6,7 +6,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { DirectMessagesService } from "@/lib/services/direct-messages-service";
 import { DirectMessagesResourceService, type DirectMessageSelection } from "@/lib/services/direct-messages-resource-service";
 import { resolveDirectMessageHref } from "@/lib/direct-messages/navigate-direct-message";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { DirectMessagesPage } from "./direct-messages-page";
 import { MessagesDraftService } from "@/lib/services/messages-draft-service";
 

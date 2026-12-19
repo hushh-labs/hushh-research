@@ -10,7 +10,7 @@ import {
   PDF_FORMATTER_PROFILES,
   PDF_FORMATTER_THEMES,
   renderPdfHusshWordmark,
-} from "../../lib/morphy-ux/pdf-document-formatter.mjs";
+} from "../../packages/morphy/src/tokens/pdf-document-formatter.mjs";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, "../../..");

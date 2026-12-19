@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 import { usePathname, useRouter } from "next/navigation";
 
-import { SegmentedTabs } from "@/lib/morphy-ux/ui";
+import { SegmentedTabs } from "@hushh/morphy/ui";
 import { resolveWorkspaceTopTabs } from "@/lib/navigation/workspace-top-tabs";
 
 export function WorkspaceTopTabs() {

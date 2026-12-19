@@ -1,10 +1,10 @@
 "use client";
 
 import { MAX_MAIL_ACCOUNTS, useMailOnScreen, usePrivateMailSession } from "@/lib/mail/private-mail-session";
-import { TaskAlertDialogContent } from "@/lib/morphy-ux/ui/task-surfaces";
+import { TaskAlertDialogContent } from "@hushh/morphy/ui/task-surfaces";
 import { MailFollowupsScreen, type MailDraftRequest } from "./mail-followups-screen";
-import { PrivateMailState } from "./private-mail-state";
-import type { MailAccountIntent } from "@/lib/one/connector-credential-seal";
+import { PrivateMailConnectRefusal, PrivateMailState } from "./private-mail-state";
+import { usePrivateMailboxConnect } from "./use-private-mailbox-connect";
 import { disconnectPrivateMailAccount } from "@/lib/services/private-google-connections";
 import { PrivateMailOverview, type PrivateDraftRequest } from "./private-mail-overview";
 import { isNetworkOnline } from "@/lib/runtime/network-status";
@@ -85,8 +85,8 @@ import {
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 import { MailActionButton as Button } from "./mail-action-button";
 import mailStyles from "./mail-workspace.module.css";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
-import { roleSolid } from "@/lib/morphy-ux/tokens/semantic-roles";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
+import { roleSolid } from "@hushh/morphy/tokens/semantic-roles";
 import { withDeadline } from "@/lib/utils/with-deadline";
 import { useAuth } from "@/hooks/use-auth";
 import { useMailboxPortrait } from "@/lib/mail/use-mailbox-portrait";
@@ -1472,29 +1472,14 @@ function MailPageContent({
   }, [handleConnectGmail]);
 
   // A private mailbox is added or reconnected through the owner's own private runtime.
-  const connectPrivateMailbox = useCallback(async (intent: MailAccountIntent) => {
-    if (!userId || gmailActionBusy !== null) return;
-    if (!vaultOwnerToken) { setShowVaultUnlock(true); return; }
-    const operationOwner = userId;
-    setGmailActionBusy("connect");
-    try {
-      const outcome = await connectGoogleConnector("gmail", {
-        vaultOwnerCapability: vaultOwnerToken, mailAccount: intent, confirmLegacyTransition: confirmTransition,
-        isCurrent: () => gmailOwnerIdRef.current === operationOwner,
-      });
-      if (gmailOwnerIdRef.current !== operationOwner) return;
-      if (outcome.ok || (outcome.code === "MAIL_ACCOUNT_ALREADY_CONNECTED" && outcome.accountId)) {
-        if (outcome.accountId) mailSession?.choose(outcome.accountId);
-        mailSession?.refresh();
-      }
-      else if (outcome.code === "PHONE_HANDOFF_REQUIRED") requestGoogleConnectorPhoneHandoff("gmail", undefined, false, intent.mode === "add");
-      else toast.error(connectRefusalMessage(outcome.code, "Mail"));
-    } catch {
-      toast.error("Mail could not be connected. Try again.");
-    } finally {
-      if (gmailOwnerIdRef.current === operationOwner) setGmailActionBusy(null);
-    }
-  }, [confirmTransition, gmailActionBusy, mailSession, userId, vaultOwnerToken]);
+  const isMailOwnerCurrent = useCallback((owner: string) => gmailOwnerIdRef.current === owner, []);
+  const setMailConnectBusy = useCallback((busy: boolean) => setGmailActionBusy(busy ? "connect" : null), []);
+  const openVaultUnlock = useCallback(() => setShowVaultUnlock(true), []);
+  const privateMailboxConnect = usePrivateMailboxConnect({
+    ownerId: userId, vaultOwnerToken, busy: gmailActionBusy !== null, setBusy: setMailConnectBusy,
+    isOwnerCurrent: isMailOwnerCurrent, confirmTransition, session: mailSession, onUnlock: openVaultUnlock,
+  });
+  const connectPrivateMailbox = privateMailboxConnect.connect;
   const addPrivateMailbox = useCallback(() => void connectPrivateMailbox({ mode: "add" }), [connectPrivateMailbox]);
   const reconnectPrivateMailbox = useCallback((box: { accountId: string; credentialId: string } | null | undefined) => {
     if (box) void connectPrivateMailbox({ mode: "reconnect", accountId: box.accountId, credentialId: box.credentialId });
@@ -2631,6 +2616,13 @@ function MailPageContent({
               onReconnectAccount={(id) => reconnectPrivateMailbox(mailSession.accounts.find(row => row.accountId === id))}
               maxAccounts={MAX_MAIL_ACCOUNTS}
               counts={mailSession.attentionCounts}
+            />
+          ) : null}
+          {privateMail && mailSession && privateMailboxConnect.refusal ? (
+            <PrivateMailConnectRefusal
+              message={privateMailboxConnect.refusal}
+              busy={gmailActionBusy !== null}
+              onRetry={privateMailboxConnect.retry}
             />
           ) : null}
           {journeyVariant === "workspace" && !standaloneKyc && !privateMail && isConnected ? (

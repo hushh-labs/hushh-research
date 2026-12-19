@@ -14,7 +14,7 @@
 
 import { useMemo } from "react";
 import { cn } from "@/lib/utils";
-import { Card, CardContent, CardHeader, CardTitle } from "@/lib/morphy-ux/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@hushh/morphy/ui/card";
 import { 
   TrendingUp, 
   TrendingDown, 
@@ -25,7 +25,7 @@ import {
   Receipt,
   Wallet,
 } from "@/components/icons";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Icon } from "@hushh/morphy/ui";
 
 import { formatSavedPortfolioMoneyShort as formatCurrencyShort } from "@/lib/finance/market-value-format";
 export interface YtdData {

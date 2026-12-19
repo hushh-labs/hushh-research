@@ -14,7 +14,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { formatNativeCurrency } from "@/lib/finance/market-value-format";
 import { prepareStockDebate } from "@/lib/finance/prepare-stock-debate";
 import { useStockPreview } from "@/lib/finance/use-stock-preview";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import type { KaiStockPreviewResponse } from "@/lib/services/api-service";
 import { DebateRunManagerService, type DebateRunTask } from "@/lib/services/debate-run-manager";
 import { useVault } from "@/lib/vault/vault-context";

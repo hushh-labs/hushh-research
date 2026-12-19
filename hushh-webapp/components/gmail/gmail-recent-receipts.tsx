@@ -18,10 +18,10 @@ import { ReceiptScrollContinuity } from "./receipt-scroll-continuity";
 import { ReceiptCollectionOverview, receiptCollectionOverview } from "./receipt-collection-overview";
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import { MailActionButton as Button } from "./mail-action-button";
-import { Button as MorphyButton } from "@/lib/morphy-ux/button";
+import { Button as MorphyButton } from "@hushh/morphy/ui/button";
 import { ChevronRight, Loader2, ScanSearch } from "@/components/icons";
 import { SectionHeader } from "@/components/app-ui/page-sections";
-import { surfaceDataTableShellClassName } from "@/lib/morphy-ux/surfaces";
+import { surfaceDataTableShellClassName } from "@hushh/morphy/ui/surfaces";
 import {
   DEFAULT_FILTERS,
   TYPE_FILTERS,

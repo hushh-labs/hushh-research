@@ -23,125 +23,35 @@ from api.routes.marketplace import (
 from api.routes.tickers import SyncHoldingsRequest
 
 
-class TestInvestorSearchResultBounds:
-    """Tests for InvestorSearchResult field bounds (CWE-400)."""
+class TestInvestorResponseModelsReadStoredRows:
+    """Response models serialise our own stored rows, so they carry no size caps.
 
-    def test_name_max_length_256(self):
-        """Test that name enforces max_length=256."""
-        with pytest.raises(ValidationError):
-            InvestorSearchResult(id=1, name="a" * 257)
+    The CWE-400 guard is on input (``InvestorCreateRequest`` below). Capping a
+    response model would turn one oversized stored row into a 500 for every
+    reader, so these models must accept large stored values and default every
+    optional field to ``None``.
+    """
 
-    def test_firm_max_length_256(self):
-        """Test that firm enforces max_length=256."""
-        with pytest.raises(ValidationError):
-            InvestorSearchResult(id=1, name="Valid", firm="a" * 257)
+    def test_search_result_needs_only_id_and_name(self):
+        result = InvestorSearchResult(id=1, name="Warren Buffett")
+        assert result.firm is None
+        assert result.investment_style is None
 
-    def test_title_max_length_256(self):
-        """Test that title enforces max_length=256."""
-        with pytest.raises(ValidationError):
-            InvestorSearchResult(id=1, name="Valid", title="a" * 257)
+    def test_profile_needs_only_id_and_name(self):
+        profile = InvestorProfile(id=1, name="Warren Buffett")
+        assert profile.top_holdings is None
+        assert profile.insider_company_ticker is None
+        assert profile.is_insider is False
 
-    def test_investor_type_max_length_128(self):
-        """Test that investor_type enforces max_length=128."""
-        with pytest.raises(ValidationError):
-            InvestorSearchResult(id=1, name="Valid", investor_type="a" * 129)
-
-    def test_investment_style_list_bounded_20(self):
-        """Test that investment_style list enforces max_length=20."""
-        with pytest.raises(ValidationError):
-            InvestorSearchResult(
-                id=1,
-                name="Valid",
-                investment_style=["style" + str(i) for i in range(21)],
-            )
-
-    def test_valid_search_result(self):
-        """Test that valid search result passes."""
-        result = InvestorSearchResult(
-            id=1, name="Warren Buffett", firm="Berkshire", investor_type="fund_manager"
-        )
-        assert result.id == 1
-        assert result.name == "Warren Buffett"
-
-
-class TestInvestorProfileBounds:
-    """Tests for InvestorProfile field bounds (CWE-400)."""
-
-    def test_name_max_length_256(self):
-        """Test that name enforces max_length=256."""
-        with pytest.raises(ValidationError):
-            InvestorProfile(id=1, name="a" * 257)
-
-    def test_firm_max_length_256(self):
-        """Test that firm enforces max_length=256."""
-        with pytest.raises(ValidationError):
-            InvestorProfile(id=1, name="Valid", firm="a" * 257)
-
-    def test_biography_max_length_10000(self):
-        """Test that biography enforces max_length=10000."""
-        with pytest.raises(ValidationError):
-            InvestorProfile(id=1, name="Valid", biography="a" * 10001)
-
-    def test_photo_url_max_length_1024(self):
-        """Test that photo_url enforces max_length=1024."""
-        with pytest.raises(ValidationError):
-            InvestorProfile(id=1, name="Valid", photo_url="https://" + "a" * 1024)
-
-    def test_education_list_bounded_50(self):
-        """Test that education list enforces max_length=50."""
-        with pytest.raises(ValidationError):
-            InvestorProfile(
-                id=1,
-                name="Valid",
-                education=["school" + str(i) for i in range(51)],
-            )
-
-    def test_recent_buys_list_bounded_100(self):
-        """Test that recent_buys list enforces max_length=100."""
-        with pytest.raises(ValidationError):
-            InvestorProfile(
-                id=1,
-                name="Valid",
-                recent_buys=["symbol" + str(i) for i in range(101)],
-            )
-
-    def test_recent_sells_list_bounded_100(self):
-        """Test that recent_sells list enforces max_length=100."""
-        with pytest.raises(ValidationError):
-            InvestorProfile(
-                id=1,
-                name="Valid",
-                recent_sells=["symbol" + str(i) for i in range(101)],
-            )
-
-    def test_top_holdings_list_bounded_500(self):
-        """Test that top_holdings list enforces max_length=500."""
-        with pytest.raises(ValidationError):
-            InvestorProfile(
-                id=1,
-                name="Valid",
-                top_holdings=[{"symbol": f"SYM{i}"} for i in range(501)],
-            )
-
-    def test_board_memberships_list_bounded_50(self):
-        """Test that board_memberships list enforces max_length=50."""
-        with pytest.raises(ValidationError):
-            InvestorProfile(
-                id=1,
-                name="Valid",
-                board_memberships=["board" + str(i) for i in range(51)],
-            )
-
-    def test_valid_profile(self):
-        """Test that valid profile passes."""
+    def test_profile_serialises_a_large_stored_row(self):
         profile = InvestorProfile(
             id=1,
-            name="Warren Buffett",
-            firm="Berkshire",
-            biography="One of the world's greatest investors",
+            name="N" * 300,
+            biography="b" * 20_000,
+            top_holdings=[{"ticker": "T"}] * 2_000,
+            education=["e"] * 80,
         )
-        assert profile.id == 1
-        assert profile.name == "Warren Buffett"
+        assert len(profile.top_holdings or []) == 2_000
 
 
 class TestInvestorCreateRequestBounds:

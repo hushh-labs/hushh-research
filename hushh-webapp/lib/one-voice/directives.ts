@@ -401,7 +401,7 @@ async function defaultCopyText(text: string): Promise<boolean> {
 
 function defaultNotify(message: string): void {
   // Lazy so this module stays importable in the reducer tests without sonner.
-  void import("@/lib/morphy-ux/morphy").then(({ morphyToast }) =>
+  void import("@hushh/morphy/ui/morphy").then(({ morphyToast }) =>
     morphyToast.success(message),
   );
 }

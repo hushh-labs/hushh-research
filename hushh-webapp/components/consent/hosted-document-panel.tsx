@@ -3,7 +3,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import { useAuth } from "@/hooks/use-auth";
 import { captureProductAttempt } from "@/lib/observability/product-activity-client";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { usePeriodicTask } from "@/lib/perf/use-periodic-task";
 import { BodyText, HelperText, MediumRowLabel } from "@/components/app-ui/typography";
 import { FlowSelectionSummary } from "@/components/app-ui/flow-actions";

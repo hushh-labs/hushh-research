@@ -13,9 +13,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, RefreshCw, Clock } from "@/components/icons";
 import { APP_MEASURE_STYLES } from "@/components/app-ui/app-page-shell";
-import { Card, CardContent } from "@/lib/morphy-ux/card";
-import { Button } from "@/lib/morphy-ux/button";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Card, CardContent } from "@hushh/morphy/ui/card";
+import { Button } from "@hushh/morphy/ui/button";
+import { Icon } from "@hushh/morphy/ui";
 import { DecisionCard, type DecisionResult } from "./decision-card";
 import { RoundTabsCard } from "./round-tabs-card";
 import type { AgentState } from "../debate-stream-view";

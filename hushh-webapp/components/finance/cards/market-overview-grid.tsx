@@ -13,8 +13,8 @@ import {
   marketCardClassName,
   marketInsetClassName,
 } from "@/components/finance/shared/market-surface-theme";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
+import { Icon } from "@hushh/morphy/ui";
 import { cn } from "@/lib/utils";
 
 export interface MarketOverviewDetailSection {
