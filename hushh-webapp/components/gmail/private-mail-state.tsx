@@ -40,3 +40,28 @@ export function PrivateMailState({
     </div>
   );
 }
+
+/**
+ * An add or reconnect sign-in that changed nothing. The message says why, and
+ * Try again is a real control that repeats the same sign-in.
+ */
+export function PrivateMailConnectRefusal({
+  message,
+  busy = false,
+  onRetry,
+}: {
+  message: string;
+  busy?: boolean;
+  onRetry: (() => void) | null;
+}) {
+  return (
+    <div className={styles.state} role="alert" data-testid="private-mail-connect-refusal">
+      <p>{message}</p>
+      {onRetry ? (
+        <button type="button" className={styles.link} disabled={busy} onClick={onRetry}>
+          Try again
+        </button>
+      ) : null}
+    </div>
+  );
+}

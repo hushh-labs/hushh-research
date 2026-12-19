@@ -114,6 +114,43 @@ describe("Modular Morphy-One A2UI v1.0 Intent Registry, History Restoration & Ta
     }
   });
 
+  // UAT-12: Add another account that signed in to a mailbox already connected
+  // was announced as "Added another Gmail account." while nothing was added.
+  it("never reports an add account sign-in that added nothing as an added account", async () => {
+    const nativeConnectMod = await import("@/lib/one/google-native-connect");
+    const connectSpy = vi.spyOn(nativeConnectMod, "connectGoogleConnector");
+    try {
+      const run = async () => {
+        const notifySuccess = vi.fn();
+        const notifyError = vi.fn();
+        const prompts: string[] = [];
+        await dispatchA2uiSurfaceIntent({
+          surfaceId: "conn_gmail_add",
+          intent: "connector.add_account:gmail",
+          vaultAccess: { userId: "owner_1", vaultOwnerToken: "cap_token" },
+          onFollowUpPrompt: (p) => prompts.push(p),
+          notifySuccess,
+          notifyError,
+        });
+        return { notifySuccess, notifyError, prompts };
+      };
+      connectSpy.mockResolvedValueOnce({ ok: false, code: "MAIL_ACCOUNT_ALREADY_CONNECTED", accountId: "a".repeat(32) });
+      const duplicate = await run();
+      expect(connectSpy).toHaveBeenLastCalledWith("gmail", expect.objectContaining({ mailAccount: { mode: "add" } }));
+      expect(duplicate.notifySuccess).not.toHaveBeenCalled();
+      expect(duplicate.notifyError).toHaveBeenCalledWith("This Gmail account is already connected. Choose another Google account.");
+      expect(duplicate.prompts).toEqual([]);
+
+      // Negative control: a real new account is still announced and refreshed.
+      connectSpy.mockResolvedValueOnce({ ok: true, status: "connected", accountId: "b".repeat(32) });
+      const added = await run();
+      expect(added.notifySuccess).toHaveBeenCalledWith("Added another Gmail account.");
+      expect(added.prompts).toContain("Refresh my Gmail accounts and continue.");
+    } finally {
+      connectSpy.mockRestore();
+    }
+  });
+
   it("routes Finance, Plaid, Mail, Calendar, Drive, Goals, Schedules, and Location intents and fails closed on unknown intents", async () => {
     const navigated: string[] = [];
     const prompts: string[] = [];
