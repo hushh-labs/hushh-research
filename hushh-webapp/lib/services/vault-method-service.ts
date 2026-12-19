@@ -40,7 +40,7 @@ function normalizeVaultMethodError(error: unknown): Error {
     lowered.includes("rp id is not allowed")
   ) {
     return new Error(
-      "This passkey was enrolled under an older domain. Use password once, then enroll passkey again for one.hushh.ai.",
+      "This passkey was enrolled under an older domain. Use your password once, then turn the passkey on again.",
     );
   }
 
