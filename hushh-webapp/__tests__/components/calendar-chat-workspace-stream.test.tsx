@@ -938,7 +938,9 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
       expect(screen.queryByRole("button", { name: "Add to Calendar" })).toBeNull();
       return;
     }
-    await screen.findByText("Calendar availability changed; review the proposed time again before confirming");
+    // The raw server sentence is never shown; the plain cause is (R207-12).
+    await screen.findByText("Your Calendar changed after this review, so nothing was added. Ask One to prepare the meeting again.");
+    expect(screen.queryByText(/review the proposed time again/)).toBeNull();
     expect(execute).toHaveBeenCalledOnce();
     expect(stream).toHaveBeenCalledOnce();
     expect(screen.queryByRole("button", { name: "Add to Calendar" })).toBeNull();
@@ -957,7 +959,7 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     const confirm = await screen.findByRole("button", { name: "Add to Calendar" }, { timeout: 15000 });
     expect(fetchStream).toHaveBeenCalledOnce();
     expect(screen.getByTestId("agent-calendar-proposal-card")).toHaveTextContent("guest@example.com");
-    expect(screen.getByTestId("agent-calendar-proposal-card")).toHaveTextContent("UTC+05:30 · 30 min");
+    expect(screen.getByTestId("agent-calendar-proposal-card")).toHaveTextContent("2:00 PM - 2:30 PM IST · 30 min");
     expect(screen.queryByRole("button", { name: "Allow Calendar scheduling" })).toBeNull();
     expect(execute).not.toHaveBeenCalled();
     fireEvent.click(confirm); fireEvent.click(confirm);

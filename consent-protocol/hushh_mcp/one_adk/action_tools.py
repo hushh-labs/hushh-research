@@ -2542,21 +2542,25 @@ def _connections_trace_people(connections: list[dict[str, Any]]) -> list[dict[st
     """Reduce a raw connections row list to the card-safe fields -- the same
     name+masked-email shape disambiguation candidates already show over
     voice, never the raw row (public key material, unmasked email, etc).
+
+    Every connection the read returned is shown, so the card agrees with
+    Connect. A private agent reads connections through the owner feed, whose
+    rows carry no connection or user id; such a row keeps an empty id (the
+    card keys it by position) rather than being dropped or keyed by the
+    public profile reference.
     """
     people = []
     for row in connections:
         email = row.get("email")
         people.append(
             {
-                "id": str(
-                    row.get("connectionId") or row.get("userId") or row.get("publicPersonRef") or ""
-                ),
+                "id": str(row.get("connectionId") or row.get("userId") or ""),
                 "name": str(row.get("displayName") or "").strip() or "Hussh member",
                 "detail": mask_email(str(email)) if email else None,
                 "photoUrl": row.get("photoUrl") or None,
             }
         )
-    return [p for p in people if p["id"]]
+    return people
 
 
 async def list_my_connections(tool_context: ToolContext) -> dict[str, Any]:
@@ -2593,6 +2597,8 @@ async def list_my_connections(tool_context: ToolContext) -> dict[str, Any]:
             lambda: ConnectionsService().list_connections(user_id=user_id),
         )
     if result.get("status") == "ok":
+        # The count is the same total Connect shows; One states it, never infers it.
+        result["count"] = len(result.get("connections") or [])
         people = _connections_trace_people(result.get("connections") or [])
         _publish_list_trace(
             tool_context,
@@ -2945,7 +2951,7 @@ async def list_information_shared_with_me(
             "count": sum(len(card["items"]) for card in cards),
             "nextStep": (
                 f'Reply in one short line, for example "Here\'s what {lead} shared with you:". '
-                "The secure card below it is already on screen and opens the values on the "
+                "The secure card returned with this reply opens the values on the "
                 "person's own device, asking them to unlock if needed. You have labels and "
                 "field names only: never guess, restate or invent a value, and do not say you "
                 "cannot display it, that a card may be available, or to open Profile. Never "
@@ -3554,12 +3560,12 @@ async def list_pending_information_requests(
     elif request_ids and valid_staged_hours is not None:
         next_step = (
             f"Confirm in one short line that the request card is pre-staged for {valid_staged_hours} hours "
-            "below your reply and ready for their Allow tap to seal and send."
+            "and ready for their Allow tap to seal and send."
         )
     elif request_ids:
         next_step = (
             "Say who is asking and for what in one short line. The app shows each waiting "
-            "request as a card below your reply, with Allow and Don't allow; allowing is the "
+            "request as a card with your reply, with Allow and Don't allow; allowing is the "
             "owner's tap, never yours. To decline one from here, name it and run "
             'run_app_action("consent.deny") with its requestId; the app shows the confirmation.'
         )
@@ -3908,7 +3914,7 @@ async def propose_information_request(
                 },
                 "message": (
                     f"{display_name} has not made a matching scope available yet. "
-                    "You can send an open-ended request (free or with a hussh Coin offer) from the card below."
+                    "You can send an open-ended request (free or with a hussh Coin offer) from the request card in this reply."
                 ),
             }
         matched, unmatched, reasons = _propose_scopes(

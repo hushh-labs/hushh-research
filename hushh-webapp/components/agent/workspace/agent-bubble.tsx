@@ -1011,7 +1011,9 @@ export const AgentBubble = memo(function AgentBubble({
       data-message-role={message.role}
       data-message-id={message.id}
       data-message-status={message.status}
-      data-agent-settled-row={!isStreaming ? "true" : undefined}
+      // Keep live Location proposal rows out of content-visibility:auto so settling
+      // at One · Ready never flashes contain-intrinsic-size:88px above action cards.
+      data-agent-settled-row={!isStreaming && (message.restoredFromHistory || !message.locationChatProposal) ? "true" : undefined}
       // The time is kept on the row for tooling; the transcript shows it in
       // the centered separator above each group instead of under every bubble.
       data-message-sent-at={safeIsoTimestamp(message.sentAtMs)}

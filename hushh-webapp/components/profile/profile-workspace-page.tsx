@@ -3644,7 +3644,7 @@ function ProfilePageContent({
         <SettingsRow
           icon={PROFILE_ICONS.review}
           iconTone="capability"
-          title="Consent center"
+          title="Consent Center"
           description="Review sharing."
           trailing={<Badge variant="secondary">Manage</Badge>}
           chevron

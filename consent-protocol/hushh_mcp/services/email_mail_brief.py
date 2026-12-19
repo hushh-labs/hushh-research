@@ -224,55 +224,60 @@ def _sender_line(senders: list[dict[str, Any]], unnamed: int) -> str | None:
     return f"Mail in this page came from {listing}."
 
 
-_SECTION_TITLES: dict[AnalysisCategory, str] = {
-    "action_items": "Action items",
-    "personal_info": "Requests for your details",
-    "payments_due": "Payments due",
-    "security_alerts": "Security notices",
-    "meetings": "Meetings in Mail",
-}
-
-
 def _safe_link_label(text: str) -> str:
     return text.replace("[", "(").replace("]", ")").strip()
 
 
-def _format_finding_bullet(finding: dict[str, Any], row: dict[str, Any]) -> str:
+# Most pressing first: a security notice or a payment can cost the person
+# something soon; a meeting found in Mail is often already on a calendar.
+_PRIORITY: tuple[AnalysisCategory, ...] = (
+    "security_alerts",
+    "payments_due",
+    "action_items",
+    "personal_info",
+    "meetings",
+)
+_ITEM_LABELS: dict[AnalysisCategory, str] = {
+    "action_items": "Action item",
+    "personal_info": "Request for your details",
+    "payments_due": "Payment due",
+    "security_alerts": "Security notice",
+    "meetings": "Meeting in Mail",
+}
+_CLOSED_STATES = frozenset({"completed", "cancelled"})
+_NO_DATE = datetime.max.replace(tzinfo=datetime_timezone.utc)
+
+
+def _finding_line(finding: dict[str, Any], row: dict[str, Any]) -> str:
     ordinal = finding["source_ref"].split(":")[1]
     sender = _display_name(row.get("sender"))
     subject = _without_addresses(row.get("subject"), 120)
     detail = _without_addresses(finding.get("detail"), 280) or subject or "Needs attention"
-    label = _safe_link_label(subject or sender or "Open email")
-    link = f"[{label}](#one-mail-read-{ordinal})"
-    actions: list[str] = []
+    link = f"[{_safe_link_label(subject or sender or 'Open email')}](#one-mail-read-{ordinal})"
+    source = f"**{sender}** · {link}" if sender else link
     state = finding.get("state")
-    if state in {"active", "unclear", "rescheduled"}:
-        actions.append(f"[Draft reply](#one-mail-reply-{ordinal})")
-        if finding["category"] in {"action_items", "payments_due"}:
-            actions.append(f"[Add to tasks](#one-mail-todo-{ordinal})")
-    action_tail = f" ({' · '.join(actions)})" if actions else ""
-    prefix = f"**{sender}** · {link}" if sender else f"**{link}**"
     state_tag = f" [{state}]" if state in {"completed", "cancelled", "rescheduled"} else ""
-    return f"- {prefix}{state_tag}: {detail}{action_tail}"
+    return f"**{_ITEM_LABELS[finding['category']]}** · {source}{state_tag}: {detail}"
 
 
-def _category_lines(
-    category: AnalysisCategory,
-    failed: list[AnalysisCategory],
-    findings: list[dict[str, Any]],
-    by_ref: dict[str, dict[str, Any]],
-) -> list[str]:
-    _, _, _, failed_name = CATEGORY_LABELS[category]
-    if category in failed:
-        return [f"Couldn't finish checking {failed_name}."]
-    matches = [finding for finding in findings if finding["category"] == category]
-    if not matches:
-        return []
-    heading = f"**{_SECTION_TITLES[category]} ({len(matches)})**"
-    return [
-        heading,
-        *(_format_finding_bullet(match, by_ref.get(match["source_ref"], {})) for match in matches),
-    ]
+def _next_step(finding: dict[str, Any], row: dict[str, Any]) -> str:
+    ordinal = finding["source_ref"].split(":")[1]
+    label = (
+        _display_name(row.get("sender")) or _without_addresses(row.get("subject"), 120) or "Email"
+    )
+    actions = [f"[Draft reply](#one-mail-reply-{ordinal})"]
+    if finding["category"] in {"action_items", "payments_due"}:
+        actions.append(f"[Add to tasks](#one-mail-todo-{ordinal})")
+    return f"- {_safe_link_label(label)}: {' · '.join(actions)}"
+
+
+def _when(finding: dict[str, Any]) -> datetime:
+    value = finding.get("due_at") or finding.get("event_at")
+    try:
+        moment = datetime.fromisoformat(value) if isinstance(value, str) else _NO_DATE
+    except ValueError:
+        return _NO_DATE
+    return moment if moment.tzinfo else moment.replace(tzinfo=datetime_timezone.utc)
 
 
 def _answer_text(
@@ -285,27 +290,52 @@ def _answer_text(
     unnamed: int,
     by_ref: dict[str, dict[str, Any]],
 ) -> str:
-    open_count = sum(1 for item in findings if item.get("state") not in {"completed", "cancelled"})
+    """Brief order: Priorities (ranked), Next steps, the rest, then coverage."""
+    open_items = sorted(
+        (item for item in findings if item.get("state") not in _CLOSED_STATES),
+        key=lambda item: (_PRIORITY.index(item["category"]), _when(item)),
+    )
+    closed = [item for item in findings if item.get("state") in _CLOSED_STATES]
     assessed = int(coverage.get("assessed") or 0)
-    if open_count:
-        lead = (
-            f"{open_count} item needs your attention across {assessed} recent emails."
-            if open_count == 1
-            else f"{open_count} items need your attention across {assessed} recent emails."
-        )
+    if open_items:
+        noun = "item needs" if len(open_items) == 1 else "items need"
+        lead = f"{len(open_items)} {noun} your attention across {assessed} recent emails."
     elif failed:
         lead = f"Checked {assessed} recent emails; nothing open stood out in the checks that completed."
     else:
         lead = f"Nothing urgent needs your attention across {assessed} recent emails."
     sections: list[str] = [lead]
-    for category in requested:
-        block = _category_lines(category, failed, findings, by_ref)
-        if block:
-            sections.append("\n".join(block))
+    if open_items:
+        ranked = (
+            f"{rank}. {_finding_line(item, by_ref.get(item['source_ref'], {}))}"
+            for rank, item in enumerate(open_items, 1)
+        )
+        steps = (_next_step(item, by_ref.get(item["source_ref"], {})) for item in open_items)
+        sections.append("\n".join(["**Priorities**", *ranked]))
+        sections.append("\n".join(["**Next steps**", *steps]))
+    rest: list[str] = []
+    if closed:
+        rest.append(
+            "\n".join(
+                [
+                    "**Already handled**",
+                    *(
+                        f"- {_finding_line(item, by_ref.get(item['source_ref'], {}))}"
+                        for item in closed
+                    ),
+                ]
+            )
+        )
+    rest.extend(
+        f"Couldn't finish checking {CATEGORY_LABELS[category][3]}."
+        for category in requested
+        if category in failed
+    )
     if not findings:
         sender_line = _sender_line(senders, unnamed)
         if sender_line is not None:
-            sections.append(sender_line)
+            rest.append(sender_line)
+    sections.extend(rest)
     notes: list[str] = []
     if coverage.get("matches_beyond_page") or coverage.get("items_omitted"):
         notes.append(
@@ -316,6 +346,12 @@ def _answer_text(
     if notes:
         sections.append(" ".join(notes))
     return "\n\n".join(sections)
+
+
+def read_sender_summary(rows: list[dict[str, Any]]) -> str | None:
+    """Who wrote the mail read, by display name only, for a partial answer."""
+    senders, unnamed = _senders(rows)
+    return _sender_line(senders, unnamed)
 
 
 def _brief_item(finding: dict[str, Any], row: dict[str, Any]) -> MailBriefItem:
@@ -450,4 +486,5 @@ __all__ = [
     "MailBriefSender",
     "mail_analysis_outcome",
     "normalize_mail_analysis_answer",
+    "read_sender_summary",
 ]

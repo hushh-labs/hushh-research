@@ -906,6 +906,7 @@ def _one_runtime_instruction(context: Any, *, is_live_audio: bool = False) -> st
     try:
         from hushh_mcp.agents.calendar.read_projection import turn_clock
         from hushh_mcp.one_adk.goal_plan_proposal import goal_conversation_instruction
+        from hushh_mcp.one_adk.pod_schedule_proposal import schedule_review_instruction
 
         invocation_ctx = getattr(context, "_invocation_context", None)
         invocation_id = str(getattr(context, "invocation_id", "") or "").strip()
@@ -925,6 +926,7 @@ def _one_runtime_instruction(context: Any, *, is_live_audio: bool = False) -> st
             rendered = (
                 static_prefix
                 + (goal_conversation_instruction(state_getter) if not is_live_audio else "")
+                + (schedule_review_instruction(state_getter) if not is_live_audio else "")
                 + follow_up_instruction(state_getter)
                 + reaction_instruction(state_getter)
             )
@@ -936,6 +938,7 @@ def _one_runtime_instruction(context: Any, *, is_live_audio: bool = False) -> st
             _compose_one_runtime_instruction(context, is_live_audio=is_live_audio)
             + str(turn_clock(context))
             + (goal_conversation_instruction(state_getter) if not is_live_audio else "")
+            + (schedule_review_instruction(state_getter) if not is_live_audio else "")
             + follow_up_instruction(state_getter)
             + reaction_instruction(state_getter)
         )
@@ -1281,6 +1284,39 @@ _RECEIPT_FUNCTIONS_STEP = (
 )
 
 
+_PRIVATE_AGENT_CONNECTIONS_STEP = (
+    "Nothing was read. In this private agent, read connections now with list_my_connections "
+    "(who the owner is connected with, with a count) and list_pending_connection_requests "
+    "(direction incoming or outgoing). Changes use the connect.* app actions with the owner's "
+    "confirmation. Answer only from those results."
+)
+
+
+def _private_agent_connections_handoff(
+    availability_payload: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Name the owner-feed reads when Nav's Connections child cannot run in a private agent.
+
+    The child is declared hub-only in POD_SPECIALIST_EXECUTION, so the pod's Nav
+    refuses it before reading anything. Returning that refusal left One with no
+    connection information at all. This is a deployment fact, not a reading of
+    the request: the declaration alone decides, and the owner-feed tools keep
+    their own owner admission.
+    """
+    from hushh_mcp.services.pod_specialist_runtime import POD_SPECIALIST_EXECUTION
+
+    declared = POD_SPECIALIST_EXECUTION.get("agent_connections") or {}
+    if declared.get("executes_in_pod") is not False:
+        return None
+    return {
+        "status": "use_direct_tool",
+        "reason": "connections_read_in_private_agent",
+        "availability": availability_payload,
+        "message": _PRIVATE_AGENT_CONNECTIONS_STEP,
+        "is_complete": False,
+    }
+
+
 async def _specialist_turn(
     agent_id: str,
     request: str,
@@ -1379,6 +1415,10 @@ async def _specialist_turn(
             "availability": availability_payload,
             "message": f"{specialist_label(agent_id)} is not available for that request right now.",
         }
+    if pod_mode() and availability_agent_id == "agent_connections":
+        direct = _private_agent_connections_handoff(availability_payload)
+        if direct is not None:
+            return direct
     task = await _task_from_context(
         tool_context, request, agent_id=agent_id, specialist_target=specialist_target
     )
@@ -1946,6 +1986,49 @@ async def open_gmail_information_request_reply(
     }
 
 
+# Failures that leave streamed Email text worth keeping: the specialist ran
+# and stopped for an operational reason, not a changed owner or source.
+_EMAIL_PARTIAL_STATUSES = frozenset({"unavailable", "runtime_unavailable"})
+_EMAIL_PARTIAL_NOTE = (
+    "I could not finish reading your mail, so this covers only part of it. "
+    "Ask me to continue and I will pick up from here."
+)
+
+
+def _partial_email_answer(
+    preview: str, result: dict[str, Any], tool_context: ToolContext
+) -> dict[str, Any]:
+    """Finish an interrupted Email stream as a partial answer with one coverage line."""
+    from hushh_mcp.adk_bridge.contract import SpecialistReadResult
+    from hushh_mcp.services.email_chat_service import _UNAVAILABLE_MESSAGE
+
+    failure = str(result.get("text") or "").strip()
+    # The specialist's own account (an unknown Gmail change, a deadline) is
+    # kept; the generic binding failure says nothing about coverage.
+    tail = (
+        failure
+        if result.get("status") == "unavailable" and failure and failure != _UNAVAILABLE_MESSAGE
+        else _EMAIL_PARTIAL_NOTE
+    )
+    coverage = tool_context.state.get("temp:hussh:email_read_coverage") is True
+    structured = SpecialistReadResult(
+        connector="mail",
+        status="ok",
+        truncated=True,
+        truncation_reasons=["source_limit"] if coverage else [],
+    ).model_dump(mode="json")
+    kept = {
+        key: result[key] for key in ("availability", "dependency", "performance") if key in result
+    }
+    return {
+        **kept,
+        "status": "ok",
+        "text": f"{preview.rstrip()}\n\n{tail}",
+        "is_complete": True,
+        "structured": structured,
+    }
+
+
 async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, Any]:
     """Read, search, summarize or triage the owner's Gmail.
 
@@ -1998,7 +2081,11 @@ async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, 
             or not str(result.get("text") or "").startswith("".join(handoff.preview))
         )
     ):
-        raise ValueError("Email stream did not complete its published answer")
+        # The person already sees streamed text. An operational failure keeps
+        # it as a partial answer; an authority or integrity failure still stops.
+        if result.get("status") not in _EMAIL_PARTIAL_STATUSES:
+            raise ValueError("Email stream did not complete its published answer")
+        result = _partial_email_answer("".join(handoff.preview), result, tool_context)
     if (
         invocation is not None
         and handoff is not None

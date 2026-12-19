@@ -20,7 +20,7 @@ import { SaveLocationModal } from "@/components/one-location/onboarding/save-loc
 import type { PickedLocation } from "@/components/one-location/onboarding/location-picker-map";
 import { LocationPermissionRecoveryCard } from "./location-permission-recovery-card";
 import { SectionLabel } from "@/components/app-ui/typography";
-import { isLocationPermissionDeniedError } from "@/lib/one-location/location-readiness";
+import { FRESH_FIX_MAX_AGE_MS, isLocationPermissionDeniedError, isUsableFixAge } from "@/lib/one-location/location-readiness";
 import { GOOGLE_MAPS_RENDERER_CONSENT_VERSION } from "@/lib/one-location/map-renderer-consent";
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
 import { useAuth } from "@/lib/firebase/auth-context";
@@ -451,11 +451,14 @@ export function SavedLocationsSection({
       // Settings -> Add place opens immediately instead of hanging on a fresh
       // desktop GPS timeout (Report 3 Fix #10 / #12). When no fix is held yet,
       // capture cleanly with fast network fallback and full denial detection.
+      // A place is saved where the person stands now, so only a fix no older
+      // than the "fresh" bound may stand in for a capture (#11252).
       const busState = LocationBus.getState();
       const alreadyCaptured: PlainLocationPoint | null =
         readOneLocationControlState(userId).selfPreviewEnabled &&
         busState.permission !== "denied" &&
-        busState.snapshot
+        busState.snapshot &&
+        isUsableFixAge(busState.snapshot.capturedAt, FRESH_FIX_MAX_AGE_MS)
           ? {
               latitude: busState.snapshot.latitude,
               longitude: busState.snapshot.longitude,
