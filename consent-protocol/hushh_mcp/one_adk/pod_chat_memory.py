@@ -210,8 +210,20 @@ class PodChatMemory(BaseMemoryService):
                     logger.warning("pod_chat.wiki_digest_failed kind=%s", type(exc).__name__)
             return digest
 
-        async def classic_digest() -> str:
-            return await _memory_digest(self.service) if self.service is not None else ""
+        async def classic_digest(
+            wiki_hot_read: asyncio.Task[str], migration_read: asyncio.Task[str]
+        ) -> str | None:
+            """The classic digest, read only when the turn will use it.
+
+            A primary Personal Wiki with a hot digest replaces it, so it waits
+            for those two reads and is never fetched just to be dropped. With
+            no hot digest it starts as soon as that read returns.
+            """
+            if self.service is None:
+                return None
+            if await wiki_hot_read and is_wiki_serving_primary(await migration_read):
+                return None
+            return await _memory_digest(self.service)
 
         await self.context.require_access()
         if self.service is not None:
@@ -222,10 +234,10 @@ class PodChatMemory(BaseMemoryService):
                 provider=provider,
                 model_id=model_id,
             )
-        # Four independent owner reads, each a storage round trip or more. Run
-        # together, the turn waits for the slowest instead of their sum (Dev
-        # 2026-12-18: this phase took 1,975 ms in sequence). The digests fail
-        # closed to empty; a session read failure cancels the rest.
+        # Owner reads, each a storage round trip or more, run together: the turn
+        # waits for the slowest instead of their sum (Dev 2026-12-18: 1,975 ms in
+        # sequence). The digests fail closed to empty; a session read failure
+        # cancels the rest.
         try:
             async with asyncio.TaskGroup() as reads:
                 previous_read = reads.create_task(
@@ -237,7 +249,7 @@ class PodChatMemory(BaseMemoryService):
                 )
                 wiki_hot_read = reads.create_task(wiki_hot_digest())
                 migration_read = reads.create_task(read_pod_wiki_migration_state(self.wiki_library))
-                classic_read = reads.create_task(classic_digest())
+                classic_read = reads.create_task(classic_digest(wiki_hot_read, migration_read))
         except BaseExceptionGroup as failed:
             # Keep the caller's contract: the original refusal, never a group.
             error = failed.exceptions[0]
@@ -245,11 +257,11 @@ class PodChatMemory(BaseMemoryService):
         previous = previous_read.result()
         self._prior_event_ids = {event.id for event in previous.events} if previous else set()
         wiki_hot = wiki_hot_read.result()
-        suppress_classic = bool(wiki_hot) and is_wiki_serving_primary(migration_read.result())
+        classic = classic_read.result()
 
-        if self.service is not None and not suppress_classic:
+        if classic is not None:
             input.state[STATE_MEMORY_AVAILABLE] = True
-            input.state[STATE_MEMORY_DIGEST] = classic_read.result()
+            input.state[STATE_MEMORY_DIGEST] = classic
         else:
             input.state[STATE_MEMORY_AVAILABLE] = False
             input.state[STATE_MEMORY_DIGEST] = ""
