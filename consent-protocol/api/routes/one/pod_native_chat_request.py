@@ -43,6 +43,7 @@ ForwardedKey = Literal[
     "consentContinuation",
     "financeShare",
     "feedAttention",
+    "singleMemory",
 ]
 RunIdentity = Annotated[str, Field(min_length=1, max_length=128)]
 

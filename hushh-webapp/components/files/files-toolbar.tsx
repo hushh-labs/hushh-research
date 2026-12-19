@@ -187,10 +187,9 @@ export function FilesToolbar({
             <Plus className="size-4" />
           </Button>
           <Button
-            size="flow"
+            size="prominent"
             disabled={trash || loading || locked || blocked}
             onClick={onUpload}
-            className="rounded-full px-4"
           >
             <Upload className="size-3.5" />
             Upload

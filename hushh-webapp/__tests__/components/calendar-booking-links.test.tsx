@@ -25,6 +25,12 @@ import { ApiService } from "@/lib/services/api-service";
 import { ownerRequest } from "@/lib/services/calendar-booking-links";
 import type { GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
 const fetchMock = vi.fn();
+/** Body of the latest write. A background GET refresh can land after it and has no body. */
+function lastJsonBody(): Record<string, unknown> {
+  const call = fetchMock.mock.calls.filter(([, init]) => typeof init?.body === "string").at(-1);
+  if (!call) throw new Error("no request with a JSON body was sent");
+  return JSON.parse(call[1].body as string) as Record<string, unknown>;
+}
 const writeText = vi.fn();
 const event = {
   is_active: true,
@@ -198,7 +204,7 @@ it("a time that was just taken says so calmly and offers the nearest openings in
   expect(offered).toHaveLength(2);
   fireEvent.click(offered[0]!);
   await screen.findByText(/Held for 10 minutes/);
-  expect(JSON.parse(fetchMock.mock.calls.at(-1)![1].body)).toMatchObject({ action: "hold", start_at: second.start_at });
+  expect(lastJsonBody()).toMatchObject({ action: "hold", start_at: second.start_at });
   expect(screen.queryByText("That time was just taken.")).toBeNull();
 });
 
@@ -694,7 +700,7 @@ it.each(["Calendar dialog", "chat review"])(
       undefined,
       "serving-pod",
     );
-    const lastRequest = JSON.parse(fetchMock.mock.calls.at(-1)![1].body);
+    const lastRequest = lastJsonBody();
     expect(lastRequest).toMatchObject({ action: "confirm", id: "review", private_capability: "owner-issued" });
     expect(fetchMock.mock.calls.at(-2)![1].body).not.toContain("owner-issued");
   },
