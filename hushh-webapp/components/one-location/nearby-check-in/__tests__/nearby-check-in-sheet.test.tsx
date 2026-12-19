@@ -2347,6 +2347,11 @@ describe("NearbyCheckInSheet", () => {
       // a position here would be worse than the error.
       await screen.findByTestId("nearby-location-fallback");
       expect(screen.getByText("Still finding you")).toBeInTheDocument();
+      // Plain, truthful copy with a way forward; no promise that it will pass (#11252).
+      const fallback = screen.getByTestId("nearby-location-fallback");
+      expect(fallback).not.toHaveTextContent(/usually momentary|in a second/i);
+      expect(fallback).toHaveTextContent("Couldn't get your location. Check that Location is on, then tap Try again.");
+      expect(within(fallback).getByRole("button", { name: "Try again" })).toBeEnabled();
     });
 
     it("reads the carried-over fix for the account that asked for it", async () => {
