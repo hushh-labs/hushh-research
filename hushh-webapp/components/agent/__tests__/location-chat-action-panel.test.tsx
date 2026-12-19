@@ -491,7 +491,7 @@ test("a typed SOS confirmation uses the reviewed roster and reports the actual d
   expect(sendChatSos).not.toHaveBeenCalled();
   const noteInput = screen.getByRole("textbox", { name: "SMS alert note" });
   expect(noteInput).toHaveValue("Meet at the entrance");
-  fireEvent.click(screen.getByRole("button", { name: "Send SMS alert" }));
+  fireEvent.click(screen.getByRole("button", { name: "Send Save My Soul alert" }));
   await waitFor(() => expect(sendChatSos).toHaveBeenCalledTimes(1));
   expect(sendChatSos).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ownerId: "owner", review, note: "Meet at the entrance" }));
   await waitFor(() => expect(transcript).toHaveBeenLastCalledWith("review", expect.stringContaining("delivery unknown: Priya")));
