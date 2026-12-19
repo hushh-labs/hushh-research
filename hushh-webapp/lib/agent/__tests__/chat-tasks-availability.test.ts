@@ -34,7 +34,7 @@ describe("Chat task release boundaries", () => {
     vi.stubGlobal("window", { location: new URL(origin) });
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", environment);
     vi.stubEnv("NEXT_PUBLIC_ONE_CHAT_TASKS_ENABLED", undefined);
-    expect(chatTasksAvailable()).toBe(enabled);
+    expect(chatTasksAvailable()).toBe(false);
     vi.stubEnv("NEXT_PUBLIC_ONE_CHAT_TASKS_ENABLED", "1");
     expect(chatTasksAvailable()).toBe(enabled);
     vi.stubEnv("NEXT_PUBLIC_ONE_CHAT_TASKS_ENABLED", "0");

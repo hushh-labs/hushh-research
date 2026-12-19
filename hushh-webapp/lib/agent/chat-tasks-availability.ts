@@ -7,8 +7,10 @@ import domains from "@/lib/vault/passkey-domain-aliases.json";
 // The same web image can serve the dark and public production origins.
 // The Pod independently authorizes every task command.
 export function chatTasksAvailable(): boolean {
+  // Cross-chat delegation stays opt-in so consumer composer "+" menus stay focused
+  // on attachments rather than colliding with Personal Goals & Tasks.
   const flag = process.env.NEXT_PUBLIC_ONE_CHAT_TASKS_ENABLED;
-  if (flag !== undefined && flag !== "1") return false;
+  if (flag !== "1") return false;
   const environment = resolveAppEnvironment();
   if (typeof window === "undefined") return false;
   const { hostname, origin } = window.location;

@@ -102,10 +102,10 @@ describe("MemoryPagesPanel", () => {
     expect(sheet.querySelector("[data-focus-line]")).toHaveTextContent("Runs daily in Pune");
   });
 
-  it("opens the Edit memory chat", async () => {
+  it("opens the Update with One memory sheet", async () => {
     panel();
     await screen.findByTestId("memory-page-health");
-    fireEvent.click(screen.getByRole("button", { name: "Edit memory" }));
+    fireEvent.click(screen.getByRole("button", { name: "Update with One" }));
     expect(await screen.findByTestId("edit-memory-sheet")).toHaveTextContent("What should I change?");
   });
 
