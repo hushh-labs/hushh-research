@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Search } from "@/components/icons";
 import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
+import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import {
   AppPageContentRegion,
