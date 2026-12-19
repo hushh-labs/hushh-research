@@ -6,6 +6,7 @@ import {
   mergeSosGrantIds,
   reconcileSosIncident,
   saveSosIncident,
+  sosAlertSentMessage,
   type SosIncident,
 } from "@/lib/one-location/sos-incident";
 
@@ -167,5 +168,20 @@ describe("mergeSosGrantIds", () => {
       "local-only",
       "g1",
     ]);
+  });
+});
+
+describe("sosAlertSentMessage (#11252)", () => {
+  it("names who was alerted", () => {
+    expect(sosAlertSentMessage(["Maya"])).toBe("SMS alert sent to Maya.");
+    expect(sosAlertSentMessage(["Maya", " Ravi "])).toBe("SMS alert sent to Maya and Ravi.");
+    expect(sosAlertSentMessage(["Maya", "Ravi", "Ann"], { lastKnown: true }))
+      .toBe("SMS alert sent to Maya, Ravi, and Ann with your last known location.");
+  });
+
+  it("never invents a name when none is known (negative control)", () => {
+    expect(sosAlertSentMessage([])).toBe("SMS alert sent.");
+    expect(sosAlertSentMessage(["", "  "], { lastKnown: true }))
+      .toBe("SMS alert sent with your last known location.");
   });
 });
