@@ -1,10 +1,9 @@
 """Agent sandbox memory is chosen per environment inside the reconcile script.
 
-Deploy to Dev and Deploy to UAT run scripts/deploy/reconcile-sandbox-cluster.sh
-from main, so a limit set on a feature branch would be reverted by the next
-deploy. The script therefore picks the limit by environment: Dev and UAT 6Gi
-(UAT agents peaked at 4.48 GB over 72 h on 2026-12-18), production 4Gi until
-its capacity check at the 23 Dec go or no-go.
+Deploy to Dev, Deploy to UAT, and Deploy to Production run
+scripts/deploy/reconcile-sandbox-cluster.sh so a limit set on a feature branch
+cannot drift across environments. Dev, UAT, and Production all reserve 6Gi
+(UAT agents peaked at 4.48 GB over 72 h on 2026-12-18, above the old 4Gi limit).
 """
 
 from __future__ import annotations
@@ -19,7 +18,7 @@ SCRIPT = REPO_ROOT / "scripts/deploy/reconcile-sandbox-cluster.sh"
 def test_sandbox_memory_is_environment_scoped() -> None:
     script = SCRIPT.read_text(encoding="utf-8")
     scoped = dict(re.findall(r'DEPLOY_ENV="(\w+)"\n\s+DEFAULT_SANDBOX_MEMORY="(\S+)"', script))
-    assert scoped == {"dev": "6Gi", "uat": "6Gi", "production": "4Gi"}
+    assert scoped == {"dev": "6Gi", "uat": "6Gi", "production": "6Gi"}
 
 
 def test_warm_pool_uses_the_scoped_limit() -> None:
