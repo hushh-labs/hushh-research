@@ -126,3 +126,18 @@ it("keeps a confirmed message removal private when an older preview read resolve
   expect(result.current.items[0]?.latestMessage).toBeNull();
   expect(result.current.items[0]?.latestMessageRemoval?.messageId).toBe("removed");
 });
+
+it("renders warm cached filter collections immediately when switching tabs", async () => {
+  ports.list.mockResolvedValueOnce(page("unread-1")).mockResolvedValueOnce(page("fav-1"));
+  const { result, rerender } = renderHook(
+    ({ filter }: { filter: "unread" | "favorites" }) => useFilteredMessageInbox({ ...props, filter }),
+    { initialProps: { filter: "unread" } },
+  );
+  await waitFor(() => expect(result.current.items.map(row => row.id)).toEqual(["unread-1"]));
+  rerender({ filter: "favorites" });
+  await waitFor(() => expect(result.current.items.map(row => row.id)).toEqual(["fav-1"]));
+  ports.list.mockReturnValueOnce(new Promise(() => {}));
+  rerender({ filter: "unread" });
+  expect(result.current.hydrated).toBe(true);
+  expect(result.current.items.map(row => row.id)).toEqual(["unread-1"]);
+});
