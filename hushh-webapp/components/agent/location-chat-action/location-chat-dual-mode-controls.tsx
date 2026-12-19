@@ -13,6 +13,7 @@ import {
 import type { MainLocationTarget } from "@/lib/agent/main-chat-location";
 import { stripUniqueMaskedPhone } from "@/lib/agent/main-chat-location-conversation";
 import { formatLocationDurationLabel } from "@/lib/one-location/duration-copy";
+import { isShareableLocationCircle } from "@/lib/one-location/system-circles";
 import type { OneLocationCircleSummary, OneLocationRecipient } from "@/lib/one-location/types";
 import { cn } from "@/lib/utils";
 
@@ -143,15 +144,19 @@ export function DualModeShareChooser({
     return eligiblePeople.filter((item) => item.displayName.toLowerCase().includes(needle));
   }, [eligiblePeople, query]);
 
+  const shareableCircles = useMemo(
+    () => (directory?.circles ?? []).filter((circle) => isShareableLocationCircle(circle)),
+    [directory?.circles],
+  );
+
   const circles = useMemo(() => {
-    const raw = directory?.circles ?? [];
     const needle = query.trim().toLowerCase();
-    if (!needle) return raw;
-    return raw.filter((circle) => circle.name.toLowerCase().includes(needle));
-  }, [directory?.circles, query]);
+    if (!needle) return shareableCircles;
+    return shareableCircles.filter((circle) => circle.name.toLowerCase().includes(needle));
+  }, [shareableCircles, query]);
 
   const peopleCount = directory ? eligiblePeople.length : undefined;
-  const circlesCount = directory?.circles.length;
+  const circlesCount = directory ? shareableCircles.length : undefined;
 
   return renderInHost(
     <div

@@ -253,3 +253,19 @@ def test_checkin_history_summary_ignores_expired_nearby_presence(
     assert summary["activeCheckIn"] is None
     assert summary["totalCount"] == 0
     assert summary["entries"] == []
+
+
+def test_peer_unavailable_uses_circle_aware_message_for_circle_errors() -> None:
+    """Circle eligibility 403 errors must never call a Circle a 'person'."""
+    from hushh_mcp.services.location_chat_plans import _peer_unavailable
+
+    person_err = _peer_unavailable()
+    assert person_err.status_code == 403
+    assert person_err.code == "LOCATION_RECIPIENT_NOT_CONNECTED"
+    assert "person" in person_err.message.lower()
+
+    circle_err = _peer_unavailable(for_circle=True)
+    assert circle_err.status_code == 403
+    assert circle_err.code == "LOCATION_RECIPIENT_NOT_CONNECTED"
+    assert "circle" in circle_err.message.lower()
+    assert "person" not in circle_err.message.lower()

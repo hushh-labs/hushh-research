@@ -397,7 +397,8 @@ function NearbyReview({ token, onBack, onChanged, onFinished, onConversationText
 }) {
   const [places, setPlaces] = useState<OneLocationNearbyPlaceSuggestion[]>([]);
   const [point, setPoint] = useState<PlainLocationPoint | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [discovering, setDiscovering] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [checkedInName, setCheckedInName] = useState<string | null>(null);
   const [existingExpiresAt, setExistingExpiresAt] = useState<string | null>(null);
   const [switchingVenue, setSwitchingVenue] = useState(false);
@@ -410,7 +411,7 @@ function NearbyReview({ token, onBack, onChanged, onFinished, onConversationText
   useEffect(() => {
     if (!isOneLocationNearbyCheckInAvailable()) return;
     let active = true;
-    setLoading(true);
+    setDiscovering(true);
     setError(undefined);
     setPermissionIssue(null);
     void (async () => {
@@ -430,7 +431,7 @@ function NearbyReview({ token, onBack, onChanged, onFinished, onConversationText
         ) {
           setCheckedInName(livePresence.placeLabel?.trim() || "Nearby venue");
           setExistingExpiresAt(livePresence.expiresAt ?? null);
-          setLoading(false);
+          setDiscovering(false);
           return;
         }
         const { point: measured } = await captureChatLocation();
@@ -456,7 +457,7 @@ function NearbyReview({ token, onBack, onChanged, onFinished, onConversationText
               : "Couldn’t load nearby venues right now.",
         );
       } finally {
-        if (active) setLoading(false);
+        if (active) setDiscovering(false);
       }
     })();
     return () => { active = false; };
@@ -549,16 +550,16 @@ function NearbyReview({ token, onBack, onChanged, onFinished, onConversationText
     } : {
       phase: "result",
       title: "Nearby check-in",
-      description: loading
+      description: discovering
         ? "Finding real nearby venues from your current position…"
         : "No nearby venues matched your current position. You can open Check-in to search manually.",
       actions: [{ id: "cancel", label: "Close" }],
       error,
-    }} busy={loading} onDismiss={onBack} onRecover={(action) => { if (action === "cancel") onBack(); }} onConfirm={async ({ choiceId }, event) => {
-      if (!event.nativeEvent.isTrusted || !point) return;
+    }} busy={submitting} onDismiss={places.length ? onBack : undefined} onRecover={(action) => { if (action === "cancel") onBack(); }} onConfirm={async ({ choiceId }, event) => {
+      if (!event.nativeEvent.isTrusted || !point || submitting) return;
       const venue = places[Number(choiceId)];
       if (!venue?.placeId) return;
-      setLoading(true);
+      setSubmitting(true);
       setError(undefined);
       try {
         await OneLocationService.checkInNearby({
@@ -578,7 +579,7 @@ function NearbyReview({ token, onBack, onChanged, onFinished, onConversationText
       } catch (caught) {
         setError(caught instanceof Error ? caught.message : "Couldn’t complete nearby check-in.");
       } finally {
-        setLoading(false);
+        setSubmitting(false);
       }
     }} map={<Button asChild size="sm" variant="outline"><Link href={ROUTES.ONE_LOCATION_CHECK_IN} prefetch={false}>Open check-in</Link></Button>} />
     <LocationChatPermissionRecovery issue={permissionIssue} />
