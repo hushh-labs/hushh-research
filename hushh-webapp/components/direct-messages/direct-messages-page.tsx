@@ -169,7 +169,7 @@ import styles from "./direct-messages-page.module.css";
 import { MessageDeliveryStatus } from "./message-delivery-status";
 import { connectionChoiceDetails } from "@/lib/direct-messages/connection-choice-details";
 import quietStyles from "./messages-quiet-action.module.css";
-import { DirectMessageSharedContent, MessageSearchText, directMessagePlainText } from "./direct-message-shared-content";
+import { DirectMessageSharedContent, MessageSearchText, directMessagePlainText, directMessageReadableLabel } from "./direct-message-shared-content";
 import { messageSearchHasMatch } from "@/lib/direct-messages/message-search";
 import { DirectMessageSharedLedgerProvider } from "./direct-message-shared-ledger-context";
 import {
@@ -1613,9 +1613,9 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const messageSearchMatches = normalizedMessageSearch
     ? admittedMessages.filter(message => !message.deletedForEveryoneAt &&
       [
-        directMessagePlainText(message.content) ?? (isWalletCardShare(message.content) ? null : walletMessagePreview(message.content)),
+        directMessagePlainText(message.content) ?? directMessageReadableLabel(message.content),
         message.replyTo && !message.replyTo.deletedForEveryoneAt
-          ? (directMessagePlainText(message.replyTo.content) ?? (isWalletCardShare(message.replyTo.content) ? null : walletMessagePreview(message.replyTo.content)))
+          ? (directMessagePlainText(message.replyTo.content) ?? directMessageReadableLabel(message.replyTo.content))
           : null,
       ].some(text => text !== null && messageSearchHasMatch(text, normalizedMessageSearch)))
     : [];
@@ -2234,7 +2234,9 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   }, [jumpTarget, messages, messageSearchQuery]);
 
   const copyMessageText = async (message: DirectMessage) => {
-    const text = directMessagePlainText(message.content);
+    const text =
+      directMessagePlainText(message.content) ??
+      directMessageReadableLabel(message.content);
     const opening = messageMenuOpening.current;
     if (!text?.trim() || !isCurrentRead || pendingSelection || blockingLayer || !opening ||
         opening.generation !== operationGeneration.current || opening.messageId !== message.id) return;
@@ -2242,7 +2244,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     const selection = selectionRef.current;
     const isCurrent = () => copyAdmission.current && generation === operationGeneration.current && selection === selectionRef.current &&
       readAdmission.current.ownerId === userId && readAdmission.current.lane === "people" &&
-      messagesRef.current.some(current => current.id === message.id && current.content === text && !current.deletedForEveryoneAt);
+      messagesRef.current.some(current => current.id === message.id && current.content === message.content && !current.deletedForEveryoneAt);
     const copied = await copyToClipboard(text, isCurrent);
     if (isCurrent()) {
       if (copied) morphyToast.success("Copied.");
@@ -3355,18 +3357,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                         Reply
                                       </DropdownMenuItem>
                                     ) : null}
-                                    {openMessageMenu === message.id && !message.deletedForEveryoneAt && !isWalletCardShare(message.content) && (directMessagePlainText(message.content)?.trim() || walletMessagePreview(message.content)?.trim()) ? (
-                                      <DropdownMenuItem className="min-h-11" data-voice-control-id="messages-people-copy-text" onSelect={() => {
-                                        const textToCopy = directMessagePlainText(message.content)?.trim() || walletMessagePreview(message.content)?.trim() || "";
-                                        if (directMessagePlainText(message.content)?.trim()) {
-                                          void copyMessageText(message);
-                                        } else if (textToCopy && typeof navigator !== "undefined" && navigator.clipboard) {
-                                          void navigator.clipboard.writeText(textToCopy).then(
-                                            () => toast.success("Copied"),
-                                            () => toast.error("Could not copy text"),
-                                          );
-                                        }
-                                      }}>
+                                    {openMessageMenu === message.id && !message.deletedForEveryoneAt && (directMessagePlainText(message.content)?.trim() || directMessageReadableLabel(message.content)) ? (
+                                      <DropdownMenuItem className="min-h-11" data-voice-control-id="messages-people-copy-text" onSelect={() => { void copyMessageText(message); }}>
                                         <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                                         Copy text
                                       </DropdownMenuItem>
@@ -3584,7 +3576,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                 const targetRef = thread.peerPersonRef ?? requestedPersonRef;
                                 if (!targetRef) return;
                                 router.push(
-                                  `${ROUTES.ONE_LOCATION}?person=${encodeURIComponent(targetRef)}&action=request&from=${encodeURIComponent(ROUTES.ONE_MESSAGES)}`,
+                                  `${ROUTES.ONE_LOCATION}?action=ask&person=${encodeURIComponent(targetRef)}&from=${encodeURIComponent(ROUTES.ONE_MESSAGES)}`,
                                 );
                               }}
                             >

@@ -83,6 +83,8 @@ export interface AnswerRequestCardProps {
 type RefreshLease = { pending: boolean; current: () => boolean; before: string | null };
 
 type CachedAnswerCardSnapshot = {
+  authGeneration: number | null;
+  vaultEpoch: number;
   state: AnswerRequestState;
   pending: PendingAnswerRequest | null;
   payment: AnswerPaymentView | null;
@@ -94,20 +96,55 @@ type CachedAnswerCardSnapshot = {
 const ANSWER_CARD_MEMORY_CACHE = new Map<string, CachedAnswerCardSnapshot>();
 const MAX_ANSWER_CARD_CACHE = 60;
 
+function currentAnswerCardSession(): { authGeneration: number | null; vaultEpoch: number } {
+  return {
+    authGeneration: getAuthSessionGeneration(),
+    vaultEpoch: snapshotVaultSessionEpoch(),
+  };
+}
+
+function pruneStaleAnswerCardCache(session: { authGeneration: number | null; vaultEpoch: number }): void {
+  for (const [key, entry] of ANSWER_CARD_MEMORY_CACHE.entries()) {
+    if (
+      entry.authGeneration !== session.authGeneration ||
+      entry.vaultEpoch !== session.vaultEpoch
+    ) {
+      ANSWER_CARD_MEMORY_CACHE.delete(key);
+    }
+  }
+}
+
+function answerCardCacheKey(
+  identity: string,
+  session: { authGeneration: number | null; vaultEpoch: number },
+): string {
+  return `${session.authGeneration ?? "none"}:${session.vaultEpoch}:${identity}`;
+}
+
 export function clearAnswerRequestCardCache(): void {
   ANSWER_CARD_MEMORY_CACHE.clear();
 }
 
-function readCachedAnswerCard(key: string): CachedAnswerCardSnapshot | null {
-  return ANSWER_CARD_MEMORY_CACHE.get(key) ?? null;
+function readCachedAnswerCard(identity: string): CachedAnswerCardSnapshot | null {
+  const session = currentAnswerCardSession();
+  pruneStaleAnswerCardCache(session);
+  if (session.authGeneration === null) return null;
+  return ANSWER_CARD_MEMORY_CACHE.get(answerCardCacheKey(identity, session)) ?? null;
 }
 
-function writeCachedAnswerCard(key: string, snapshot: CachedAnswerCardSnapshot): void {
+function writeCachedAnswerCard(
+  identity: string,
+  snapshot: Omit<CachedAnswerCardSnapshot, "authGeneration" | "vaultEpoch">,
+): void {
+  const session = currentAnswerCardSession();
+  pruneStaleAnswerCardCache(session);
+  if (session.authGeneration === null) return;
+  const key = answerCardCacheKey(identity, session);
   if (ANSWER_CARD_MEMORY_CACHE.size >= MAX_ANSWER_CARD_CACHE && !ANSWER_CARD_MEMORY_CACHE.has(key)) {
     const oldest = ANSWER_CARD_MEMORY_CACHE.keys().next().value;
     if (oldest !== undefined) ANSWER_CARD_MEMORY_CACHE.delete(oldest);
   }
-  ANSWER_CARD_MEMORY_CACHE.set(key, snapshot);
+  ANSWER_CARD_MEMORY_CACHE.set(key, { ...snapshot, ...session });
 }
 
 function formatRequesterStatusBadge(status: string): { label: string; variant: "default" | "secondary" | "destructive" | "outline" } {
@@ -122,6 +159,8 @@ function formatRequesterStatusBadge(status: string): { label: string; variant: "
       return { label: "Expired", variant: "outline" };
     case "revoked":
       return { label: "Ended", variant: "outline" };
+    case "not_found":
+      return { label: "Not found", variant: "outline" };
     case "approved":
       return { label: "Approved", variant: "secondary" };
     case "answering":
@@ -307,9 +346,9 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
         const prevCached = readCachedAnswerCard(cacheKey);
         const nextCancelledAt =
           requestState.requestStatus === "cancelled" || paid?.requestStatus === "cancelled"
-            ? (prevCached?.cancelledAt ?? requestState.revokedAt ?? new Date().toISOString())
+            ? (prevCached?.cancelledAt ?? requestState.revokedAt ?? null)
             : null;
-        if (nextCancelledAt) setCancelledAt(nextCancelledAt);
+        setCancelledAt(nextCancelledAt);
         writeCachedAnswerCard(cacheKey, {
           state: requestState,
           pending: resolvedPending,

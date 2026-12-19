@@ -69,6 +69,19 @@ export function directMessagePlainText(content: string): string | null {
   return content;
 }
 
+/** Human-readable label for non-wallet shared cards so copy/search never leak internal codes. */
+export function directMessageReadableLabel(content: string): string | null {
+  if (isWalletCardShare(content)) return null;
+  if (answerRequestReference(content)) return "Question request";
+  if (infoRequestReference(content)) return "Information request";
+  if (locationShareReference(content)) return "Live location share";
+  if (advisorReviewReference(content)) return "Advisor review";
+  if (financeReference(content)) return "Shared finance access";
+  if (cardRequestReference(content)) return "Card request";
+  if (cardAccessReference(content)) return "Shared card access";
+  return null;
+}
+
 /** React text nodes keep message content inert even when a search contains HTML or regex characters. */
 export function MessageSearchText({ text, query = "", className }: { text: string; query?: string; className?: string }) {
   const ranges = messageSearchRanges(text, query);

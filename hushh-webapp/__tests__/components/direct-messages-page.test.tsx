@@ -2215,6 +2215,57 @@ describe("DirectMessagesPage", () => {
     expect(screen.getByTestId("direct-message-list").querySelector("mark")).toBeNull();
   });
 
+  it("copies and searches readable text for question request cards without exposing internal codes", async () => {
+    const requestId = "11111111-2222-4333-8444-555555555555";
+    const content = `[answer-request:${requestId}]`;
+    mocks.copyClipboard.mockResolvedValue(true);
+    mocks.getConversationMessages.mockResolvedValue({
+      conversation: mocks.conversation,
+      items: [{
+        id: "question-card-1",
+        conversationId: "conversation-1",
+        senderIsViewer: true,
+        content,
+        createdAt: "2026-10-10T10:00:00Z",
+        readAt: null,
+        reactions: [],
+      }],
+      canSend: true,
+      disconnectedNotice: null,
+      nextBefore: null,
+    });
+    renderConnectionThread();
+    await screen.findByTestId(`dm-answer-request-card-${requestId}`);
+    fireEvent.keyDown(screen.getByRole("button", { name: "Message options" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Copy text" }));
+    await waitFor(() => expect(mocks.copyClipboard).toHaveBeenCalledWith("Question request", expect.any(Function)));
+    fireEvent.click(screen.getByRole("button", { name: "Search messages" }));
+    const search = screen.getByRole("searchbox", { name: "Search messages" });
+    fireEvent.change(search, { target: { value: "answer-request" } });
+    expect(screen.getByText("No matches")).toBeVisible();
+    fireEvent.change(search, { target: { value: requestId } });
+    expect(screen.getByText("No matches")).toBeVisible();
+    fireEvent.change(search, { target: { value: "Question request" } });
+    expect(screen.getByText("1 of 1")).toBeVisible();
+  });
+
+  it("routes Ask for location from the attachment menu to the Location ask flow with the peer selected", async () => {
+    mocks.getConversationMessages.mockResolvedValue({
+      conversation: mocks.conversation,
+      items: [visibleMessage],
+      canSend: true,
+      disconnectedNotice: null,
+      nextBefore: null,
+    });
+    renderConnectionThread();
+    await screen.findByText(visibleMessage.content);
+    fireEvent.keyDown(screen.getByRole("button", { name: "Add attachment" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Ask for location" }));
+    expect(mocks.router.push).toHaveBeenCalledWith(
+      `/one/location?action=ask&person=${encodeURIComponent(mocks.conversation.peerPersonRef)}&from=%2Fone%2Fmessages`,
+    );
+  });
+
   it("opens the forward review from an ordinary message", async () => {
     mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [visibleMessage],
       canSend: true, disconnectedNotice: null, nextBefore: null });

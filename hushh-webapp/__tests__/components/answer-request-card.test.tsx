@@ -631,3 +631,56 @@ it("clears stale owner review when a failed inbox refresh finds a cancelled requ
   expect(m.checkout).not.toHaveBeenCalled();
   expect(m.sweep).not.toHaveBeenCalled();
 });
+
+it("clears the Messages card cache after a vault lock even when no card is mounted", async () => {
+  const initial = { role: "requester", requestStatus: "awaiting_owner", question: "Sensitive cached question" };
+  m.state.mockResolvedValueOnce(initial);
+  m.payment.mockResolvedValueOnce({
+    requestStatus: "awaiting_owner",
+    orderStatus: null,
+    preparationStatus: "pending",
+    amountCents: 0,
+  });
+  const first = render(<AnswerRequestCard requestId={REQUEST} messagesLane />);
+  expect(await screen.findByText("Sensitive cached question")).toBeVisible();
+  first.unmount();
+
+  // Vault locks while no card is mounted.
+  act(() => {
+    m.epoch++;
+    for (const listener of m.vaultListeners) listener();
+  });
+
+  const pendingRead = deferred<typeof initial>();
+  m.state.mockReturnValueOnce(pendingRead.promise);
+  render(<AnswerRequestCard requestId={REQUEST} messagesLane />);
+  expect(screen.getByTestId("answer-request-loading-skeleton")).toBeVisible();
+  expect(screen.queryByText("Sensitive cached question")).not.toBeInTheDocument();
+  await act(async () => pendingRead.resolve({ ...initial, question: "Fresh question after unlock" }));
+  expect(await screen.findByText("Fresh question after unlock")).toBeVisible();
+});
+
+it("labels not_found accurately and omits fabricated cancel timestamps when backend does not provide one", async () => {
+  m.state.mockResolvedValueOnce({ role: "requester", requestStatus: "not_found", question: "Missing info" });
+  m.payment.mockResolvedValueOnce({
+    requestStatus: "not_found",
+    orderStatus: null,
+    preparationStatus: "empty",
+    amountCents: 0,
+  });
+  const notFoundView = render(<AnswerRequestCard requestId={REQUEST} messagesLane />);
+  expect(await screen.findByTestId("answer-request-status-badge")).toHaveTextContent("Not found");
+  notFoundView.unmount();
+
+  clearAnswerRequestCardCache();
+  m.state.mockResolvedValueOnce({ role: "requester", requestStatus: "cancelled", question: "Cancelled question" });
+  m.payment.mockResolvedValueOnce({
+    requestStatus: "cancelled",
+    orderStatus: null,
+    preparationStatus: "pending",
+    amountCents: 0,
+  });
+  render(<AnswerRequestCard requestId={OTHER_REQUEST} messagesLane />);
+  expect(await screen.findByTestId("answer-request-status-badge")).toHaveTextContent("Cancelled");
+  expect(screen.getByRole("status")).toHaveTextContent(/^Cancelled$/);
+});

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { resolveLocationDeepLinkFocus } from "@/components/one-location/redesign/location-redesign-hub";
+import {
+  resolveAskDeepLinkRecipientId,
+  resolveLocationDeepLinkFocus,
+} from "@/components/one-location/redesign/location-redesign-hub";
 
 /**
  * Deep-link focus resolution for One-Location notification "Open" actions.
@@ -121,5 +124,22 @@ describe("resolveLocationDeepLinkFocus", () => {
         hasSubmission: false,
       }),
     ).toEqual({ detailAction: null, nextTab: null });
+  });
+});
+
+describe("resolveAskDeepLinkRecipientId", () => {
+  const recipients = [
+    { userId: "uid_alice", publicPersonRef: "person-ref-alice" },
+    { userId: "uid_bob", publicPersonRef: "person-ref-bob" },
+  ];
+
+  it("matches by publicPersonRef from Messages Ask for location deep links", () => {
+    expect(resolveAskDeepLinkRecipientId("person-ref-bob", recipients)).toBe("uid_bob");
+  });
+
+  it("matches by direct userId and returns null for unknown or empty values", () => {
+    expect(resolveAskDeepLinkRecipientId("uid_alice", recipients)).toBe("uid_alice");
+    expect(resolveAskDeepLinkRecipientId("unknown-ref", recipients)).toBeNull();
+    expect(resolveAskDeepLinkRecipientId("", recipients)).toBeNull();
   });
 });

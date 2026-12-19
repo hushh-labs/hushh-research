@@ -1172,6 +1172,20 @@ function shareAudienceSelectionCopy(circleCount: number, contactCount: number) {
   return `${parts.join(" + ")} selected`;
 }
 
+/** Match `/one/location?action=ask&person=<id-or-ref>` against known recipients. */
+export function resolveAskDeepLinkRecipientId(
+  personParam: string | null | undefined,
+  recipients: ReadonlyArray<Pick<OneLocationRecipient, "userId" | "publicPersonRef">>,
+): string | null {
+  const clean = (personParam || "").trim();
+  if (!clean) return null;
+  const matched = recipients.find(
+    (recipient) =>
+      recipient.userId === clean || recipient.publicPersonRef === clean,
+  );
+  return matched?.userId ?? null;
+}
+
 export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewModel; nativeFrame?: RefObject<HTMLDivElement | null> }) {
   const localFrame = useRef<HTMLDivElement | null>(null);
   const router = useRouter();
@@ -1726,6 +1740,32 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
     searchParams,
     vm,
   ]);
+
+  // Deep-link preselection for `/one/location?action=ask&person=<id-or-ref>`
+  // (e.g. "Ask for location" from Messages). Waits for recipients if needed and
+  // hands off through the same recipient-selection flow as openAskFlowForPerson.
+  const consumedAskPersonRef = useRef<string | null>(null);
+  useEffect(() => {
+    const personParam = (searchParams.get("person") || "").trim();
+    if (flow !== "ask" || !personParam) {
+      consumedAskPersonRef.current = null;
+      return;
+    }
+    const key = `${flow}:${personParam}`;
+    if (consumedAskPersonRef.current === key) return;
+    const matchedUserId = resolveAskDeepLinkRecipientId(
+      personParam,
+      vm.recipients,
+    );
+    if (!matchedUserId) return;
+    consumedAskPersonRef.current = key;
+    clearStoredAskFlowDraft();
+    vm.resetRequestComposer();
+    vm.setRecipientSearch("");
+    vm.setSelectedRequestOwnerIds([matchedUserId]);
+    setReason(null);
+    setAskInitialStep("details");
+  }, [flow, searchParams, vm]);
 
   // When a share completes successfully (page bumps shareCompletedTick), close
   // the 2-step share flow and return to the main One Location hub.
