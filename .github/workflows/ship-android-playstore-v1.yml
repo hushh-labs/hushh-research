@@ -181,10 +181,28 @@ jobs:
             SHA="$REQUESTED_SHA"
           fi
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || {
-            echo "A full 40-character main SHA is required." >&2
+            echo "A full 40-character release SHA is required." >&2
             exit 1
           }
-          bash scripts/ci/require-deploy-sha-on-main.sh "$SHA"
+          if [ "${BACKEND_TARGET}" = "uat" ] && [ "${TARGET_TRACK}" != "production" ] && ! git merge-base --is-ancestor "$SHA" origin/main 2>/dev/null; then
+            # Internal UAT Android builds may ship the exact protected UAT tip when
+            # Main's workflow commit is green and matches the Main-reviewed UAT
+            # native release input record (mirroring Ship iOS to TestFlight).
+            bash scripts/ci/require-deploy-sha-on-main.sh "$GITHUB_SHA"
+            git fetch --no-tags origin uat
+            SHA="$SHA" PYTHONPATH=scripts/ci python3 -c '
+          import os
+          from uat_exact_ci import GitHub, REPOSITORY, require_protected_tip
+          require_protected_tip(
+              GitHub(REPOSITORY, os.environ["GITHUB_TOKEN"]),
+              os.environ["SHA"], "uat",
+          )
+          '
+            python3 scripts/ci/verify-uat-native-release-inputs.py \
+              --main-sha "$GITHUB_SHA" --application-sha "$SHA" --source-branch uat
+          else
+            bash scripts/ci/require-deploy-sha-on-main.sh "$SHA"
+          fi
           echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
           echo "Resolved release SHA: ${SHA}"
 
