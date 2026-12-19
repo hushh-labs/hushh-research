@@ -3656,6 +3656,21 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     </div>
                     <p id="direct-message-length-feedback" className={composerError || draft.length >= DIRECT_MESSAGE_MAX_LENGTH ? styles.composerError : draft.length >= DIRECT_MESSAGE_MAX_LENGTH * 0.9 ? "col-span-full m-0 text-xs text-muted-foreground" : "sr-only"} role={composerError || draft.length >= DIRECT_MESSAGE_MAX_LENGTH ? "status" : undefined} aria-live="polite">
                       {composerError ?? messageLengthLabel(draft.length)}
+                      {hasUnconfirmedSend && !sending ? (
+                        <button
+                          type="button"
+                          className="ml-2 font-medium text-foreground underline underline-offset-2 hover:opacity-80"
+                          onClick={() => {
+                            sendAttempts.current.delete(draftScope);
+                            setUnconfirmedDraft(null);
+                            setComposerError(null);
+                            persistedDraft.update(draft);
+                            composerRef.current?.focus();
+                          }}
+                        >
+                          Discard retry
+                        </button>
+                      ) : null}
                     </p>
                     {draft && persistedDraft.status ? <span className="sr-only" role="status">{persistedDraft.status}</span> : null}
                   </form>
