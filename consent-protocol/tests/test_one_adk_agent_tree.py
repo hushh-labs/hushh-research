@@ -1186,6 +1186,52 @@ class TestSpecialistTurn:
         assert specialist_turn.await_args.args[0] == "agent_nav"
 
     @pytest.mark.asyncio
+    async def test_private_agent_hands_connection_reads_to_its_owner_feed_tools(self):
+        # QA R207-15: the Connections child of Nav is declared hub-only, so in
+        # a private agent the routed "trusted people" path read nothing and
+        # came back as an internal permission refusal. It must answer at once
+        # with the reads that do work there, without dispatching.
+        from hushh_mcp.services.pod_specialist_runtime import POD_SPECIALIST_EXECUTION
+
+        assert POD_SPECIALIST_EXECUTION["agent_connections"]["executes_in_pod"] is False
+        nav = AsyncMock(
+            side_effect=PermissionError("Private connection information adapter unavailable")
+        )
+        ready = SimpleNamespace(
+            state="ready", reason_code="admitted", as_dict=lambda: {"state": "ready"}
+        )
+        context = _tool_context({STATE_USER_ID: "u1", STATE_CONSENT_TOKEN: "t1"})
+        task = AsyncMock(return_value=SimpleNamespace())
+        with (
+            patch.object(_tree, "pod_mode", return_value=True),
+            patch.object(_tree, "resolve_specialist_availability", return_value=ready),
+            patch.object(_tree, "_task_from_context", new=task),
+            patch.object(_tree, "dispatch", new=nav),
+        ):
+            result = await _specialist_turn(
+                "agent_nav", "who am I connected with", context, specialist_target="connections"
+            )
+        nav.assert_not_awaited()
+        assert result["status"] == "use_direct_tool"
+        assert result["reason"] == "connections_read_in_private_agent"
+        assert "list_my_connections" in result["message"]
+        assert "list_pending_connection_requests" in result["message"]
+        assert "adapter" not in result["message"]
+
+        # Negative control: outside a private agent the child still dispatches.
+        with (
+            patch.object(_tree, "pod_mode", return_value=False),
+            patch.object(_tree, "resolve_specialist_availability", return_value=ready),
+            patch.object(_tree, "_task_from_context", new=task),
+            patch.object(_tree, "dispatch", new=nav),
+        ):
+            hub = await _specialist_turn(
+                "agent_nav", "who am I connected with", context, specialist_target="connections"
+            )
+        nav.assert_awaited_once()
+        assert hub["status"] == "scope_required"
+
+    @pytest.mark.asyncio
     async def test_location_setup_returns_recovery_without_specialist_dispatch(self):
         result = await _specialist_turn(
             "agent_location",
@@ -4703,6 +4749,57 @@ class TestBackendDirectConnectionReadTools:
             {"id": "cx2", "name": "Alex Kim", "detail": None, "photoUrl": None},
         ]
         assert "publicPersonRef" not in str(trace)
+
+    @pytest.mark.asyncio
+    async def test_private_agent_lists_every_connection_the_owner_feed_returns(self):
+        # QA R207-15: Connect showed nine people while chat showed none. In a
+        # private agent the rows come through the signed owner feed, which
+        # carries no connection or user id. The card keyed on those ids (or
+        # leaked the public profile reference instead) and dropped the rest.
+        from hushh_mcp.services.pod_information_discovery import PrivateInformationDiscovery
+
+        refs = {i: f"1111111{i}-1111-4111-8111-111111111111" for i in (1, 4, 7)}
+        people = [
+            {
+                "displayName": f"Person {i}",
+                "publicPersonRef": refs.get(i),
+                "email": f"person{i}@example.test",
+            }
+            for i in range(9)
+        ]
+
+        class OwnerFeed:
+            def read(self, kind, owner, params=None, **_kw):
+                assert (kind, owner, params["operation"]) == (
+                    "information",
+                    "user_1",
+                    "connections",
+                )
+                return {"operation": "connections", "people": people}
+
+        state = self._authorized_state()
+        with (
+            patch(
+                "hushh_mcp.one_adk.action_tools._information_read_user_id",
+                new=AsyncMock(return_value=("user_1", None)),
+            ),
+            patch(
+                "hushh_mcp.services.pod_information_discovery.private_information_discovery",
+                lambda owner: PrivateInformationDiscovery(owner, OwnerFeed()),
+            ),
+            patch.object(ConnectionsService, "list_connections", autospec=True) as hub_read,
+        ):
+            result = await list_my_connections(_tool_context(state))
+        hub_read.assert_not_called()
+        assert result["status"] == "ok"
+        items = state[f"{_STATE_PENDING_TOOL_TRACE}:list_my_connections"]["payload"]["items"]
+        assert [item["name"] for item in items] == [f"Person {i}" for i in range(9)]
+        assert {item["id"] for item in items} == {""}
+        assert not any(ref in str(items) for ref in refs.values())
+        assert result["count"] == 9
+        assert [row["displayName"] for row in result["connections"]] == [
+            f"Person {i}" for i in range(9)
+        ]
 
     @pytest.mark.asyncio
     async def test_list_my_connections_publishes_no_trace_when_there_is_nothing_to_show(self):

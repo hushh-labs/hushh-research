@@ -2542,21 +2542,25 @@ def _connections_trace_people(connections: list[dict[str, Any]]) -> list[dict[st
     """Reduce a raw connections row list to the card-safe fields -- the same
     name+masked-email shape disambiguation candidates already show over
     voice, never the raw row (public key material, unmasked email, etc).
+
+    Every connection the read returned is shown, so the card agrees with
+    Connect. A private agent reads connections through the owner feed, whose
+    rows carry no connection or user id; such a row keeps an empty id (the
+    card keys it by position) rather than being dropped or keyed by the
+    public profile reference.
     """
     people = []
     for row in connections:
         email = row.get("email")
         people.append(
             {
-                "id": str(
-                    row.get("connectionId") or row.get("userId") or row.get("publicPersonRef") or ""
-                ),
+                "id": str(row.get("connectionId") or row.get("userId") or ""),
                 "name": str(row.get("displayName") or "").strip() or "Hussh member",
                 "detail": mask_email(str(email)) if email else None,
                 "photoUrl": row.get("photoUrl") or None,
             }
         )
-    return [p for p in people if p["id"]]
+    return people
 
 
 async def list_my_connections(tool_context: ToolContext) -> dict[str, Any]:
@@ -2593,6 +2597,8 @@ async def list_my_connections(tool_context: ToolContext) -> dict[str, Any]:
             lambda: ConnectionsService().list_connections(user_id=user_id),
         )
     if result.get("status") == "ok":
+        # The count is the same total Connect shows; One states it, never infers it.
+        result["count"] = len(result.get("connections") or [])
         people = _connections_trace_people(result.get("connections") or [])
         _publish_list_trace(
             tool_context,
