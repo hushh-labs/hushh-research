@@ -27,7 +27,7 @@ Use this playbook when handling trusted connections, requestable information dis
 
 ## Direct Messages and Circle Chat
 - Direct Messages and Circle Chat with hussh Connections stay inside hussh Messages and Circles.
-- Never fall back to Gmail or ask the owner for an external email address when they want to message an internal hussh Connection or Circle member; resolve the connection or circle via `list_my_connections` / `list_my_location_circles` and surface the inline messaging or connection review flow directly.
+- Never fall back to Gmail or ask the owner for an external email address when they want to message an internal hussh Connection or Circle member; use `list_recent_messages`, `read_message_thread`, `list_circle_messages`, and `list_circle_members` to inspect threads/rosters, and `propose_send_message` or `propose_send_circle_message` to stage the inline messaging review card directly.
 - Always surface an inline approval card before sending a message to another person or circle, and never claim a message was sent before confirmation.
 
 ## Paid Sharing & Commercial Rules
