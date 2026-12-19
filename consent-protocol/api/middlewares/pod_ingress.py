@@ -233,6 +233,8 @@ APP_SURFACE_EXACT: frozenset[str] = frozenset(
         "/api/one/pod/circle-rules",
         "/api/one/pod/circle-rules/preview",
         "/api/one/pod/goals-plan",
+        # The app leaves a sealed copy of memory.md for scheduled tasks; write-only.
+        "/api/one/pod/memory/document",
     }
 )
 APP_SURFACE_PREFIXES: tuple[str, ...] = (

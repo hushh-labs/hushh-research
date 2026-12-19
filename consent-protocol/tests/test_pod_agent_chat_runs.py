@@ -209,6 +209,7 @@ def test_universal_a2ui_and_finance_visual_capabilities_across_environments(monk
         monkeypatch.setenv("HUSHH_DEPLOY_ENV", env)
         caps = client.get(f"{path}/capabilities").json()
         assert caps["nativeAdkChatVersion"] == 1
+        assert caps["singleMemoryVersion"] == 1
         assert caps["nativeA2uiVersion"] == 1
         assert caps["nativeA2uiCatalogId"] == "hussh.ai:morphy-one/v1"
         assert caps["nativeFinanceVisualVersion"] == 2
