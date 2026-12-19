@@ -9,7 +9,7 @@
  * an item opened the sheet; the sheet already decides the whole request, so
  * the expansion was a detour.
  *
- * A request that can be decided inline carries Don't allow (✗) and Allow (✓)
+ * A request that can be decided inline carries Decline (✗) and Allow (✓)
  * on the row itself. They sit beside the row's button, never inside it, so a
  * tap on either one never opens the sheet.
  */
@@ -145,7 +145,7 @@ export function ConsentRowDecisionButtons({
         type="button"
         size="icon-touch"
         variant="secondary"
-        aria-label="Don't allow"
+        aria-label="Decline"
         disabled={decision.disabled}
         onClick={(event) => {
           event.stopPropagation();

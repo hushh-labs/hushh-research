@@ -53,6 +53,7 @@ export function AgentFollowUpSuggestions({
       disabled={disabled}
       label="Suggested follow-ups"
       testId="agent-follow-up-suggestions"
+      latestControls
       onSelect={onSelect}
     />
   );
@@ -67,11 +68,15 @@ export function AgentSuggestionList({
   selectedSuggestion = null,
   disabled = false,
   layout = "list",
+  latestControls = false,
   onSelect,
 }: {
   suggestions: readonly string[];
   label: string;
   testId: string;
+  /** The latest answer's own choices: transcript geometry keeps them clear of
+   * the floating Jump to latest pill (see `latestResponseControlsReached`). */
+  latestControls?: boolean;
   selectedSuggestion?: string | null;
   disabled?: boolean;
   layout?: "list" | "starter-grid";
@@ -82,6 +87,7 @@ export function AgentSuggestionList({
   return (
     <div
       data-testid={testId}
+      data-chat-latest-controls={latestControls ? "true" : undefined}
       role="group"
       aria-label={label}
       className={layout === "starter-grid"
