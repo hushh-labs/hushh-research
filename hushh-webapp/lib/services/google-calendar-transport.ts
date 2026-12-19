@@ -1,5 +1,6 @@
 import { isNetworkOnline } from "@/lib/runtime/network-status";
 import { ApiService } from "@/lib/services/api-service";
+import { CacheService } from "@/lib/services/cache-service";
 
 export type CalendarReadRecovery = "connect" | "reconnect" | "permission" | "retry";
 export type CalendarSource = { availability_default_included?: boolean; availability_included?: boolean; time_zone?: string | null; id: string; name?: string; primary?: boolean; access_role?: string; background_color?: string | null };
@@ -46,10 +47,24 @@ export async function calendarError(response: Response, fallback: string): Promi
   return new GoogleCalendarError(message, reason, response.status, typeof detail === "object" && Array.isArray(detail?.calendar_options) ? detail.calendar_options : undefined);
 }
 
+/**
+ * The hub answers identical Calendar reads from a short copy (30 s) that lives on one server instance. Right
+ * after this browser changes Calendar, the next display reads ask the hub to skip that copy, so a request that
+ * lands on another instance can never show the page as it was before the owner's own change.
+ */
+const FRESH_READ_WINDOW_MS = 60_000;
+const WRITE_MARKER_KEY = "calendar-hub-read-fresh";
+const DISPLAY_READ_PATHS = new Set(["board/day", "board/range", "schedule/today", "invitations", "invitations/day-view", "insights"]);
+/** Memory only, and cleared with the rest of the cache on sign-out. It holds a flag, never Calendar content. */
+export function markCalendarWrite() { CacheService.getInstance().set(WRITE_MARKER_KEY, true, FRESH_READ_WINDOW_MS); }
+export function calendarReadQuery(path: string): string {
+  return DISPLAY_READ_PATHS.has(path) && CacheService.getInstance().peek(WRITE_MARKER_KEY)?.isFresh ? "?refresh=1" : "";
+}
+
 type CalendarAuth = { firebaseIdToken: string; signal?: AbortSignal; isEffectCurrent?: () => boolean };
 
 export async function scheduleRequest<T>(path: string, token: string | null, body: object, auth?: CalendarAuth): Promise<T> {
-  const response = await ApiService.apiFetch(`/api/one/calendar/${path}`, {
+  const response = await ApiService.apiFetch(`/api/one/calendar/${path}${calendarReadQuery(path)}`, {
     method: "POST", cache: "no-store", signal: auth?.signal, isEffectCurrent: auth?.isEffectCurrent,
     headers: { ...((auth?.firebaseIdToken || token) ? { Authorization: `Bearer ${auth?.firebaseIdToken || token}`, ...(auth && token ? { "X-Hushh-Consent": `Bearer ${token}` } : {}) } : {}), "Content-Type": "application/json" },
     body: JSON.stringify(body),
