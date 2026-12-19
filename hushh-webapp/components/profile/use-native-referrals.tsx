@@ -17,14 +17,14 @@ export function projectNativeReferrals(model: ReferralsPanelModel, editHandle: (
     rows.set(id, async () => { if (model.current()) await run(); });
     return { id, label, enabled: true, ...extra };
   };
-  const { summary, gamification: g } = model;
+  const { summary, gamification: g, link } = model;
   if (model.state === "error") {
     sections.push({ id: "referral-error", rows: [read("referral-unavailable", "Unable to load", "Check your connection.", undefined, "referral-warning"),
       action("referral-retry", "Try again", model.load)] });
   } else if (model.state === "loading" || !summary) {
     sections.push({ id: "referral-loading", rows: [read("referral-loading-row", "Loading…", undefined, undefined, "invite")] });
   } else {
-    sections.push({ id: "referral-link", title: "Your link", rows: [read("referral-link-value", summary.slug, summary.link, undefined, "referral-link"),
+    sections.push({ id: "referral-link", title: "Your link", rows: [read("referral-link-value", summary.slug, link || summary.link, undefined, "referral-link"),
       action("referral-copy", model.copyStatus === "copied" ? "Copied" : "Copy", () => undefined), action("referral-share", "Share", model.onShare),
       ...(model.copyStatus === "error" ? [read("referral-copy-error", "Could not copy", undefined, undefined, "referral-warning")] : [])] });
     rows.set("referral-copy", choice => model.current() ? model.onCopy(async link => {

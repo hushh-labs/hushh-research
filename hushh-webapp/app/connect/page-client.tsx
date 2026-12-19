@@ -216,6 +216,7 @@ type DirectoryNavigationSnapshot = {
  * hub tab that only exists in `useState` cannot be linked to or returned to.
  */
 const CONNECT_SEARCH_QUERY_STORAGE_KEY = "hushh:connect:people-search-query";
+const CONNECT_SEARCH_MAX_LENGTH = 160;
 
 // The People search box is local state, not URL state (unlike surface/
 // circle flow, which live in the query string) -- typing never adds browser
@@ -670,9 +671,9 @@ export default function ConnectPageClient() {
   const entryDirectory: ConnectTab = directoryEntry === "advisors" || directoryEntry === "nearby" ? directoryEntry : "people";
   const [tab, setTab] = useState<ConnectTab>(directoryEntry ? entryDirectory : directoryMemory?.tab ?? "people");
   useEffect(() => { if (directoryEntry) setTab(entryDirectory); }, [directoryEntry, entryDirectory]);
-  const [connectionsSearchDraft, setConnectionsSearchDraft] = useState({ ownerId: userId, query: connectionEntryView === "connections" ? searchQueryParam : "" });
+  const [connectionsSearchDraft, setConnectionsSearchDraft] = useState({ ownerId: userId, query: connectionEntryView === "connections" ? searchQueryParam.slice(0, CONNECT_SEARCH_MAX_LENGTH) : "" });
   const connectionsQuery = connectionsSearchDraft.ownerId === userId ? connectionsSearchDraft.query : "";
-  const setConnectionsQuery = useCallback((value: string) => setConnectionsSearchDraft({ ownerId: userId, query: value }), [userId]);
+  const setConnectionsQuery = useCallback((value: string) => setConnectionsSearchDraft({ ownerId: userId, query: value.slice(0, CONNECT_SEARCH_MAX_LENGTH) }), [userId]);
   const debouncedConnectionsDraft = useDebouncedValue(connectionsSearchDraft, 300);
   const debouncedConnectionsQuery = debouncedConnectionsDraft.ownerId === userId ? debouncedConnectionsDraft.query : "";
   useEffect(() => {
@@ -702,10 +703,21 @@ export default function ConnectPageClient() {
   const directoryMenuButtonRef = useRef<HTMLButtonElement | null>(null);
   const [directoryMenuOpen, setDirectoryMenuOpen] = useState(false);
   const useWebDirectoryPopover = !isNative();
-  const [query, setQuery] = useState<string>(
-    () => connectionEntryView === "connections" ? readStoredConnectSearchQuery() : directoryMemory && directoryMemory.query.trim().slice(0, 160) === searchQueryParam
-      ? directoryMemory.query : searchQueryParam || directoryMemory?.query || readStoredConnectSearchQuery(),
+  const [query, setQueryState] = useState<string>(
+    () =>
+      (connectionEntryView === "connections"
+        ? readStoredConnectSearchQuery()
+        : directoryMemory && directoryMemory.query.trim().slice(0, CONNECT_SEARCH_MAX_LENGTH) === searchQueryParam
+          ? directoryMemory.query
+          : searchQueryParam || directoryMemory?.query || readStoredConnectSearchQuery()
+      ).slice(0, CONNECT_SEARCH_MAX_LENGTH),
   );
+  const setQuery = useCallback((next: React.SetStateAction<string>) => {
+    setQueryState((current) => {
+      const resolved = typeof next === "function" ? next(current) : next;
+      return resolved.slice(0, CONNECT_SEARCH_MAX_LENGTH);
+    });
+  }, []);
   const appliedSearchQueryParamRef = useRef(searchQueryParam || null);
   useEffect(() => { mutualResolutionRef.current++; }, [query]);
   useEffect(() => {
@@ -716,13 +728,13 @@ export default function ConnectPageClient() {
     ) {
       appliedSearchQueryParamRef.current = searchQueryParam;
       setConnectionView("discover");
-      setQuery((current) => current.trim().slice(0, 160) === searchQueryParam ? current : searchQueryParam);
+      setQuery((current) => current.trim().slice(0, CONNECT_SEARCH_MAX_LENGTH) === searchQueryParam ? current : searchQueryParam);
     }
-  }, [searchQueryParam, connectionEntryView, mutualPersonRef]);
+  }, [searchQueryParam, connectionEntryView, mutualPersonRef, setQuery]);
   useEffect(() => {
     writeStoredConnectSearchQuery(query);
   }, [query]);
-  const draftDirectoryQuery = query.trim();
+  const draftDirectoryQuery = query.trim().slice(0, CONNECT_SEARCH_MAX_LENGTH);
   const [trimmedQuery, setDirectoryQuery] = useState(draftDirectoryQuery);
   const directoryQueryPending = draftDirectoryQuery !== trimmedQuery;
   useEffect(() => {
@@ -3407,9 +3419,7 @@ export default function ConnectPageClient() {
                       surface === "circles" ? "circles" : connectionView;
                     const unifiedConnectTabSet = connectUnifiedTabs(
                       activeUnifiedConnectTab,
-                      connectionsHeadingLabel === "My connections"
-                        ? "Connections"
-                        : connectionsHeadingLabel,
+                      "Connections",
                     );
                     const handleUnifiedConnectTab = (value: string) => {
                       if (value === "circles") {
@@ -3441,15 +3451,21 @@ export default function ConnectPageClient() {
                         aria-hidden={activeUnifiedConnectTab !== "connections" || undefined}
                         inert={activeUnifiedConnectTab !== "connections"}
                       >
-                        <SearchIcon aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                        <SearchIcon aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 z-10 size-4 -translate-y-1/2 text-[color:var(--app-secondary-label)]" />
                         <Input
                           type="search"
                           aria-label="Search my connections by name, email or phone"
                           placeholder="Name, email or phone"
                           value={connectionsQuery}
-                          onChange={event => setConnectionsQuery(event.target.value)}
+                          maxLength={CONNECT_SEARCH_MAX_LENGTH}
+                          onChange={event => setConnectionsQuery(event.target.value.slice(0, CONNECT_SEARCH_MAX_LENGTH))}
                           className="h-9 rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 pr-3 text-[16px] shadow-none sm:text-[14px]"
                         />
+                        {connectionsQuery.length >= CONNECT_SEARCH_MAX_LENGTH ? (
+                          <p role="status" className="mt-1 px-3 text-[12px] leading-[18px] text-[color:var(--app-secondary-label)]">
+                            Search is limited to {CONNECT_SEARCH_MAX_LENGTH} characters.
+                          </p>
+                        ) : null}
                       </div>
                       <div
                         data-testid="connect-search-row"
@@ -3467,14 +3483,16 @@ export default function ConnectPageClient() {
                         )}
                       >
                           <div className="relative">
-                            <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-muted-foreground/80">
-                              <SearchIcon className="size-4" />
+                            <span className="pointer-events-none absolute inset-y-0 left-0 z-10 flex items-center pl-3.5 text-[color:var(--app-secondary-label)]">
+                              <SearchIcon aria-hidden="true" className="size-4" />
                             </span>
                             <Input
                               ref={searchInputRef}
                               type="text"
                               value={query}
-                              onChange={(event) => setQuery(event.target.value)}
+                              maxLength={CONNECT_SEARCH_MAX_LENGTH}
+                              aria-describedby={query.length >= CONNECT_SEARCH_MAX_LENGTH ? "connect-people-search-hint" : undefined}
+                              onChange={(event) => setQuery(event.target.value.slice(0, CONNECT_SEARCH_MAX_LENGTH))}
                               placeholder={CONNECT_SEARCH_PLACEHOLDER}
                               aria-label="Search people"
                               data-voice-control-id="one-connect-search"
@@ -3488,7 +3506,7 @@ export default function ConnectPageClient() {
                               onKeyDown={(event) => {
                                 if (event.key === "Enter" && !event.nativeEvent.isComposing) {
                                   event.preventDefault();
-                                  setDirectoryQuery(event.currentTarget.value.trim());
+                                  setDirectoryQuery(event.currentTarget.value.trim().slice(0, CONNECT_SEARCH_MAX_LENGTH));
                                   event.currentTarget.blur();
                                 }
                               }}
@@ -3514,12 +3532,17 @@ export default function ConnectPageClient() {
                                   setQuery("");
                                   searchInputRef.current?.focus();
                                 }}
-                                className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-muted-foreground transition-colors hover:text-foreground"
+                                className="absolute inset-y-0 right-0 z-10 flex w-10 items-center justify-center text-muted-foreground transition-colors hover:text-foreground"
                               >
                                 <X className="size-4" />
                               </button>
                             ) : null}
                           </div>
+                          {query.length >= CONNECT_SEARCH_MAX_LENGTH ? (
+                            <p id="connect-people-search-hint" role="status" className="mt-1 px-3 text-[12px] leading-[18px] text-[color:var(--app-secondary-label)]">
+                              Search is limited to {CONNECT_SEARCH_MAX_LENGTH} characters.
+                            </p>
+                          ) : null}
                         </div>
                     </div>
                   </TopBarRouteExtension>

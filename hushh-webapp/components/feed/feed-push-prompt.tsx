@@ -519,7 +519,9 @@ export function isOneNotificationBannerSuppressedRoute(
     normalizedPath === ROUTES.CONNECT ||
     normalizedPath.startsWith(`${ROUTES.CONNECT}/`) ||
     normalizedPath === "/connect" ||
-    normalizedPath.startsWith("/connect/")
+    normalizedPath.startsWith("/connect/") ||
+    normalizedPath === "/people" ||
+    normalizedPath.startsWith("/people/")
   );
 }
 
