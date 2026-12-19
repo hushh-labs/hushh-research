@@ -766,6 +766,8 @@ tests/test_agent_runtime_declarations.py
 tests/test_one_manifest_subagent_prompts.py
 tests/test_nav_a2a_agent.py
 tests/test_one_adk_agent_tree.py
+# Typed-chat schedule review truthfulness (QA #10928): never point at a card that is not there.
+tests/test_one_adk_harness_perf.py
 # One runs owner-requested navigation and chat changes; outside text keeps the card.
 tests/test_one_acts_when_asked.py
 # Finance market tools: providers receive the ticker only, never owner identity.
