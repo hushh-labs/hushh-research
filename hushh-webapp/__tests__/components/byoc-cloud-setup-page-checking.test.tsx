@@ -58,7 +58,7 @@ vi.mock("@/components/connections/byoc-cloud-card", () => ({
 }));
 
 vi.mock("@/components/onboarding/setup/setup-completion-footer", () => ({
-  SetupCompletionFooter: ({ disabled, onComplete, label }: { disabled: boolean; onComplete: () => void; label: string }) => <button disabled={disabled} onClick={onComplete}>{label}</button>,
+  SetupCompletionFooter: ({ disabled, onComplete, label, testId, pinned }: { disabled: boolean; onComplete: () => void; label: string; testId?: string; pinned?: boolean }) => <button disabled={disabled} onClick={onComplete} data-testid={testId} data-pinned={pinned ? "true" : undefined}>{label}</button>,
 }));
 vi.mock("@/components/connections/gemini-runtime-configuration-page", () => ({
   GeminiRuntimeConfigurationPage: ({ onSetupReadyChange }: { onSetupReadyChange: (ready: boolean) => void }) => <button onClick={() => onSetupReadyChange(true)}>Save AI access</button>,
@@ -401,7 +401,13 @@ describe("ByocCloudSetupPage — the checking ceiling", () => {
         expect(screen.getByTestId("cloud-tier-own")).toBeDisabled();
         expect(screen.getByTestId("cloud-tier-own")).toHaveTextContent("Coming soon");
         fireEvent.click(screen.getByTestId("cloud-tier-hosted"));
-        expect(screen.getByTestId("cloud-tier-hosted-continue")).toHaveTextContent("Start Hussh Private Sandbox");
+        // UAT-04: plain words, one primary action, pinned above the bottom bars.
+        expect(screen.getByTestId("cloud-tier-hosted")).toHaveTextContent("Hussh Private Sandbox");
+        expect(screen.getByTestId("cloud-tier-hosted")).toHaveTextContent("Nothing to set up.");
+        expect(screen.getByTestId("cloud-tier-hosted")).not.toHaveTextContent(/isolated container/i);
+        const commit = screen.getByTestId("cloud-tier-hosted-continue");
+        expect(commit).toHaveTextContent("Use Private Sandbox");
+        expect(commit).toHaveAttribute("data-pinned", "true");
       } finally {
         vi.unstubAllEnvs();
       }

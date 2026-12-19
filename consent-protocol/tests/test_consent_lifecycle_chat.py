@@ -773,6 +773,62 @@ class TestListPending:
         assert "attr." not in str(result)
         assert "tap" in result["nextStep"]
 
+    def test_connection_request_never_becomes_a_consent_card_id(self):
+        """UAT QA 2026-12-18: One said "Allow ... on the card below" for a
+        connection request, the app looked its uuid up in pending consents,
+        found nothing and showed no card."""
+        connection = {
+            "id": "7d2c5a8e-1111-4b4b-9c9c-0123456789ab",
+            "request_id": "7d2c5a8e-1111-4b4b-9c9c-0123456789ab",
+            "kind": "connection_request",
+            "status": "pending",
+            "action": "connection_request",
+            "counterpart_type": "self",
+            "counterpart_label": "Priya",
+            "reason": "wants to connect with you",
+            "metadata": {"scope_proposals": []},
+        }
+        projected = ConsentLifecycleService._pending_projection(connection)
+        assert projected["requestIds"] == []
+        assert projected["requestId"] == ""
+        assert projected["requesterLabel"] == "Priya"
+
+        ledger = ConsentLifecycleService._pending_projection(
+            {"request_id": "req_1", "counterpart_label": "Alex", "scope_description": "Employment"}
+        )
+        assert ledger["requestIds"] == ["req_1"]
+
+    @pytest.mark.asyncio
+    async def test_a_connection_request_is_never_promised_a_card(self):
+        card = {"requestId": "req_1", "requestIds": ["req_1"], "requesterLabel": "Alex Kim"}
+        connection = {"requestId": "", "requestIds": [], "requesterLabel": "Priya"}
+        with (
+            _auth(),
+            patch.object(
+                ConsentLifecycleService,
+                "list_pending_incoming",
+                new=AsyncMock(return_value=[card, connection]),
+            ),
+        ):
+            mixed = await list_pending_information_requests(_ctx(_state()))
+        assert mixed["pendingRequestIds"] == ["req_1"]
+        assert "empty requestIds list have no card" in mixed["nextStep"]
+        assert "connect.accept_request" in mixed["nextStep"]
+
+        with (
+            _auth(),
+            patch.object(
+                ConsentLifecycleService,
+                "list_pending_incoming",
+                new=AsyncMock(return_value=[connection]),
+            ),
+        ):
+            only = await list_pending_information_requests(_ctx(_state()))
+        assert only["pendingRequestIds"] == []
+        assert only["cardsShown"] is False
+        assert "card below" not in only["nextStep"]
+        assert "connect.reject_request" in only["nextStep"]
+
     @pytest.mark.asyncio
     async def test_reports_nothing_waiting(self):
         with (
