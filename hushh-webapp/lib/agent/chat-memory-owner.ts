@@ -772,5 +772,28 @@ export function ownerChatMemory(input: {
       if (owner === input.userId) entry.dispose();
     }),
   );
+  if (typeof window !== "undefined") {
+    const flushBeforeHide = () => {
+      if (!current()) return;
+      if (runtime.peekPendingMessages().length > 0) {
+        void runtime.trigger("switch").catch(() => undefined);
+      }
+    };
+    const onVisibilityChange = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        flushBeforeHide();
+      }
+    };
+    window.addEventListener("pagehide", flushBeforeHide);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
+    cleanups.push(() => {
+      window.removeEventListener("pagehide", flushBeforeHide);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
+    });
+  }
   return runtime;
 }

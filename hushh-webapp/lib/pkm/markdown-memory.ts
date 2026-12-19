@@ -294,6 +294,11 @@ function storedDocumentFields(current: unknown, document: {
 
 /** What an owner with nothing stored starts from. */
 async function blankDocument(userId: string): Promise<string> {
+  const cached = peekMarkdownMemory(userId);
+  if (cached && isMemoryV2Markdown(cached.markdown)) {
+    noteStoredMemoryV2(userId);
+    return emptyMemoryV2();
+  }
   return await resolveMemoryFormat(userId) === "v2" ? emptyMemoryV2() : "";
 }
 
@@ -566,6 +571,9 @@ function cacheDocument(params: {
     vaultEpoch: snapshotVaultSessionEpoch(),
   };
   cache.set(params.userId, entry);
+  if (isMemoryV2Markdown(entry.markdown)) {
+    noteStoredMemoryV2(params.userId);
+  }
   notifyMemory(params.userId);
   return entry;
 }
@@ -1120,6 +1128,9 @@ export function renewMarkdownMemorySession(params: {
   const entry = cache.get(params.userId);
   if (!entry || entry.vaultEpoch !== params.previousEpoch) return;
   cache.set(params.userId, { ...entry, vaultEpoch: snapshotVaultSessionEpoch() });
+  if (isMemoryV2Markdown(entry.markdown)) {
+    noteStoredMemoryV2(params.userId);
+  }
   observeMemoryChanges(params);
   const queue = syncQueues.get(params.userId);
   if (queue) {
