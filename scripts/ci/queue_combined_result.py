@@ -514,6 +514,75 @@ def _fork_pull_matches_run(
     return matches[0] if len(matches) == 1 else None
 
 
+def _landed_pull_matches_run(repository, record, member, branch, read):
+    """Resolve a queued PR that landed while this group was being inspected.
+
+    GitHub lists only open PRs in run['pull_requests'], so a predecessor that the
+    queue merges during authorization reads back as []. Accept it only when the
+    server reports that exact PR merged into this destination at this group's
+    own synthetic commit for it, from the run's head repository and branch at
+    the member head, and no other PR on that branch could own the run.
+    """
+    combined = member.get("combined")
+    if (record.get("event") != "pull_request" or record.get("head_sha") != member.get("head")
+            or not SHA.fullmatch(str(combined)) or branch not in DESTINATIONS):
+        return False
+    head_repo = record.get("head_repository")
+    if not isinstance(head_repo, dict):
+        return False
+    head_full_name = head_repo.get("full_name")
+    head_owner = (head_repo.get("owner") or {}).get("login")
+    if (not isinstance(head_full_name, str) or not isinstance(head_owner, str)
+            or head_full_name.split("/", 1)[0] != head_owner
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}", head_owner)):
+        return False
+    head_branch = record.get("head_branch")
+    if (not isinstance(head_branch, str) or not head_branch or len(head_branch) > 255
+            or ".." in head_branch
+            or any(ch in head_branch for ch in ("\0", "\r", "\n", " ", "?", "#"))):
+        return False
+    run_created = _parse_iso_utc(record.get("created_at"))
+    if run_created is None:
+        return False
+    encoded_head = quote(f"{head_owner}:{head_branch}", safe=":")
+    rows = read(f"repos/{repository}/pulls?state=all&head={encoded_head}&per_page=100")
+    if (not isinstance(rows, list) or len(rows) >= 100
+            or not all(isinstance(row, dict) for row in rows)):
+        return False
+    landed = 0
+    for row in rows:
+        number = row.get("number")
+        if type(number) is not int or number <= 0:
+            return False
+        pr_head = row.get("head") or {}
+        pr_base = row.get("base") or {}
+        if number == member.get("number"):
+            pr_created = _parse_iso_utc(row.get("created_at"))
+            if not (
+                (pr_head.get("repo") or {}).get("full_name") == head_full_name
+                and pr_head.get("ref") == head_branch
+                and pr_head.get("sha") == member["head"]
+                and (pr_base.get("repo") or {}).get("full_name") == repository
+                and pr_base.get("ref") == branch
+                and row.get("state") == "closed"
+                and _parse_iso_utc(row.get("merged_at")) is not None
+                and row.get("merge_commit_sha") == combined
+                and pr_created is not None and pr_created <= run_created
+            ):
+                return False
+            landed += 1
+            continue
+        # Any other PR from this branch must have closed, at another head,
+        # before the run existed; otherwise it could own this evidence.
+        closed_at = _parse_iso_utc(row.get("closed_at"))
+        if (row.get("state") != "closed"
+                or pr_head.get("sha") == member["head"]
+                or closed_at is None
+                or closed_at >= run_created):
+            return False
+    return landed == 1
+
+
 def current_validations(state, read=api):
     """Every included PR must retain its latest successful, complete attempt."""
     owner = _module("verify-queue-entry-reuses-pr-validation.py", "queue_attempt_owner")
@@ -544,7 +613,15 @@ def current_validations(state, read=api):
                 expected_number=member["number"], expected_branch=state["branch"],
             ) is not None
         )
-        require(direct_match or fork_match, "Validation run does not identify this queued PR")
+        # A predecessor in this group may land mid-inspection; GitHub then
+        # drops it from pull_requests. Prove it landed at this group's commit.
+        landed_match = (
+            isinstance(pulls, list) and not pulls and not fork_match
+            and isinstance(state.get("branch"), str)
+            and _landed_pull_matches_run(state["repository"], record, member, state["branch"], read)
+        )
+        require(direct_match or fork_match or landed_match,
+                "Validation run does not identify this queued PR")
         require(record.get("run_attempt") == run.attempt
                 and record.get("status") == "completed" and record.get("conclusion") == "success",
                 "Validation attempt changed during queue inspection")
@@ -567,6 +644,7 @@ FULL_PR_MATRIX_JOBS = frozenset({
     "Preflight Gate",
     "Web Core (Next.js)",
     "Web Targeted Contracts (node)",
+    "iOS Web Export (Linux)",
     "iOS Native (Xcode)",
     "Android Native (Gradle)",
     "Protocol (Python)",
@@ -754,13 +832,13 @@ def record_receipt():
             and git("rev-parse", "HEAD") == os.environ["GITHUB_SHA"]
             and len(parents) == 2 and parents[1] == head,
             "Receipt requires the actual tested PR merge")
-    # A PR to dev may defer the Protocol Database shards to the merge queue.
+    # A PR to dev may defer expensive or rarely affected lanes to the merge queue.
     # That run proved less than the queue requires, so it can never stand in
     # for combined validation. Missing or unknown values fail closed.
-    database_complete = os.environ.get("QUEUE_DATABASE_DEFERRED") == "false"
-    exact = parents[0] == base and database_complete and exact_selection(base)
-    if not database_complete:
-        print("Protocol Database shards were deferred to the merge queue; this run is not queue proof.")
+    lanes_complete = os.environ.get("QUEUE_LANES_DEFERRED") == "false"
+    exact = parents[0] == base and lanes_complete and exact_selection(base)
+    if not lanes_complete:
+        print("Some lanes were deferred to the merge queue; this run is not queue proof.")
     print("PR selection matches the tested combined inputs." if exact else
           "PR selection is not reusable; queue will validate its combined inputs.")
     return {"version": 2, "repository": os.environ["GITHUB_REPOSITORY"],

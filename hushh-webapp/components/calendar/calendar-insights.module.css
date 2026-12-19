@@ -10,7 +10,7 @@
 @media(max-width:620px){.link{ font-size: var(--profile-type-description-size, 12px); line-height: var(--profile-type-description-line, normal); }}
 
 .insights {
-  composes: scale from "../../lib/morphy-ux/ui/connect-type-scale.module.css";
+  composes: scale from "../../packages/morphy/src/ui/connect-type-scale.module.css";
   font-size: var(--type-row-label-size);
   line-height: var(--type-row-label-line);
 }
@@ -120,7 +120,7 @@
 }
 
 .reviewDialog {
-  composes: scale from "../../lib/morphy-ux/ui/connect-type-scale.module.css";
+  composes: scale from "../../packages/morphy/src/ui/connect-type-scale.module.css";
   min-width: 0;
   font-size: var(--type-row-label-size);
   line-height: var(--type-row-label-line);
@@ -163,7 +163,7 @@
 }
 
 .chartTooltip {
-  composes: scale from "../../lib/morphy-ux/ui/connect-type-scale.module.css";
+  composes: scale from "../../packages/morphy/src/ui/connect-type-scale.module.css";
 }
 
 .chartTooltip :global([data-slot="chart-tooltip-value"]) {

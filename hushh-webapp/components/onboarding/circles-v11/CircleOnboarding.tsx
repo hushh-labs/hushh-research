@@ -4,7 +4,7 @@ import React, {useCallback,useEffect,useId,useRef,useState} from 'react';
 import Image from 'next/image';
 import {BadgeCheck} from '@/components/icons';
 import {AddPeopleAction} from '@/components/app-ui/add-people-action';
-import {GoogleIcon} from '@/lib/morphy-ux/social-icons';
+import {GoogleIcon} from '@hushh/morphy/ui/social-icons';
 import type {CircleOnboardingProps,OnboardingPerson,ViewName} from './types';
 import {Icon} from './Icons';
 import {CircleScene} from './CircleScene';

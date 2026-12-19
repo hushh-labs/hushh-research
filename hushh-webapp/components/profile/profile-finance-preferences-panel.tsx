@@ -6,7 +6,7 @@ import { HushhLoader } from "@/components/app-ui/hushh-loader";
 import { SurfaceCard, SurfaceCardContent, SurfaceCardDescription, SurfaceCardHeader, SurfaceCardTitle } from "@/components/app-ui/surfaces";
 import { KaiPreferencesWizard } from "@/components/finance/onboarding/FinancePreferencesWizard";
 import { useProfileFinancePreferences, type ProfileFinancePreferencesModel } from "./use-profile-finance-preferences";
-import { useFadeInOnReady } from "@/lib/morphy-ux/hooks/use-fade-in-on-ready";
+import { useFadeInOnReady } from "@hushh/morphy/ui/hooks/use-fade-in-on-ready";
 
 export function ProfileKaiPreferencesPanel({
   userId,

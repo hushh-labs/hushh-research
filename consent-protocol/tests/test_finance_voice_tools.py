@@ -166,11 +166,6 @@ class TestKaiOpenHistory:
         assert payload["slots"]["tab"] == "summary"
 
     @pytest.mark.asyncio
-    async def test_transcript_tab(self):
-        payload = _parse(await handle_kai_open_history({"tab": "transcript"}))
-        assert payload["slots"]["tab"] == "transcript"
-
-    @pytest.mark.asyncio
     async def test_invalid_tab_defaults_to_history(self):
         payload = _parse(await handle_kai_open_history({"tab": "nonexistent"}))
         assert payload["slots"]["tab"] == "history"

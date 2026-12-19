@@ -4,8 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Plus } from "@/components/icons";
 
 import { SurfaceInset } from "@/components/app-ui/surfaces";
-import { Button } from "@/lib/morphy-ux/button";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Button } from "@hushh/morphy/ui/button";
+import { Icon } from "@hushh/morphy/ui";
 import { ApiService, type KaiDashboardProfilePick } from "@/lib/services/api-service";
 import { CacheService, CACHE_KEYS, CACHE_TTL } from "@/lib/services/cache-service";
 import { Skeleton } from "@/components/ui/skeleton";

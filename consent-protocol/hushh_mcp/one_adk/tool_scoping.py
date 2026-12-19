@@ -477,7 +477,7 @@ SKILL_TOOL_FAMILIES: dict[str, tuple[str, ...]] = {
     "browser-and-blind-broker": ("computer",),
     "calendar-scheduling": ("calendar_read",),
     "chat-management": ("chats", "messages"),
-    "consent-and-connections": ("sharing",),
+    "consent-and-connections": ("sharing", "messages"),
     "contacts-and-people": ("contacts",),
     "custom-mcp-connectors": ("apps",),
     "drive-and-files": ("drive_read",),
@@ -791,6 +791,7 @@ def deduplicate_root_roster_tools(tools: list[Any]) -> list[Any]:
             "CoreFilesToolset",
             "TasksAndFeedToolset",
             "PreferencesToolset",
+            "MessagesAndCircleToolset",
         }:
             provider = str(
                 getattr(tool, "provider", None) or getattr(tool, "name", None) or cls_name

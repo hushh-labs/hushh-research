@@ -54,7 +54,7 @@ import {
   SettingsPresentationProvider,
   SettingsRow,
 } from "@/components/profile/settings-ui";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { publicProfileUrls } from "@/lib/world-model/public-profile-urls";
 import { recordLiveActivity } from "@/lib/pkm/live-activity/live-activity-journal";
 import { useAuth } from "@/lib/firebase/auth-context";

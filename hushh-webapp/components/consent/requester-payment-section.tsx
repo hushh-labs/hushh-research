@@ -14,7 +14,7 @@ import {
   type RequesterPaymentView,
   type RequesterPriceView,
 } from "@/lib/consent/document-request-payment-view";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { usePeriodicTask } from "@/lib/perf/use-periodic-task";
 import { DriveRequestPaymentService, drivePaymentErrorMessage } from "@/lib/services/drive-request-payment-service";
 import { DriveSharingError, DriveSharingService } from "@/lib/services/drive-sharing-service";

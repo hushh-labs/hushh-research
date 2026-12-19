@@ -33,6 +33,9 @@ CANONICAL_RELEASE_TIMEZONE = "UTC"
 CANONICAL_VERSION_REL = "config/release-version.json"
 WEB_PACKAGE_JSON_REL = "hushh-webapp/package.json"
 WEB_PACKAGE_LOCK_REL = "hushh-webapp/package-lock.json"
+# The in-repo @hushh/morphy design-system package ships on the same release version.
+# Optional so refs that predate the package still verify.
+MORPHY_PACKAGE_JSON_REL = "hushh-webapp/packages/morphy/package.json"
 BACKEND_PYPROJECT_REL = "consent-protocol/pyproject.toml"
 BACKEND_UV_LOCK_REL = "consent-protocol/uv.lock"
 POD_RELEASE_JSON_REL = "deploy/pod-release.json"
@@ -592,6 +595,16 @@ def evaluate_surface_version_texts(texts: dict[str, str | None]) -> dict[str, An
                     f"{IOS_PBXPROJ_REL} target '{bid}' MARKETING_VERSION '{ver}' != canonical '{expected_version}'"
                 )
 
+    # 4b. @hushh/morphy workspace package (optional surface)
+    morphy_raw = texts.get(MORPHY_PACKAGE_JSON_REL)
+    if morphy_raw is not None:
+        morphy_version = str(json.loads(morphy_raw).get("version") or "")
+        surfaces["morphy"] = {"path": MORPHY_PACKAGE_JSON_REL, "version": morphy_version}
+        if morphy_version != expected_version:
+            errors.append(
+                f"{MORPHY_PACKAGE_JSON_REL} version '{morphy_version}' != canonical '{expected_version}'"
+            )
+
     # 5. Android build.gradle (versionName + deterministic YYMMNNNNR versionCode)
     gradle_raw = texts.get(ANDROID_BUILD_GRADLE_REL)
     if gradle_raw is None:
@@ -632,6 +645,7 @@ def verify_version_parity(repo_root: Path) -> dict[str, Any]:
         CANONICAL_VERSION_REL,
         WEB_PACKAGE_JSON_REL,
         WEB_PACKAGE_LOCK_REL,
+        MORPHY_PACKAGE_JSON_REL,
         BACKEND_PYPROJECT_REL,
         BACKEND_UV_LOCK_REL,
         POD_RELEASE_JSON_REL,
@@ -647,6 +661,7 @@ def verify_version_parity_at_ref(repo_root: Path, git_ref: str) -> dict[str, Any
         CANONICAL_VERSION_REL,
         WEB_PACKAGE_JSON_REL,
         WEB_PACKAGE_LOCK_REL,
+        MORPHY_PACKAGE_JSON_REL,
         BACKEND_PYPROJECT_REL,
         BACKEND_UV_LOCK_REL,
         POD_RELEASE_JSON_REL,
@@ -710,6 +725,15 @@ def sync_versions(
         pkg_re = re.compile(r'("name"\s*:\s*"hushh-webapp"\s*,\s*\n\s*"version"\s*:\s*")([^"]+)(")')
         web_pkg_path.write_text(
             _replace_once(pkg_re, rf"\g<1>{new_version}\g<3>", web_pkg_path.read_text(encoding="utf-8"), WEB_PACKAGE_JSON_REL),
+            encoding="utf-8",
+        )
+
+    # 1b. @hushh/morphy package.json
+    morphy_pkg_path = repo_root / MORPHY_PACKAGE_JSON_REL
+    if morphy_pkg_path.is_file():
+        morphy_re = re.compile(r'("name"\s*:\s*"@hushh/morphy"\s*,\s*\n\s*"version"\s*:\s*")([^"]+)(")')
+        morphy_pkg_path.write_text(
+            _replace_once(morphy_re, rf"\g<1>{new_version}\g<3>", morphy_pkg_path.read_text(encoding="utf-8"), MORPHY_PACKAGE_JSON_REL),
             encoding="utf-8",
         )
 

@@ -6,7 +6,7 @@ import { ArrowUpRight, ConsentAgentIcon, ExternalLink, ShieldCheck, ShieldOff, W
 
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
+import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
 import { humanizeConsentDescription } from "@/lib/consent/consent-display";
 import { REQUEST_DURATION_OPTIONS } from "@/lib/agent/action-directive-summary";
 import { AuthService } from "@/lib/services/auth-service";

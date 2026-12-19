@@ -275,10 +275,45 @@ async def test_a_calendar_change_runs_once_on_the_owners_own_confirmation(agent)
 
     assert first.status_code == 200, first.text
     assert first.json()["kind"] == "calendar"
-    assert again.status_code == 409 and again.json()["detail"]["code"] == "CALENDAR_ACTION_REFUSED"
+    assert first.json()["result"]["status"] == "confirmed"
+    assert again.status_code == 200, again.text
+    assert again.json()["kind"] == "calendar"
+    assert again.json()["result"]["status"] == "confirmed"
+    assert again.json()["result"]["alreadyConfirmed"] is True
+    assert again.json()["result"]["event"]["id"] == first.json()["result"]["event"]["id"]
     assert len(google.calls("POST", EVENTS)) == 1, "a repeat confirmation sends nothing"
     assert ("calendar", "manage") in tokens.asks
     assert _Session.held >= 2, "every confirmation requires a held incarnation"
+
+    # Negative controls: wrong account on replay, expired proposal, and failed proposal still 409.
+    wrong_replay = client.post(
+        f"/api/one/pod/actions/{proposal_id}/confirm",
+        headers=OWNER_SESSION,
+        json={"account_id": "another"},
+    )
+    assert wrong_replay.status_code == 409
+
+    # Expired pending proposal is rejected cleanly with 409.
+    from hushh_mcp.services.pod_action_proposals import pod_action_proposals
+
+    expired_id = await _propose_lunch()
+    store = pod_action_proposals()
+    orig_clock = store._clock
+    store._clock = lambda: orig_clock() + 3600
+    try:
+        expired_resp = client.post(
+            f"/api/one/pod/actions/{expired_id}/confirm", headers=OWNER_SESSION
+        )
+        assert expired_resp.status_code == 409
+    finally:
+        store._clock = orig_clock
+
+    # Failed / cancelled proposal is rejected cleanly with 409.
+    failed_id = await _propose_lunch()
+    await store.settle(proposal_id=failed_id, status="failed")
+    failed_resp = client.post(f"/api/one/pod/actions/{failed_id}/confirm", headers=OWNER_SESSION)
+    assert failed_resp.status_code == 409
+    assert len(google.calls("POST", EVENTS)) == 1
 
 
 @pytest.mark.parametrize("version", [None, 1, True, "1", 1.0, 2])
@@ -622,7 +657,13 @@ async def test_linked_calendar_and_gmail_review_settles_each_provider_once(
     with _client() as client:
         assert client.get(f"{route}/status", headers=OWNER_SESSION).json()["calendar"] == "prepared"
         settled = client.post(f"{route}/confirm", headers=OWNER_SESSION)
-        assert client.post(f"{route}/confirm", headers=OWNER_SESSION).status_code == 409
+        repeated = client.post(f"{route}/confirm", headers=OWNER_SESSION)
+        if calendar_status == 200:
+            assert repeated.status_code == 200
+            assert repeated.json()["result"]["status"] == "confirmed"
+            assert repeated.json()["result"]["alreadyConfirmed"] is True
+        else:
+            assert repeated.status_code == 409
         receipt = client.get(f"{route}/status", headers=OWNER_SESSION).json()
     [invite] = google.calls("POST", EVENTS)
     assert receipt["gmail"] == expected
@@ -779,8 +820,11 @@ async def test_contact_lookup_to_reviewed_calendar_invite(agent, binding_change,
             )
             assert google.calls("POST", EVENTS) == []
             return
-        assert client.post(route, headers=OWNER_SESSION).status_code == 200
-        assert client.post(route, headers=OWNER_SESSION).status_code == 409
+        first_confirm = client.post(route, headers=OWNER_SESSION)
+        repeat_confirm = client.post(route, headers=OWNER_SESSION)
+        assert first_confirm.status_code == 200
+        assert repeat_confirm.status_code == 200
+        assert repeat_confirm.json()["result"]["alreadyConfirmed"] is True
     [sent] = google.calls("POST", EVENTS)
     assert h.body(sent)["attendees"] == [{"email": "Priya@example.com"}]
     assert h.body(sent)["start"]["dateTime"].startswith(f"{day}T13:00:00")
@@ -1302,7 +1346,9 @@ async def test_the_schedule_prepares_a_reviewed_create_and_the_owner_confirms_it
     repeated = client.post(
         f"/api/one/pod/actions/{review['proposal_id']}/confirm", headers=OWNER_SESSION
     )
-    assert confirmed.status_code == 200 and repeated.status_code == 409
+    assert confirmed.status_code == 200 and repeated.status_code == 200
+    assert repeated.json()["result"]["status"] == "confirmed"
+    assert repeated.json()["result"]["alreadyConfirmed"] is True
     assert len(google.calls("POST", EVENTS)) == 1
 
 

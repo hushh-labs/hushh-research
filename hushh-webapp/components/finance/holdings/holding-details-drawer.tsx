@@ -6,7 +6,7 @@ import { Drawer, DrawerClose, DrawerContent, DrawerDescription, DrawerFooter, Dr
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { ArrowRight, BarChart3, Scale, ShieldCheck, TrendingDown, TrendingUp, XIcon } from "@/components/icons";
 import financeStyles from "@/components/finance/shared/finance-workspace.module.css";
-import { Button as MorphyButton } from "@/lib/morphy-ux/button";
+import { Button as MorphyButton } from "@hushh/morphy/ui/button";
 import { formatSavedPortfolioMoney } from "@/lib/finance/market-value-format";
 import { buildHoldingPlainVerdict } from "@/lib/finance/holding-verdict";
 import { resolveEquitySector } from "@/lib/finance/sector-classification";
@@ -46,6 +46,8 @@ interface HoldingDetailsDrawerProps {
   onManageEntries?: () => void;
   onAnalyze?: (symbol: string) => void;
   onFindAdvisor?: (symbol: string) => void;
+  /** The owner's saved stock analysis for this symbol, as Stocks shows it. */
+  savedDecision?: { decision?: string | null; summary?: string | null } | null;
 }
 
 function DetailRow({ label, value, valueClassName }: { label: string; value: string; valueClassName?: string }) {
@@ -72,6 +74,7 @@ export function HoldingDetailsDrawer({
   onManageEntries,
   onAnalyze,
   onFindAdvisor,
+  savedDecision = null,
 }: HoldingDetailsDrawerProps) {
   const router = useRouter();
   const [latestMarketPoint, setLatestMarketPoint] = useState<{
@@ -89,8 +92,12 @@ export function HoldingDetailsDrawer({
 
   const plainVerdict = useMemo(() => {
     if (!holding || holding.isCash) return null;
-    return buildHoldingPlainVerdict(holding, null, latestMarketPoint);
-  }, [holding, latestMarketPoint]);
+    return buildHoldingPlainVerdict(holding, savedDecision, latestMarketPoint);
+  }, [holding, savedDecision, latestMarketPoint]);
+  const analyzed = plainVerdict !== null && plainVerdict.action !== "UNANALYZED" && plainVerdict.action !== "UNAVAILABLE";
+  const nextStep = plainVerdict?.action === "UNANALYZED" && !hasHistory
+    ? "Analysis needs a listed ticker symbol, so it is not available for this holding."
+    : plainVerdict?.whatToWatch;
 
   const canonicalSector = useMemo(() => {
     if (!holding) return "Unclassified";
@@ -199,8 +206,8 @@ export function HoldingDetailsDrawer({
               </div>
               <p className="text-sm leading-relaxed text-foreground/90">{plainVerdict.reason}</p>
               <p className="text-xs leading-relaxed text-muted-foreground">
-                <span className="font-semibold text-foreground">What to watch: </span>
-                {plainVerdict.whatToWatch}
+                <span className="font-semibold text-foreground">{analyzed ? "What to watch: " : "Next step: "}</span>
+                {nextStep}
               </p>
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 {hasHistory ? (

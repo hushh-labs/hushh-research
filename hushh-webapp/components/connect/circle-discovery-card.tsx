@@ -1,7 +1,7 @@
 "use client";
 import { useId, useState } from "react";
 import { ChevronDown, X } from "@/components/icons";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import type { ConnectionSummaryEntry } from "@/lib/services/connections-service";
 import type { OneLocationCircleMember } from "@/lib/one-location/types";
 import {

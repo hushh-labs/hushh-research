@@ -78,7 +78,7 @@ test.beforeAll(async () => {
           "@/components/profile/profile-workspace-page",
           "next/navigation",
         ].map((find) => ({ find: exact(find), replacement: boundary })),
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ],
     },
     define: {

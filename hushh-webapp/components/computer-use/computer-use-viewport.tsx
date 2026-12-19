@@ -3,7 +3,7 @@
 import { useEffect, useRef, type RefObject } from "react";
 import { fitComputerUseViewport } from "@/lib/computer-use/preview-canvas";
 import type { ComputerUseTaskController } from "@/lib/computer-use/task-controller";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 
 export type BrowserDevicePreset = "auto" | "desktop" | "tablet" | "phone";
 

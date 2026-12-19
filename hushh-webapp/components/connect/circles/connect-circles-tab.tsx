@@ -16,7 +16,7 @@ import {
 } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
-import { TaskDialogContent, taskSurfaceStyles } from "@/lib/morphy-ux/ui/task-surfaces";
+import { TaskDialogContent, taskSurfaceStyles } from "@hushh/morphy/ui/task-surfaces";
 import {
   Dialog,
   DialogHeader,
@@ -36,11 +36,11 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { ConnectCircleHeading, ConnectCircleRow } from "./connect-circle-row";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import styles from "../connect-workspace.module.css";
 
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import {
   CircleDetailFlow,
   CreateCircleFlowBody,

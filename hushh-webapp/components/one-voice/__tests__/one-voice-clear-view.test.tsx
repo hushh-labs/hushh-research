@@ -18,7 +18,7 @@ const toast = vi.hoisted(() => ({ success: vi.fn() }));
 vi.mock("@/components/agent/agent-voice-waveform", () => ({
   AgentVoiceWaveform: () => <div data-testid="waveform" />,
 }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({
+vi.mock("@hushh/morphy/ui/morphy", () => ({
   morphyToast: toast,
 }));
 

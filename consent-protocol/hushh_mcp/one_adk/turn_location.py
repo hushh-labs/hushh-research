@@ -32,14 +32,14 @@ _WITHHELD_STATES = frozenset({"denied", "not_granted", "unavailable"})
 _PERMISSION_GUIDANCE = {
     "denied": (
         "Location access for Hussh is turned off in your browser or device "
-        "settings. Turn it on there, then check again on the location card below."
+        "settings. Turn it on there, then ask me again."
     ),
     "not_granted": (
-        "Allow location access on the card below so I can check that for where you are right now."
+        "Allow location access for Hussh so I can check that for where you are right now."
     ),
-    "unavailable": "This device couldn't provide a location just now. Try again on the card below.",
+    "unavailable": "This device couldn't provide a location just now. Ask me again in a moment.",
     "not_provided": (
-        "Allow location access on the card below so this chat can include "
+        "Allow location access for Hussh so this chat can include "
         "your approximate (~1 km) location."
     ),
 }

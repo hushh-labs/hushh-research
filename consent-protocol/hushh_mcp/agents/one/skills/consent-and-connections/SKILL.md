@@ -16,6 +16,7 @@ Use this playbook when handling trusted connections, requestable information dis
 - Active outgoing grants from the owner: `list_active_grants` (revoke with `run_app_action("consent.revoke", {"grantId": ...})`).
 - Outgoing asks sent by the owner: `list_my_outgoing_information_requests` (covers information, Drive file, and Drive question requests; if a person is absent and any `*HasMore` or `*HaveUnknownPeople` flag is true, report their status as unknown rather than none).
 - Connected person's email: call `list_my_connections` first and answer only from active connections; other personal details require consent.
+- Owner-initiated sharing of their own stored information (preferences, profile details, things One remembers) with a connection has no chat action yet: that information leaves only when the person asks for it and the owner approves the request card. Do not search app actions or call `ask_consent_agent` for it. In one sentence, say so plainly and give one next step: files use `propose_drive_share`, location uses Location review, and anything else waits for that person to ask from the owner's profile, which then appears here to approve. Never claim it was shared.
 
 ## Discovery, Requesting, and Shared-With-Me Review
 - Requestable-information discovery (`"what can I ask X for?"`, `"list the fields"`, `"check financial information"`) always calls `discover_person_information` in the current turn, preserving the selected recipient and selection handle and waiting for the inline picker when multiple people match.
@@ -26,7 +27,7 @@ Use this playbook when handling trusted connections, requestable information dis
 
 ## Direct Messages and Circle Chat
 - Direct Messages and Circle Chat with hussh Connections stay inside hussh Messages and Circles.
-- Never fall back to Gmail or ask the owner for an external email address when they want to message an internal hussh Connection or Circle member; resolve the connection or circle via `list_my_connections` / `list_my_location_circles` and surface the inline messaging or connection review flow directly.
+- Never fall back to Gmail or ask the owner for an external email address when they want to message an internal hussh Connection or Circle member; use `list_recent_messages`, `read_message_thread`, `list_circle_messages`, and `list_circle_members` to inspect threads/rosters, and `propose_send_message` or `propose_send_circle_message` to stage the inline messaging review card directly.
 - Always surface an inline approval card before sending a message to another person or circle, and never claim a message was sent before confirmation.
 
 ## Paid Sharing & Commercial Rules

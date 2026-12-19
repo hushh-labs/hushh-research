@@ -74,4 +74,14 @@ describe("AgentMarkdown", () => {
     expect(container.querySelector("p")?.textContent).toBe("Run a  ( b ) then (see below), and keep this as is.");
     expect(container.querySelector("pre code")?.textContent).toBe("x  =  ( 1 )");
   });
+
+  it("gives ordered lists wide enough left padding (pl-7) so two-digit markers never clip", () => {
+    const items = Array.from({ length: 12 }, (_, idx) => `${idx + 1}. Step ${idx + 1}`).join("\n");
+    const { container } = render(<AgentMarkdown text={items} />);
+    const ol = container.querySelector("ol");
+    expect(ol).not.toBeNull();
+    expect(ol).toHaveClass("pl-7");
+    expect(ol).not.toHaveClass("pl-5");
+    expect(container.querySelectorAll("ol > li")).toHaveLength(12);
+  });
 });

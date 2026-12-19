@@ -2,7 +2,7 @@
 
 import { TopBarRouteAccessory } from "@/components/app-ui/top-bar-route-accessory";
 import { MapPin } from "@/components/icons";
-import { ConnectTypeScale } from "@/lib/morphy-ux/ui/connect-type-scale";
+import { ConnectTypeScale } from "@hushh/morphy/ui/connect-type-scale";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { RowLabel } from "@/components/app-ui/typography";

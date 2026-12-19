@@ -1,6 +1,6 @@
 import type { ScopeCommerceRequest } from "@/lib/services/scope-commerce-service";
 import { CheckCircle, CircleIcon, Clock } from "@/components/icons";
-import { SEMANTIC_ROLE_CLASSES } from "@/lib/morphy-ux/tokens/semantic-roles";
+import { SEMANTIC_ROLE_CLASSES } from "@hushh/morphy/tokens/semantic-roles";
 
 export function CommerceTime({ label, value }: { label: string; value?: string | null }) {
   if (!value) return null;

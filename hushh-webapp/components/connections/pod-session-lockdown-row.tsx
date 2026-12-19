@@ -7,7 +7,7 @@ import {
   isValidatedAuthSessionOwnerCurrent,
   snapshotValidatedAuthSessionOwner,
 } from "@/lib/auth/session-owner";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import {
   canManagePodBackgroundConfig,
   readPodBackgroundConfig,

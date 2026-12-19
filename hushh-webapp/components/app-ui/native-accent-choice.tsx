@@ -6,7 +6,7 @@ import { NativeChatChrome } from "@/components/app-ui/native-chat-chrome";
 import { SHELL_ICON_BUTTON_CLASSNAME } from "@/components/app-ui/shell-action-surface";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { writeAccent, type AppAccent } from "@/lib/theme/accent";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { cn } from "@/lib/utils";
 
 export function readAccentPalette(): ChromeAccentPalette | undefined {

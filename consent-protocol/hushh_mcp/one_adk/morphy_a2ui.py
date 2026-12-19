@@ -2613,6 +2613,36 @@ def _combine_local_window(start_label: str, end_label: str | None) -> tuple[str,
     return s_date, f"{s_time} - {e_date}, {e_time}" if e_time else s_time
 
 
+def _format_calendar_guest_entry(raw: Any) -> str:
+    if isinstance(raw, dict):
+        name = str(
+            raw.get("displayName") or raw.get("display_name") or raw.get("name") or ""
+        ).strip()
+        email = str(raw.get("email") or "").strip()
+        return name or email
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    angle = re.match(r'^"?([^"<]+?)"?\s*<[^<>@\s]+@[^<>@\s]+>$', text)
+    if angle and angle.group(1).strip():
+        return angle.group(1).strip()
+    paren = re.match(r"^([^()]+?)\s*\([^()@\s]+@[^()@\s]+\)$", text)
+    if paren and paren.group(1).strip():
+        return paren.group(1).strip()
+    return text
+
+
+def _format_calendar_guests(attendees: str | Sequence[Any] | None) -> str | None:
+    if attendees is None:
+        return None
+    if isinstance(attendees, str):
+        parts = [part.strip() for part in attendees.split(",") if part.strip()]
+    else:
+        parts = list(attendees)
+    labels = [label for item in parts if (label := _format_calendar_guest_entry(item))]
+    return ", ".join(labels)[:300] if labels else None
+
+
 def build_calendar_proposal_surface(
     *,
     action: Literal["create", "reschedule", "cancel"] = "create",
@@ -2620,7 +2650,7 @@ def build_calendar_proposal_surface(
     date_label: str,
     time_window: str,
     duration_label: str = "30 min",
-    attendees_summary: str | None = None,
+    attendees_summary: str | Sequence[Any] | None = None,
     location_or_meet: str | None = None,
     conflict_summary: str | None = None,
     slot_options: Sequence[dict[str, str]] = (),
@@ -2630,8 +2660,15 @@ def build_calendar_proposal_surface(
     start_at: str | None = None,
     end_at: str | None = None,
     all_day: bool = False,
+    confirm_label: str | None = None,
 ) -> dict[str, Any]:
-    """Compose Archetype #4 Visual Time-Block A2UI v1.0 surface for Calendar proposals."""
+    """Compose Archetype #4 Visual Time-Block A2UI v1.0 surface for Calendar proposals.
+
+    ``confirm_label`` is the label the Calendar tool chose for this proposal
+    ("Schedule anyway" on a conflict). It is the one source for the button, so
+    the card and One's reply name the same tap; the fallback applies only when
+    a proposal result carries no label.
+    """
     sid = surface_id or f"cal_proposal_{uuid4().hex[:12]}"
     resolved_date = (date_label or "").strip()
     resolved_window = (time_window or "").strip()
@@ -2675,18 +2712,17 @@ def build_calendar_proposal_surface(
         if action == "cancel"
         else title
     )
-    body_ids: list[str] = ["time_block_metrics"]
-    components: list[dict[str, Any]] = [
-        {
-            "id": "time_block_metrics",
-            "component": "MetricStrip",
-            "items": [
-                {"label": "Date", "value": (resolved_date or "Upcoming")[:60]},
-                {"label": "Window", "value": (resolved_window or "Time TBD")[:60]},
-                {"label": "Duration", "value": (resolved_duration or "30 min")[:60]},
-            ],
-        }
-    ]
+    when_parts = [part for part in (resolved_date, resolved_window) if part]
+    when_label = " · ".join(when_parts) if when_parts else "Upcoming"
+    if (
+        not all_day
+        and resolved_duration
+        and resolved_duration.casefold() != "all day"
+        and resolved_duration.casefold() not in when_label.casefold()
+    ):
+        when_label = f"{when_label} ({resolved_duration})"
+    body_ids: list[str] = []
+    components: list[dict[str, Any]] = []
     if conflict_summary and conflict_summary.strip():
         body_ids.append("conflict_banner")
         components.append(
@@ -2698,20 +2734,20 @@ def build_calendar_proposal_surface(
                 "semanticRole": "warning",
             }
         )
-    kv_rows: list[dict[str, Any]] = []
-    if attendees_summary and attendees_summary.strip():
-        kv_rows.append({"label": "Guests", "value": attendees_summary.strip()[:300]})
+    kv_rows: list[dict[str, Any]] = [{"label": "When", "value": when_label[:160]}]
+    formatted_guests = _format_calendar_guests(attendees_summary)
+    if formatted_guests:
+        kv_rows.append({"label": "Guests", "value": formatted_guests})
     if location_or_meet and location_or_meet.strip():
         kv_rows.append({"label": "Location", "value": location_or_meet.strip()[:240]})
-    if kv_rows:
-        body_ids.append("event_details")
-        components.append(
-            {
-                "id": "event_details",
-                "component": "KeyValueList",
-                "rows": kv_rows,
-            }
-        )
+    body_ids.append("event_details")
+    components.append(
+        {
+            "id": "event_details",
+            "component": "KeyValueList",
+            "rows": kv_rows,
+        }
+    )
     input_ids: list[str] = []
     clean_slots = [
         {
@@ -2738,7 +2774,8 @@ def build_calendar_proposal_surface(
     # Preserve exact base64url case of gcal_<token> proposal IDs for pod claim verification.
     clean_proposal_id = proposal_id.strip() if proposal_id and proposal_id.strip() else ""
     suffix = f":{clean_proposal_id}" if clean_proposal_id else ""
-    primary_label = (
+    tool_label = " ".join((confirm_label or "").split())[:60]
+    primary_label = tool_label or (
         "Confirm cancellation"
         if action == "cancel"
         else "Confirm reschedule"
@@ -2748,7 +2785,6 @@ def build_calendar_proposal_surface(
     return _compose_card_surface(
         surface_id=sid,
         title=heading[:140],
-        subtitle="Calendar proposal · Guests are notified only after you confirm.",
         capability_accent="calendar",
         semantic_role="danger"
         if action == "cancel"
@@ -2774,6 +2810,8 @@ def build_calendar_proposal_surface(
         data_model={
             "surfaceKind": "calendar_proposal",
             "calendarAction": action,
+            "title": title[:140],
+            "when": when_label[:160],
             **({"proposalId": clean_proposal_id} if clean_proposal_id else {}),
             **({"timeZone": clean_tz} if clean_tz else {}),
         },

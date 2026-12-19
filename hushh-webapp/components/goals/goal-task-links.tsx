@@ -7,7 +7,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Input } from "@/components/ui/input";
 import { areGoalsAvailable } from "@/lib/goals/availability";
 import { isGoalTaskReviewCurrent, useCurrentGoalTaskReview, type GoalTaskReview } from "@/lib/goals/goal-task-review";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { findRelevantGoalTasks, type GoalTaskMatch } from "@/lib/services/todo-suggestion-service";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 

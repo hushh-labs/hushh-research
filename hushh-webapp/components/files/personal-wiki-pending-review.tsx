@@ -9,7 +9,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { TaskAlertDialogContent } from "@/lib/morphy-ux/ui/task-surfaces";
+import { TaskAlertDialogContent } from "@hushh/morphy/ui/task-surfaces";
 import type { WikiCandidateItem } from "@/lib/files/service";
 
 /** Plain name for a memory area id such as `food_and_drink`. */

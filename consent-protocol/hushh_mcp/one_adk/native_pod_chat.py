@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
-from contextlib import aclosing
+from contextlib import AbstractContextManager, aclosing, nullcontext
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -16,7 +16,10 @@ from google.genai import types
 
 from hushh_mcp.one_adk import queued_input
 from hushh_mcp.one_adk.agui_turn_timing import TurnTiming, native_turn_timing
-from hushh_mcp.one_adk.encrypted_session_service import CLIENT_RUN_ID_KEY
+from hushh_mcp.one_adk.encrypted_session_service import (
+    CLIENT_RUN_ID_KEY,
+    EncryptedAdkSessionService,
+)
 from hushh_mcp.one_adk.location_chat_proposal import STATE_LOCATION_CHAT_REVIEW
 from hushh_mcp.one_adk.mcp_call_approval import STATE_MCP_APPROVAL, supersede_unanswered_reviews
 from hushh_mcp.one_adk.mcp_pending_call import current_pending_handle, pending_resume_scope
@@ -73,6 +76,21 @@ def native_turn_run_config(turn: AdmittedNativePodTurn) -> RunConfig:
     return RunConfig(streaming_mode=StreamingMode.SSE, custom_metadata=metadata)
 
 
+def native_turn_reads(
+    owner: PodChatContext, app: App, turn: AdmittedNativePodTurn
+) -> AbstractContextManager[None]:
+    """Read a message turn's conversation once before the model runs.
+
+    Memory preparation, the existence check and ADK's runner each read it; the
+    first read serves the others until the owner message is saved. A connector
+    decision resumes a paused invocation and always reads current history.
+    """
+    sessions = owner.sessions
+    if turn.decision is not None or not isinstance(sessions, EncryptedAdkSessionService):
+        return nullcontext()
+    return sessions.turn_reads(app_name=app.name, user_id=owner.owner, session_id=turn.thread_id)
+
+
 async def run_native_pod_chat(
     owner: PodChatContext,
     turn: AdmittedNativePodTurn,
@@ -123,7 +141,7 @@ async def run_native_pod_chat(
         turn.state[STATE_NATIVE_VISUAL_CHAT] = True
         invocation_id = None
         expected_handle = None
-        with owner.runtime_scope():
+        with owner.runtime_scope(), native_turn_reads(owner, app, turn):
             started = time.monotonic()
             resources = await private_chat_mcp_resources(
                 turn.thread_id,

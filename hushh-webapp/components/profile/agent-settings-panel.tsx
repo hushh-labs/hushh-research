@@ -21,7 +21,7 @@ import { BrowserActivationPanel } from "@/components/computer-use/browser-activa
 import { AzureHostingNotice } from "./azure-hosting-notice";
 import { CloudRemovalControl } from "./cloud-removal-control";
 import { canInstallUpdate, releaseLabel } from "@/lib/feed/agent-update-status";
-import { Button } from "@/lib/morphy-ux/morphy";
+import { Button } from "@hushh/morphy/ui/morphy";
 import {
   HOSTED_POD_PROVIDER_LABELS,
   hostedPodDisplayLabel,

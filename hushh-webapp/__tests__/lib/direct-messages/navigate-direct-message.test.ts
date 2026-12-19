@@ -16,7 +16,7 @@ vi.mock("@/lib/services/auth-service", () => ({
 vi.mock("@/lib/services/direct-messages-service", () => ({
   DirectMessagesService: { routeSelection: mocks.routeSelection },
 }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({
+vi.mock("@hushh/morphy/ui/morphy", () => ({
   morphyToast: { error: mocks.toastError },
 }));
 

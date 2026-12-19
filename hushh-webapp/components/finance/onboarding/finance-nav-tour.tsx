@@ -13,9 +13,9 @@ import {
 } from "@/components/icons";
 import { usePathname } from "next/navigation";
 
-import { Card, CardContent } from "@/lib/morphy-ux/card";
-import { Button } from "@/lib/morphy-ux/button";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Card, CardContent } from "@hushh/morphy/ui/card";
+import { Button } from "@hushh/morphy/ui/button";
+import { Icon } from "@hushh/morphy/ui";
 import { useAuth } from "@/hooks/use-auth";
 import { useVault } from "@/lib/vault/vault-context";
 import { KaiNavTourLocalService } from "@/lib/services/finance-nav-tour-local-service";

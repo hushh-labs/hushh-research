@@ -1,6 +1,6 @@
 "use client";
 
-import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
+import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import { PersonSelectionSurface } from "@/components/connections/person-selection-surface";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 import type { NativeWorkspaceSurfaceSection } from "@/lib/capacitor/native-workspace-surface";
@@ -43,7 +43,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { AdaptiveSheetContent as UnscopedAdaptiveSheetContent, TaskSurfaceBody, TaskSurfaceToolbar, TaskSurfaceFooter, TaskAlertDialogContent as UnscopedTaskAlertDialogContent, useTaskSurfacePresentation, taskSurfaceStyles } from "@/lib/morphy-ux/ui/task-surfaces";
+import { AdaptiveSheetContent as UnscopedAdaptiveSheetContent, TaskSurfaceBody, TaskSurfaceToolbar, TaskSurfaceFooter, TaskAlertDialogContent as UnscopedTaskAlertDialogContent, useTaskSurfacePresentation, taskSurfaceStyles } from "@hushh/morphy/ui/task-surfaces";
 import { SheetCount, SheetSearch } from "@/components/app-ui/sheet-parts";
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { SmsTextIcon } from "@/components/one-location/redesign/sms-text-icon";
@@ -56,7 +56,7 @@ import {
   CARD_SURFACE,
   MUTED_TEXT,
 } from "@/components/one-location/redesign/tokens";
-import { roleClasses } from "@/lib/morphy-ux/tokens/semantic-roles";
+import { roleClasses } from "@hushh/morphy/tokens/semantic-roles";
 import { buildConsentCenterHref } from "@/lib/consent/consent-sheet-route";
 import { connectPersonName } from "@/lib/connections/person-label";
 import { MAX_CUSTOM_CIRCLE_TYPES, MAX_CIRCLE_TYPE_LABEL_LENGTH, normalizeCircleTypeLabel } from "@/lib/one-location/circle-types";
@@ -1962,8 +1962,10 @@ export function CircleDetailFlow({
       }
       return nextCircle;
     } catch (error) {
-      if (requestId !== loadRequestRef.current || memberRequestId !== memberRequestRef.current) return null;
-      setMembersLoading(false);
+      if (requestId !== loadRequestRef.current) return null;
+      if (memberRequestId === memberRequestRef.current) {
+        setMembersLoading(false);
+      }
       if (nameRevision !== overviewMetadataRevisionRef.current) return null;
       setLoadError(
         error instanceof Error ? error.message : "Could not load this Circle.",

@@ -51,7 +51,7 @@ vi.mock("@/lib/agent/connector-memory-review", () => ({
       ...cards.map((card) => card.sharing_impact?.active_recipient_count || 0),
     ),
 }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({
+vi.mock("@hushh/morphy/ui/morphy", () => ({
   morphyToast: { error: vi.fn(), success: vi.fn(), promise: vi.fn() },
 }));
 import { BusinessProfileSuggestion } from "@/components/agent/business-profile-suggestion";

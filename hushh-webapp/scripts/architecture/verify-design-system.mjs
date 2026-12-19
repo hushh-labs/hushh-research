@@ -81,7 +81,7 @@ const restrictedMorphyImports = [
 ];
 
 const deprecatedImports = [
-  "@/lib/morphy-ux/ui/tabs",
+  "@hushh/morphy/ui/tabs",
 ];
 
 const requiredDocs = [
@@ -155,7 +155,7 @@ for (const filePath of uiSources) {
   }
 }
 
-const morphyDir = path.join(repoRoot, "lib/morphy-ux");
+const morphyDir = path.join(repoRoot, "packages/morphy/src");
 const morphySources = listFiles(morphyDir, (filePath) => /\.(ts|tsx)$/.test(filePath));
 for (const filePath of morphySources) {
   const source = read(filePath);

@@ -1034,3 +1034,105 @@ def test_postgres_expire_due_closes_exact_visits_and_isolates_visit_failures(mon
     assert [c["visit_id"] for c in ended_calls] == [visit_1, visit_2]
     assert ended_calls[1]["user_id"] == "owner-3"
     assert ended_calls[1]["ended_at"] == now - timedelta(minutes=1)
+
+
+def test_upsert_presence_closes_superseded_visit_only_when_visit_id_changes(monkeypatch):
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    from hushh_mcp.services import one_location_nearby_presence_service as presence_mod
+    from hushh_mcp.services import one_location_place_rating_service as rating_mod
+
+    now = datetime(2026, 12, 19, 12, 0, tzinfo=timezone.utc)
+    visit_a = "00000000-0000-0000-0000-0000000000a1"
+    visit_b = "00000000-0000-0000-0000-0000000000b2"
+    state = {"prev": visit_a, "inserted": visit_b}
+    ended_calls: list[dict] = []
+    executed_sql: list[str] = []
+
+    class _FakeRowResult:
+        def mappings(self):
+            return self
+
+        def first(self):
+            return {
+                "id": "p-1",
+                "owner_user_id": "owner-1",
+                "version": 2,
+                "checked_in_at": now,
+                "expires_at": now + timedelta(minutes=30),
+                "prev_rating_visit_id": state["prev"],
+            }
+
+    class _FakeConnection:
+        def execute(self, statement, _params=None):
+            executed_sql.append(str(statement))
+            return _FakeRowResult()
+
+    @contextmanager
+    def _fake_begin():
+        yield _FakeConnection()
+
+    @contextmanager
+    def _fake_optional(_conn):
+        yield
+
+    monkeypatch.setattr(
+        presence_mod,
+        "get_db",
+        lambda: SimpleNamespace(engine=SimpleNamespace(begin=_fake_begin)),
+    )
+    monkeypatch.setattr(presence_mod, "_optional_rating_write", _fake_optional)
+    monkeypatch.setattr(PostgresNearbyPresenceStore, "_expire_due", lambda self: 0)
+    monkeypatch.setattr(
+        rating_mod.PostgresPlaceRatingStore,
+        "insert_visit",
+        lambda self, **_kwargs: {"id": state["inserted"]},
+    )
+    monkeypatch.setattr(
+        rating_mod.PostgresPlaceRatingStore,
+        "end_exact_visit",
+        lambda self, *, connection, user_id, visit_id, ended_at: (
+            ended_calls.append({"user_id": user_id, "visit_id": visit_id, "ended_at": ended_at})
+            or {"id": visit_id}
+        ),
+    )
+
+    prepared_visit = SimpleNamespace(
+        owner_user_id="owner-1",
+        envelope={"ciphertext": "c", "iv": "i", "tag": "t", "algorithm": "a", "key_id": "k"},
+        place_token_value="tok-b",  # noqa: S106
+        checked_in_at=now,
+        expires_at=now + timedelta(days=7),
+    )
+    store = PostgresNearbyPresenceStore()
+    kwargs = dict(
+        user_id="owner-1",
+        allow_connection_requests=False,
+        consent_version="v1",
+        duration_minutes=30,
+        radius_meters=500,
+        anchor_envelope={
+            "ciphertext": "c",
+            "iv": "i",
+            "tag": "t",
+            "algorithm": "a",
+            "key_id": "k",
+        },
+        anchor_cell_epoch=1,
+        anchor_cell_token="cell",  # noqa: S106
+        prepared_rating_visit=prepared_visit,
+    )
+
+    # Different venue: prev_rating_visit_id (visit_a) != new_visit_id (visit_b) -> close visit_a.
+    result_switch = store.upsert_presence(**kwargs)
+    assert "prev_rating_visit_id" not in result_switch
+    assert "with prev as materialized" in " ".join(executed_sql[0].split()).lower()
+    assert ended_calls == [{"user_id": "owner-1", "visit_id": visit_a, "ended_at": now}]
+
+    # Same venue refresh: prev_rating_visit_id == new_visit_id -> must NOT close the visit.
+    ended_calls.clear()
+    state["prev"] = visit_b
+    state["inserted"] = visit_b
+    store.upsert_presence(**kwargs)
+    assert ended_calls == []

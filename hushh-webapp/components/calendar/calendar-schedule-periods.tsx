@@ -52,8 +52,10 @@ const STRIP_WEEKS = STRIP_WEEKS_BEFORE * 2 + 1;
  * It opens on the selected day's week, and a pick from the Choose date dialog brings that week into view. `open`
  * draws it without a card around it. `read` is the span of days the page has read; others are not described.
  */
-export function WeekStrip({ date, today, zone, events, onPick, open = false, read }: {
+export function WeekStrip({ date, today, zone, events, onPick, open = false, banner = false, read }: {
   date: string; today: string; zone: string; events: CalendarEventSummary[]; onPick: (date: string) => void; open?: boolean;
+  /** Drawn inside the hero banner: forest ink on mint, a 12px selected tile. */
+  banner?: boolean;
   read?: { from: string; to: string } | null;
 }) {
   const [anchor, setAnchor] = useState(date);
@@ -78,7 +80,7 @@ export function WeekStrip({ date, today, zone, events, onPick, open = false, rea
     else track.scrollLeft = week.offsetLeft;
   }, [date, days]);
   const dayEvents = useMemo(() => new Map(days.filter(day => read && day >= read.from && day <= read.to).map(day => [day, eventsOn(events, day, zone)] as const)), [days, read, events, zone]);
-  return <div className={open ? styles.openStrip : styles.calendar}>
+  return <div className={open ? `${styles.openStrip}${banner ? ` ${styles.bannerStrip}` : ""}` : styles.calendar}>
     {/* A horizontal scroller inside a tabbed page: it keeps its own sideways drags from turning the Calendar tab. */}
     <div ref={scroller} className={`${styles.week} ${styles.stripScroll}`} role="group" aria-label="Choose a day" data-calendar-day-strip data-no-route-swipe data-swipe-views-horizontal-scroll>
       {days.map(day => <DateButton key={day} date={day} selected={date} today={today} zone={zone} events={dayEvents.get(day) ?? null} onPick={onPick} />)}

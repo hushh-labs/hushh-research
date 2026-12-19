@@ -16,7 +16,7 @@ export function usesLocationConversation(action: MainLocationAction) {
 }
 
 export function usesLocationChildConversation(action: MainLocationAction) {
-  return ["share_public", "manage_links", "enable_auto_approve", "disable_auto_approve", "sos_review", "sos_stop", "sms_contacts"].includes(action);
+  return ["share_public", "manage_links", "enable_auto_approve", "disable_auto_approve", "sos_review", "sos_stop", "sms_contacts", "checkout_nearby"].includes(action);
 }
 
 const normalize = (value: string) => value.trim().toLowerCase().replace(/\s+/g, " ");
@@ -40,6 +40,177 @@ export function locationReviewDecision(text: string) {
   ].includes(reply)) return "confirm";
   if (["no", "cancel", "no thanks", "never mind", "nevermind", "forget it", "nah", "nope", "not now", "stop"].includes(reply)) return "cancel";
   return null;
+}
+
+export type ShareAudienceModeReply = "connections" | "circles" | "public" | "mode";
+
+/**
+ * Parse natural conversational replies at the underspecified "Share my location"
+ * step so users can either tap the inline option OR type phrases like
+ * "from my connections", "with my circle", or "public link" with zero LLM delay.
+ */
+export function parseShareAudienceModeReply(text: string): ShareAudienceModeReply | null {
+  const cleaned = normalize(text).replace(/[.!?,]+$/g, "");
+  if (
+    /^(?:from |with |to |in )?(?:my )?(?:connections?|contacts?|people|friends?|a person|a contact|a connection|someone)$/.test(
+      cleaned,
+    ) ||
+    cleaned === "1"
+  ) {
+    return "connections";
+  }
+  if (
+    /^(?:from |with |to |in )?(?:my |a )?(?:circles?|groups?)$/.test(cleaned) ||
+    cleaned === "2"
+  ) {
+    return "circles";
+  }
+  if (
+    /^(?:a |create |make |via |with )?(?:temporary |temp )?(?:public )?link$/.test(cleaned) ||
+    cleaned === "public" ||
+    cleaned === "3"
+  ) {
+    return "public";
+  }
+  if (/^(?:back|go back|options|other options|show options)$/.test(cleaned)) {
+    return "mode";
+  }
+  return null;
+}
+
+/**
+ * Parse a direct typed reply like "Neelesh", "Neelesh for 15 minutes", or
+ * "NM circle for 1 hour" during an active audience chooser so simple replies
+ * resolve client-side in <150ms without another LLM round-trip.
+ */
+export function parseQuickAudienceReply(text: string): {
+  query: string;
+  explicitCircle: boolean;
+  durationHours?: number;
+  durationMode?: "timed" | "until_stopped";
+} | null {
+  const trimmed = text.trim().replace(/[.!]+$/, "");
+  if (!trimmed || trimmed.length > 100) return null;
+  let body = trimmed.replace(/^(?:with|to|from|share with|ask)\s+/i, "").trim();
+  let durationHours: number | undefined;
+  let durationMode: "timed" | "until_stopped" | undefined;
+
+  const untilMatch = /\s+(?:for\s+)?(until i stop|until stopped|indefinitely|forever)$/i.exec(body);
+  if (untilMatch) {
+    durationMode = "until_stopped";
+    body = body.slice(0, untilMatch.index).trim();
+  } else {
+    const forMatch = /\s+for\s+(.+)$/i.exec(body);
+    if (forMatch?.[1]) {
+      const parsedHours = locationDurationReply(forMatch[1]);
+      if (parsedHours) {
+        durationHours = parsedHours;
+        durationMode = "timed";
+        body = body.slice(0, forMatch.index).trim();
+      }
+    }
+  }
+
+  if (!body) return null;
+  const explicitCircle = /\bcircle$/i.test(body);
+  const query = body.replace(/\s+circle$/i, "").trim();
+  if (!query) return null;
+  return { query, explicitCircle, durationHours, durationMode };
+}
+
+/**
+ * Remove stale interactive button/reply CTAs when rendering restored historical
+ * Location messages where live review buttons are no longer mounted.
+ * Returns empty string when no meaningful historical content remains so
+ * minimize/restore never renders repeating boilerplate rows.
+ */
+export function sanitizeHistoricalLocationText(text: string): string {
+  const cleaned = text
+    .replace(/\s*Tap [^.]+ to confirm,\s*or Cancel\.?/gi, "")
+    .replace(/\s*Tap [^.]+ to continue,\s*or Cancel\.?/gi, "")
+    .replace(/\s*Confirm below,\s*or Cancel\.?/gi, "")
+    .replace(/\s*Reply yes to ask or no to cancel\.?/gi, "")
+    .replace(/\s*Reply yes or tap Try again[^.]*\.?/gi, "")
+    .replace(/\s*Reply yes to [^.]+?\./gi, "")
+    .replace(/\s*Tap Try again[^.]*\.?/gi, "")
+    .replace(/\s*Tap Send (?:Save My Soul|SMS) alert[^.]*\.?/gi, "")
+    .replace(/\s*Tap Stop (?:Save My Soul|SMS) alert[^.]*\.?/gi, "")
+    .replace(/\s*Review [^.]+ below\.?/gi, "")
+    .replace(/\s*Choose an option below or type a name\.?/gi, "")
+    .replace(/^(?:Checking Location…|Checking your (?:Save My Soul|SMS) alert…|Working on your (?:Save My Soul|SMS) request…|Opening Location setup…)$/gi, "")
+    .trim();
+  return cleaned;
+}
+
+export type LiveLocationMessageLike = {
+  id: string;
+  role?: string;
+  text?: string;
+  restoredFromHistory?: boolean;
+  locationChatProposal?: { id: string } | null;
+  locationChatText?: string;
+  locationTextScope?: LocationConversationScope;
+  locationComposerProposal?: boolean;
+  locationReplyFor?: string;
+};
+
+/**
+ * Preserve active in-memory Location proposal liveness and client-authored
+ * `locationChatText` when the same conversation reconciles with history cache
+ * or backend transcript (e.g. after minimizing to iOS Settings and restoring).
+ */
+export function preserveLiveLocationMessages<T extends LiveLocationMessageLike>(
+  nextMessages: T[],
+  currentMessages: readonly T[],
+  activeProposalId?: string | null,
+): T[] {
+  if (!currentMessages.length || !nextMessages.length) return nextMessages;
+  const byId = new Map<string, T>();
+  const byProposalId = new Map<string, T>();
+  for (const row of currentMessages) {
+    byId.set(row.id, row);
+    if (row.locationChatProposal?.id) {
+      byProposalId.set(row.locationChatProposal.id, row);
+    }
+  }
+  const merged = nextMessages.map((incoming) => {
+    const existing =
+      byId.get(incoming.id) ??
+      (incoming.locationChatProposal?.id ? byProposalId.get(incoming.locationChatProposal.id) : undefined);
+    if (!existing) return incoming;
+    const isActiveLiveProposal = Boolean(
+      activeProposalId &&
+        incoming.locationChatProposal?.id === activeProposalId &&
+        !existing.restoredFromHistory,
+    );
+    const keepText = !incoming.locationChatText && Boolean(existing.locationChatText);
+    if (!isActiveLiveProposal && !keepText) return incoming;
+    return {
+      ...incoming,
+      ...(keepText
+        ? {
+            locationChatText: existing.locationChatText,
+            locationTextScope: incoming.locationTextScope ?? existing.locationTextScope,
+          }
+        : {}),
+      ...(isActiveLiveProposal
+        ? {
+            restoredFromHistory: false,
+            locationComposerProposal: existing.locationComposerProposal ?? incoming.locationComposerProposal,
+          }
+        : {}),
+    };
+  });
+  if (activeProposalId) {
+    const seenIds = new Set(merged.map((row) => row.id));
+    const localReplyRows = currentMessages.filter(
+      (row) => row.locationReplyFor === activeProposalId && !seenIds.has(row.id),
+    );
+    if (localReplyRows.length) {
+      return [...merged, ...localReplyRows];
+    }
+  }
+  return merged;
 }
 
 const ORDINAL_CHOICE_WORDS: Readonly<Record<string, number>> = {
@@ -270,11 +441,20 @@ export function nextLocationTextPage(text: string, page: { start: number; end: n
   return null;
 }
 
+/**
+ * The server keeps one live share per person: a new live share replaces the
+ * active one (it never adds a second). Say so, so a retry never reads as a
+ * duplicate. One-time pins and future trips sit in their own lanes.
+ */
+function replacesActiveShare(plan: MainLocationPlan) {
+  return plan.action === "share_live" && Boolean(plan.grantId) && plan.shareMode !== "static_pin" && !plan.startsAt;
+}
+
 export function locationPlanGroups(plans: readonly MainLocationPlan[]) {
   const groups = new Map<string, MainLocationPlan[]>();
   for (const plan of plans) {
     const key = JSON.stringify([plan.action, plan.durationHours, plan.durationMode,
-      managementVerbs[plan.action] ? plan.nextExpiresAt : null]);
+      managementVerbs[plan.action] ? plan.nextExpiresAt : null, replacesActiveShare(plan)]);
     const group = groups.get(key);
     if (group) group.push(plan); else groups.set(key, [plan]);
   }
@@ -370,6 +550,12 @@ export function locationPlanSentence(plans: readonly MainLocationPlan[], targets
       : !duration && first.durationMode !== "until_stopped" && fixedEnd
         ? ` until ${fixedEnd}`
         : term;
+  if (!pin && replacesActiveShare(first)) {
+    const updatedTerm = first.durationMode === "until_stopped" ? " until you stop" : duration ? ` to ${duration}` : effectiveTerm;
+    return completed
+      ? `Updated your live location share${precisionNote} with ${audience}${updatedTerm}${taskNote}${etaNote}. They still have one share from you.`
+      : `You already share your live location with ${audience}. Replace it with a new share${precisionNote}${effectiveTerm}${taskNote}${etaNote}?${includeDecision ? ` ${decision}` : ""}`;
+  }
   return completed
     ? pin
       ? `Sent your current location once to ${audience}. It does not update.`

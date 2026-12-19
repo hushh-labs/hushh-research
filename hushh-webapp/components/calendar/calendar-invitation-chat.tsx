@@ -7,7 +7,7 @@ import { connectCalendarInPlace, connectGmailInPlace, type InPlaceConnectOwner, 
 import { snapshotValidatedAuthSessionPrincipal, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
 import { GoogleCalendarService, type CalendarAttendanceResult } from "@/lib/services/google-calendar-service";
 import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { calendarAccountStatus, calendarDirectiveAccountId } from "@/lib/calendar/calendar-account-status";
 import { CalendarInvitations } from "./calendar-invitations";
 import { useCalendarHusshPeople } from "@/lib/calendar/use-calendar-hussh-people";

@@ -20,7 +20,7 @@ import {
 } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { roleClasses } from "@/lib/morphy-ux/tokens/semantic-roles";
+import { roleClasses } from "@hushh/morphy/tokens/semantic-roles";
 import { formatLocationDurationLabel } from "@/lib/one-location/duration-copy";
 import { parseTimestamp } from "@/lib/one-location/share-countdown";
 import { useArmedAction } from "@/lib/ui/use-armed-action";
@@ -199,7 +199,7 @@ function RecipientOptions({ choices, label = "Choose a person", value, disabled,
       <FormLabel as="p" id={labelId}>{label}</FormLabel>
       <RadioGroup
         aria-labelledby={labelId}
-        className="gap-2"
+        className={cn("gap-2", choices.length > 4 && "max-h-60 overflow-y-auto pr-1")}
         disabled={disabled}
         value={value}
         onValueChange={onChange}

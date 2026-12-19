@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import {
   MorphyCombobox,
   type MorphyComboboxOption,
-} from "@/lib/morphy-ux/ui/searchable-combobox";
+} from "@hushh/morphy/ui/searchable-combobox";
 import { type Cadence, isoDate } from "@/lib/mail/receipt-cadence";
 import {
   currencyExponent,

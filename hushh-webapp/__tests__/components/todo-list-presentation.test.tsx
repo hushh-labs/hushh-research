@@ -103,7 +103,7 @@ describe("TodoRows presentation", () => {
     expect(sections[2]).toHaveTextContent("Tomorrow task");
   });
 
-  it("places a tick button in front of pending tasks, a restore circle in front of done tasks, and renders a lightweight Join link", () => {
+  it("places a tick button beside delete for pending tasks, a restore circle for done tasks, and renders a lightweight Join link", () => {
     const onToggle = vi.fn();
     const pendingTask = {
       id: "cal-1",
@@ -132,9 +132,11 @@ describe("TodoRows presentation", () => {
     );
 
     const completeButton = screen.getByRole("checkbox", { name: "Mark Team standup as completed" });
+    const deleteButton = screen.getByRole("button", { name: "Delete Team standup" });
     const titleHeading = screen.getByRole("heading", { name: "Team standup" });
     expect(completeButton).toHaveAttribute("data-todo-action", "complete");
-    expect(completeButton.compareDocumentPosition(titleHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(titleHeading.compareDocumentPosition(completeButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(completeButton.compareDocumentPosition(deleteButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     const joinLink = screen.getByRole("link", { name: "Join Team standup" });
     expect(joinLink).toHaveAttribute("data-todo-link-action", "inline");

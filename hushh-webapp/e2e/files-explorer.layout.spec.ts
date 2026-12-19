@@ -23,7 +23,7 @@ test.beforeAll(async () => {
       } }], resolve: { alias: [
         ...["@/lib/files/service", "@/lib/capacitor/native-navigation", "@/lib/capacitor/native-presentation-regions", "@/components/app-ui/native-chat-chrome"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/files-move-boundaries.tsx") })),
         { find: /^\.\/files-(?:settings-panel|organization-history)$/, replacement: path.join(root, "e2e/fixtures/files-move-boundaries.tsx") },
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ] }, define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
       build: { outDir, emptyOutDir: false, lib: { entry: path.join(root, "e2e/fixtures/files-move.tsx"), name: "Fixture", formats: ["iife"], fileName: () => "fixture.js" } },
     });

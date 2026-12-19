@@ -26,8 +26,8 @@ import {
   feedStateChangeReason,
 } from "@/lib/feed/feed-events";
 import { ROUTES } from "@/lib/navigation/routes";
-import { Button } from "@/lib/morphy-ux/button";
-import { StatusPill } from "@/lib/morphy-ux/ui/surface-primitives";
+import { Button } from "@hushh/morphy/ui/button";
+import { StatusPill } from "@hushh/morphy/ui/surface-primitives";
 import { useDirectMessageSharedLedger } from "./direct-message-shared-ledger-context";
 
 function isGrantActive(grant: OneLocationGrant | null, nowMs: number): boolean {

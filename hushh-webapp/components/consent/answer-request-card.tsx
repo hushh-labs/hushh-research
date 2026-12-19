@@ -41,7 +41,7 @@ import {
 import { decryptMarketplaceEnvelope } from "@/lib/one-marketplace/encryption";
 import { useAnswerRequestAction, useAnswerRequestReceiving } from "@/components/consent/use-answer-request-actions";
 import { AnswerRequestReview } from "@/components/consent/answer-request-review";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { Button as ActionButton } from "@/components/ui/button";
 import { BodyText, HelperText } from "@/components/app-ui/typography";
 import { SettingsRow } from "@/components/app-ui/settings-ui";

@@ -31,7 +31,7 @@ import { useVault } from "@/lib/vault/vault-context";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { AlertDialog, AlertDialogCancel, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { TaskAlertDialogContent } from "@/lib/morphy-ux/ui/task-surfaces";
+import { TaskAlertDialogContent } from "@hushh/morphy/ui/task-surfaces";
 import { EmailDeliveryError, EmailDeliveryService } from "@/lib/services/email-delivery-service";
 import type { TodoItem } from "@/lib/services/todo-list-pkm-service";
 import { MailTrackDialog } from "./mail-track-dialog";

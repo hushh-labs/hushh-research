@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import { beginRouteTransition, useRouteTransition } from "@/lib/morphy-ux/hooks/use-route-transition";
+import { beginRouteTransition, useRouteTransition } from "@hushh/morphy/ui/hooks/use-route-transition";
 import { useProfilePanePresentation } from "@/lib/navigation/use-profile-pane-presentation";
 import { openProfilePane, pushProfilePaneLocation, profilePanelParentForPresentation,
   getProfilePaneHistoryDepth, popProfilePaneLocation, resolveProfilePaneUrlState } from "@/lib/navigation/profile-pane";

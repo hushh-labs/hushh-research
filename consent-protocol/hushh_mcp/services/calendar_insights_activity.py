@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from collections.abc import Callable
@@ -104,29 +105,38 @@ async def read_activity(
     from hushh_mcp.services.calendar_meeting_history import calendar_history
 
     binding = await service.schedule._read_binding(owner)
-    memory = None
-    records: list[dict[str, Any]] = []
-    memory_complete = True
-    try:
-        memory = await insights_memory(service.calendar, owner, service.account_id, binding)
-        records = await memory.read()
-    except Exception:  # Calendar access and archive storage can fail independently.
-        memory_complete = False
+
+    async def read_memory() -> tuple[CalendarInsightsMemory | None, list[dict[str, Any]], bool]:
+        try:
+            memory = await insights_memory(service.calendar, owner, service.account_id, binding)
+            return memory, await memory.read(), True
+        except Exception:  # Calendar access and archive storage can fail independently.
+            return None, [], False
+
     if mode == "archive":
-        receipts, receipts_complete = [], True
-        if memory is not None:
+        saved: dict[str, Any] = {"records": [], "memory_complete": True, "outcomes": {}}
+
+        async def settle() -> tuple[list[dict[str, Any]], bool]:
+            # Notes and cancellation receipts load beside the Google pages, not before them.
+            memory, records, saved["memory_complete"] = await read_memory()
+            saved["records"] = records
+            saved["outcomes"] = {
+                (record["calendar_id"], record["event_id"]): record.get("text")
+                for record in records
+                if record["kind"] == "outcome"
+            }
+            if memory is None:
+                return [], True
             try:
-                receipts = await _cancellation_receipts(service, memory)
+                return await _cancellation_receipts(service, memory), True
             except Exception:
-                receipts_complete = False
-        outcomes = {
-            (record["calendar_id"], record["event_id"]): record.get("text")
-            for record in records
-            if record["kind"] == "outcome"
-        }
+                return [], False
 
         def archive_row(event: dict[str, Any]) -> dict[str, Any]:
-            return {**present(event), "outcome": outcomes.get((event["calendar_id"], event["id"]))}
+            return {
+                **present(event),
+                "outcome": saved["outcomes"].get((event["calendar_id"], event["id"])),
+            }
 
         result = await calendar_history(
             service.schedule,
@@ -136,11 +146,12 @@ async def read_activity(
             zone=zone,
             query="",
             offset=offset,
-            receipts=receipts,
+            receipts=[],
             present=archive_row,
-            history_ready=receipts_complete,
             canonical_primary=True,
+            pending_receipts=settle(),
         )
+        memory_complete = saved["memory_complete"]
         rows, complete, next_offset = result["meetings"], result["complete"], result["next_offset"]
     else:
         today = date.fromisoformat(day)
@@ -149,8 +160,9 @@ async def read_activity(
         _, end = day_window(
             max(monday + timedelta(days=6), today + timedelta(days=7)).isoformat(), zone
         )
-        events, complete = await service.events(
-            user_id=owner, start=start, end=end, canonical_primary=True
+        (_, records, memory_complete), (events, complete) = await asyncio.gather(
+            read_memory(),
+            service.events(user_id=owner, start=start, end=end, canonical_primary=True),
         )
         changes: dict[tuple[str, str], list[dict[str, Any]]] = {}
         for record in records:

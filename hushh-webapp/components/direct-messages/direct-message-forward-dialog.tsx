@@ -7,7 +7,7 @@ import { PersonSelectionSurface } from "@/components/connections/person-selectio
 import { Check, Search, Send, X } from "@/components/icons";
 import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
 import { connectionChoiceDetails } from "@/lib/direct-messages/connection-choice-details";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { ConnectionsService, type ConnectionSummaryEntry } from "@/lib/services/connections-service";
 import { DirectMessagesService, type DirectMessage, type DirectMessageSendResult } from "@/lib/services/direct-messages-service";
 import { SecureDurableResourceService } from "@/lib/services/secure-durable-resource-service";
@@ -141,7 +141,7 @@ export function DirectMessageForwardDialog({ message, ownerId, user, vaultKey, i
       if (!current()) return;
       posted = true;
       const result = await DirectMessagesService.sendMessage({ idToken, content: text,
-        recipientPersonRef: selected.publicPersonRef, clientMessageId, ...(attachment ? { attachment } : {}) });
+        recipientPersonRef: selected.publicPersonRef, clientMessageId, forwarded: true, ...(attachment ? { attachment } : {}) });
       if (!current()) return;
       // A failed receipt update keeps the pending ID, which is safer than a duplicate.
       await SecureDurableResourceService.write({ userId: ownerId, resourceKey: storageKey, vaultKey,

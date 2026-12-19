@@ -5,9 +5,9 @@ import { Calendar, ChevronDown, Mail, Play, Search, Users, X } from "@/component
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
-import { Button as MorphyButton } from "@/lib/morphy-ux/button";
-import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
-import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
+import { Button as MorphyButton } from "@hushh/morphy/ui/button";
+import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
+import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
 import { insightAttendees, type InsightEvent } from "@/lib/calendar/calendar-insights-model";
 import {
   firstName, noun, savedLabel, seriesCadence, upperMeridiem, zoneAbbreviation, type LibraryEntry, type MeetingAction, type PastRow, type WeekSummary,

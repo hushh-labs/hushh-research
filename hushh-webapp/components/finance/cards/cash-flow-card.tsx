@@ -14,8 +14,8 @@
 
 import { Banknote, ArrowDownLeft, ArrowUpRight, TrendingUp, TrendingDown } from "@/components/icons";
 import { cn } from "@/lib/utils";
-import { Card, CardContent, CardHeader, CardTitle } from "@/lib/morphy-ux/card";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Card, CardContent, CardHeader, CardTitle } from "@hushh/morphy/ui/card";
+import { Icon } from "@hushh/morphy/ui";
 
 import { formatSavedPortfolioMoney as formatCurrency } from "@/lib/finance/market-value-format";
 // =============================================================================

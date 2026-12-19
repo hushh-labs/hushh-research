@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { createPortal } from "react-dom";
 import { Capacitor } from "@capacitor/core";
 import { PhoneCall, Mic, X } from "@/components/icons";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DirectCallsService } from "@/lib/services/direct-calls-service";
 import { DirectCallSession, type CallView } from "@/lib/direct-messages/call-session";

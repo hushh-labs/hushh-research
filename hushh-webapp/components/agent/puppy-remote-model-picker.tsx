@@ -4,11 +4,11 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, ChevronDown, Laptop, Loader2 } from "@/components/icons";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Button } from "@/lib/morphy-ux/morphy";
+import { Button } from "@hushh/morphy/ui/morphy";
 import { usePuppyCatalog, type PuppyCatalog } from "@/lib/agent/use-puppy-catalog";
 import { cn } from "@/lib/utils";
 import { CHAT_MODEL_PICKER_CLASSNAME } from "@/components/agent/chat-message-styles";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 
 type Scope = "chat" | "global";

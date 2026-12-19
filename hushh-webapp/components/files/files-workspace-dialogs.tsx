@@ -5,7 +5,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { TaskDialogContent, TaskSurfaceBody } from "@/lib/morphy-ux/ui/task-surfaces";
+import { TaskDialogContent, TaskSurfaceBody } from "@hushh/morphy/ui/task-surfaces";
 import { Button } from "@/components/ui/button";
 import type { FilesSettings } from "@/lib/files/service";
 import type { FileEdit } from "./files-entry-row";

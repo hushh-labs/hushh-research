@@ -16,7 +16,7 @@ import {
 import { Capacitor } from "@capacitor/core";
 import { openProfilePane } from "@/lib/navigation/profile-pane";
 import { ownerPodTurnRecoveryAction } from "@/lib/agent/owner-pod-turn-errors";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { isAndroid } from "@/lib/capacitor/platform";
 import { cn } from "@/lib/utils";
@@ -1011,7 +1011,9 @@ export const AgentBubble = memo(function AgentBubble({
       data-message-role={message.role}
       data-message-id={message.id}
       data-message-status={message.status}
-      data-agent-settled-row={!isStreaming ? "true" : undefined}
+      // Keep live rows out of content-visibility:auto so settling at One · Ready
+      // never flashes contain-intrinsic-size:88px during click or turn-reveal measurement.
+      data-agent-settled-row={!isStreaming && message.restoredFromHistory ? "true" : undefined}
       // The time is kept on the row for tooling; the transcript shows it in
       // the centered separator above each group instead of under every bubble.
       data-message-sent-at={safeIsoTimestamp(message.sentAtMs)}

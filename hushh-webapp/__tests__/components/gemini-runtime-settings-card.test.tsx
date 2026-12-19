@@ -31,7 +31,7 @@ const {
   routerPushMock: vi.fn(),
 }));
 
-vi.mock("@/lib/morphy-ux/morphy", () => ({
+vi.mock("@hushh/morphy/ui/morphy", () => ({
   morphyToast: { error: toastErrorMock, success: toastSuccessMock },
 }));
 

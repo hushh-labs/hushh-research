@@ -18,9 +18,9 @@ import {
 } from "@/components/connect/nearby-directory-ui";
 import { PlaceDetailSurface } from "@/components/connect/place-detail-surface";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
-import { Button } from "@/lib/morphy-ux/button";
-import { cn } from "@/lib/morphy-ux/cn";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui";
+import { Button } from "@hushh/morphy/ui/button";
+import { cn } from "@hushh/morphy/ui/cn";
+import { SegmentedTabs } from "@hushh/morphy/ui";
 import { useCurrentLocation } from "@/lib/one-location/use-current-location";
 import {
   PLACES_CATEGORIES,

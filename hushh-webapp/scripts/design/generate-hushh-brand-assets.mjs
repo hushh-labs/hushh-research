@@ -465,7 +465,7 @@ const destructiveHex = profileStyles.match(/--app-destructive:\s*(#[0-9a-f]{6})\
 if (!destructiveHex) throw new Error("Missing canonical destructive artwork token");
 const profileLoader = await createServer({
   configFile: false, root: WEB_ROOT, appType: "custom", logLevel: "error",
-  resolve: { alias: { "@": WEB_ROOT } },
+  resolve: { alias: { "@hushh/morphy": WEB_ROOT + "/packages/morphy/src", "@": WEB_ROOT } },
   server: { middlewareMode: true, watch: null },
   oxc: { jsx: { runtime: "automatic" } },
 });

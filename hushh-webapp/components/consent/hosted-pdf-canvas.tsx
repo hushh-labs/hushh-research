@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { HelperText } from "@/components/app-ui/typography";
 import { loadHostedPdf, renderHostedPdfPage } from "@/lib/consent/document-hosting-pdf";
 

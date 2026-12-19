@@ -21,7 +21,7 @@ import {
   MediumRowLabel,
   SectionLabel,
 } from "@/components/app-ui/typography";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { normalizeTodoDate, taskSort, TODO_SOURCE_LABELS, type TodoItem } from "@/lib/todos/todo-list-model";
 import { formatLocalDateTime } from "@/lib/utils/local-date-time";
 import { cn } from "@/lib/utils";
@@ -247,17 +247,9 @@ export function TodoRow({
     <div data-todo-item={task.id}>
       <div
         data-no-route-swipe
-        className="grid touch-pan-y grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-1.5 px-2 py-2"
+        className="grid touch-pan-y grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 px-4 py-2"
         {...swipe}
       >
-        <div className="pt-0.5">
-          <CircularCheckbox
-            checked={task.status === "done"}
-            disabled={saving || readOnly}
-            label={`Mark ${task.title} as ${task.status === "done" ? "not completed" : "completed"}`}
-            onChange={() => onToggle(task, task.status !== "done")}
-          />
-        </div>
         <div className="min-w-0">
           <MediumRowLabel
             as="h3"
@@ -340,7 +332,13 @@ export function TodoRow({
             </HelperText>
           ) : null}
         </div>
-        <div className="pt-0.5">
+        <div className="flex shrink-0 items-center gap-0.5 pt-0.5">
+          <CircularCheckbox
+            checked={task.status === "done"}
+            disabled={saving || readOnly}
+            label={`Mark ${task.title} as ${task.status === "done" ? "not completed" : "completed"}`}
+            onChange={() => onToggle(task, task.status !== "done")}
+          />
           <ShellActionSurface
             className="h-10 w-10 shrink-0 !border-transparent !bg-transparent text-muted-foreground !shadow-none hover:!bg-destructive/10 hover:text-destructive"
             aria-label={`Delete ${task.title}`}

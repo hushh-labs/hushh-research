@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { ChevronRight, type FileText } from "@/components/icons";
 import { HelperText, IdentityName } from "@/components/app-ui/typography";
-import { SectionCard } from "@/lib/morphy-ux/ui/surface-primitives";
+import { SectionCard } from "@hushh/morphy/ui/surface-primitives";
 import { ConnectionPersonAvatar } from "./connection-person-avatar";
 import { ConnectionStatusBadges } from "./connection-status-badges";
 import styles from "./person-profile-page.module.css";

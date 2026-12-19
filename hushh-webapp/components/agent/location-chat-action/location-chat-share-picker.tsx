@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { MainLocationTarget } from "@/lib/agent/main-chat-location";
 import { OneLocationService } from "@/lib/one-location/service";
+import { isShareableLocationCircle } from "@/lib/one-location/system-circles";
 import type { OneLocationCircleSummary, OneLocationRecipientPage } from "@/lib/one-location/types";
 import { cn } from "@/lib/utils";
 
@@ -92,7 +93,7 @@ export function LocationChatSharePicker({ token, ownerId, initialMode = "share_l
     let current = true;
     setFailedCircles(false);
     void OneLocationService.listCircles(token).then((rows) => {
-      if (current) setCircles(rows.filter((circle) => !circle.isSystem));
+      if (current) setCircles(rows.filter((circle) => isShareableLocationCircle(circle)));
     }, () => { if (current) setFailedCircles(true); });
     return () => { current = false; };
   }, [circlesRetry, token]);

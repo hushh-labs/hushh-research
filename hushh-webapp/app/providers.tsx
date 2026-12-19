@@ -101,7 +101,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   beginRouteTransition,
   useRouteTransition,
-} from "@/lib/morphy-ux/hooks/use-route-transition";
+} from "@hushh/morphy/ui/hooks/use-route-transition";
 import { WorldModelProvider } from "@/components/profile/world-model-provider";
 import { PostAuthOnboardingSyncBridge } from "@/components/onboarding/PostAuthOnboardingSyncBridge";
 import { FinanceSharePublisher } from "@/components/finance/sharing/finance-share-publisher";
@@ -1299,7 +1299,7 @@ export function Providers({ children, enableRetainedPrimaryTabs = false }: Provi
  * Every notice drops in at the top centre, on a phone and on a desktop alike, just under the header.
  * It used to sit in the bottom right corner on a desktop, away from where the owner was looking.
  */
-const TOAST_TOP_OFFSET = "calc(var(--top-inset, 0px) + var(--agent-chat-header-row-height, 64px) + 12px)";
+const TOAST_TOP_OFFSET = "calc(var(--top-shell-reserved-height, calc(var(--top-inset, 0px) + var(--agent-chat-header-row-height, 64px))) + var(--top-shell-extension-h, 0px) + 12px)";
 
 function ResponsiveToaster() {
   return (

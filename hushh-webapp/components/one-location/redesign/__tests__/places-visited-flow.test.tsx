@@ -28,7 +28,7 @@ const vault = vi.hoisted(() => ({
   vaultOwnerToken: "owner-token" as string | null,
 }));
 
-vi.mock("@/lib/morphy-ux/morphy", () => ({
+vi.mock("@hushh/morphy/ui/morphy", () => ({
   morphyToast: { promise: vi.fn() },
 }));
 vi.mock("@/lib/one-location/service", () => ({ OneLocationService: service }));

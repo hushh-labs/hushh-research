@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import {
   MorphyCombobox,
   type MorphyComboboxOption,
-} from "@/lib/morphy-ux/ui/searchable-combobox";
+} from "@hushh/morphy/ui/searchable-combobox";
 import {
   DATE_FILTERS,
   TYPE_FILTERS,

@@ -24,7 +24,7 @@ import { NativeTestBeacon } from "@/components/app-ui/native-test-beacon";
 
 import { SectionLabel as AppSectionLabel } from "@/components/app-ui/typography";
 import { Button as StockButton } from "@/components/ui/button";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { useAuth } from "@/hooks/use-auth";
 import {
   GmailAgentIcon,

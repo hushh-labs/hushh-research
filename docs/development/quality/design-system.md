@@ -17,7 +17,7 @@ This contract keeps shadcn as the vendor primitive layer, makes Morphy UX the st
 | Layer                   | Location                                                             | Ownership       | Rules                                                                                                                                      |
 | ----------------------- | -------------------------------------------------------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | Stock primitives        | `hushh-webapp/components/ui/*`                                       | shadcn registry | Registry-backed only. Treat as vendor code.                                                                                                |
-| Morphy UX               | `hushh-webapp/lib/morphy-ux/*` and `hushh-webapp/lib/morphy-ux/ui/*` | Hussh           | Own reusable design-system primitives, motion, tokens, and surface shells. Must compose stock primitives; do not fork primitive internals. |
+| Morphy UX               | `hushh-webapp/packages/morphy/src/*` and `hushh-webapp/packages/morphy/src/ui/*` | Hussh           | Own reusable design-system primitives, motion, tokens, and surface shells. Must compose stock primitives; do not fork primitive internals. |
 | App reusable components | `hushh-webapp/components/app-ui/*`                                   | Hussh           | App-specific semantic composition belongs here, never in `components/ui`.                                                                  |
 | Feature composition     | `hushh-webapp/components/<feature>/*`, `hushh-webapp/app/**`         | Hussh           | Compose Morphy and app-ui layers; do not create parallel primitives.                                                                       |
 
@@ -34,7 +34,7 @@ themes; never render the brand as an operating-system emoji.
 2. Use Morphy when the change belongs to the reusable design-system layer.
 3. Keep `components/ui` overwrite-safe with `npx shadcn@latest add ... --overwrite`.
 4. Do not place app-specific components inside `components/ui`.
-5. Tab ownership is semantic and canonical. Route/query-owned workspace navigation uses `TopShellTabs` backed by `TOP_SHELL_TAB_REGISTRY`; locally selectable views and filters use `SegmentedTabs` from `@/lib/morphy-ux/ui/segmented-tabs`. Do not introduce compatibility names or route-local tab primitives. `SegmentedTabs` owns `tablist`/`tab` semantics, selected state, and roving Arrow/Home/End keyboard focus. The paired swipeable content pager is `SwipeViews` at `@/lib/morphy-ux/ui/swipe-views` (see Lean Route Headers And Responsive Lists below) — use it instead of a new carousel/tab-content implementation whenever a page has more than one locally-selectable view.
+5. Tab ownership is semantic and canonical. Route/query-owned workspace navigation uses `TopShellTabs` backed by `TOP_SHELL_TAB_REGISTRY`; locally selectable views and filters use `SegmentedTabs` from `@hushh/morphy/ui/segmented-tabs`. Do not introduce compatibility names or route-local tab primitives. `SegmentedTabs` owns `tablist`/`tab` semantics, selected state, and roving Arrow/Home/End keyboard focus. The paired swipeable content pager is `SwipeViews` at `@hushh/morphy/ui/swipe-views` (see Lean Route Headers And Responsive Lists below) — use it instead of a new carousel/tab-content implementation whenever a page has more than one locally-selectable view.
 6. Morphy button, card, and surface primitives must compose stock primitives.
 7. The liquid-glass lab is experimental and not part of the Kai production design contract.
 8. `AppPageShell` and `FullscreenFlowShell` own the route container contract; feature files must not replace that contract with route-local `max-w-* mx-auto px-*` wrappers.
@@ -86,9 +86,9 @@ import { Button } from "@/components/ui/button";
 Use Morphy for reusable shared UI behavior and app-wide segmented controls:
 
 ```tsx
-import { Button as MorphyButton } from "@/lib/morphy-ux/button";
-import { Card as MorphyCard } from "@/lib/morphy-ux/card";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui";
+import { Button as MorphyButton } from "@hushh/morphy/ui/button";
+import { Card as MorphyCard } from "@hushh/morphy/ui/card";
+import { SegmentedTabs } from "@hushh/morphy/ui";
 ```
 
 Forbidden:
@@ -142,13 +142,14 @@ On solid accent buttons, the full glyph uses the button's contrasting ink so
 the source node remains visible.
 
 1. Keep color, typography, radius, and motion centralized through existing tokens and CSS variables.
+   Motion timing comes from `@hushh/morphy`: springs in `@hushh/morphy/physics` (critically damped by default; the `press` preset is the only one with bounce), the generated `--morphy-spring-*` easing tokens, and Tailwind's default transition timing, which resolves to the default spring. `npm run verify:motion-tokens` (part of `verify:design-system`) refuses new raw `cubic-bezier(`, Tailwind `ease-*` and literal transition durations outside the package; today's debt is the shrink-only `hushh-webapp/scripts/design/motion-token-allowlist.json`.
 2. Avoid legacy references and hardcoded old theme narratives in feature code.
 3. Keep backgrounds and surfaces aligned with the current neutral app direction.
 4. Shared shell and surface layout tokens live in `hushh-webapp/app/globals.css`.
 5. Color identity is the **Foundation** system with ONE switchable accent: the `--app-accent-*` family in `hushh-webapp/app/globals.css` (iOS Blue by default, Molten Gold under `html[data-accent="gold"]`, toggled in Profile → Preferences → Accent and persisted at `hushh.app.accent.v1` via `lib/theme/accent.ts`). Accent is emphasis ONLY; ink (`--primary`) carries primary, gray carries support. Legacy names (`--foundation-gold-*`, `--color-accent-*`, `--brand-*`, `--morphy-primary-*`, `--tone-blue*`) alias the accent family, so consumers written against them follow the preference automatically. Never hardcode an accent hex in component source; `npm run verify:accent-tokens` (part of `verify:design-system`) enforces this. RIA compatibility tokens must resolve through that same family; no persona may retint shared app chrome or bypass the active accent. The full Foundation Color Contract lives in [app-surface-design-system.md](./app-surface-design-system.md#foundation-color-contract).
-5a. Promotion path for feature design systems: when a route (e.g. One Location) proves out a surface grammar, promote its tokens to `lib/morphy-ux/tokens/surfaces.ts` and its primitives to `lib/morphy-ux/ui/surface-primitives.tsx`, leave a re-export shim at the feature path, and consume the `--app-accent-*` family for any accent usage so the promoted pieces stay accent-neutral.
+5a. Promotion path for feature design systems: when a route (e.g. One Location) proves out a surface grammar, promote its tokens to `packages/morphy/src/tokens/surfaces.ts` and its primitives to `packages/morphy/src/ui/surface-primitives.tsx`, leave a re-export shim at the feature path, and consume the `--app-accent-*` family for any accent usage so the promoted pieces stay accent-neutral.
 5b. Portable PDF artifacts use the Morphy-owned
-    `lib/morphy-ux/pdf-document-formatter.mjs`. The Markdown/PDF script is a
+    `packages/morphy/src/tokens/pdf-document-formatter.mjs`. The Markdown/PDF script is a
     generator only: it reads Foundation tokens from `app/globals.css` and uses
     a named `technical`, `partner`, `founder`, or `executive` formatter profile. Light and
     dark wordmarks use the same `hu` ink and `ssh` foil tokens as the app;
@@ -339,7 +340,7 @@ Location, Connect, and Consent Center. Label typography must preserve that
 selected colour rather than override it with the neutral text token. Dense
 four-tab strips keep every label readable at the supported phone widths.
 
-`SwipeViews` (`@/lib/morphy-ux/ui/swipe-views`) is that paired pager and the
+`SwipeViews` (`@hushh/morphy/ui/swipe-views`) is that paired pager and the
 one canonical primitive for any route or panel with more than one
 locally-selectable content view, whether the selection is query-backed
 (Finance, Location, Consent Center, the Analysis workspace's Debate/Summary/
@@ -441,7 +442,7 @@ reaches documents without a second edit.
 | Portable artifact procedure | `.agents/skills/pdf-artifact-generation/SKILL.md` |
 | Codex routing + curation | `.agents/skills/founder-brief-curation/SKILL.md` |
 | Claude discovery bridge | `.claude/skills/pdf-artifact-generation/SKILL.md` |
-| Formatter + theme contract | `hushh-webapp/lib/morphy-ux/pdf-document-formatter.mjs` |
+| Formatter + theme contract | `hushh-webapp/packages/morphy/src/tokens/pdf-document-formatter.mjs` |
 | Exporter (CLI) | `hushh-webapp/scripts/reports/export-markdown-pdf.mjs` |
 | Design tokens | `hushh-webapp/app/globals.css` |
 | Design system rules | this document |
@@ -504,7 +505,7 @@ A host discovery link cannot introduce another renderer, stylesheet or token voc
 
 ### Connect and Location workspace typography
 
-Connect v14 is owned by `hushh-webapp/lib/morphy-ux/ui/connect-type-scale.module.css`.
+Connect v14 is owned by `hushh-webapp/packages/morphy/src/ui/connect-type-scale.module.css`.
 `ConnectTypeScale` marks the page with `data-connect-type-scale="page"` and supplies
 an opt-in React presentation context. Dialog, sheet, drawer, popover, menu, select,
 and tooltip content repeat that scope on the real portal host. Location's route
@@ -530,7 +531,7 @@ the picker checks the 620/621 breakpoint and selected state in a real portal.
 
 ## Core Color Tokens, Interactive Event States, and A2UI Governance
 
-Every interactive primitive across Core UI (`components/ui/*`), Morphy UX (`lib/morphy-ux/*`), Shell surfaces (`components/app-ui/*`), and Agent UI (`components/a2ui/*`) shares one token and event state contract anchored in `hushh-webapp/app/globals.css`.
+Every interactive primitive across Core UI (`components/ui/*`), Morphy UX (`packages/morphy/src/*`), Shell surfaces (`components/app-ui/*`), and Agent UI (`components/a2ui/*`) shares one token and event state contract anchored in `hushh-webapp/app/globals.css`.
 
 ### 1. Core Accent and Surface Token Matrix
 
@@ -579,7 +580,7 @@ All interactive controls MUST honor the following six event states without stack
 
 A2UI surfaces (`hushh-webapp/components/a2ui/*` and `hushh-webapp/lib/a2ui/*`) are a strict composition layer above Core UI, Morphy UX, and `app-ui`:
 
-1. **Zero primitive forks:** A2UI action rows, form fields, selects, popovers, dialogs, charts, and tables render exclusively through `components/ui/*`, `lib/morphy-ux/*`, and `components/app-ui/*`.
+1. **Zero primitive forks:** A2UI action rows, form fields, selects, popovers, dialogs, charts, and tables render exclusively through `components/ui/*`, `packages/morphy/src/*`, and `components/app-ui/*`.
 2. **Primary and semantic actions:** Primary actions resolve through solid `--app-accent` / `--app-accent-hover` / `--app-accent-fg` surfaces; destructive, secondary, outline, and ghost actions map 1:1 to `buttonVariants`. Inline interactive pills (`CitationList`, `TooltipHint`) inherit fine-pointer hover, `0ms` active feedback, and `--app-focus-ring`.
 3. **Capability accents and semantic roles:** Surface cards map capability accents (`finance`, `ria`, `consent`, `mail`, `calendar`, `wallet`, `location`, `pkm`, `marketplace`, `browser`) and semantic tones (`action`, `success`, `warning`, `danger`, `people`, `neutral`) strictly through `lib/a2ui/theme.ts` and `SEMANTIC_ROLE_CLASSES` with zero ad hoc accent hexes.
 4. **Device-only secret isolation:** `OtpField` and `PasswordField` stay strictly device-local via `secretRef` bindings and never serialize values into agent prompts or action logs.

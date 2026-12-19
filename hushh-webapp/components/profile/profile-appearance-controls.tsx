@@ -9,7 +9,7 @@ import type { AppAccent } from "@/lib/theme/accent";
 import { Switch } from "@/components/ui/switch";
 import { useSettings } from "@/lib/services/settings-service";
 import { usesNativeHapticPreference } from "@/lib/capacitor/app-haptics";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 
 /** Shared public controls; their existing theme/accent services own commits. */
 export function ProfileAppearanceControls({ value, nativeContext }: {

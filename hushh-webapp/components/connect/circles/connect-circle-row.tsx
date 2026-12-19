@@ -7,7 +7,7 @@ import {
   Plus,
   Trash2,
 } from "@/components/icons";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import styles from "../connect-workspace.module.css";
 
 /** Gesture presentation only: swiping reveals the confirmed delete/leave action. */

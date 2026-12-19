@@ -76,8 +76,18 @@ describe("Issue #10926 Finance P0 fixes", () => {
       currency: "USD",
       valuationKind: "statement",
     };
+    const recommendation = /\b(buy|hold|sell|trim|add|reduce)\b/i;
     const metaVerdict = buildHoldingPlainVerdict(metaHolding);
-    expect(metaVerdict.label).toBe("HOLD");
+    // No saved analysis: facts and a next step, never a threshold-made recommendation.
+    expect(metaVerdict.action).toBe("UNANALYZED");
+    expect(metaVerdict.label).toBe("No analysis yet");
+    expect(metaVerdict.tone).toBe("neutral");
+    for (const text of [metaVerdict.label, metaVerdict.headline, metaVerdict.reason, metaVerdict.whatToWatch]) {
+      expect(text).not.toMatch(recommendation);
+    }
+    expect(metaVerdict.reason).toContain("down 17.4%");
+    expect(metaVerdict.reason).toContain("8.4% of your portfolio");
+    expect(metaVerdict.whatToWatch).toContain("Run the full analysis");
     expect(metaVerdict.needsAdvisorReview).toBe(true);
     expect(metaVerdict.advisorPrompt).toContain("17.4%");
 
@@ -93,8 +103,14 @@ describe("Issue #10926 Finance P0 fixes", () => {
       portfolioWeightPct: 12.1,
     };
     const tslaVerdict = buildHoldingPlainVerdict(tslaHolding);
-    expect(tslaVerdict.action).toBe("REDUCE");
+    expect(tslaVerdict.action).toBe("UNANALYZED");
+    expect(tslaVerdict.headline).not.toMatch(recommendation);
     expect(tslaVerdict.needsAdvisorReview).toBe(true);
+    // The saved analysis decides, even when fixed loss thresholds would disagree.
+    const analysed = buildHoldingPlainVerdict(tslaHolding, { decision: "buy", summary: "Analysis summary." });
+    expect(analysed).toMatchObject({ action: "BUY", label: "BUY", reason: "Analysis summary." });
+    expect(buildHoldingPlainVerdict(tslaHolding, { decision: "HOLD" }).label).toBe("HOLD");
+    expect(buildHoldingPlainVerdict(tslaHolding, { decision: "sell" }).label).toBe("SELL");
 
     const spyHolding: HoldingMobileCardViewModel = {
       ...metaHolding,
@@ -109,7 +125,7 @@ describe("Issue #10926 Finance P0 fixes", () => {
     };
     const spyVerdict = buildHoldingPlainVerdict(spyHolding);
     expect(spyVerdict.isEtf).toBe(true);
-    expect(spyVerdict.action).toBe("HOLD");
+    expect(spyVerdict.action).toBe("UNANALYZED");
   });
 
   it("strips professional credentials from advisor avatar initials (Elena Vance, CFA -> EV)", () => {

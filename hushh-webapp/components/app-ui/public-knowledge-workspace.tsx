@@ -4,7 +4,7 @@ import { useCallback } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import { NativeTestBeacon } from "@/components/app-ui/native-test-beacon";
-import { SwipeViews } from "@/lib/morphy-ux/ui/swipe-views";
+import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import { DeveloperDocsHub } from "@/components/developers/developer-docs-hub";
 import { BlogIndex } from "@/components/research/blog-index";
 import { ResearchLanding } from "@/components/research/research-landing";
@@ -15,7 +15,7 @@ import {
   type PublicKnowledgeTab,
 } from "@/lib/navigation/top-shell-tabs";
 import { ROUTES } from "@/lib/navigation/routes";
-import { beginRouteTransition } from "@/lib/morphy-ux/hooks/use-route-transition";
+import { beginRouteTransition } from "@hushh/morphy/ui/hooks/use-route-transition";
 
 /**
  * The public knowledge pages share the same route-backed swipe contract as

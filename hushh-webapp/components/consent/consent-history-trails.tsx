@@ -53,6 +53,8 @@ export function formatLifecycleEventLabel(event: {
     .toUpperCase();
   const named = LIFECYCLE_EVENT_LABELS[action];
   if (named) return named;
+  // A status-only event reads in the same words as the History status chip.
+  if (!action && event.status) return formatConsentHistoryStatus(event.status);
   const value = String(event.action || event.status || "Consent event")
     .replaceAll("_", " ")
     .toLowerCase();
@@ -125,16 +127,18 @@ export function consentHistoryBadgeClassName(status?: string | null) {
 
 export function formatConsentHistoryStatus(status?: string | null) {
   const normalized = String(status || "pending").trim().toLowerCase();
+  // One past-tense word per owner action, matching the buttons that took it:
+  // Allow -> "Allowed", Decline -> "Declined", Stop sharing -> "Stopped sharing".
   const labels: Record<string, string> = {
-    approved: "Approved",
+    approved: "Allowed",
     active: "Active",
     granted: "Shared",
     shared: "Shared",
     allowed: "Allowed",
-    consent_granted: "Approved",
+    consent_granted: "Allowed",
     answered: "Answered",
     completed: "Completed",
-    revoked: "Access ended",
+    revoked: "Stopped sharing",
     ended: "Access ended",
     cancelled: "Withdrawn",
     withdrawn: "Withdrawn",
@@ -144,7 +148,7 @@ export function formatConsentHistoryStatus(status?: string | null) {
     timeout: "Expired",
     pending: "Waiting",
     request_pending: "Waiting",
-    accepted: "Accepted",
+    accepted: "Allowed",
     pod_access_allowed: "System check",
     pod_access_denied: "Blocked",
   };

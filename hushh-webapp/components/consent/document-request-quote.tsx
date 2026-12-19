@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { HelperText } from "@/components/app-ui/typography";
 import { formatDocumentRequestPrice } from "@/lib/consent/document-request-price";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import {
   DriveRequestPricingService,
   type DriveRequestQuote,

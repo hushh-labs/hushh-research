@@ -1,4 +1,4 @@
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
 import { buildConsentCenterHref } from "@/lib/consent/consent-sheet-route";
 import {
   buildKaiAnalysisPreviewRoute,

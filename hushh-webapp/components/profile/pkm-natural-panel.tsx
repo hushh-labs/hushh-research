@@ -23,7 +23,7 @@ import { MemoryCommerceSummary } from "@/components/profile/memory-commerce-summ
 import { ScopeTariffEditor } from "@/components/consent/scope-tariff-editor";
 import { consentScopeForPermission } from "@/lib/personal-knowledge-model/slice-publishing";
 import { usePathname, useSearchParams } from "next/navigation";
-import { Button } from "@/lib/morphy-ux/morphy";
+import { Button } from "@hushh/morphy/ui/morphy";
 import { ROUTES, normalizeStaticExportPathname } from "@/lib/navigation/routes";
 import { buildPkmShareBundles } from "@/lib/profile/pkm-memory-tree";
 import { sharingPriceTargets } from "@/lib/profile/pkm-sharing-price-review";

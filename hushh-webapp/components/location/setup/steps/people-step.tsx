@@ -13,8 +13,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import {
   AvatarBubble,
   StatusPill,
-} from "@/lib/morphy-ux/ui/surface-primitives";
-import { CARD_SURFACE } from "@/lib/morphy-ux/tokens/surfaces";
+} from "@hushh/morphy/ui/surface-primitives";
+import { CARD_SURFACE } from "@hushh/morphy/tokens/surfaces";
 import { cn } from "@/lib/utils";
 
 /**

@@ -29,9 +29,9 @@ import {
   getTextAttachmentTitle,
   type PendingTextAttachment,
 } from "@/lib/agent/large-text-attachment";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { cn } from "@/lib/utils";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { NativeFeaturePage } from "@/components/app-ui/native-feature-page";
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy";
 import { snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";

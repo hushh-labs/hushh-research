@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SurfaceCard, SurfaceCardContent, SurfaceCardHeader, SurfaceCardTitle } from "@/components/app-ui/surfaces";
 import { FlowActionGroup } from "@/components/app-ui/flow-actions";
-import { Button } from "@/lib/morphy-ux/button";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { Button } from "@hushh/morphy/ui/button";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { ExternalConnectorService } from "@/lib/services/external-connector-service";
 import type { AgentChatStreamHandlers } from "@/lib/services/agent-chat-client";
 import type { McpCallPreview } from "@/lib/agent/mcp-call-review";

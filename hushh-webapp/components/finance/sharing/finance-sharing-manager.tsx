@@ -12,7 +12,7 @@ import {
 import { usePathname } from "next/navigation";
 import { KaiControlSurface } from "@/components/app-ui/finance-control-surface";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
+import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { useFinanceShareContext } from "@/lib/finance-sharing/use-finance-share-context";
 import type {

@@ -878,8 +878,11 @@ def inject_dynamic_turn_context_before_model(callback_context: Any, llm_request:
 
 
 def _wiki_tools_ready(state_getter: Any) -> bool:
+    from hushh_mcp.one_adk.state_keys import STATE_SINGLE_MEMORY
     from hushh_mcp.one_adk.wiki_recall_tools import STATE_WIKI_CLIENT_READY, pod_files_wiki_enabled
 
+    if state_getter(STATE_SINGLE_MEMORY) is True:
+        return False
     return bool(pod_files_wiki_enabled() or state_getter(STATE_WIKI_CLIENT_READY) is True)
 
 
@@ -903,6 +906,7 @@ def _one_runtime_instruction(context: Any, *, is_live_audio: bool = False) -> st
     try:
         from hushh_mcp.agents.calendar.read_projection import turn_clock
         from hushh_mcp.one_adk.goal_plan_proposal import goal_conversation_instruction
+        from hushh_mcp.one_adk.pod_schedule_proposal import schedule_review_instruction
 
         invocation_ctx = getattr(context, "_invocation_context", None)
         invocation_id = str(getattr(context, "invocation_id", "") or "").strip()
@@ -922,6 +926,7 @@ def _one_runtime_instruction(context: Any, *, is_live_audio: bool = False) -> st
             rendered = (
                 static_prefix
                 + (goal_conversation_instruction(state_getter) if not is_live_audio else "")
+                + (schedule_review_instruction(state_getter) if not is_live_audio else "")
                 + follow_up_instruction(state_getter)
                 + reaction_instruction(state_getter)
             )
@@ -933,6 +938,7 @@ def _one_runtime_instruction(context: Any, *, is_live_audio: bool = False) -> st
             _compose_one_runtime_instruction(context, is_live_audio=is_live_audio)
             + str(turn_clock(context))
             + (goal_conversation_instruction(state_getter) if not is_live_audio else "")
+            + (schedule_review_instruction(state_getter) if not is_live_audio else "")
             + follow_up_instruction(state_getter)
             + reaction_instruction(state_getter)
         )
@@ -1278,6 +1284,39 @@ _RECEIPT_FUNCTIONS_STEP = (
 )
 
 
+_PRIVATE_AGENT_CONNECTIONS_STEP = (
+    "Nothing was read. In this private agent, read connections now with list_my_connections "
+    "(who the owner is connected with, with a count) and list_pending_connection_requests "
+    "(direction incoming or outgoing). Changes use the connect.* app actions with the owner's "
+    "confirmation. Answer only from those results."
+)
+
+
+def _private_agent_connections_handoff(
+    availability_payload: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Name the owner-feed reads when Nav's Connections child cannot run in a private agent.
+
+    The child is declared hub-only in POD_SPECIALIST_EXECUTION, so the pod's Nav
+    refuses it before reading anything. Returning that refusal left One with no
+    connection information at all. This is a deployment fact, not a reading of
+    the request: the declaration alone decides, and the owner-feed tools keep
+    their own owner admission.
+    """
+    from hushh_mcp.services.pod_specialist_runtime import POD_SPECIALIST_EXECUTION
+
+    declared = POD_SPECIALIST_EXECUTION.get("agent_connections") or {}
+    if declared.get("executes_in_pod") is not False:
+        return None
+    return {
+        "status": "use_direct_tool",
+        "reason": "connections_read_in_private_agent",
+        "availability": availability_payload,
+        "message": _PRIVATE_AGENT_CONNECTIONS_STEP,
+        "is_complete": False,
+    }
+
+
 async def _specialist_turn(
     agent_id: str,
     request: str,
@@ -1376,6 +1415,10 @@ async def _specialist_turn(
             "availability": availability_payload,
             "message": f"{specialist_label(agent_id)} is not available for that request right now.",
         }
+    if pod_mode() and availability_agent_id == "agent_connections":
+        direct = _private_agent_connections_handoff(availability_payload)
+        if direct is not None:
+            return direct
     task = await _task_from_context(
         tool_context, request, agent_id=agent_id, specialist_target=specialist_target
     )
@@ -1943,6 +1986,49 @@ async def open_gmail_information_request_reply(
     }
 
 
+# Failures that leave streamed Email text worth keeping: the specialist ran
+# and stopped for an operational reason, not a changed owner or source.
+_EMAIL_PARTIAL_STATUSES = frozenset({"unavailable", "runtime_unavailable"})
+_EMAIL_PARTIAL_NOTE = (
+    "I could not finish reading your mail, so this covers only part of it. "
+    "Ask me to continue and I will pick up from here."
+)
+
+
+def _partial_email_answer(
+    preview: str, result: dict[str, Any], tool_context: ToolContext
+) -> dict[str, Any]:
+    """Finish an interrupted Email stream as a partial answer with one coverage line."""
+    from hushh_mcp.adk_bridge.contract import SpecialistReadResult
+    from hushh_mcp.services.email_chat_service import _UNAVAILABLE_MESSAGE
+
+    failure = str(result.get("text") or "").strip()
+    # The specialist's own account (an unknown Gmail change, a deadline) is
+    # kept; the generic binding failure says nothing about coverage.
+    tail = (
+        failure
+        if result.get("status") == "unavailable" and failure and failure != _UNAVAILABLE_MESSAGE
+        else _EMAIL_PARTIAL_NOTE
+    )
+    coverage = tool_context.state.get("temp:hussh:email_read_coverage") is True
+    structured = SpecialistReadResult(
+        connector="mail",
+        status="ok",
+        truncated=True,
+        truncation_reasons=["source_limit"] if coverage else [],
+    ).model_dump(mode="json")
+    kept = {
+        key: result[key] for key in ("availability", "dependency", "performance") if key in result
+    }
+    return {
+        **kept,
+        "status": "ok",
+        "text": f"{preview.rstrip()}\n\n{tail}",
+        "is_complete": True,
+        "structured": structured,
+    }
+
+
 async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, Any]:
     """Read, search, summarize or triage the owner's Gmail.
 
@@ -1995,7 +2081,11 @@ async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, 
             or not str(result.get("text") or "").startswith("".join(handoff.preview))
         )
     ):
-        raise ValueError("Email stream did not complete its published answer")
+        # The person already sees streamed text. An operational failure keeps
+        # it as a partial answer; an authority or integrity failure still stops.
+        if result.get("status") not in _EMAIL_PARTIAL_STATUSES:
+            raise ValueError("Email stream did not complete its published answer")
+        result = _partial_email_answer("".join(handoff.preview), result, tool_context)
     if (
         invocation is not None
         and handoff is not None
@@ -2470,6 +2560,7 @@ def _one_roster_tools(
     allow_receipt_tools: bool = False,
     memory_available: bool | None = None,
     allow_planning_review: bool = False,
+    single_memory: bool = False,
 ) -> list:
     """The /one specialist roster, shared by every One head.
 
@@ -2486,6 +2577,9 @@ def _one_roster_tools(
 
     from hushh_mcp.one_adk.memory_tool_schema import memory_recall_tools
 
+    if single_memory:
+        # The whole memory.md arrives with the message; there is nothing to recall.
+        memory_available = False
     memory_tools = memory_recall_tools(memory_available)
 
     from hushh_mcp.one_adk.workspace_toolsets import (
@@ -2696,7 +2790,8 @@ def _one_roster_tools(
         tools.append(
             AgentTool(agent=build_files_agent(files_manifest, model=text_model, mode="chat"))
         )
-        tools.extend(pod_wiki_recall_tools())
+        if not single_memory:
+            tools.extend(pod_wiki_recall_tools())
         if allow_planning_review:
             from hushh_mcp.one_adk.file_schedule_proposal import propose_file_schedule
 
@@ -2961,6 +3056,7 @@ def build_one_text_agent(
     consent_bundle_lookup: Callable[[str, str], Awaitable[Any]] | None = None,
     memory_available: bool | None = None,
     is_live_audio: bool = False,
+    single_memory: bool = False,
 ) -> LlmAgent:
     """Build the One TEXT head: same brain, same tools, text model.
 
@@ -3019,6 +3115,7 @@ def build_one_text_agent(
             allow_receipt_tools=execution_mode == "chat" and include_client_receipt_tools,
             memory_available=memory_available,
             allow_planning_review=execution_mode == "chat",
+            single_memory=single_memory,
         ),
         # Consent is checked per turn and redacted per model call (C3).
         before_agent_callback=[
@@ -3114,6 +3211,7 @@ def build_one_live_runner(
     public_intro_only: bool = False,
     require_access: Callable[[], Awaitable[None]] | None = None,
     extra_plugins: Sequence[BasePlugin] | None = None,
+    single_memory: bool = False,
 ) -> Runner:
     """Build the infrastructure Live runner with owner-scoped pod isolation and ADK plugins."""
     del runtime_vertex_project, runtime_vertex_location
@@ -3149,6 +3247,7 @@ def build_one_live_runner(
                 model=_build_one_live_model(),
                 include_client_receipt_tools=False,
                 is_live_audio=True,
+                single_memory=single_memory,
             ),
             plugins=plugins,
         ),

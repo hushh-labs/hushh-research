@@ -44,7 +44,7 @@ test.beforeAll(async () => {
       },
     }],
     oxc: { jsx: { runtime: "automatic", development: false } },
-    resolve: { alias: [{ find: "@/lib/direct-messages/navigate-direct-message", replacement: "\0fixture:message-navigation" }, { find: "@", replacement: root }] },
+    resolve: { alias: [{ find: "@/lib/direct-messages/navigate-direct-message", replacement: "\0fixture:message-navigation" }, { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root }] },
     define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
     build: {
       outDir,

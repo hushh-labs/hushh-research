@@ -9,7 +9,7 @@ import {
   Share2,
   type LucideIcon,
 } from "@/components/icons";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
 
 import {
   Sheet,

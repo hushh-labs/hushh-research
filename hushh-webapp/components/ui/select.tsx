@@ -5,7 +5,7 @@ import * as React from "react"
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon, Search, X } from "@/components/icons"
 import { Select as SelectPrimitive } from "radix-ui"
 
-import { useTypographyScope } from "@/lib/morphy-ux/ui/typography-scope"
+import { useTypographyScope } from "@hushh/morphy/ui/typography-scope"
 import { cn } from "@/lib/utils"
 import { useNativeNavigationOverlayRef } from "@/lib/capacitor/native-navigation"
 import { useNativeOverlayCollisionPadding } from "@/lib/capacitor/native-presentation-regions"
