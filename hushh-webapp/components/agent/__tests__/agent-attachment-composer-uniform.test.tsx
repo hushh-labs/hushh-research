@@ -32,6 +32,12 @@ const runtime = vi.hoisted(() => ({
   activeFilesAccess: vi.fn(() => null),
 }));
 
+// The classic wiki picker belongs to Private Pod owners.
+const memoryFormat = vi.hoisted(() => ({ value: "v1" as "v1" | "v2" }));
+vi.mock("@/lib/pkm/memory-format", () => ({
+  resolveMemoryFormat: async () => memoryFormat.value,
+  peekMemoryFormat: () => memoryFormat.value,
+}));
 vi.mock("@/hooks/use-mobile", () => ({
   useIsMobile: () => runtime.mobile,
 }));

@@ -56,6 +56,7 @@ import {
 } from "@/lib/agent/agent-pkm-explicit-save";
 import { explicitSaveReceiptPhase } from "@/lib/agent/pkm-save-receipt";
 import { composeAgentPkmContext } from "@/lib/pkm/live-activity/live-activity-agent-context";
+import { isMemoryV2Markdown } from "@/lib/pkm/memory-v2";
 import { peekLiveActivity } from "@/lib/pkm/live-activity/live-activity-journal";
 import {
   resumeExplicitPkmSaveJob,
@@ -493,6 +494,8 @@ import {
   snapKaiBottomChromeVisible,
 } from "@/lib/navigation/finance-bottom-chrome-visibility";
 import {
+  AgentChatDeleteError,
+  chatDeleteFailureCause,
   createQueuedInputPorts,
   deleteAgentChatConversation,
   getAgentChatConsentOutcomes,
@@ -510,6 +513,7 @@ import {
   InformationRequestReceiptError,
   recordAgentChatInformationRequestWithRetry,
   prepareAgentChatConnectorConfigurations,
+  GENERIC_AGENT_CHAT_ERROR,
 } from "@/lib/services/agent-chat-client";
 import { runConnectedSystemDirective } from "@/lib/agent/connected-system-directive-runtime";
 import {
@@ -521,7 +525,7 @@ import {
 import { isLocalCrmBuildEnabled } from "@/lib/connected-systems/crm-product-availability";
 import { CalendarInvitationChat } from "@/components/calendar/calendar-invitation-chat";
 import { attendanceResultMessage } from "@/components/calendar/calendar-invitation-actions";
-import { runCalendarDirective } from "@/lib/agent/calendar-directive-runtime";
+import { calendarFailureText, runCalendarDirective } from "@/lib/agent/calendar-directive-runtime";
 import { runGmailTodoDirective } from "@/lib/agent/gmail-todo-directive-runtime";
 import {
   createSourceBoundEmailReply,
@@ -665,10 +669,12 @@ import {
   countUnseenTranscriptMessages,
   formatTranscriptMessageCount,
   holdTranscriptAnchor,
+  latestResponseControlsReached,
   measureTranscriptReveal,
   prepareSeenTranscriptMessages,
   type SeenTranscriptMessages,
   transcriptFollowsLatest,
+  transcriptBottomOccluder,
   transcriptRevealScrollTop,
   type TurnSettleRevealPhase,
 } from "@/lib/agent/agent-chat-transcript-scroll";
@@ -1473,6 +1479,16 @@ export function AgentChatWorkspace({
       return agentDockFrame?.getBoundingClientRect() ?? new DOMRect();
     },
   }), [agentDockFrame, nativeDockPorts]);
+  // Everything the composer stacks over the transcript's bottom edge (queue,
+  // attachment chip, text box). Its top is where the docked composer starts.
+  const composerStackRef = useRef<HTMLDivElement | null>(null);
+  // The one bottom occluder for every transcript reveal and "in view" check:
+  // the dock (or the embedded composer stack) plus the Jump to latest slot
+  // floating above it, so revealed rows and choice chips never land under it.
+  const transcriptOccluder = useMemo(
+    () => transcriptBottomOccluder(() => (isCanonicalChatRoute ? agentDockOccluder : composerStackRef.current)),
+    [agentDockOccluder, isCanonicalChatRoute],
+  );
   const searchParams = useSearchParams();
   const localCrmEnabled = isLocalCrmBuildEnabled();
   const { user, userId: applicationOwnerId, loading: authLoading, phoneNumber, sessionVerificationRequired } = useAuth();
@@ -1755,7 +1771,7 @@ export function AgentChatWorkspace({
         measureTranscriptReveal(
           transcript,
           element,
-          isCanonicalChatRoute ? agentDockOccluder : composerStackRef.current,
+          transcriptOccluder,
           topInsetPx,
         ),
       );
@@ -1766,7 +1782,7 @@ export function AgentChatWorkspace({
         behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
       });
     });
-  }, [agentDockOccluder, isCanonicalChatRoute, beginTranscriptProgrammaticScroll]);
+  }, [transcriptOccluder, beginTranscriptProgrammaticScroll]);
   const enterPuppySurface = useCallback(() => {
     // Flip the visual GPU cross-slide on Frame 1; run the unconditional voice
     // stop right after the frame is queued so tapping the Cloud/Local pill
@@ -2523,9 +2539,6 @@ export function AgentChatWorkspace({
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const composerSurfaceRef = useRef<HTMLDivElement | null>(null);
-  // Everything the composer stacks over the transcript's bottom edge (queue,
-  // attachment chip, text box). Its top is where the visible transcript ends.
-  const composerStackRef = useRef<HTMLDivElement | null>(null);
   const composerExpandedRef = useRef(composerExpanded);
   composerExpandedRef.current = composerExpanded;
   const composerTransitionRectRef = useRef<DOMRect | null>(null);
@@ -3587,7 +3600,7 @@ export function AgentChatWorkspace({
         Number.parseFloat(computed.scrollPaddingTop) ||
         0;
       const topInsetPx = Math.max(0, rawTopInset - 8);
-      const overlay = isCanonicalChatRoute ? agentDockOccluder : composerStackRef.current;
+      const overlay = transcriptOccluder;
       const top = computeSendRevealScrollTop(transcript, messagesEnd, overlay, topInsetPx);
       if (Math.abs(top - transcript.scrollTop) < 1) return;
       beginTranscriptProgrammaticScroll(top);
@@ -3619,7 +3632,7 @@ export function AgentChatWorkspace({
     beginTranscriptProgrammaticScroll,
     isPuppySurface,
     transcriptMessages,
-    agentDockOccluder,
+    transcriptOccluder,
     isCanonicalChatRoute,
     releaseTranscriptAnchor,
   ]);
@@ -3643,7 +3656,7 @@ export function AgentChatWorkspace({
     const transcript = transcriptRef.current;
     const messagesEnd = messagesEndRef.current;
     if (!transcript || !messagesEnd) return;
-    const overlay = isCanonicalChatRoute ? agentDockOccluder : composerStackRef.current;
+    const overlay = transcriptOccluder;
     const target = () => {
       const computed = window.getComputedStyle(transcript);
       const rawTopInset =
@@ -3660,7 +3673,7 @@ export function AgentChatWorkspace({
     }
     anchorTranscript(target, false);
   }, [
-    agentDockOccluder,
+    transcriptOccluder,
     anchorTranscript,
     beginTranscriptProgrammaticScroll,
     isCanonicalChatRoute,
@@ -4416,7 +4429,7 @@ export function AgentChatWorkspace({
     const activeSession = applicationOwnerId
       ? peekActiveAgentTurnSession<AgentMessage>(applicationOwnerId, vaultSessionEpoch)
       : null;
-    if (activeSession && applicationOwnerId) {
+    if (activeSession && applicationOwnerId && (!thread || activeSession.conversationId === thread)) {
       applyActiveAgentTurnMessages<AgentMessage>(
         applicationOwnerId,
         activeSession.turnToken,
@@ -7189,7 +7202,8 @@ export function AgentChatWorkspace({
           !conversations.some(row => row.id === targetConversationId && row.is_main_chat === false)) {
         throw new Error("CHAT_IDENTITY_PROTECTED");
       }
-      void chatMemory.withdrawConversation(targetConversationId).catch(() => undefined);
+      // Memory from this chat is withdrawn only after the server confirms the
+      // deletion: a failed delete keeps both the chat and what One learned from it.
       const hasDraft = currentDraftRef.current.input.length > 0 || currentDraftRef.current.attachment !== null;
       if (conversationIdRef.current === targetConversationId && !hasDraft) {
         handleHistoryDrawerOpenChange(false);
@@ -7206,6 +7220,11 @@ export function AgentChatWorkspace({
       });
       try {
         await deletion;
+        // The server confirmed the delete: withdraw this chat's memory for the
+        // same owner even if the screen or vault session has moved on since.
+        if (workspaceOwnerIdRef.current === owner.userId) {
+          void chatMemory.withdrawConversation(targetConversationId).catch(() => undefined);
+        }
         if (!stillCurrent()) return;
         useOneConversationSession.getState().forgetComposerDraft(owner.userId, targetConversationId);
         // Fence any pre-delete list/transcript read before warming again.
@@ -7225,9 +7244,13 @@ export function AgentChatWorkspace({
           vaultKey: vaultKeyRef.current ?? "",
           force: true,
         }).catch(() => undefined);
-      } catch {
+      } catch (error) {
+        console.warn("[one-chat] chat delete failed", {
+          status: error instanceof AgentChatDeleteError ? error.status : null,
+          requestId: error instanceof AgentChatDeleteError ? error.requestId : null,
+        });
         if (stillCurrent()) {
-          toast.error("Could not delete chat.");
+          toast.error("Could not delete chat.", { description: chatDeleteFailureCause(error) });
         }
         throw new Error("CHAT_DELETE_FAILED");
       } finally {
@@ -9934,7 +9957,11 @@ export function AgentChatWorkspace({
         pkmContext: composeAgentPkmContext({
           receipt: latestPkmSaveReceiptRef.current ? formatPkmSaveReceiptForAgent(latestPkmSaveReceiptRef.current) : "",
           memory: agentPkmContext.text || "", events: peekLiveActivity(userId), now: Date.now(),
-          pendingTurns: chatMemory.peekPendingMessages(activeSessionBinding.conversationId),
+          // v2 owners: raw unsaved turns from other chats are not injected; the
+          // single memory.md is the only long-term memory a fresh chat reads.
+          pendingTurns: isMemoryV2Markdown(peekMarkdownMemory(userId)?.markdown)
+            ? []
+            : chatMemory.peekPendingMessages(activeSessionBinding.conversationId),
         }),
         emailMemoryProjection: projectEmailMemoryMdFromRam(userId, () =>
           chatSessionRef.current.isCurrent(chatEpoch) && !streamAbortController.signal.aborted),
@@ -10737,7 +10764,7 @@ export function AgentChatWorkspace({
       const rawMessage =
         error instanceof Error && error.message
           ? error.message
-          : "Agent chat request failed.";
+          : GENERIC_AGENT_CHAT_ERROR;
       const isCanceledError =
         (typeof DOMException !== "undefined" &&
           error instanceof DOMException &&
@@ -11193,7 +11220,7 @@ export function AgentChatWorkspace({
         const message =
           error instanceof Error && error.message
             ? error.message
-            : "Agent chat request failed.";
+            : GENERIC_AGENT_CHAT_ERROR;
         // A refused enrollment precedes dispatch. Neither consent history nor the
         // conversation list can reconcile it without repeating the refused POST.
         if (consentBundleId && !(error instanceof ChatEnrollmentRefusal)) {
@@ -11447,7 +11474,7 @@ export function AgentChatWorkspace({
         const message =
           error instanceof Error && error.message
             ? error.message
-            : "Agent chat request failed.";
+            : GENERIC_AGENT_CHAT_ERROR;
         updateIntroMessage(assistantMessageId, (current) =>
           settleAssistantMessageError(current, message, error),
         );
@@ -12051,6 +12078,7 @@ export function AgentChatWorkspace({
       failedText: string;
       run: () => Promise<DelegateResult>;
       onFailure?: (error: unknown) => void;
+      failureText?: (error: unknown) => string;
     },
   ) => {
     const chatEpoch = chatSessionRef.current.value;
@@ -12098,7 +12126,8 @@ export function AgentChatWorkspace({
           options.onFailure?.(error);
           updateMessage(resultMessageId, (message) => ({
             ...message,
-            text: error instanceof Error ? error.message : options.failedText,
+            text: options.failureText?.(error)
+              ?? (error instanceof Error ? error.message : options.failedText),
             status: "error",
           }));
         } finally {
@@ -12122,6 +12151,7 @@ export function AgentChatWorkspace({
       pendingText: "Scheduling…",
       doneText: "Calendar updated.",
       failedText: "The Calendar change could not be completed.",
+      failureText: calendarFailureText,
       onFailure: error => {
         if (!calendarSlot || !(error instanceof GoogleCalendarError) || error.status !== 409 || error.message !== "Calendar availability changed; review the proposed time again before confirming") return;
         setCalendarSlot(current => current === calendarSlot ? null : current);
@@ -12807,11 +12837,42 @@ export function AgentChatWorkspace({
       if (handlingLocationReply.current === proposalId) { onRefused?.(); return false; }
       if (activeLocation.handle(submittedText, lastLocationAnswer.locationChatText)) {
         handlingLocationReply.current = proposalId;
-        setMessages(current => [...current,
-          { id: crypto.randomUUID(), role: "user", ...stampNow(), text: submittedText, locationReplyFor: proposalId, status: "done" },
-          { id: crypto.randomUUID(), role: "assistant", ...stampNow(), text: "Checking Location…",
-            locationReplyFor: proposalId, status: "done", renderAsPlainAssistantMessage: true },
-        ]);
+        const userReplyMessage: AgentMessage = {
+          id: crypto.randomUUID(),
+          role: "user",
+          ...stampNow(),
+          text: submittedText,
+          locationReplyFor: proposalId,
+          status: "done",
+        };
+        const assistantReplyMessage: AgentMessage = {
+          id: crypto.randomUUID(),
+          role: "assistant",
+          ...stampNow(),
+          text: "Checking Location…",
+          locationReplyFor: proposalId,
+          status: "done",
+          renderAsPlainAssistantMessage: true,
+        };
+        const appendLocationReply = (current: AgentMessage[]) =>
+          current.some((item) => item.id === userReplyMessage.id)
+            ? current
+            : [...current, userReplyMessage, assistantReplyMessage];
+        const activeSession = applicationOwnerId
+          ? peekActiveAgentTurnSession<AgentMessage>(applicationOwnerId, vaultSessionEpoch)
+          : null;
+        if (
+          activeSession &&
+          applicationOwnerId &&
+          (!conversationIdRef.current || activeSession.conversationId === conversationIdRef.current)
+        ) {
+          applyActiveAgentTurnMessages<AgentMessage>(
+            applicationOwnerId,
+            activeSession.turnToken,
+            appendLocationReply,
+          );
+        }
+        setMessages(appendLocationReply);
         return true;
       }
     }
@@ -14355,7 +14416,18 @@ export function AgentChatWorkspace({
       setIsAwayFromBottom((current) => (current ? false : current));
       return;
     }
-    const overlay = isCanonicalChatRoute ? agentDockOccluder : composerStackRef.current;
+    const overlay = transcriptOccluder;
+    // The latest answer's own choices are where Jump to latest leads. Once
+    // they are on screen the pill retreats instead of floating over them.
+    if (latestResponseControlsReached(transcript, overlay)) {
+      for (let i = 0; i < messageNodes.length; i += 1) {
+        const id = messageNodes[i]?.dataset.messageId;
+        if (id) seenIds.add(id);
+      }
+      setMessagesBelow((current) => (current === 0 ? current : 0));
+      setIsAwayFromBottom((current) => (current ? false : current));
+      return;
+    }
     const end = messagesEndRef.current;
     // Collect ONLY message nodes not yet marked seen before triggering any row
     // layout read. Ordinary upward scrolling through history touches zero
@@ -14411,7 +14483,7 @@ export function AgentChatWorkspace({
       setIsAwayFromBottom((current) => (current ? false : current));
     }
     setMessagesBelow((current) => (current === count ? current : count));
-  }, [agentDockOccluder, conversationId, isCanonicalChatRoute, isPuppySurface, applicationOwnerId, vaultSessionEpoch]);
+  }, [transcriptOccluder, conversationId, isPuppySurface, applicationOwnerId, vaultSessionEpoch]);
   const countMessagesBelowRef = useRef(countMessagesBelow);
   const scheduleMessagesBelowCount = useCallback(() => {
     if (messagesBelowFrameRef.current !== null) return;
@@ -14499,7 +14571,7 @@ export function AgentChatWorkspace({
       const end = messagesEndRef.current;
       if (isCanonicalChatRoute && end && composerFocused &&
           !transcriptUserScrollRef.current && transcriptStuckToEndRef.current) {
-        const top = transcriptRevealScrollTop(measureTranscriptReveal(transcript, end, agentDockOccluder));
+        const top = transcriptRevealScrollTop(measureTranscriptReveal(transcript, end, transcriptOccluder));
         if (top > transcript.scrollTop + 1) {
           beginTranscriptProgrammaticScroll(top);
           transcript.scrollTop = top;
@@ -14534,7 +14606,7 @@ export function AgentChatWorkspace({
       window.removeEventListener("resize", scheduleLayout);
       cancelAnimationFrame(layoutFrame);
     };
-  }, [agentDockFrame, agentDockOccluder, beginTranscriptProgrammaticScroll, isCanonicalChatActive, isCanonicalChatRoute, isPuppySurface, nativeDockPorts, scheduleMessagesBelowCount]);
+  }, [agentDockFrame, transcriptOccluder, beginTranscriptProgrammaticScroll, isCanonicalChatActive, isCanonicalChatRoute, isPuppySurface, nativeDockPorts, scheduleMessagesBelowCount]);
   const openGetApp = useCallback((trigger: HTMLButtonElement) => {
     // The drawer is modal at every width. Close it before raising the sheet.
     getAppReturnFocusRef.current =
@@ -16774,7 +16846,7 @@ export function AgentChatWorkspace({
                   {locationChatReviewEnabled && message.role === "assistant" && message.id === visibleMessages.at(-1)?.id &&
                     !message.receiptRedacted && !redactedAnswerIds.has(message.id) &&
                     (message.locationChatProposal || (!isChatLoading && !isStreaming && message.locationReplyFor))
-                    ? <div ref={setLocationSendHost} className="scroll-mb-56 pb-12" /> : null}
+                    ? <div ref={setLocationSendHost} className="scroll-mb-64 pb-16" /> : null}
                   {locationChatReviewEnabled && message.locationChatProposal && returnedLocation?.outcome !== "cancelled" && !(
                     (message.restoredFromHistory && !resumedLocation) && (
                       (locationConversation && usesLocationChildConversation(message.locationChatProposal.action)) ||
@@ -17318,6 +17390,11 @@ export function AgentChatWorkspace({
                           startAt={typeof payload.startAt === "string" ? payload.startAt : null}
                           endAt={typeof payload.endAt === "string" ? payload.endAt : null}
                           timeZone={calendarSlot?.selection.timeZone ?? (typeof payload.timeZone === "string" ? payload.timeZone : undefined)}
+                          {...(typeof payload.dateLabel === "string" && typeof payload.timeWindow === "string" &&
+                            (!calendarSlot || calendarSlot.selection.timeZone === payload.timeZone)
+                            ? { dateLabel: payload.dateLabel, timeWindow: payload.timeWindow }
+                            : {})}
+                          moveNote={typeof payload.moveNote === "string" ? payload.moveNote : undefined}
                           attendees={attendees}
                           location={typeof payload.location === "string" ? payload.location : null}
                           description={typeof payload.description === "string" ? payload.description : null}
@@ -17867,7 +17944,7 @@ export function AgentChatWorkspace({
             )}
           >
             {!isCanonicalChatRoute && (messagesBelow > 0 || isAwayFromBottom) ? (
-              <div className="one-card-swap-enter pointer-events-none relative z-20 mx-auto mb-3.5 flex w-full justify-center">
+              <div className="one-card-swap-enter pointer-events-none relative z-20 mx-auto mb-[var(--agent-chat-jump-gap)] flex w-full justify-center">
                 <button
                   type="button"
                   data-testid="agent-chat-messages-below"
@@ -17919,7 +17996,7 @@ export function AgentChatWorkspace({
                 visible={!showVoiceBar}
               >
                 {isCanonicalChatRoute && (messagesBelow > 0 || isAwayFromBottom) ? (
-                  <div className="one-card-swap-enter pointer-events-none absolute inset-x-0 bottom-full z-20 mx-auto mb-3.5 flex w-full justify-center">
+                  <div className="one-card-swap-enter pointer-events-none absolute inset-x-0 bottom-full z-20 mx-auto mb-[var(--agent-chat-jump-gap)] flex w-full justify-center">
                     <button
                       type="button"
                       data-testid="agent-chat-messages-below"

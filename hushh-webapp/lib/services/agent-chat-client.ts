@@ -57,6 +57,7 @@ import {
   type QueuedInputPorts,
 } from "@/lib/agent/agent-chat-live-turn-queue";
 import {
+  ChatKeyRefusalError,
   ChatKeyUnavailableError,
   chatKeyRefusalCode,
   noteChatKeyAccepted,
@@ -104,12 +105,21 @@ import {
 import { SharedWikiOwnerMigrator } from "@/lib/files/wiki/migration-and-maintenance";
 import type { SharedWikiLibrary } from "@/lib/files/wiki/library";
 import { invalidateFilesMutationCache } from "@/lib/files/files-cache";
-import { LIVE_MIRROR_PACKET_HEADER } from "@/lib/pkm/live-mirror-agent-facts";
+import { CONSENTED_MEMORY_MAX_CHARS, LIVE_MIRROR_PACKET_HEADER } from "@/lib/pkm/live-mirror-agent-facts";
 import { PENDING_CHAT_TURNS_HEADER } from "@/lib/pkm/live-activity/live-activity-agent-context";
+import { isMemoryV2Markdown } from "@/lib/pkm/memory-v2";
+import { peekMarkdownMemory } from "@/lib/pkm/markdown-memory";
+import { resolveMemoryFormat } from "@/lib/pkm/memory-format";
 import { managedChatRunErrorMessage, MODEL_CAPACITY_MESSAGE } from "@/lib/agent/managed-chat-run-errors";
 import { AgentWakeTimeoutError, PodNotReachedError, PodSendUnconfirmedError } from "@/lib/agent/owner-pod-wake";
 import { OwnerPodEnrollmentError } from "./owner-pod-crypto";
-import { ChatEnrollmentRefusal, ownerPodTurnErrorMessage, refusalCode } from "@/lib/agent/owner-pod-turn-errors";
+import {
+  ChatEnrollmentRefusal,
+  NOT_READY_TO_CHAT,
+  ONE_UNREACHABLE,
+  ownerPodTurnErrorMessage,
+  refusalCode,
+} from "@/lib/agent/owner-pod-turn-errors";
 import { wakingChatTransport } from "@/lib/agent/one-chat-transport";
 import {
   stripAttachmentPreviewUrls,
@@ -463,7 +473,8 @@ function isVisibleWorkEvent(type: string): boolean {
   return type === "CUSTOM" || VISIBLE_WORK_EVENT_PREFIXES.some((prefix) => type.startsWith(prefix));
 }
 
-const GENERIC_AGENT_CHAT_ERROR =
+/** Shown when a turn failed and no safer, more specific cause is known. */
+export const GENERIC_AGENT_CHAT_ERROR =
   "One couldn't complete that response. Please try again.";
 
 /** Shown when a turn's stream stops before the server said it finished or failed. */
@@ -2164,6 +2175,23 @@ export function formatAgentChatErrorMessage(message: string, code?: string): str
   return GENERIC_AGENT_CHAT_ERROR;
 }
 
+/** An ingress or gateway answered for the agent: it is starting, or not serving yet. */
+const GATEWAY_STATUSES: ReadonlySet<number> = new Set([502, 503, 504]);
+
+/**
+ * One plain cause for a chat request the server refused without a structured
+ * body (status 0: no answer reached this device). Never a status code, request
+ * id or server text: those go to `console.warn` for diagnosis only.
+ */
+export function agentChatHttpFailureCause(status: number): string {
+  if (status === 0) return ONE_UNREACHABLE;
+  if (GATEWAY_STATUSES.has(status)) return NOT_READY_TO_CHAT;
+  if (status === 401 || status === 403) return "Your session expired. Unlock again, then try again.";
+  if (status === 429) return MODEL_CAPACITY_MESSAGE;
+  if (status >= 500) return "Your private agent did not answer. Try again in a moment.";
+  return "Something went wrong. Try again.";
+}
+
 async function readError(response: Response): Promise<string> {
   const payload = (await response.json().catch(() => null)) as unknown;
   const record = asRecord(payload);
@@ -2174,9 +2202,27 @@ async function readError(response: Response): Promise<string> {
     : record
       ? readString(record, "detail") || readString(record, "message")
       : "";
-  return detail || code
-    ? formatAgentChatErrorMessage(detail, code || undefined)
-    : `Agent chat request failed (${response.status})`;
+  if (detail || code) return formatAgentChatErrorMessage(detail, code || undefined);
+  console.warn("[one-chat] agent chat request failed", {
+    status: response.status,
+    requestId: response.headers.get("x-request-id"),
+  });
+  return agentChatHttpFailureCause(response.status);
+}
+
+/**
+ * The sentence for a failed AG-UI run. @ag-ui/client puts a refused request's
+ * HTTP status on the error; a gateway status with no recognized code means the
+ * agent is not serving yet, which is more useful than the generic sentence.
+ */
+function agentRunFailureMessage(error: Error): string {
+  const message = formatAgentChatErrorMessage(error.message || "", (error as Error & { code?: string }).code);
+  const status = (error as Error & { status?: unknown }).status;
+  if (message !== GENERIC_AGENT_CHAT_ERROR || typeof status !== "number" || !GATEWAY_STATUSES.has(status)) {
+    return message;
+  }
+  console.warn("[one-chat] agent chat run refused", { status });
+  return NOT_READY_TO_CHAT;
 }
 
 /**
@@ -2288,6 +2334,15 @@ export function prepareAgentChatConnectorConfigurations(input: {
 
 export function streamAgentChat(input: Parameters<typeof streamAgentChatAttempt>[0]) {
   return streamAgentChatAttempt(input);
+}
+
+/** The agent is awake and supports it: make sure its copy of memory.md is the latest one. */
+function refreshSandboxMemoryCopy(userId: string): void {
+  const memory = peekMarkdownMemory(userId);
+  if (!memory || !isMemoryV2Markdown(memory.markdown)) return;
+  void import("./pod-memory-document-sync")
+    .then(({ syncMemoryDocumentToPod }) => syncMemoryDocumentToPod({ userId, markdown: memory.markdown, updatedAt: memory.updatedAt }))
+    .catch(() => undefined);
 }
 
 async function streamAgentChatAttempt(input: {
@@ -2457,6 +2512,10 @@ async function streamAgentChatAttempt(input: {
     !input.feedAttention && !input.gmailInformationRequestWorkflowId &&
     !input.driveSearchSelection && !input.pendingEmailDraft &&
     !input.emailMemoryCommit;
+  // Sandbox owners have one memory.md. The flag tells their agent to leave its
+  // own older memories alone; agents on this transport ignore what they don't know.
+  // Asked now and awaited only where it is sent, so it never delays the other work.
+  const singleMemoryOwner = resolveMemoryFormat(input.userId).then((format) => format === "v2");
   if (nativeResume || nativeFreshTurn) {
     const {
       admitsNativeCloudChat, streamNativeCloudChat, NATIVE_CLOUD_CHAT_TRANSPORT, DEV_FINANCE_VISUAL_MODE,
@@ -2470,10 +2529,12 @@ async function streamAgentChatAttempt(input: {
     const admissionSignal = input.signal ? AbortSignal.any([input.signal, deadline.signal]) : deadline.signal;
     const admissionTimer = setTimeout(() => deadline.abort(), 30_000);
     let admitted: boolean;
+    let agentSupportsSingleMemory = false;
     try {
       admitted = await admitsNativeCloudChat(headers, turnSessionCurrent, admissionSignal,
         !nativeResume && input.locationChatReview, !nativeResume && Boolean(input.locationChatReview && input.locationChatConversation),
         visualMode, () => handlers.onStreamHealth?.({ kind: "waking" }),
+        (capabilities) => { agentSupportsSingleMemory = capabilities.singleMemory; },
       );
       admissionSignal.throwIfAborted();
     } catch (error) {
@@ -2488,9 +2549,12 @@ async function streamAgentChatAttempt(input: {
     } finally {
       clearTimeout(admissionTimer);
     }
+    // This transport refuses unknown fields, so an older agent is not sent the flag.
+    const sendSingleMemory = admitted && agentSupportsSingleMemory && await singleMemoryOwner;
     assertTurnSessionCurrent();
     if (nativeResume && !admitted) throw new Error("Reconnect to resume the connector review.");
     if (admitted) {
+      if (sendSingleMemory) refreshSandboxMemoryCopy(input.userId);
       const nativeFinancialPromise =
         !nativeResume && input.vaultKey && input.vaultOwnerToken &&
         (input.pkmContext || !input.specialistFocus || input.specialistFocus === "finance")
@@ -2524,12 +2588,12 @@ async function streamAgentChatAttempt(input: {
             .filter(Boolean)
             .join("\n\n")
         : input.message;
-      const mergedNativePkmContext = [
-        input.pkmContext?.trim(),
-        input.emailMemoryProjection?.markdown?.trim()
-          ? `# email_memory.md\n${input.emailMemoryProjection.markdown.trim()}`
-          : "",
-      ].filter(Boolean).join("\n\n") || undefined;
+      const ownerMemory = input.pkmContext?.trim() ?? "";
+      const emailMemory = input.emailMemoryProjection?.markdown?.trim();
+      const emailSection = emailMemory ? `# email_memory.md\n${emailMemory}` : "";
+      // The agent refuses a longer field, which would fail the whole message.
+      const emailFits = ownerMemory.length + emailSection.length + 2 <= CONSENTED_MEMORY_MAX_CHARS;
+      const mergedNativePkmContext = [ownerMemory, emailFits ? emailSection : ""].filter(Boolean).join("\n\n") || undefined;
       const body = JSON.stringify({
         transport: NATIVE_CLOUD_CHAT_TRANSPORT,
         ...(visualMode ? { visualMode } : {}),
@@ -2550,6 +2614,7 @@ async function streamAgentChatAttempt(input: {
           emailReadReceiptContract: 2,
           portfolioSwitchContract: 1,
           ...(mergedNativePkmContext ? { pkmContext: mergedNativePkmContext } : {}),
+          ...(sendSingleMemory ? { singleMemory: true } : {}),
           ...(nativeFin.nwsReport ? { nwsReport: nativeFin.nwsReport } : {}),
           ...(nativeFin.plaidPosture ? { plaidPosture: nativeFin.plaidPosture } : {}),
           ...(input.personSelectionHandle ? { personSelectionHandle: input.personSelectionHandle } : {}),
@@ -2706,7 +2771,13 @@ async function streamAgentChatAttempt(input: {
     tools.push(...(PLAID_TOOL_DECLARATIONS as unknown as Tool[]));
   }
   const plaidEligible = Boolean(plaidToolsEligible && !input.consentContinuation);
-  const wikiToolsEligible = plaidToolsEligible;
+  // v2 (Hussh-managed hub) owners keep ALL long-term memory in the single
+  // memory.md sent in pkmContext. The Personal Wiki hot digest and Wiki recall
+  // tools are retired for them, so one fact cannot arrive from two stores.
+  const memoryV2Owner =
+    isMemoryV2Markdown(peekMarkdownMemory(input.userId)?.markdown) ||
+    /^<!--\s*PAGE:\s*memory\b/m.test(input.pkmContext ?? "");
+  const wikiToolsEligible = plaidToolsEligible && !memoryV2Owner;
   const wikiEligible = Boolean(wikiToolsEligible && !input.consentContinuation);
   const resolveTurnSharedWiki = async (): Promise<{
     wiki: SharedWikiLibrary | null;
@@ -3018,6 +3089,7 @@ async function streamAgentChatAttempt(input: {
       if (input.signal?.aborted || resumeSignal?.aborted) {
         throw new DOMException("Agent turn cancelled", "AbortError");
       }
+      const singleMemory = await singleMemoryOwner;
       assertTurnSessionCurrent();
       runTerminal = false;
       streamLost = false;
@@ -3034,6 +3106,7 @@ async function streamAgentChatAttempt(input: {
             ...parameters,
             forwardedProps: {
               ...parameters.forwardedProps,
+              ...(singleMemory ? { singleMemory: true } : {}),
               ...locationReviewProps,
               ...wireChatAttachments,
             },
@@ -4168,12 +4241,7 @@ async function streamAgentChatAttempt(input: {
       } else if (error instanceof OwnerPodEnrollmentError) {
         failure = new ChatEnrollmentRefusal(error);
       } else {
-        const nextFailure = new Error(
-          formatAgentChatErrorMessage(
-            error.message || "",
-            (error as Error & { code?: string }).code,
-          ),
-        );
+        const nextFailure = new Error(agentRunFailureMessage(error));
         if (typeof httpStatus === "number") {
           Object.assign(nextFailure, { status: httpStatus });
         }
@@ -4543,7 +4611,7 @@ export async function streamAgentIntro(input: {
     },
     onRunFailed: ({ error }) => {
       if (runTerminal || streamLost || failure || input.signal?.aborted) return;
-      failure = new Error(formatAgentChatErrorMessage(error.message || "", (error as Error & { code?: string }).code));
+      failure = new Error(agentRunFailureMessage(error));
       handlers.onError?.(failure.message);
     },
   };
@@ -5058,14 +5126,51 @@ export async function renameAgentChatConversation(input: {
   return updateAgentChatConversation(input);
 }
 
+/**
+ * A chat deletion the server did not confirm. Carries the HTTP status (0 when
+ * no verified answer arrived) and the server request id so the caller can log
+ * the failure and show one plain cause, never the raw server text.
+ */
+export class AgentChatDeleteError extends Error {
+  readonly status: number;
+  readonly requestId: string | null;
+  constructor(input: { message: string; status: number; requestId: string | null }) {
+    super(input.message);
+    this.name = "AgentChatDeleteError";
+    this.status = input.status;
+    this.requestId = input.requestId;
+  }
+}
+
 export async function deleteAgentChatConversation(input: {
   conversationId: string;
   vaultOwnerToken: string;
   vaultKey: string;
-}): Promise<{ conversation_id: string; deleted: boolean }> {
+}): Promise<{ conversation_id: string; deleted: true }> {
   const response = await sendWithChatKey(() => ApiService.deleteAgentChatConversation(input));
+  const requestId = response.headers.get("x-request-id");
   if (!response.ok) {
-    throw new Error(await readError(response));
+    throw new AgentChatDeleteError({ message: await readError(response), status: response.status, requestId });
   }
-  return (await response.json()) as { conversation_id: string; deleted: boolean };
+  const body = asRecord(await response.json().catch(() => null));
+  // Only an explicit receipt for this exact chat counts as deleted.
+  if (!body || body.deleted !== true || body.conversation_id !== input.conversationId) {
+    throw new AgentChatDeleteError({ message: "CHAT_DELETE_UNVERIFIED", status: 0, requestId });
+  }
+  return { conversation_id: input.conversationId, deleted: true };
+}
+
+/** One plain sentence for a failed chat deletion; status-driven, never raw server text. */
+export function chatDeleteFailureCause(error: unknown): string {
+  if (error instanceof ChatKeyRefusalError) return "Unlock your vault, then try again.";
+  if (!(error instanceof AgentChatDeleteError)) {
+    return "Your private agent did not answer. Check your connection and try again.";
+  }
+  if (error.status === 401 || error.status === 403) return "Your session expired. Unlock again, then try again.";
+  if (error.status === 404) return "This chat was not found. Refresh your chats and try again.";
+  if (error.status === 409) return "This chat is protected and cannot be deleted.";
+  if (error.status === 0 || error.status >= 500) {
+    return "Your private agent did not answer. Try again in a moment.";
+  }
+  return "Something went wrong. Try again.";
 }
