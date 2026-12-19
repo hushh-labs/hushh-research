@@ -28,7 +28,7 @@ export function isSoulFact(value: unknown): value is SoulFact {
 }
 
 /** Insert into a flat authored section, without moving or rewriting the owner's other text. */
-export function insertSoulFacts(markdown: string, section: SoulSection, facts: readonly string[]): string {
+export function insertSoulFacts(markdown: string, section: string, facts: readonly string[]): string {
   if (!facts.length) return markdown;
   const lines = markdown.trimEnd().split("\n");
   let fence: { marker: string; size: number } | null = null;
