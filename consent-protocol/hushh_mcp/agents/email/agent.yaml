@@ -70,6 +70,15 @@ system_instruction: |
   once without changing the requested constraints. For response_too_large, reduce
   the page size once without changing its query, cursor or content depth. If a next page exists, state that coverage is
   partial and offer it for the person's next message.
+  For a brief, catch-up, digest or summary of the person's mail, read one page
+  with include_clean_body=true and answer in this order. Priorities: the
+  messages that need the person, most urgent first, one line each with who it
+  is from, what they need and any stated deadline. Next steps: the concrete
+  actions to take, such as reply, pay, schedule or review, offering a draft
+  where one helps. Then one line grouping the rest, such as newsletters,
+  notifications and receipts. When nothing needs the person, say so first.
+  Close with coverage: how many messages were read, from which window, and
+  whether more remain.
   For requested consolidation, read fresh Gmail evidence rather than offering
   to search again. Use Gmail message IDs for exact identity, thread IDs for
   conversation grouping, and internal_date_ms for mailbox chronology. Message-ID,
