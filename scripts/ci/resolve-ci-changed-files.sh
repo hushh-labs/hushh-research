@@ -33,6 +33,15 @@ print(guard["authored_change_base"](target, head, repository_root=Path.cwd()))
 PY
 )"
 fi
+# GitHub's event records the target branch as it was when the event fired, but the
+# checked-out merge commit already contains newer commits from dev. Its first
+# parent is the exact dev commit, so other people's merged work is not counted.
+if [ "${CI_UNIT_SELECTION:-}" = dev-pull-request ] &&
+  merged_into="$(git rev-parse --verify --quiet "${head}^1")" &&
+  git rev-parse --verify --quiet "${head}^2" >/dev/null &&
+  git merge-base --is-ancestor "$base" "$merged_into"; then
+  base="$merged_into"
+fi
 git rev-parse --verify "${base}^{commit}" >/dev/null
 git rev-parse --verify "${head}^{commit}" >/dev/null
 file="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/hushh-ci-changed-files-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}"

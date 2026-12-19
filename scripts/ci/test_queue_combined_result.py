@@ -847,7 +847,7 @@ def tested_pr_merge(tmp_path, monkeypatch):
                            "GITHUB_REPOSITORY": "hushh-labs/hushh-research",
                            "GITHUB_SHA": git("rev-parse", "HEAD"), "GITHUB_RUN_ID": "5",
                            "GITHUB_RUN_ATTEMPT": "2", "CI_VALIDATION_LEVEL": "focused",
-                           "QUEUE_AUTH_HEALTH_ONLY": "false", "QUEUE_DATABASE_DEFERRED": "false",
+                           "QUEUE_AUTH_HEALTH_ONLY": "false", "QUEUE_LANES_DEFERRED": "false",
                            "QUEUE_SELECTION_FILE": str(tmp_path / "selection.json")}.items():
             monkeypatch.setenv(key, value)
         paths = ["shared.txt", "renamed.txt"] if rename else ["shared.txt"]
@@ -889,8 +889,8 @@ def test_destination_only_paths_do_not_prevent_tested_merge_reuse(tested_pr_merg
     ("QUEUE_SELECTION_FILES", '[null]'), ("QUEUE_SELECTION_FILES", '["line\\nname"]'),
     ("QUEUE_SELECTION_FILES", '["' + "x" * 500_000 + '"]'),
     ("QUEUE_AUTH_HEALTH_ONLY", "true"), ("QUEUE_AUTH_HEALTH_ONLY", ""),
-    ("QUEUE_DATABASE_DEFERRED", "true"), ("QUEUE_DATABASE_DEFERRED", ""),
-    ("QUEUE_DATABASE_DEFERRED", "False"),
+    ("QUEUE_LANES_DEFERRED", "true"), ("QUEUE_LANES_DEFERRED", ""),
+    ("QUEUE_LANES_DEFERRED", "False"),
 ], ids=("missing", "malformed", "wrong-shape", "empty", "wrong-path", "rename",
         "null-path", "newline", "oversized", "pr-only-profile", "unknown-profile",
         "database-deferred", "database-unknown", "database-case-mismatch"))
@@ -929,8 +929,8 @@ def test_queue_selection_capture_is_wired_without_reclassifying_lanes():
     assert record["env"] == {
         "QUEUE_SELECTION_FILE": "${{ runner.temp }}/queue-selection.json",
         "QUEUE_AUTH_HEALTH_ONLY": "${{ needs.paths.outputs.auth_health_only }}",
-        "QUEUE_DATABASE_DEFERRED": "${{ (needs['preflight-gate'].outputs.database == 'true' || "
-                                   "needs['preflight-gate'].outputs.backend == 'false') && 'false' || 'true' }}"}
+        # test_ci_status_gate_fails_closed.py evaluates this expression.
+        "QUEUE_LANES_DEFERRED": record["env"]["QUEUE_LANES_DEFERRED"]}
     assert "!github.event.pull_request.draft" in record["if"]
     assert "${{ toJSON(needs.paths.outputs.queue_selection_files) }}" in record["run"]
     assert "<<'HUSSH_QUEUE_SELECTION_JSON'" in record["run"]
@@ -1036,6 +1036,9 @@ def test_api_truncated_release_train_reuses_only_complete_green_matrix():
             for job in full_jobs
         ]
         assert not queue._api_truncated_full_matrix_reusable(truncated, state, validation, read=fake_read(skipped_ios))
+        without_export = [job for job in full_jobs if job["name"] != "iOS Web Export (Linux)"]
+        assert len(without_export) == len(full_jobs) - 1
+        assert not queue._api_truncated_full_matrix_reusable(truncated, state, validation, read=fake_read(without_export))
         # Negative control 2: failed unit shard refuses reuse.
         failed_shard = [
             {**job, "conclusion": "failure"} if job["name"] == "Web Unit Contracts (2/3)" else job
@@ -1368,11 +1371,11 @@ def test_gate_rerun_downloads_the_admission_attempt_receipt():
 
 
 @pytest.mark.parametrize("deferred,reusable_expected", [("false", True), ("true", False)])
-def test_pr_run_that_deferred_database_contracts_is_never_queue_or_admin_proof(
+def test_pr_run_that_deferred_a_lane_is_never_queue_or_admin_proof(
         tested_pr_merge, monkeypatch, deferred, reusable_expected):
     """reusable() backs both queue reuse and owner admin-merge; a deferred run fails both."""
     base, head = tested_pr_merge()
-    monkeypatch.setenv("QUEUE_DATABASE_DEFERRED", deferred)
+    monkeypatch.setenv("QUEUE_LANES_DEFERRED", deferred)
     receipt = queue.record_receipt()
     assert receipt["selection_exact"] is reusable_expected
     import release_artifact_receipts
