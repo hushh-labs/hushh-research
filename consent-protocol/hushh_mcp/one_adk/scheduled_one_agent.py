@@ -17,6 +17,7 @@ def build_scheduled_one_agent(
     require_function_call: bool = False,
     memory_available: bool | None = None,
     environment: str | None = None,
+    single_memory: bool = False,
 ) -> LlmAgent:
     # Keep import-time registration and route composition independent of this
     # optional task execution head. The ordinary constructor owns every tool,
@@ -35,6 +36,7 @@ def build_scheduled_one_agent(
         output_schema=ScheduledOneResult,
         consent_bundle_lookup=consent_bundle_lookup,
         memory_available=memory_available,
+        single_memory=single_memory,
     )
     if scheduled_verification_tools_enabled(environment):
         existing_names = {
