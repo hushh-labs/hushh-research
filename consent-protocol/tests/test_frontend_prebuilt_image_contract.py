@@ -145,6 +145,7 @@ def test_recorded_recovery_frontend_recipes_preserve_the_reviewed_build_contract
                 step["name"], step["env"] = runtime["name"], runtime["env"]
                 changed += 1
         historical["substitutions"]["_ONE_MAIN_CHAT_LOCATION_ENABLED"] = "false"
+        historical["substitutions"]["_ONE_CONNECTOR_SWITCHES"] = "mail=true:calendar=true"
         historical["substitutions"]["_PUPPY_ONE_ENABLED"] = ""
         build_step = next(
             step for step in historical["steps"] if step["id"] == "build-frontend-image"
@@ -157,16 +158,60 @@ def test_recorded_recovery_frontend_recipes_preserve_the_reviewed_build_contract
         )
         assert body.count(cache_note) == 1
         body = body.replace(cache_note, "")
+        ga4_note = (
+            "# The analytics measurement id must belong to the environment being\n"
+            "# built. uat.hushh.ai currently ships G-2PCECPSKCR -- the production id\n"
+            "# -- so every UAT session writes into the production GA4 property\n"
+            "# (~1,052 events from 14 devices over a month), and the UAT property\n"
+            "# receives none of the validation traffic it exists for.\n"
+            "#\n"
+            "# The pipeline itself is correct: the id is read from Secret Manager in\n"
+            "# $PROJECT_ID, so each environment already resolves its own secret. The\n"
+            "# wrong value is stored in the secret. This check refuses to bake a\n"
+            "# swapped id into an image, in either direction, so the next occurrence\n"
+            "# fails the build instead of silently polluting a property for months.\n"
+            "#\n"
+            "# Both ids are public -- they ship in the HTML of every page -- and are\n"
+            "# the ones recorded in\n"
+            "# .agents/skills/analytics-observability-governance/references/property-stream-dataset-matrix.md\n"
+        )
+        assert body.count(ga4_note) == 1
+        body = body.replace(
+            ga4_note, "# Refuse cross-environment GA4 measurement IDs (prod vs UAT).\n"
+        )
         line_end = " " + chr(92) + "\n"
         environment_arg = "  --build-arg NEXT_PUBLIC_APP_ENV=${_APP_ENV}" + line_end
         puppy_arg = "  --build-arg NEXT_PUBLIC_PUPPY_ONE_ENABLED=${_PUPPY_ONE_ENABLED}" + line_end
         assert body.count(environment_arg) == 1
         body = body.replace(environment_arg, environment_arg + puppy_arg)
+        connector_case = (
+            'case "${_ONE_CONNECTOR_SWITCHES}" in\n'
+            '  "") ONE_MAIL_ENABLED_VAL="true"; ONE_CALENDAR_ENABLED_VAL="true" ;;\n'
+            '  mail=true:calendar=true) ONE_MAIL_ENABLED_VAL="true"; ONE_CALENDAR_ENABLED_VAL="true" ;;\n'
+            '  mail=true:calendar=false) ONE_MAIL_ENABLED_VAL="true"; ONE_CALENDAR_ENABLED_VAL="false" ;;\n'
+            '  mail=false:calendar=true) ONE_MAIL_ENABLED_VAL="false"; ONE_CALENDAR_ENABLED_VAL="true" ;;\n'
+            '  mail=false:calendar=false) ONE_MAIL_ENABLED_VAL="false"; ONE_CALENDAR_ENABLED_VAL="false" ;;\n'
+            '  *) echo "Invalid _ONE_CONNECTOR_SWITCHES (${_ONE_CONNECTOR_SWITCHES})." >&2; exit 1 ;;\n'
+            "esac\n"
+        )
+        docker_auth = "gcloud auth configure-docker gcr.io --quiet || true\n"
+        assert body.count(docker_auth) == 1
+        body = body.replace(docker_auth, connector_case + docker_auth)
         check_in_arg = "  --build-arg NEXT_PUBLIC_ONE_LOCATION_NEARBY_CHECK_IN=${_ONE_LOCATION_NEARBY_CHECK_IN}"
         location_arg = "  --build-arg NEXT_PUBLIC_ONE_MAIN_CHAT_LOCATION_ENABLED=${_ONE_MAIN_CHAT_LOCATION_ENABLED}"
+        mail_arg = "  --build-arg NEXT_PUBLIC_ONE_MAIL_ENABLED=$$ONE_MAIL_ENABLED_VAL"
+        calendar_arg = "  --build-arg NEXT_PUBLIC_ONE_CALENDAR_ENABLED=$$ONE_CALENDAR_ENABLED_VAL"
         assert body.count(check_in_arg + line_end) == 1
         build_step["args"][1] = body.replace(
-            check_in_arg + line_end, check_in_arg + line_end + location_arg + line_end
+            check_in_arg + line_end,
+            check_in_arg
+            + line_end
+            + location_arg
+            + line_end
+            + mail_arg
+            + line_end
+            + calendar_arg
+            + line_end,
         )
         if path == FRONTEND_BUILD:
             resolve_step = next(
