@@ -12,9 +12,11 @@ import {
   CircleHalf,
   ClipboardText,
   Cloud,
+  Devices,
   Ear,
   Eye,
   FolderSimple,
+  Globe,
   HourglassMedium,
   House,
   LinkBreak,
@@ -26,6 +28,7 @@ import {
   PencilSimple,
   Phone,
   Play,
+  ScanSmiley,
   SealCheck,
   Siren,
   Tray,
@@ -98,6 +101,9 @@ export const VaultRowIcon = createRowIcon(Vault, ROW_TONE.cobalt, "VaultRowIcon"
 export const PassphraseRowIcon = AccentedKeyIcon;
 export const KeyRowIcon = AccentedKeyIcon;
 export const LockedRowIcon = createRowIcon(LockKey, ROW_TONE.indigo, "LockedRowIcon");
+export const BrowserPasskeyRowIcon = createRowIcon(Globe, ROW_TONE.sky, "BrowserPasskeyRowIcon");
+export const OtherDevicesRowIcon = createRowIcon(Devices, ROW_TONE.indigo, "OtherDevicesRowIcon");
+export const FaceIdRowIcon = createRowIcon(ScanSmiley, ROW_TONE.cobalt, "FaceIdRowIcon");
 
 // Sync, status and lifecycle
 export const SyncRowIcon = createRowIcon(ArrowsClockwise, ROW_TONE.sky, "SyncRowIcon");
