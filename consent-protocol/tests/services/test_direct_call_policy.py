@@ -77,6 +77,7 @@ def test_relay_credentials_are_short_lived_and_do_not_disclose_identity():
     config = RelayConfig(
         "turn-uat.example.test", "synthetic-relay-test-secret-at-least-32-characters"
     )
+    assert config.secret not in repr(config)
     credentials = config.credentials(
         call_id="private-call", device_id="private-device", now=10, expires_at=1000
     )

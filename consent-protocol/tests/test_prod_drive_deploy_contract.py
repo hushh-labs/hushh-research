@@ -535,6 +535,11 @@ def test_older_target_keeps_release_tooling_but_cannot_enable_drive(
         )
     assert git("rev-parse", "HEAD") == old_sha
     assert (repo / application_path).read_text() == "export const source = 'sealed application';\n"
+    calling_policy = "consent-protocol/hushh_mcp/calling_runtime_settings.py"
+    assert (runner / "release-tools/calling_runtime_settings.py").read_text() == (
+        ROOT / calling_policy
+    ).read_text()
+    assert not (repo / calling_policy).exists(), "Release policy must not replace old app source"
     for companion in (
         "resolve-deploy-scope.py",
         "production_recovery_ci.py",
@@ -570,6 +575,7 @@ def test_older_target_keeps_release_tooling_but_cannot_enable_drive(
                 "verify-prod-places-readiness.py",
                 "verify_release_cycle_guard.py",
                 "passkey-domain-aliases.json",
+                "calling_runtime_settings.py",
             )
         ):
             continue
@@ -581,6 +587,10 @@ def test_older_target_keeps_release_tooling_but_cannot_enable_drive(
             "-c",
             "import runpy; "
             "sync = runpy.run_path('scripts/ops/sync_backend_runtime_secrets.py'); "
+            "retained = sync['_runtime_config_retention']['retained_settings']; "
+            "assert retained({'environment': 'uat', 'google_cloud_project': 'hushh-pda-uat', "
+            "'direct_calls_enabled': False}, project='hushh-pda-uat', environment='uat')"
+            "['direct_calls_enabled'] is False; "
             "assert callable(sync['_scope_commerce_runtime_policy']()['apply_policy']); "
             "assert callable(runpy.run_path('scripts/ops/shared_files_runtime_policy.py')['apply_policy']); "
             "assert callable(runpy.run_path('scripts/ops/passkey_domain_policy.py')['allowed_rp_ids']); "

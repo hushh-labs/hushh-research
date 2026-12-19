@@ -87,6 +87,7 @@ def production_release_tools(root: Path, old_paths: tuple[str, ...]) -> list[str
         "scripts/ci/promotion_approval.py",
         "scripts/ci/resolve-cloud-run-serving-state.py",
         "scripts/ops/runtime_config_retention.py",
+        "consent-protocol/hushh_mcp/calling_runtime_settings.py",
         "scripts/ops/production_drive_candidate_config.py",
         "scripts/ops/scope_commerce_runtime_policy.py",
         "scripts/ops/shared_files_runtime_policy.py",
