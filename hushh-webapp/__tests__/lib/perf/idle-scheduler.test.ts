@@ -135,6 +135,30 @@ describe("idle scheduler", () => {
     expect(idleSchedulerTaskIds()).toEqual([]);
   });
 
+  it("does not redraw useCoarseClock subscribers when one joins within a second", () => {
+    const rendered = vi.fn();
+    const first = renderHook(() => {
+      rendered();
+      return useCoarseClock(30_000);
+    });
+    const t0 = first.result.current;
+    rendered.mockClear();
+
+    vi.advanceTimersByTime(999);
+    const second = renderHook(() => useCoarseClock(30_000));
+    expect(second.result.current).toBe(t0);
+    expect(rendered).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(1);
+    const third = renderHook(() => useCoarseClock(30_000));
+    expect(third.result.current).toBe(t0 + 1_000);
+    expect(first.result.current).toBe(t0 + 1_000);
+
+    first.unmount();
+    second.unmount();
+    third.unmount();
+  });
+
   it("resyncs sibling useCoarseClock subscribers on join and avoids duplicate wake on resume", async () => {
     const first = renderHook(() => useCoarseClock(30_000));
     const t0 = first.result.current;
