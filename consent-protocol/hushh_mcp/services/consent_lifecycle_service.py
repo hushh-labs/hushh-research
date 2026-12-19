@@ -73,6 +73,11 @@ def _clean(value: Any) -> str:
     return str(value or "").strip()
 
 
+# Consent Center pending entries that are not ledger consent requests, so no
+# pending-lookup card exists for them in chat.
+_NO_CARD_KINDS = frozenset({"answer_request", "connection_request"})
+
+
 class ConsentLifecycleService:
     def __init__(
         self,
@@ -141,12 +146,15 @@ class ConsentLifecycleService:
                 .lower()
             )
             request_id = _clean(entry.get("request_id") or entry.get("id"))
-            # Open-ended answer requests are fulfilled through the answer-request lane rather than
-            # /api/consent/pending-lookup; omit them from pendingRequestIds so One never claims
-            # an inline Allow / Don't allow scope card rendered below the reply when none can load.
+            # Only a ledger consent request opens as a card from
+            # /api/consent/pending/lookup. Open-ended answer requests use the
+            # answer-request lane, and a connection request (its id is a
+            # connection_requests uuid, UAT QA 2026-12-18) is accepted or
+            # declined through Connect. Neither may become a card id, or One
+            # promises a card below the reply that can never load.
             request_ids = (
                 [request_id]
-                if request_id and ":" not in request_id and item_kind != "answer_request"
+                if request_id and ":" not in request_id and item_kind not in _NO_CARD_KINDS
                 else []
             )
             description = _clean(entry.get("scope_description") or entry.get("reason"))

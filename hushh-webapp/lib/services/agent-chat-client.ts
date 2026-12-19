@@ -1881,6 +1881,9 @@ export function traceWindowNote(window: AdkToolTraceWindow | undefined): string 
 
 export function formatAdkTraceSummary(trace: AdkToolTrace): string | null {
   if (trace.status === "blocked") {
+    // A repeat read refused after this turn's read already returned results.
+    // The connector worked, so the row must not ask for access.
+    if (trace.error_code === "connector_read_complete") return "Already read this turn.";
     if (trace.provider === "calendar") return "Needs Google Calendar access.";
     if (trace.provider === "gmail") return "Needs Gmail access.";
     if (trace.provider === "drive") return "Needs Google Drive access.";
