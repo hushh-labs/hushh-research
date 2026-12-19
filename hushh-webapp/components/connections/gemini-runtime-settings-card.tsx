@@ -2190,7 +2190,7 @@ export function GeminiRuntimeSettingsView({ model }: { model: GeminiRuntimeSetti
     mode !== "byok" ? (
       <SettingsRow
         title="Built-in AI"
-        description="Ready immediately in your sandbox."
+        description="Works right away."
         trailing={
           <Badge variant="secondary">
             {addingProvider === null ? "Selected" : "Default"}

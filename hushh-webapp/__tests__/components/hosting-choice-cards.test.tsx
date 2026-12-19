@@ -8,8 +8,13 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiService } from "@/lib/services/api-service";
-import { OWN_CLOUD_TRUST_NOTE, PRIVATE_SANDBOX_TRUST_NOTE } from "@/lib/one/private-sandbox-copy";
+import {
+  FIRST_RUN_HOSTED_NOTE,
+  OWN_CLOUD_TRUST_NOTE,
+  PRIVATE_SANDBOX_TRUST_NOTE,
+} from "@/lib/one/private-sandbox-copy";
 import { ByocCloudSetupPage } from "@/components/connections/byoc-cloud-setup-page";
+import { hostingOptionsFor } from "@/components/connections/hosting-placement-cards";
 import { publishValidatedAuthSessionOwner, publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 
 vi.mock("@/lib/firebase/auth-context", () => ({
@@ -105,6 +110,33 @@ describe("Hosting choice cards on the cloud step", () => {
     expect(screen.getByTestId("cloud-tier-hosted")).toHaveTextContent(PRIVATE_SANDBOX_TRUST_NOTE);
     expect(screen.getByTestId("cloud-tier-own")).toHaveTextContent(OWN_CLOUD_TRUST_NOTE);
     expect(document.body).not.toHaveTextContent(/confidential|zero-knowledge|cannot read|only you hold/i);
+  });
+
+  // UAT-04: first run keeps the tier name, describes it in plain words, and
+  // states only the Private Sandbox row of hosting.md "Who can read what".
+  it("describes the Private Sandbox plainly on first run without widening its promise", () => {
+    const [hosted] = hostingOptionsFor({
+      azureSelectable: false,
+      hostedUnderMaintenance: false,
+      ownCloudAvailable: true,
+      pooledSandboxAvailable: true,
+      firstRun: true,
+    });
+    expect(hosted?.value).toBe("hosted");
+    expect(hosted?.title).toBe("Hussh Private Sandbox");
+    expect(hosted?.description).toBe(
+      "Nothing to set up. Agent One gets its own private space. It is encrypted when stored, and access is limited and audited. Hussh runs it for you.",
+    );
+    expect(FIRST_RUN_HOSTED_NOTE).not.toMatch(/container|confidential|zero-knowledge|cannot read|only you hold|every access|[\u2013\u2014]/i);
+
+    const [settingsHosted] = hostingOptionsFor({
+      azureSelectable: false,
+      hostedUnderMaintenance: false,
+      ownCloudAvailable: true,
+      pooledSandboxAvailable: true,
+    });
+    expect(settingsHosted?.title).toBe("Hussh Private Sandbox");
+    expect(settingsHosted?.description).toBe(PRIVATE_SANDBOX_TRUST_NOTE);
   });
 
   it("moves the selection with the arrows between Private Sandbox and Bring your own cloud without committing", async () => {

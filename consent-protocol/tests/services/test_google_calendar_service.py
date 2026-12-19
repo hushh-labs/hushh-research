@@ -294,6 +294,36 @@ def test_google_oauth_token_envelope_binds_aad(monkeypatch: pytest.MonkeyPatch) 
         service._decrypt(envelope, aad="google-connection:user-b")
 
 
+@pytest.mark.parametrize(
+    "grant_type,error,status_code",
+    [
+        ("refresh_token", "invalid_grant", 401),
+        # A refresh token minted for another OAuth client (UAT-16): only a reconnect fixes it.
+        ("refresh_token", "unauthorized_client", 401),
+        # The same error while exchanging a code is our client configuration, not the login.
+        ("authorization_code", "unauthorized_client", 502),
+        ("refresh_token", "server_error", 502),
+    ],
+)
+def test_token_refresh_refusal_is_a_reconnect_not_an_outage(
+    monkeypatch: pytest.MonkeyPatch, grant_type: str, error: str, status_code: int
+) -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, json={"error": error})
+
+    transport = httpx.MockTransport(respond)
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kwargs: real_client(transport=transport, **kwargs)
+    )
+    service = GoogleConnectionService(db=_Db())
+
+    with pytest.raises(GoogleConnectionError) as raised:
+        asyncio.run(service._post_form("https://oauth2.example/token", {"grant_type": grant_type}))
+
+    assert raised.value.status_code == status_code
+
+
 def test_calendar_manage_scope_keeps_availability_permission() -> None:
     scopes = GoogleConnectionService.scopes("calendar", "manage")
 
