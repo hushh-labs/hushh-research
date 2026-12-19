@@ -1337,11 +1337,7 @@ function OwnerCloudSetupPage({
                     ) : null
                   ) : (
                     <>
-                      <HusshPodsActiveCard
-                        deploymentTarget={agentTarget}
-                        compactBelowPicker
-                        firstRun={isFirstRunFunnel}
-                      />
+                      <HusshPodsActiveCard deploymentTarget={agentTarget} compactBelowPicker />
                       {agentTarget !== "ace" ? (
                         <PooledSandboxSwitchCard
                           hasAssignedCloudPod
@@ -1534,7 +1530,7 @@ function OwnerCloudSetupPage({
           ? {
               title: "Your information, your call",
               description:
-                "Google or Apple signs you in. Your Vault key is the second lock, and only you hold it. Not even Hussh can read what it locks. You also use it to approve requests.",
+                "Google or Apple signs you in. Your Vault key is a second lock on your vault, and only you hold it. Hussh sees only the locked copy. You also use it to approve requests.",
             }
           : null;
 
@@ -1632,7 +1628,7 @@ function OwnerCloudSetupPage({
           disabled={hostingCommit.disabled}
           testId={hostingCommit.testId}
           controlId="one-setup-step-1-hosted"
-          purpose="Start Agent One in Hussh Cloud."
+          purpose="Start Agent One in Private Sandbox."
           pinned
         />
       ) : activeStep === 1 && authorized ? (

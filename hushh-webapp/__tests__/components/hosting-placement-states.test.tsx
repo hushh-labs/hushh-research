@@ -355,9 +355,8 @@ describe("cloud step placement states", () => {
     render(<ByocCloudSetupPage />);
     const card = await screen.findByTestId("hussh-pods-connected");
     expect(card).toHaveAttribute("data-provider", "ace");
-    // First-run setup names the Hussh-run home in plain words (UAT-04).
-    expect(card).toHaveTextContent("Hussh Cloud · Built-in AI ready");
-    expect(card).not.toHaveTextContent(/sandbox/i);
+    expect(card).toHaveTextContent("Private Sandbox on Google Cloud");
+    expect(card).not.toHaveTextContent("Hussh Private Sandbox");
     expect(card).not.toHaveTextContent("Microsoft Azure");
     expect(screen.getByTestId("hussh-pods-active-gcp-cloud")).toBeInTheDocument();
     expect(screen.queryByTestId("pooled-sandbox-switch-card")).toBeNull();
@@ -646,7 +645,7 @@ describe("cloud step placement states", () => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "dev");
     given({ hostingMode: "unplaced", state: "none" }, NO_JOB);
     const { unmount } = render(<ByocCloudSetupPage />);
-    expect(await screen.findByRole("radio", { name: /Hussh Cloud/i })).toBeInTheDocument();
+    expect(await screen.findByRole("radio", { name: /Hussh Private Sandbox/i })).toBeInTheDocument();
     expect(screen.queryByText(/Hussh Shared/i)).toBeNull();
     expect(screen.queryByTestId("cloud-tier-shared-continue")).toBeNull();
     unmount();
@@ -677,7 +676,7 @@ describe("cloud step placement states", () => {
     given({ hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active" }, NO_JOB);
     render(<ByocCloudSetupPage />);
 
-    const sandboxRadio = await screen.findByRole("radio", { name: /Hussh Cloud/i });
+    const sandboxRadio = await screen.findByRole("radio", { name: /Hussh Private Sandbox/i });
     const ownCloudRadio = screen.getByRole("radio", { name: /Bring your own cloud/i });
     expect(sandboxRadio).toHaveAttribute("aria-checked", "true");
     expect(ownCloudRadio).toHaveAttribute("aria-checked", "false");

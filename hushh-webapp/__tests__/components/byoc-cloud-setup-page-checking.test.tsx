@@ -402,10 +402,11 @@ describe("ByocCloudSetupPage — the checking ceiling", () => {
         expect(screen.getByTestId("cloud-tier-own")).toHaveTextContent("Coming soon");
         fireEvent.click(screen.getByTestId("cloud-tier-hosted"));
         // UAT-04: plain words, one primary action, pinned above the bottom bars.
-        expect(screen.getByTestId("cloud-tier-hosted")).toHaveTextContent("Hussh Cloud");
-        expect(screen.getByTestId("cloud-tier-hosted")).not.toHaveTextContent(/sandbox/i);
+        expect(screen.getByTestId("cloud-tier-hosted")).toHaveTextContent("Hussh Private Sandbox");
+        expect(screen.getByTestId("cloud-tier-hosted")).toHaveTextContent("Nothing to set up.");
+        expect(screen.getByTestId("cloud-tier-hosted")).not.toHaveTextContent(/isolated container/i);
         const commit = screen.getByTestId("cloud-tier-hosted-continue");
-        expect(commit).toHaveTextContent("Use Hussh Cloud");
+        expect(commit).toHaveTextContent("Use Private Sandbox");
         expect(commit).toHaveAttribute("data-pinned", "true");
       } finally {
         vi.unstubAllEnvs();

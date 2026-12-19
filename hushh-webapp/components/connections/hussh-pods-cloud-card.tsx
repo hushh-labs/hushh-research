@@ -36,7 +36,7 @@ import {
   type OwnerCloudProvider,
 } from "@/lib/one/owner-cloud";
 import { ApiService } from "@/lib/services/api-service";
-import { FIRST_RUN_HOSTED_READY, PRIVATE_SANDBOX_TRUST_NOTE } from "@/lib/one/private-sandbox-copy";
+import { PRIVATE_SANDBOX_TRUST_NOTE } from "@/lib/one/private-sandbox-copy";
 import { PreVaultUserStateService } from "@/lib/services/pre-vault-user-state-service";
 import {
   parseHostedSourceRetirementStatus,
@@ -168,7 +168,6 @@ export function HusshPodsActiveCard({
   cutover,
   embedded = false,
   compactBelowPicker = false,
-  firstRun = false,
   showRetiredHistory = false,
   dataTestId = "hussh-pods-connected",
 }: {
@@ -176,8 +175,6 @@ export function HusshPodsActiveCard({
   cutover?: HostedAzureCutoverState | null;
   embedded?: boolean;
   compactBelowPicker?: boolean;
-  /** First-run setup names the Hussh-run home in plain words (UAT-04). */
-  firstRun?: boolean;
   showRetiredHistory?: boolean;
   dataTestId?: string;
 }) {
@@ -319,9 +316,7 @@ export function HusshPodsActiveCard({
             {compactBelowPicker ? (
               <p className="min-w-0 text-xs font-medium text-[var(--app-text-secondary)]">
                 {isPersonalSandbox
-                  ? firstRun
-                    ? FIRST_RUN_HOSTED_READY
-                    : "Private Sandbox on Google Cloud · Built-in AI ready"
+                  ? "Private Sandbox on Google Cloud · Built-in AI ready"
                   : provider === "azure"
                     ? "Hussh Pods · Microsoft Azure"
                     : provider === "gcp"
