@@ -158,6 +158,27 @@ def test_recorded_recovery_frontend_recipes_preserve_the_reviewed_build_contract
         )
         assert body.count(cache_note) == 1
         body = body.replace(cache_note, "")
+        ga4_note = (
+            "# The analytics measurement id must belong to the environment being\n"
+            "# built. uat.hushh.ai currently ships G-2PCECPSKCR -- the production id\n"
+            "# -- so every UAT session writes into the production GA4 property\n"
+            "# (~1,052 events from 14 devices over a month), and the UAT property\n"
+            "# receives none of the validation traffic it exists for.\n"
+            "#\n"
+            "# The pipeline itself is correct: the id is read from Secret Manager in\n"
+            "# $PROJECT_ID, so each environment already resolves its own secret. The\n"
+            "# wrong value is stored in the secret. This check refuses to bake a\n"
+            "# swapped id into an image, in either direction, so the next occurrence\n"
+            "# fails the build instead of silently polluting a property for months.\n"
+            "#\n"
+            "# Both ids are public -- they ship in the HTML of every page -- and are\n"
+            "# the ones recorded in\n"
+            "# .agents/skills/analytics-observability-governance/references/property-stream-dataset-matrix.md\n"
+        )
+        assert body.count(ga4_note) == 1
+        body = body.replace(
+            ga4_note, "# Refuse cross-environment GA4 measurement IDs (prod vs UAT).\n"
+        )
         line_end = " " + chr(92) + "\n"
         environment_arg = "  --build-arg NEXT_PUBLIC_APP_ENV=${_APP_ENV}" + line_end
         puppy_arg = "  --build-arg NEXT_PUBLIC_PUPPY_ONE_ENABLED=${_PUPPY_ONE_ENABLED}" + line_end
