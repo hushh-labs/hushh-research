@@ -216,6 +216,14 @@ it("shares revision-linked stated identity facts and derived age without copying
   expect(result.sourceLinks).toContainEqual(expect.objectContaining({ domain: "one_memory", path: "markdown.legal name", contentRevision: 9 }));
 });
 
+it("reads identity facts from the paged memory.md, not the older document beside it", () => {
+  const result = buildMemoryDocument({ snapshot: snapshotOf([]), domainData: { one_memory: {
+    markdown: "- Legal name: Old Name\n", _memory_v2: { markdown: "<!-- PAGE: identity -->\n- Legal name: Synthetic Ava\n" } } },
+    sources: [{ domain: "one_memory", contentRevision: 9 }], audience: "self", builtAt: "2026-03-13T00:00:00Z" });
+  expect(result.markdown).toContain("Synthetic Ava");
+  expect(result.markdown).not.toContain("Old Name");
+});
+
 it("keeps a distinct legal name while flagging only a conflicting Soul display name", () => {
   const soul = { markdown: "- Legal name: Ankit Kumar Singh\n- Display name: Ankit Kumar Singh\n" };
   const params = { snapshot: snapshotOf([]),

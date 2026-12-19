@@ -104,8 +104,11 @@ import {
 import { SharedWikiOwnerMigrator } from "@/lib/files/wiki/migration-and-maintenance";
 import type { SharedWikiLibrary } from "@/lib/files/wiki/library";
 import { invalidateFilesMutationCache } from "@/lib/files/files-cache";
-import { LIVE_MIRROR_PACKET_HEADER } from "@/lib/pkm/live-mirror-agent-facts";
+import { CONSENTED_MEMORY_MAX_CHARS, LIVE_MIRROR_PACKET_HEADER } from "@/lib/pkm/live-mirror-agent-facts";
 import { PENDING_CHAT_TURNS_HEADER } from "@/lib/pkm/live-activity/live-activity-agent-context";
+import { isMemoryV2Markdown } from "@/lib/pkm/memory-v2";
+import { peekMarkdownMemory } from "@/lib/pkm/markdown-memory";
+import { resolveMemoryFormat } from "@/lib/pkm/memory-format";
 import { managedChatRunErrorMessage, MODEL_CAPACITY_MESSAGE } from "@/lib/agent/managed-chat-run-errors";
 import { AgentWakeTimeoutError, PodNotReachedError, PodSendUnconfirmedError } from "@/lib/agent/owner-pod-wake";
 import { OwnerPodEnrollmentError } from "./owner-pod-crypto";
@@ -2290,6 +2293,15 @@ export function streamAgentChat(input: Parameters<typeof streamAgentChatAttempt>
   return streamAgentChatAttempt(input);
 }
 
+/** The agent is awake and supports it: make sure its copy of memory.md is the latest one. */
+function refreshSandboxMemoryCopy(userId: string): void {
+  const memory = peekMarkdownMemory(userId);
+  if (!memory || !isMemoryV2Markdown(memory.markdown)) return;
+  void import("./pod-memory-document-sync")
+    .then(({ syncMemoryDocumentToPod }) => syncMemoryDocumentToPod({ userId, markdown: memory.markdown, updatedAt: memory.updatedAt }))
+    .catch(() => undefined);
+}
+
 async function streamAgentChatAttempt(input: {
   userId: string;
   message: string;
@@ -2457,6 +2469,10 @@ async function streamAgentChatAttempt(input: {
     !input.feedAttention && !input.gmailInformationRequestWorkflowId &&
     !input.driveSearchSelection && !input.pendingEmailDraft &&
     !input.emailMemoryCommit;
+  // Sandbox owners have one memory.md. The flag tells their agent to leave its
+  // own older memories alone; agents on this transport ignore what they don't know.
+  // Asked now and awaited only where it is sent, so it never delays the other work.
+  const singleMemoryOwner = resolveMemoryFormat(input.userId).then((format) => format === "v2");
   if (nativeResume || nativeFreshTurn) {
     const {
       admitsNativeCloudChat, streamNativeCloudChat, NATIVE_CLOUD_CHAT_TRANSPORT, DEV_FINANCE_VISUAL_MODE,
@@ -2470,10 +2486,12 @@ async function streamAgentChatAttempt(input: {
     const admissionSignal = input.signal ? AbortSignal.any([input.signal, deadline.signal]) : deadline.signal;
     const admissionTimer = setTimeout(() => deadline.abort(), 30_000);
     let admitted: boolean;
+    let agentSupportsSingleMemory = false;
     try {
       admitted = await admitsNativeCloudChat(headers, turnSessionCurrent, admissionSignal,
         !nativeResume && input.locationChatReview, !nativeResume && Boolean(input.locationChatReview && input.locationChatConversation),
         visualMode, () => handlers.onStreamHealth?.({ kind: "waking" }),
+        (capabilities) => { agentSupportsSingleMemory = capabilities.singleMemory; },
       );
       admissionSignal.throwIfAborted();
     } catch (error) {
@@ -2488,9 +2506,12 @@ async function streamAgentChatAttempt(input: {
     } finally {
       clearTimeout(admissionTimer);
     }
+    // This transport refuses unknown fields, so an older agent is not sent the flag.
+    const sendSingleMemory = admitted && agentSupportsSingleMemory && await singleMemoryOwner;
     assertTurnSessionCurrent();
     if (nativeResume && !admitted) throw new Error("Reconnect to resume the connector review.");
     if (admitted) {
+      if (sendSingleMemory) refreshSandboxMemoryCopy(input.userId);
       const nativeFinancialPromise =
         !nativeResume && input.vaultKey && input.vaultOwnerToken &&
         (input.pkmContext || !input.specialistFocus || input.specialistFocus === "finance")
@@ -2524,12 +2545,12 @@ async function streamAgentChatAttempt(input: {
             .filter(Boolean)
             .join("\n\n")
         : input.message;
-      const mergedNativePkmContext = [
-        input.pkmContext?.trim(),
-        input.emailMemoryProjection?.markdown?.trim()
-          ? `# email_memory.md\n${input.emailMemoryProjection.markdown.trim()}`
-          : "",
-      ].filter(Boolean).join("\n\n") || undefined;
+      const ownerMemory = input.pkmContext?.trim() ?? "";
+      const emailMemory = input.emailMemoryProjection?.markdown?.trim();
+      const emailSection = emailMemory ? `# email_memory.md\n${emailMemory}` : "";
+      // The agent refuses a longer field, which would fail the whole message.
+      const emailFits = ownerMemory.length + emailSection.length + 2 <= CONSENTED_MEMORY_MAX_CHARS;
+      const mergedNativePkmContext = [ownerMemory, emailFits ? emailSection : ""].filter(Boolean).join("\n\n") || undefined;
       const body = JSON.stringify({
         transport: NATIVE_CLOUD_CHAT_TRANSPORT,
         ...(visualMode ? { visualMode } : {}),
@@ -2550,6 +2571,7 @@ async function streamAgentChatAttempt(input: {
           emailReadReceiptContract: 2,
           portfolioSwitchContract: 1,
           ...(mergedNativePkmContext ? { pkmContext: mergedNativePkmContext } : {}),
+          ...(sendSingleMemory ? { singleMemory: true } : {}),
           ...(nativeFin.nwsReport ? { nwsReport: nativeFin.nwsReport } : {}),
           ...(nativeFin.plaidPosture ? { plaidPosture: nativeFin.plaidPosture } : {}),
           ...(input.personSelectionHandle ? { personSelectionHandle: input.personSelectionHandle } : {}),
@@ -2702,7 +2724,13 @@ async function streamAgentChatAttempt(input: {
     tools.push(...(PLAID_TOOL_DECLARATIONS as unknown as Tool[]));
   }
   const plaidEligible = Boolean(plaidToolsEligible && !input.consentContinuation);
-  const wikiToolsEligible = plaidToolsEligible;
+  // v2 (Hussh-managed hub) owners keep ALL long-term memory in the single
+  // memory.md sent in pkmContext. The Personal Wiki hot digest and Wiki recall
+  // tools are retired for them, so one fact cannot arrive from two stores.
+  const memoryV2Owner =
+    isMemoryV2Markdown(peekMarkdownMemory(input.userId)?.markdown) ||
+    /^<!--\s*PAGE:\s*memory\b/m.test(input.pkmContext ?? "");
+  const wikiToolsEligible = plaidToolsEligible && !memoryV2Owner;
   const wikiEligible = Boolean(wikiToolsEligible && !input.consentContinuation);
   const resolveTurnSharedWiki = async (): Promise<{
     wiki: SharedWikiLibrary | null;
@@ -3014,6 +3042,7 @@ async function streamAgentChatAttempt(input: {
       if (input.signal?.aborted || resumeSignal?.aborted) {
         throw new DOMException("Agent turn cancelled", "AbortError");
       }
+      const singleMemory = await singleMemoryOwner;
       assertTurnSessionCurrent();
       runTerminal = false;
       streamLost = false;
@@ -3030,6 +3059,7 @@ async function streamAgentChatAttempt(input: {
             ...parameters,
             forwardedProps: {
               ...parameters.forwardedProps,
+              ...(singleMemory ? { singleMemory: true } : {}),
               ...locationReviewProps,
               ...wireChatAttachments,
             },

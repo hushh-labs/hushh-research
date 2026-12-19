@@ -66,6 +66,12 @@ function uncheckedNote(files: number): string {
     : "";
 }
 
+function keptNote(pages: readonly string[] = []): string {
+  return pages.length
+    ? `I left ${pages.map((page) => `${page}.md`).join(", ")} as you wrote ${pages.length === 1 ? "it" : "them"}. To change ${pages.length === 1 ? "it" : "them"}, say exactly what to change or edit the page.`
+    : "";
+}
+
 function ChangeText({ change }: { change: MemoryEditChange }) {
   return (
     <span className="min-w-0 flex-1 break-words text-sm leading-5">
@@ -173,7 +179,7 @@ export function EditMemorySheet({
   ownerId: string;
   vaultKey: string;
   getToken: () => string | null;
-  onSaved: () => Promise<unknown>;
+  onSaved?: () => Promise<unknown>;
 }) {
   const isMobile = useIsMobile();
   const [entries, setEntries] = useState<Entry[]>([]);
@@ -246,13 +252,14 @@ export function EditMemorySheet({
         void run("saving", () => updateWiki(changes, request)),
       );
     }
-    await onSaved().catch(() => undefined);
+    await onSaved?.().catch(() => undefined);
   };
 
   const save = async (changes: MemoryEditChange[], request: string) => {
     setWorking("saving");
+    let wiki: boolean;
     try {
-      await saveMemoryEdit(openSession(), changes);
+      ({ wiki } = await saveMemoryEdit(openSession(), changes));
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return;
       fail(
@@ -261,7 +268,14 @@ export function EditMemorySheet({
       );
       return;
     }
-    await updateWiki(changes, request);
+    if (wiki) {
+      await updateWiki(changes, request);
+      return;
+    }
+    const text = savedSummary(changes);
+    previous.current = { request, reply: text };
+    reply(text);
+    await onSaved?.().catch(() => undefined);
   };
 
   const prepare = (request: string) =>
@@ -278,10 +292,11 @@ export function EditMemorySheet({
         const omitted = proposal.credentialsOmitted
           ? "I left out a password or key. Keep those in your vault."
           : "";
+        const kept = keptNote(proposal.keptPages);
         if (!proposal.changes.length) {
           reply(
             [
-              omitted || "Nothing in your memory needed changing. Tell me what to add, change or forget.",
+              omitted || kept || "Nothing in your memory needed changing. Tell me what to add, change or forget.",
               uncheckedNote(proposal.uncheckedFiles),
             ]
               .filter(Boolean)
@@ -299,7 +314,7 @@ export function EditMemorySheet({
           kind: "proposal",
           request,
           changes: proposal.changes,
-          note: [omitted, uncheckedNote(proposal.uncheckedFiles)].filter(Boolean).join(" "),
+          note: [omitted, kept, uncheckedNote(proposal.uncheckedFiles)].filter(Boolean).join(" "),
           state: "open",
         });
       } catch (error) {

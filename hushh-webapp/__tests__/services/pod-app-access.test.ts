@@ -208,6 +208,22 @@ it("lets only the owner's app session with pod.act change an invitation, an offe
   expect(fetch).toHaveBeenCalledTimes(routes.length);
 });
 
+it("writes the memory copy only from the owner's app session", async () => {
+  const fetch = vi.fn(async (_url: string, _init: RequestInit) => new Response("{}"));
+  const ports = { transport: async () => ({}), fetch, isCurrent: () => true } as Parameters<typeof ownerPodRequest>[2];
+  const connection = { endpoint: { hushhId: "ha1_owner", url: "https://owner.a.run.app" }, session: { session: "synthetic", role: "app", scopes: ["pkm.read"] } };
+  pod.currentPodConnection.mockResolvedValue(connection);
+  const put = () => ownerPodRequest("memory/document", { method: "PUT", body: "{}" }, ports);
+  await expect(put()).rejects.toThrow("POD_MEMORY_DOCUMENT_REQUEST_REFUSED");
+  Object.assign(connection.session, { role: "device", scopes: ["pod.config"] });
+  await expect(put()).rejects.toThrow("POD_MEMORY_DOCUMENT_REQUEST_REFUSED");
+  connection.session.role = "app";
+  await expect(ownerPodRequest("memory/document", { method: "GET" }, ports)).rejects.toThrow("POD_MEMORY_DOCUMENT_REQUEST_REFUSED");
+  expect(fetch).not.toHaveBeenCalled();
+  await put();
+  expect(fetch).toHaveBeenCalledOnce();
+});
+
 it("delivers a Plaid result only to the admitted Dev/UAT Chat Pod with the original app scope", async () => {
   const fetch = vi.fn(async (_url: string, _init: RequestInit) => new Response(null, { status: 204 }));
   const ports = { transport: async () => ({}), fetch, isCurrent: () => true } as Parameters<typeof ownerPodRequest>[2];

@@ -28,6 +28,7 @@
  */
 
 import { projectApprovedSoulFacts, SCOPE_PATH_TO_LABEL } from "@/lib/pkm/identity-memory-facts";
+import { activeMemoryMarkdown } from "@/lib/pkm/memory-slot";
 import { ageFromDateOfBirth, readLabelledSoulFacts, soulFactKey } from "@/lib/pkm/soul-labelled-facts";
 import { isPrivateWalletArtworkBranch, reservedEntryFor } from "@/lib/pkm/reserved-branches";
 import { collectDomainRows, type DomainRows } from "@/lib/pkm/memory-complete-rows";
@@ -327,8 +328,9 @@ export function buildMemoryDocument(params: BuildMemoryDocumentParams): MemoryDo
   // Share the same narrow labelled-fact projection with paid answers. The
   // complete owner-authored Soul source remains separate and is never copied.
   const soulSource = sourceByDomain.get("one_memory");
-  const soul = domainData?.one_memory as { markdown?: string; updated_at?: string; _deleted_fact_labels?: string[] } | undefined;
-  const labelledSoul = readLabelledSoulFacts(soul?.markdown);
+  const soul = domainData?.one_memory as { updated_at?: string; _deleted_fact_labels?: string[] } | undefined;
+  const soulMarkdown = activeMemoryMarkdown(soul);
+  const labelledSoul = readLabelledSoulFacts(soulMarkdown);
   const superseded = new Map<string, Set<string>>();
   const suppress = (domain: string, paths: readonly string[]) => {
     const covered = superseded.get(domain) ?? new Set<string>();
@@ -343,7 +345,7 @@ export function buildMemoryDocument(params: BuildMemoryDocumentParams): MemoryDo
   if (audience === "self" && soulSource && (soul || soulSource.unavailableReason)) {
     const scopes = [...SCOPE_PATH_TO_LABEL.map(([path]) => `attr.${path.startsWith("profile.") ? "professional" : "identity"}.${path}`), "attr.identity.identity_profile.declared_age"];
     const deleted = new Set((soul?._deleted_fact_labels ?? []).map(soulFactKey));
-    const facts = projectApprovedSoulFacts({ approvedScopes: scopes, markdown: soul?.markdown, now: new Date(builtAt) })
+    const facts = projectApprovedSoulFacts({ approvedScopes: scopes, markdown: soulMarkdown, now: new Date(builtAt) })
       .filter(fact => !deleted.has(soulFactKey(fact.sourceLabel)));
     // Legal name is a different field from the account's display name. Only
     // owner-authored claims about the display/preferred name can contradict a
