@@ -299,6 +299,30 @@ class PostgresPlaceRatingStore:
         expires_at: datetime,
         connection: Any | None = None,
     ) -> dict[str, Any] | None:
+        # Close any orphaned open visit at the same venue older than 24h (for
+        # instance from an earlier check-in superseded before visit-closure
+        # landed) so the new check-in creates a fresh visit row with a current
+        # checked_in_at instead of inheriting a stale >168h row invisible to
+        # place-ratings/pending and deduplicated by post-visit reminders.
+        stale_cutoff = checked_in_at - timedelta(hours=24)
+        self._execute_bound(
+            connection,
+            """
+            UPDATE one_location_nearby_visits
+               SET ended_at = COALESCE(ended_at, checked_in_at + INTERVAL '2 hours'),
+                   updated_at = NOW()
+             WHERE owner_user_id = :user_id
+               AND place_token = :place_token
+               AND ended_at IS NULL
+               AND checked_in_at < :stale_cutoff
+            RETURNING id
+            """,
+            {
+                "user_id": user_id,
+                "place_token": place_token_value,
+                "stale_cutoff": stale_cutoff,
+            },
+        )
         # ON CONFLICT on the partial unique index: re-checking into the same
         # venue while the first visit is still open refreshes it rather than
         # opening a second reviewable row, or one afternoon at one cafe becomes
