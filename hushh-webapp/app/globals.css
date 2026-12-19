@@ -1017,19 +1017,20 @@ html.native-keyboard-inset.kb-open
   --top-systembar-row-gap: 4px;
   /* One top veil for every scrolled surface, matched to a native feel: a soft
    * tint plus a light progressive blur that ends just below the floating bar. */
-  /* Top edge (Muse style, dim only): scrolled content runs to the screen edge
-   * under a light dark tint. No blur and no alpha erase. */
-  --top-veil-dim: 0.16;
-  --top-veil-dim-dark: 0.38;
-  /* Matte finish: a faint wash of the page color flattens content contrast
-   * under the bar, so it reads evenly muted rather than glossy dark. */
-  --top-veil-matte: 50%;
-  --top-veil-matte-dark: 40%;
+  /* Top edge (Option A — Exponential Canvas Dissolve): scrolled content runs to
+   * the screen edge under a top-concentrated neutral dim + canvas matte veil
+   * that decays exponentially with zero flat plateau and zero blur cost. */
+  --top-veil-dim: 0.11;
+  --top-veil-dim-dark: 0.42;
+  /* Canvas veil melts scrolled text softly into the page surface near the top
+   * and dissolves invisibly to 0% at the bottom edge. */
+  --top-veil-matte: 92%;
+  --top-veil-matte-dark: 94%;
   --top-veil-skirt: 12px;
-  /* The dim's eased tail starts at the measured bottom of the top chrome and
-   * spans 35% of that height, kept between these bounds. */
-  --top-veil-feather-min: 32px;
-  --top-veil-feather-max: 40px;
+  /* Extended feather past the measured chrome bottom so the exponential curve
+   * spans ~136px total and eliminates any visible horizontal shelf. */
+  --top-veil-feather-min: 52px;
+  --top-veil-feather-max: 72px;
   --top-shell-row-gap: var(--top-systembar-row-gap);
   --top-shell-reserved-height: calc(
     var(--top-inset) + var(--top-systembar-row-gap) + var(--top-bar-h) +
@@ -7354,15 +7355,12 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
   --ambient-chrome-tail-wash: 0%;
 }
 
-/* Edge-to-edge top dim: ONE definition for the app top bar
- * (.ambient-chrome-mask--top::after) and Agent Chat
+/* Edge-to-edge top dim (Option A - Exponential Canvas Dissolve): ONE definition
+ * for the app top bar (.ambient-chrome-mask--top::after) and Agent Chat
  * (.agent-chat-header::before). Nothing at rest (scrollTop = 0); once content
- * scrolls under the chrome, a light color-neutral matte dim (--top-veil-*)
- * holds at full strength down to --top-veil-chrome-bottom (the measured bottom
- * of the actual top chrome, set per surface below), then eases out over
- * --top-veil-feather on a smoothstep curve. No flat-then-cliff fall-off, so no
- * visible line at any scroll position. Content stays fully visible to the
- * screen edge, like Muse. No blur; opacity is the only transition. */
+ * scrolls under the chrome, a top-weighted neutral dim + canvas surface veil
+ * decays monotonically on an exponential curve from y = 0 to the bottom of the
+ * feather (zero flat plateau, zero Mach-band shelf, zero blur overhead). */
 .ambient-chrome-mask--top::after,
 [data-one-chat-split-section="true"] > .agent-chat-header::before {
   content: "";
@@ -7375,51 +7373,49 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
   transform: translate3d(0, calc(var(--top-veil-lift, 0px) * -1), 0);
   transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
   --top-veil-feather: clamp(
-    var(--top-veil-feather-min, 32px),
-    calc(var(--top-veil-chrome-bottom) * 0.35),
-    var(--top-veil-feather-max, 40px)
+    var(--top-veil-feather-min, 52px),
+    calc(var(--top-veil-chrome-bottom) * 0.85),
+    var(--top-veil-feather-max, 72px)
   );
-  --top-chrome-dim: var(--top-veil-dim, 0.16);
-  --top-chrome-matte: var(--top-veil-matte, 50%);
+  --top-chrome-dim: var(--top-veil-dim, 0.11);
+  --top-chrome-matte: var(--top-veil-matte, 92%);
   --top-veil-matte-color: color-mix(
     in srgb,
     var(--top-veil-surface) var(--top-chrome-matte),
     transparent
   );
-  /* Tail alphas 1 .94 .82 .64 .44 .26 .12 .04 0 at eighths of the feather. */
+  /* Exponential canvas dissolve (Layer 1) + top-weighted neutral dim (Layer 2):
+   * no flat plateau down to chrome-bottom, so the bottom edge melts seamlessly
+   * into the canvas background while the top edge keeps crisp pill contrast. */
   background:
     linear-gradient(
       to bottom,
-      var(--top-veil-matte-color) 0px,
-      var(--top-veil-matte-color) var(--top-veil-chrome-bottom),
-      color-mix(in srgb, var(--top-veil-matte-color) 94%, transparent) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.125),
-      color-mix(in srgb, var(--top-veil-matte-color) 82%, transparent) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.25),
-      color-mix(in srgb, var(--top-veil-matte-color) 64%, transparent) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.375),
-      color-mix(in srgb, var(--top-veil-matte-color) 44%, transparent) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.5),
-      color-mix(in srgb, var(--top-veil-matte-color) 26%, transparent) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.625),
-      color-mix(in srgb, var(--top-veil-matte-color) 12%, transparent) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.75),
-      color-mix(in srgb, var(--top-veil-matte-color) 4%, transparent) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.875),
-      transparent calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather))
+      var(--top-veil-matte-color) 0%,
+      color-mix(in srgb, var(--top-veil-matte-color) 92%, transparent) 14%,
+      color-mix(in srgb, var(--top-veil-matte-color) 78%, transparent) 28%,
+      color-mix(in srgb, var(--top-veil-matte-color) 59%, transparent) 42%,
+      color-mix(in srgb, var(--top-veil-matte-color) 39%, transparent) 56%,
+      color-mix(in srgb, var(--top-veil-matte-color) 22%, transparent) 68%,
+      color-mix(in srgb, var(--top-veil-matte-color) 10%, transparent) 80%,
+      color-mix(in srgb, var(--top-veil-matte-color) 3%, transparent) 90%,
+      transparent 100%
     ),
     linear-gradient(
       to bottom,
-      rgb(0 0 0 / var(--top-chrome-dim)) 0px,
-      rgb(0 0 0 / var(--top-chrome-dim)) var(--top-veil-chrome-bottom),
-      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.94)) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.125),
-      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.82)) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.25),
-      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.64)) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.375),
-      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.44)) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.5),
-      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.26)) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.625),
-      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.12)) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.75),
-      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.04)) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.875),
-      rgb(0 0 0 / 0) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather))
+      rgb(0 0 0 / var(--top-chrome-dim)) 0%,
+      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.77)) 14%,
+      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.5)) 28%,
+      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.27)) 44%,
+      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.11)) 60%,
+      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.03)) 76%,
+      rgb(0 0 0 / 0) 100%
     );
 }
 
 .dark .ambient-chrome-mask--top::after,
 .dark [data-one-chat-split-section="true"] > .agent-chat-header::before {
-  --top-chrome-dim: var(--top-veil-dim-dark, 0.38);
-  --top-chrome-matte: var(--top-veil-matte-dark, 40%);
+  --top-chrome-dim: var(--top-veil-dim-dark, 0.42);
+  --top-chrome-matte: var(--top-veil-matte-dark, 94%);
 }
 
 /* App top bar input: the chrome ends at the mask's solid edge (status bar +
