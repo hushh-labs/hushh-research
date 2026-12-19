@@ -2865,6 +2865,7 @@ async def _propose(
             "status": "confirmation_required",
             "proposal_id": proposal_id,
             "linked_review": True,
+            "confirm_label": confirm_label,
             "message": "The meeting and threaded Gmail reply are ready for the owner's review.",
         }
     public_plan = {
@@ -2905,18 +2906,18 @@ async def _propose(
     elif action == "create":
         confirmation_message = (
             "The app is showing the meeting details for owner confirmation. "
-            'Tap "Add to Calendar" to confirm.'
+            f'Tap "{confirm_label}" to confirm.'
             + (" A Google Meet link will be added after scheduling." if google_meet else "")
         )
     elif action == "reschedule":
         confirmation_message = (
             "The app is showing the updated event details for owner confirmation. "
-            'Tap "Confirm reschedule" to apply the change.'
+            f'Tap "{confirm_label}" to apply the change.'
         )
     else:
         confirmation_message = (
             "The app is showing the cancellation details for owner confirmation. "
-            'Tap "Confirm cancellation" to remove the event.'
+            f'Tap "{confirm_label}" to remove the event.'
         )
     if move_note:
         # Never move a meeting silently: the reply must say why (R207-08).
@@ -2927,6 +2928,9 @@ async def _propose(
         "plan": public_plan,
         "conflicts": conflicts,
         "directive": directive,
+        # One label for the card button and One's reply ("Schedule anyway" on
+        # a conflict); every surface renders this, never its own default.
+        "confirm_label": confirm_label,
         "message": confirmation_message,
         **({"move_note": move_note} if move_note else {}),
     }

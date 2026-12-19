@@ -812,6 +812,10 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                         or ""
                     )
                     or None,
+                    confirm_label=str(
+                        directive_payload.get("confirmLabel") or payload.get("confirm_label") or ""
+                    )
+                    or None,
                 )
             ]
 
