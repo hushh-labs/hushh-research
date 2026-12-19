@@ -10,6 +10,8 @@
  * Headless by default; pass --visible only for an explicitly requested desktop UI.
  */
 
+import { verifyExplicitUatContinuity } from "./native-build-environment.mjs";
+import { verifyIosSimulatorKeychain } from "./ios-simulator-keychain.mjs";
 import { execFileSync, spawn } from "node:child_process";
 
 const REQUESTED_DEVICE_NAME = process.env.IOS_TEST_DEVICE_NAME?.trim() || "";
@@ -57,6 +59,7 @@ if (!device) {
 }
 const DEVICE_NAME = device.name;
 const DEVICE_ID = device.udid;
+let appPath;
 
 try {
   if (device.state !== "Booted") {
@@ -66,12 +69,22 @@ try {
   if (process.argv.includes("--visible")) {
     execFileSync("open", ["-a", "Simulator"], { stdio: "ignore" });
   }
-  run("xcrun", ["simctl", "get_app_container", DEVICE_ID, BUNDLE_ID, "app"]);
+  appPath = run("xcrun", ["simctl", "get_app_container", DEVICE_ID, BUNDLE_ID, "app"]);
 } catch {
   fail(
     `the continuity flow never installs or resets the app. Build/install ${BUNDLE_ID} first, then rerun.`,
   );
   process.exit();
+}
+
+if (BUNDLE_ID === "com.hushh.app") {
+  try {
+    verifyIosSimulatorKeychain(appPath);
+    verifyExplicitUatContinuity({ appPath, env: process.env });
+  } catch (error) {
+    fail(error.message);
+    process.exit();
+  }
 }
 
 try {
