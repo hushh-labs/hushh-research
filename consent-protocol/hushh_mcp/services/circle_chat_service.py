@@ -90,19 +90,26 @@ class CircleChatService:
         # Writers use FOR UPDATE OF c; read-only revision polls use FOR SHARE OF c
         # so they still fence against concurrent join/leave/remove/delete writers
         # without serializing concurrent readers on the same circle.
-        lock_clause = "FOR UPDATE OF c" if for_update else "FOR SHARE OF c"
-        rows = _rows(
-            conn,
-            f"""
+        sql = (
+            """
             SELECT c.name, mine.joined_at FROM one_location_circles c
             JOIN one_location_circle_memberships mine ON mine.circle_id = c.id
               AND mine.user_id = :user AND mine.status = 'active'
             WHERE c.id = CAST(:circle AS uuid) AND c.status = 'active'
               AND NOT c.is_system AND c.system_kind IS NULL
-            {lock_clause}
-        """,
-            {"user": user, "circle": circle},
+            FOR UPDATE OF c
+        """
+            if for_update
+            else """
+            SELECT c.name, mine.joined_at FROM one_location_circles c
+            JOIN one_location_circle_memberships mine ON mine.circle_id = c.id
+              AND mine.user_id = :user AND mine.status = 'active'
+            WHERE c.id = CAST(:circle AS uuid) AND c.status = 'active'
+              AND NOT c.is_system AND c.system_kind IS NULL
+            FOR SHARE OF c
+        """
         )
+        rows = _rows(conn, sql, {"user": user, "circle": circle})
         if not rows:
             raise CircleChatError(
                 "CIRCLE_CHAT_UNAVAILABLE", "This circle chat is no longer available.", 404
