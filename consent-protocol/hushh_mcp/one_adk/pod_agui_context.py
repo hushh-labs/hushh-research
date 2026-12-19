@@ -406,7 +406,11 @@ class PodChatContext:
         pod_phase("native_head_core_files", started)
         started = time.monotonic()
         memory, prepare = await build_memory_hooks(
-            self, owner_model=owner_model, provider=provider, model=model
+            self,
+            owner_model=owner_model,
+            provider=provider,
+            model=model,
+            single_memory=options.single_memory,
         )
         pod_phase("native_head_memory_hooks", started)
 
@@ -421,6 +425,7 @@ class PodChatContext:
                 include_thought_summaries=True,
                 include_client_receipt_tools=include_client_receipt_tools,
                 consent_bundle_lookup=PodConsentReadPort(self).lookup,
+                single_memory=options.single_memory,
             )
         pod_phase("native_head_agent_build", started)
 
