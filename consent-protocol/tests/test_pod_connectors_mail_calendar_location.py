@@ -735,21 +735,10 @@ async def test_propose_calendar_event_outputs_owner_ist_real_duration_and_aligne
     assert "Add to Calendar" in result["message"]
     assert "Schedule meeting" not in result["message"]
 
-    # End-to-end check through native_chat_output A2UI projection.
-    surfaces = _enriched_tool_a2ui_surfaces("propose_calendar_event", result)
-    assert len(surfaces) == 1
-    comps = {c["id"]: c for c in surfaces[0]["createSurface"]["components"]}
-    metrics = {item["label"]: item["value"] for item in comps["time_block_metrics"]["items"]}
-    assert metrics == {
-        "Date": "Mon, Dec 14",
-        "Window": "2:50 AM - 3:20 AM IST",
-        "Duration": "30 min",
-    }
-    actions = {a["label"]: a for a in comps["actions"]["actions"]}
-    assert (
-        actions["Add to Calendar"]["intent"]
-        == "calendar.confirm_proposal:gcal_MixedCaseToken_9876543210"
-    )
+    # The directive is the one review card; no second A2UI card repeats it (R207-09).
+    assert result["directive"]["payload"]["proposalId"] == "gcal_MixedCaseToken_9876543210"
+    assert result["directive"]["payload"]["timeWindow"] == "2:50 AM - 3:20 AM IST"
+    assert _enriched_tool_a2ui_surfaces("propose_calendar_event", result) == []
 
 
 @pytest.mark.asyncio

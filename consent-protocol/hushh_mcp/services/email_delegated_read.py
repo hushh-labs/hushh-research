@@ -29,6 +29,7 @@ from hushh_mcp.services.email_mail_brief import (
     MailAnalysisWireAnswer,
     mail_analysis_outcome,
     normalize_mail_analysis_answer,
+    read_sender_summary,
 )
 from hushh_mcp.services.email_mail_brief import (
     MailAnalysisAnswer as MailAnalysisAnswer,
@@ -95,6 +96,14 @@ def mail_latency(stage: str, log: logging.Logger | None = None) -> Iterator[Mail
 
 
 _ANALYSIS_CATEGORY_DEADLINE = 25.0
+# One delegated read's wall clock. The tail is kept for the answer stage
+# (analysis is bounded at 25 s per category): the mailbox read stops when only
+# the reserve remains, so mail that was read is answered instead of dropped.
+_READ_DEADLINE_SECONDS = 105.0
+_ANSWER_RESERVE_SECONDS = 30.0
+_DEADLINE_NOTHING_READ = (
+    "I ran out of time before I could read your mail. Please try again in a moment."
+)
 
 
 class MailReadPlan(BaseModel):
@@ -490,6 +499,7 @@ def _result(
     failure_stage: str | None = None,
     failure_reason: str | None = None,
     analysis_failed: tuple[AnalysisCategory, ...] = (),
+    truncation_reasons: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """The specialist turn, plus what a surface needs to show the person.
 
@@ -518,6 +528,8 @@ def _result(
             "sources": list(sources),
             "truncated": truncated,
             "metadata_only": metadata_only,
+            # A key the shared receipt already defines; present only when set.
+            **({"truncation_reasons": list(truncation_reasons)} if truncation_reasons else {}),
         },
         "items": list(items),
         "coverage": dict(coverage) if coverage else None,
@@ -606,6 +618,59 @@ def _voice_recent_metadata_is_safe(
     )
 
 
+def _metadata_error_result(
+    conversation_id: str,
+    exc: GmailMetadataError,
+    stage: str,
+    analysis_categories: tuple[AnalysisCategory, ...],
+) -> dict[str, Any]:
+    return _result(
+        conversation_id,
+        _ERRORS.get(exc.code, "Mail is temporarily unavailable. Please try again."),
+        (
+            exc.code
+            if exc.code in _ERRORS
+            and exc.code not in {"quota_exceeded", "domain_policy", "retryable"}
+            else "unavailable"
+        ),
+        failure_stage=stage,
+        failure_reason=exc.code if exc.code in _ERRORS else None,
+        analysis_failed=analysis_categories if stage == "analysis" else (),
+    )
+
+
+def _partial_read_text(rows: list[dict[str, Any]]) -> str:
+    """Say what was read when no answer was written, with one next step.
+
+    Only a count and sender display names: never bodies, subjects or
+    addresses, because nothing validated an answer over the rows.
+    """
+    count = len(rows)
+    text = f"I read {count} {'email' if count == 1 else 'emails'} but could not finish the answer."
+    senders = read_sender_summary(rows)
+    if senders:
+        text += f" {senders}"
+    return f"{text}\n\nAsk me to continue and I will finish it."
+
+
+def _partial_read_result(
+    conversation_id: str,
+    rows: list[dict[str, Any]],
+    coverage: dict[str, Any] | None,
+    analysis_failed: tuple[AnalysisCategory, ...] = (),
+) -> dict[str, Any]:
+    """The answer stage stopped for an operational reason after mail was read."""
+    return _result(
+        conversation_id,
+        _partial_read_text(rows),
+        "ok",
+        truncated=True,
+        truncation_reasons=("source_limit",),
+        coverage=coverage,
+        analysis_failed=analysis_failed,
+    )
+
+
 async def run_delegated_mail_read(
     *,
     gmail: Any,
@@ -649,8 +714,11 @@ async def run_delegated_mail_read(
     )
     stage = "planning"
     analysis_categories: tuple[AnalysisCategory, ...] = ()
+    started = time.monotonic()
+    # Set once the mailbox read returns, so a later failure can answer from it.
+    read: tuple[Any, list[dict[str, Any]], dict[str, Any] | None] | None = None
     try:
-        async with asyncio.timeout(105):
+        async with asyncio.timeout(_READ_DEADLINE_SECONDS):
             if not receipt_reads:
                 # Voice can only read the live mailbox. Refuse unavailable
                 # grants before spending a model round trip on planning. A typed
@@ -786,9 +854,22 @@ async def run_delegated_mail_read(
                 expect_account=read_account,
             )
             stage = "retrieval"
-            with mail_latency("fetch"):
-                metadata = await reader.read(operation, arguments)
-                await reader.require_current()
+            window = _READ_DEADLINE_SECONDS - _ANSWER_RESERVE_SECONDS
+            window -= time.monotonic() - started
+            reading = asyncio.timeout(max(window, 0.0))
+            try:
+                async with reading:
+                    with mail_latency("fetch"):
+                        metadata = await reader.read(operation, arguments)
+            except TimeoutError:
+                if not reading.expired():
+                    raise
+                return _result(
+                    conversation_id, _DEADLINE_NOTHING_READ, "unavailable", failure_stage=stage
+                )
+            await reader.require_current()
+            if metadata.get("untrusted_external_content"):
+                read = (reader, metadata["untrusted_external_content"], metadata.get("coverage"))
             calendar_grant = getattr(reader, "calendar_source_credential_id", None)
             credential_id = calendar_grant() if callable(calendar_grant) else None
             owner_source = (
@@ -821,9 +902,11 @@ async def run_delegated_mail_read(
                         span.status = "failed" if len(failed) == len(plan.categories) else "partial"
                 await reader.require_current()
                 if len(failed) == len(plan.categories):
+                    # A failed or refused analysis is still a failed read; it
+                    # says what was read instead of a bare failure.
                     return _result(
                         conversation_id,
-                        "Mail was fetched, but I couldn't complete the requested analysis.",
+                        _partial_read_text(rows),
                         "unavailable",
                         failure_stage="analysis",
                         analysis_failed=analysis_categories,
@@ -1047,24 +1130,33 @@ async def run_delegated_mail_read(
                 ),
             )
     except GmailMetadataError as exc:
-        return _result(
-            conversation_id,
-            _ERRORS.get(exc.code, "Mail is temporarily unavailable. Please try again."),
-            (
-                exc.code
-                if exc.code in _ERRORS
-                and exc.code not in {"quota_exceeded", "domain_policy", "retryable"}
-                else "unavailable"
-            ),
-            failure_stage=stage,
-            failure_reason=exc.code if exc.code in _ERRORS else None,
-            analysis_failed=analysis_categories if stage == "analysis" else (),
-        )
+        return _metadata_error_result(conversation_id, exc, stage, analysis_categories)
     except PermissionError:
         raise
-    except Exception:
+    except Exception as error:
         # Provider exceptions may contain prompts/headers. Do not log them or
         # let partial metadata masquerade as a successful inbox read.
+        if read is not None:
+            # The answer stage stopped after mail was read: recheck authority
+            # and the grant, then say what was covered. An answer that failed
+            # validation stays a failed read; a timeout or runtime failure is
+            # partial coverage the person can continue.
+            read_by, read_rows, read_coverage = read
+            await require_access()
+            try:
+                await read_by.require_current()
+            except GmailMetadataError as exc:
+                return _metadata_error_result(conversation_id, exc, stage, analysis_categories)
+            failed_now = analysis_categories if stage == "analysis" else ()
+            if isinstance(error, (ValueError, ValidationError)):
+                return _result(
+                    conversation_id,
+                    _partial_read_text(read_rows),
+                    "unavailable",
+                    failure_stage=stage,
+                    analysis_failed=failed_now,
+                )
+            return _partial_read_result(conversation_id, read_rows, read_coverage, failed_now)
         return _result(
             conversation_id,
             "Mail is temporarily unavailable. Please try again.",

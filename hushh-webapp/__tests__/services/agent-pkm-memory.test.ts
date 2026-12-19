@@ -7,7 +7,7 @@ vi.mock("@/lib/services/api-service", () => ({
     apiFetch: (...args: unknown[]) => apiFetchMock(...args),
     ownerPodRequest: (route: string, init?: unknown) =>
       apiFetchMock(route.startsWith("memory/") ? `/api/pkm/${route}` : `/api/one/pod/${route}`, init),
-    getPersonalAgentStatusForRouting: async () => ({ hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active" }),
+    getPersonalAgentStatusForRouting: async () => ({ hostingMode: "byoc", deploymentTarget: "gcp", state: "active" }),
   },
 }));
 vi.mock("@/lib/services/auth-service", () => ({ AuthService: { getCurrentUser: () => ({ uid: "user_1" }) } }));
