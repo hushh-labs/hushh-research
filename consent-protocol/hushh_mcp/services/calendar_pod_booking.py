@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import secrets
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from hmac import compare_digest
 from typing import Literal
@@ -23,6 +23,7 @@ from hushh_mcp.services.calendar_booking_store import refusal
 from hushh_mcp.services.calendar_link_provider import GoogleLinkProvider, incomplete, resolve
 from hushh_mcp.services.calendar_schedule_service import CalendarScheduleService
 from hushh_mcp.services.pod_commit_log import PodLogConflict
+from hushh_mcp.services.pod_log_fold import fold_kinds
 from hushh_mcp.services.pod_sync_proof import body_digest
 
 GRANT_KIND = "calendar_booking_grant_v1"
@@ -144,6 +145,10 @@ class PrivateCalendarProvider(GoogleLinkProvider):
         return rows
 
 
+_Ledger = tuple[dict[str, dict], dict[str, dict]]
+_LEDGER_KINDS = frozenset({GRANT_KIND, CLAIM_KIND})
+
+
 class PodBookingGrants:
     """The grant and the use claim are persisted in the private agent's sealed log."""
 
@@ -155,19 +160,32 @@ class PodBookingGrants:
     async def snapshot(self):
         if self.log is None:
             raise incomplete()
-        records = await self.log.replay()
-        grants, claims = {}, {}
-        for record in records:
-            if record["kind"] not in {GRANT_KIND, CLAIM_KIND}:
-                continue
-            payload = record["payload"]
-            if payload["owner"] != self.owner:
-                raise incomplete()
-            if record["kind"] == GRANT_KIND:
-                grants[payload["link_id"]] = payload
-            else:
-                claims[payload["reservation_id"]] = payload
-        return grants, claims, records[-1]["seq"] if records else 0
+        owner = self.owner
+
+        def reduce(base: _Ledger, records: Sequence[dict]) -> _Ledger:
+            grants, claims = dict(base[0]), dict(base[1])
+            for record in records:
+                payload = record["payload"]
+                if payload["owner"] != owner:
+                    raise incomplete()
+                if record["kind"] == GRANT_KIND:
+                    grants[payload["link_id"]] = payload
+                else:
+                    claims[payload["reservation_id"]] = payload
+            return grants, claims
+
+        # Guests drive this from outside, twice per reservation. Fold only the
+        # records added since the last read; the head is still the global log
+        # head, so append(expected_seq=...) keeps fencing concurrent claims.
+        ledger: _Ledger
+        ledger, sequence = await fold_kinds(
+            self.log,
+            kinds=_LEDGER_KINDS,
+            key=("calendar_pod_booking", owner),
+            initial=({}, {}),
+            reducer=reduce,
+        )
+        return dict(ledger[0]), dict(ledger[1]), sequence
 
     async def approve(
         self, approval: Approval, *, before_commit: Callable[[], Awaitable[None]] | None = None

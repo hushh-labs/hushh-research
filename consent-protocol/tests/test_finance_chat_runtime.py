@@ -34,9 +34,9 @@ _AZURE_RESULTS = {
         "valuation_verdict": "fair",
         "valuation_metrics": {"pe_ratio": 12.0},
         "peer_ranking": "middle",
-        "peer_comparison": {"sector_median": 14.0},
+        "peer_comparison": {"peer_avg_pe": 14.0},
         "price_targets": {"base_case": 100.0},
-        "upside_downside": {"base_pct": 0.0},
+        "upside_downside": {"upside_pct": 0.0},
         "confidence": 0.5,
         "recommendation": "fair",
     },
@@ -60,8 +60,10 @@ def _azure_stock_transport(monkeypatch, outputs):
     from tests.services.test_azure_adk import Client
 
     monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
-    for key in ("HUSHH_UAT_MANAGED_AI_PROVIDER", "HUSHH_UAT_MANAGED_TEXT_PROVIDER"):
-        monkeypatch.delenv(key, raising=False)
+    # The packaged UAT default moved to Vertex (e2c251d077); the administrator
+    # selector still chooses Azure, and an Azure turn must never reach Vertex.
+    monkeypatch.setenv("HUSHH_UAT_MANAGED_AI_PROVIDER", "azure_openai")
+    monkeypatch.delenv("HUSHH_UAT_MANAGED_TEXT_PROVIDER", raising=False)
     token = Mock(return_value="synthetic-bearer")
     monkeypatch.setattr(managed_azure, "_credential_supplier", lambda *_args: token)
     client = Client(outputs)
@@ -107,10 +109,11 @@ async def test_uat_stock_stages_use_azure_without_vertex_and_preserve_outputs(mo
     )
     assert wire["store"] is False
     assert factory.call_args.kwargs["max_retries"] == 0
-    assert wire["reasoning"]["effort"] == ("high" if stage == "synthesis" else "low")
-    assert wire["text"]["format"]["type"] == (
-        "json_object" if stage in {"sentiment", "valuation"} else "json_schema"
-    )
+    # 593420607d lowered synthesis thinking to low and closed the sentiment and
+    # valuation schemas, so every stage now uses Azure strict structured output.
+    assert wire["reasoning"]["effort"] == "low"
+    assert wire["text"]["format"]["type"] == "json_schema"
+    assert wire["text"]["format"]["strict"] is True
     assert current_validated_output_schema() is None
 
 

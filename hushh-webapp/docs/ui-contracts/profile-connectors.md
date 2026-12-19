@@ -324,7 +324,7 @@ Packet detail is local AdaptiveDetailSurface max520 desktop, phone real
 Sheet full-width/max85dvh−keyboard/radius24, inner scroll. Desktop TaskDialog
 width viewport−32 overrides wrapper's authored viewport−24. Close44 has
 task-owned top12/rightpad−6,localz20. Default generic detail max720; explicitly
-important caps win. Source: [task CSS](../../lib/morphy-ux/ui/task-surfaces.module.css),
+important caps win. Source: [task CSS](../../packages/morphy/src/ui/task-surfaces.module.css),
 [surface](../../components/app-ui/settings-ui.tsx).
 
 Web ConnectorConfirm is raw small centered AlertDialog; native bottom Drawer

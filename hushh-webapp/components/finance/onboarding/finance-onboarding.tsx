@@ -11,7 +11,7 @@ import {
 import { usePathname } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { useBackLayer } from "@/lib/navigation/back-layers";
-import { HushhMark } from "@/lib/morphy-ux/ui/hushh-mark";
+import { HushhMark } from "@hushh/morphy/ui/hushh-mark";
 import { FinanceDemoPhone } from "./finance-demo-phone";
 import styles from "./finance-onboarding.module.css";
 

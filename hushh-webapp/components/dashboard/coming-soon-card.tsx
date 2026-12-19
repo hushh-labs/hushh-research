@@ -1,6 +1,6 @@
 // components/dashboard/coming-soon-card.tsx
 
-import { Card, CardHeader, CardTitle, CardDescription, CardContent, Button } from '@/lib/morphy-ux/morphy';
+import { Card, CardHeader, CardTitle, CardDescription, CardContent, Button } from '@hushh/morphy/ui/morphy';
 import { LucideIcon } from '@/components/icons';
 
 interface ComingSoonCardProps {

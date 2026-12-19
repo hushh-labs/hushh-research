@@ -2,7 +2,7 @@
 
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 import { useVault } from '@/lib/vault/vault-context';
-import { TaskAlertDialogContent } from "@/lib/morphy-ux/ui/task-surfaces";
+import { TaskAlertDialogContent } from "@hushh/morphy/ui/task-surfaces";
 import { snapshotVaultSessionEpoch } from '@/lib/vault/session-epoch';
 import { useGoogleConnectorTransitionReview } from '@/components/connections/google-connector-transition-review';
 import { knownConnectorCustody, ownerUsesPrivateConnectorCustody, rememberPrivateConnectorCustody } from '@/lib/one/connector-custody';
@@ -62,7 +62,7 @@ import {
   type GoogleCalendarStatus,
 } from "@/lib/services/google-calendar-service";
 import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { trackEvent } from "@/lib/observability/client";
 import { captureProductAttempt } from "@/lib/observability/product-activity-client";
 import { openCalendarChat } from "@/lib/calendar/calendar-chat-handoff";

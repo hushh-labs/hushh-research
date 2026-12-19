@@ -75,9 +75,18 @@ import {
   type PendingCardAnswer,
 } from "@/lib/agent/typed-confirmation";
 import { readVoicePreferences } from "@/lib/agent/voice-preferences";
-import { coreFileReplacement, describeDirectiveForOwner, directMessageProposal, nativeActionReview, resolveAdvisorReviewCreateFields } from "@/lib/agent/action-directive-summary";
+import {
+  coreFileReplacement,
+  describeDirectiveForOwner,
+  directMessageProposal,
+  nativeActionReview,
+  reconcileUnverifiedActionMessage,
+  resolveAdvisorReviewCreateFields,
+  resolveConnectNavigationProposal,
+  resolveConnectSendRequestProposal,
+} from "@/lib/agent/action-directive-summary";
 import { useSettings } from "@/lib/services/settings-service";
-import { useMediaQuery } from "@/lib/morphy-ux/use-media-query";
+import { useMediaQuery } from "@hushh/morphy/ui/use-media-query";
 import { OnePresenceAvatar, resolveOnePresenceState } from "@/components/agent/one-presence-avatar";
 import { whileNotAborted } from "@/lib/agent/puppy-abort";
 import {
@@ -99,6 +108,7 @@ import {
   BrowserTasksTimelineProvider,
 } from "@/components/computer-use/computer-use-active-tasks";
 import { applyA2uiMessage, ONE_A2UI_CATALOG } from "@/lib/a2ui/surface-store";
+import { A2uiFollowUpsRetiredContext } from "@/components/a2ui/a2ui-input-primitives";
 import { applyCompactActivityReceipt } from "@/lib/agent/compact-activity-receipt";
 import type { ComputerUseSnapshot } from "@/lib/computer-use/contracts";
 import {
@@ -248,7 +258,7 @@ import {
   transitionConnectionsDrawer,
   type ConnectionsDrawerMode,
 } from "@/components/agent/agent-connections-drawer";
-import { SegmentedControl } from "@/lib/morphy-ux/ui/segmented-control";
+import { SegmentedControl } from "@hushh/morphy/ui/segmented-control";
 import {
   mergeScopeItems,
 } from "@/lib/consent/consent-scope-items";
@@ -474,9 +484,9 @@ import {
   watchDetachedAgentTurn,
 } from "@/lib/agent/agent-chat-turn-watch";
 import { dispatchAgentChatHistoryInvalidated } from "@/lib/agent/agent-chat-history-events";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
 import { executeConfirmedFinanceAnalysis } from "@/lib/agent/finance-chat-confirmation";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { usePersonaState } from "@/lib/persona/persona-context";
 import { isRiaAdvisoryAccessReady } from "@/lib/ria/ria-profile-view-model";
 import { CacheService, CACHE_KEYS } from "@/lib/services/cache-service";
@@ -494,6 +504,8 @@ import {
   snapKaiBottomChromeVisible,
 } from "@/lib/navigation/finance-bottom-chrome-visibility";
 import {
+  AgentChatDeleteError,
+  chatDeleteFailureCause,
   createQueuedInputPorts,
   deleteAgentChatConversation,
   getAgentChatConsentOutcomes,
@@ -511,6 +523,7 @@ import {
   InformationRequestReceiptError,
   recordAgentChatInformationRequestWithRetry,
   prepareAgentChatConnectorConfigurations,
+  GENERIC_AGENT_CHAT_ERROR,
 } from "@/lib/services/agent-chat-client";
 import { runConnectedSystemDirective } from "@/lib/agent/connected-system-directive-runtime";
 import {
@@ -522,7 +535,7 @@ import {
 import { isLocalCrmBuildEnabled } from "@/lib/connected-systems/crm-product-availability";
 import { CalendarInvitationChat } from "@/components/calendar/calendar-invitation-chat";
 import { attendanceResultMessage } from "@/components/calendar/calendar-invitation-actions";
-import { runCalendarDirective } from "@/lib/agent/calendar-directive-runtime";
+import { calendarFailureText, runCalendarDirective } from "@/lib/agent/calendar-directive-runtime";
 import { runGmailTodoDirective } from "@/lib/agent/gmail-todo-directive-runtime";
 import {
   createSourceBoundEmailReply,
@@ -666,10 +679,12 @@ import {
   countUnseenTranscriptMessages,
   formatTranscriptMessageCount,
   holdTranscriptAnchor,
+  latestResponseControlsReached,
   measureTranscriptReveal,
   prepareSeenTranscriptMessages,
   type SeenTranscriptMessages,
   transcriptFollowsLatest,
+  transcriptBottomOccluder,
   transcriptRevealScrollTop,
   type TurnSettleRevealPhase,
 } from "@/lib/agent/agent-chat-transcript-scroll";
@@ -1450,6 +1465,94 @@ export function isEmptySettledAssistantMessage(
     !(nativeVisual?.assistantMessageId === message.id && nativeVisual.surfaces.size > 0);
 }
 
+/**
+ * Only anchor browser task cards that belong to the active turn (at or after
+ * the latest visible user message). Once the user starts a new unrelated turn,
+ * closed, completed, cancelled, or timed-out browser task cards from earlier
+ * turns retire to their compact historical receipts instead of lingering as
+ * active cards, while genuinely running tasks remain tracked by live discovery.
+ */
+export function resolveEffectiveBrowserTaskAnchors(
+  visibleMessages: readonly Pick<AgentMessage, "id" | "role" | "hiddenContinuation" | "compactActivityReceipts">[],
+  browserTaskAnchors: Readonly<Record<string, string>>,
+): Record<string, string> {
+  let latestUserTurnIndex = -1;
+  const indexById = new Map<string, number>();
+  for (let idx = 0; idx < visibleMessages.length; idx += 1) {
+    const msg = visibleMessages[idx];
+    if (!msg) continue;
+    indexById.set(msg.id, idx);
+    if (msg.role === "user" && !msg.hiddenContinuation) {
+      latestUserTurnIndex = idx;
+    }
+  }
+
+  const effective: Record<string, string> = {};
+  for (let idx = 0; idx < visibleMessages.length; idx += 1) {
+    const msg = visibleMessages[idx];
+    if (!msg || idx < latestUserTurnIndex) continue;
+    for (const receipt of msg.compactActivityReceipts ?? []) {
+      if (receipt.task_id) {
+        effective[receipt.task_id] = msg.id;
+      }
+    }
+  }
+  for (const [taskId, msgId] of Object.entries(browserTaskAnchors)) {
+    const anchorIndex = indexById.get(msgId);
+    if (anchorIndex !== undefined && anchorIndex >= latestUserTurnIndex) {
+      effective[taskId] = msgId;
+    }
+  }
+  return effective;
+}
+
+function normalizeConnectPersonName(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\p{M}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function splitConnectRequestedNames(raw: string): string[] {
+  return raw
+    .split(/(?:\s*,\s*|\s+and\s+|\s*&\s*)/i)
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+}
+
+function matchConnectDirectoryEntries<T extends { displayName?: string | null }>(
+  rows: readonly T[],
+  spokenName: string,
+): T[] {
+  const target = normalizeConnectPersonName(spokenName);
+  if (!target) return [];
+  const named = rows
+    .map((row) => ({ row, normalized: normalizeConnectPersonName(String(row.displayName ?? "")) }))
+    .filter((entry) => entry.normalized.length > 0);
+  const exact = named.filter((entry) => entry.normalized === target).map((entry) => entry.row);
+  if (exact.length > 0) return exact;
+  const prefix = named
+    .filter((entry) => entry.normalized.startsWith(`${target} `))
+    .map((entry) => entry.row);
+  if (prefix.length > 0) return prefix;
+  const targetTokens = target.split(" ");
+  if (targetTokens.length === 1) {
+    const single = targetTokens[0]!;
+    return named
+      .filter((entry) => entry.normalized.split(" ").includes(single))
+      .map((entry) => entry.row);
+  }
+  return named
+    .filter((entry) => {
+      const candidateTokens = entry.normalized.split(" ");
+      return targetTokens.every((tok) => candidateTokens.some((cand) => cand.startsWith(tok)));
+    })
+    .map((entry) => entry.row);
+}
+
 export function AgentChatWorkspace({
   className,
   retainedCanonicalRoot = false,
@@ -1474,6 +1577,16 @@ export function AgentChatWorkspace({
       return agentDockFrame?.getBoundingClientRect() ?? new DOMRect();
     },
   }), [agentDockFrame, nativeDockPorts]);
+  // Everything the composer stacks over the transcript's bottom edge (queue,
+  // attachment chip, text box). Its top is where the docked composer starts.
+  const composerStackRef = useRef<HTMLDivElement | null>(null);
+  // The one bottom occluder for every transcript reveal and "in view" check:
+  // the dock (or the embedded composer stack) plus the Jump to latest slot
+  // floating above it, so revealed rows and choice chips never land under it.
+  const transcriptOccluder = useMemo(
+    () => transcriptBottomOccluder(() => (isCanonicalChatRoute ? agentDockOccluder : composerStackRef.current)),
+    [agentDockOccluder, isCanonicalChatRoute],
+  );
   const searchParams = useSearchParams();
   const localCrmEnabled = isLocalCrmBuildEnabled();
   const { user, userId: applicationOwnerId, loading: authLoading, phoneNumber, sessionVerificationRequired } = useAuth();
@@ -1762,7 +1875,7 @@ export function AgentChatWorkspace({
         measureTranscriptReveal(
           transcript,
           element,
-          isCanonicalChatRoute ? agentDockOccluder : composerStackRef.current,
+          transcriptOccluder,
           topInsetPx,
         ),
       );
@@ -1773,7 +1886,7 @@ export function AgentChatWorkspace({
         behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
       });
     });
-  }, [agentDockOccluder, isCanonicalChatRoute, beginTranscriptProgrammaticScroll]);
+  }, [transcriptOccluder, beginTranscriptProgrammaticScroll]);
   const enterPuppySurface = useCallback(() => {
     // Flip the visual GPU cross-slide on Frame 1; run the unconditional voice
     // stop right after the frame is queued so tapping the Cloud/Local pill
@@ -2530,9 +2643,6 @@ export function AgentChatWorkspace({
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const composerSurfaceRef = useRef<HTMLDivElement | null>(null);
-  // Everything the composer stacks over the transcript's bottom edge (queue,
-  // attachment chip, text box). Its top is where the visible transcript ends.
-  const composerStackRef = useRef<HTMLDivElement | null>(null);
   const composerExpandedRef = useRef(composerExpanded);
   composerExpandedRef.current = composerExpanded;
   const composerTransitionRectRef = useRef<DOMRect | null>(null);
@@ -2753,10 +2863,29 @@ export function AgentChatWorkspace({
     : checkingVoice
       ? "Checking voice connection…"
       : azureVoiceHosting
-        ? "Live voice unavailable on Azure hosting"
+        ? "Voice isn’t available on this setup right now. You can type instead."
         : voiceReadiness.status === "resolved" && voiceReadiness.serverStatus === "not_configured"
-          ? "Live voice isn’t set up"
-          : "Live voice unavailable. You can type instead.";
+          ? "Voice isn’t set up right now. You can type instead."
+          : "Voice isn’t available right now. You can type instead.";
+  const [voiceUnavailableNotice, setVoiceUnavailableNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!voiceUnavailableLabel) {
+      setVoiceUnavailableNotice(null);
+    }
+  }, [voiceUnavailableLabel]);
+  useEffect(() => {
+    if (!voiceUnavailableNotice || typeof window === "undefined") return;
+    const timer = window.setTimeout(() => setVoiceUnavailableNotice(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [voiceUnavailableNotice]);
+  useEffect(() => {
+    if (input.length > 0 && voiceUnavailableNotice) {
+      setVoiceUnavailableNotice(null);
+    }
+  }, [input, voiceUnavailableNotice]);
+  useEffect(() => {
+    setBrowserTaskAnchors({});
+  }, [conversationId]);
   const liveVoiceError = useVoiceSessionStore(state => state.state.error !== null);
   const liveVoicePlaying = useVoiceSessionStore(state => state.state.speaking);
   const showVoiceBar = voiceActive || (liveVoiceEnabled
@@ -3353,9 +3482,10 @@ export function AgentChatWorkspace({
     // Do not trim a potentially very large expanded attachment on every
     // keystroke. The submit path performs the authoritative empty check.
     (input.length > 0 || longPromptAttachment !== null || readyMediaAttachments.length > 0);
-  const composerVoiceStatus = applicationOwnerId && agentVoiceEnabled ? voiceUnavailableLabel : undefined;
+  const composerVoiceStatus =
+    applicationOwnerId && agentVoiceEnabled ? voiceUnavailableNotice : null;
   const canToggleVoice =
-    agentVoiceEnabled && !composerVoiceStatus && !recoveryInspectionPending && !isVoiceConnecting && !emailDraftOpen;
+    agentVoiceEnabled && !recoveryInspectionPending && !isVoiceConnecting && !emailDraftOpen;
   const createNewChatDisabled =
     isChatLoading ||
     isStreaming ||
@@ -3600,7 +3730,7 @@ export function AgentChatWorkspace({
           ? topBarHeight + (Number.isFinite(safeTop) ? safeTop : 0) + 12
           : rawTopInset;
       const topInsetPx = Math.max(0, Math.min(rawTopInset, compactTopInset) - 8);
-      const overlay = isCanonicalChatRoute ? agentDockOccluder : composerStackRef.current;
+      const overlay = transcriptOccluder;
       const top = computeSendRevealScrollTop(transcript, messagesEnd, overlay, topInsetPx);
       if (Math.abs(top - transcript.scrollTop) < 1) return;
       beginTranscriptProgrammaticScroll(top);
@@ -3632,7 +3762,7 @@ export function AgentChatWorkspace({
     beginTranscriptProgrammaticScroll,
     isPuppySurface,
     transcriptMessages,
-    agentDockOccluder,
+    transcriptOccluder,
     isCanonicalChatRoute,
     releaseTranscriptAnchor,
   ]);
@@ -3656,7 +3786,7 @@ export function AgentChatWorkspace({
     const transcript = transcriptRef.current;
     const messagesEnd = messagesEndRef.current;
     if (!transcript || !messagesEnd) return;
-    const overlay = isCanonicalChatRoute ? agentDockOccluder : composerStackRef.current;
+    const overlay = transcriptOccluder;
     const target = () => {
       const computed = window.getComputedStyle(transcript);
       const rawTopInset =
@@ -3684,7 +3814,7 @@ export function AgentChatWorkspace({
     }
     anchorTranscript(target, false);
   }, [
-    agentDockOccluder,
+    transcriptOccluder,
     anchorTranscript,
     beginTranscriptProgrammaticScroll,
     isCanonicalChatRoute,
@@ -7213,7 +7343,8 @@ export function AgentChatWorkspace({
           !conversations.some(row => row.id === targetConversationId && row.is_main_chat === false)) {
         throw new Error("CHAT_IDENTITY_PROTECTED");
       }
-      void chatMemory.withdrawConversation(targetConversationId).catch(() => undefined);
+      // Memory from this chat is withdrawn only after the server confirms the
+      // deletion: a failed delete keeps both the chat and what One learned from it.
       const hasDraft = currentDraftRef.current.input.length > 0 || currentDraftRef.current.attachment !== null;
       if (conversationIdRef.current === targetConversationId && !hasDraft) {
         handleHistoryDrawerOpenChange(false);
@@ -7230,6 +7361,11 @@ export function AgentChatWorkspace({
       });
       try {
         await deletion;
+        // The server confirmed the delete: withdraw this chat's memory for the
+        // same owner even if the screen or vault session has moved on since.
+        if (workspaceOwnerIdRef.current === owner.userId) {
+          void chatMemory.withdrawConversation(targetConversationId).catch(() => undefined);
+        }
         if (!stillCurrent()) return;
         useOneConversationSession.getState().forgetComposerDraft(owner.userId, targetConversationId);
         // Fence any pre-delete list/transcript read before warming again.
@@ -7249,9 +7385,13 @@ export function AgentChatWorkspace({
           vaultKey: vaultKeyRef.current ?? "",
           force: true,
         }).catch(() => undefined);
-      } catch {
+      } catch (error) {
+        console.warn("[one-chat] chat delete failed", {
+          status: error instanceof AgentChatDeleteError ? error.status : null,
+          requestId: error instanceof AgentChatDeleteError ? error.requestId : null,
+        });
         if (stillCurrent()) {
-          toast.error("Could not delete chat.");
+          toast.error(`Could not delete chat. ${chatDeleteFailureCause(error)}`);
         }
         throw new Error("CHAT_DELETE_FAILED");
       } finally {
@@ -8201,6 +8341,8 @@ export function AgentChatWorkspace({
     // replace the card in place instead of wiping it mid-turn.
     pendingMcpReviewsRef.current = [];
     setPendingMcpReviews([]);
+    setBrowserTaskAnchors({});
+    setVoiceUnavailableNotice(null);
 
     const userId = applicationOwnerId;
     const token = getVaultOwnerToken();
@@ -8940,6 +9082,182 @@ export function AgentChatWorkspace({
         }
       }
 
+      const connectNavigation = resolveConnectNavigationProposal(
+        toolEvent.actionId,
+        toolEvent.slots ?? {},
+      );
+      if (connectNavigation) {
+        if (!reviewIsCurrent()) {
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label || connectNavigation.confirmLabel,
+            routeBefore: pathname,
+            resultSummary: "This review has expired.",
+          };
+        }
+        router.push(connectNavigation.href);
+        return {
+          status: "succeeded",
+          actionId: toolEvent.actionId,
+          label: toolEvent.label || connectNavigation.confirmLabel,
+          routeBefore: pathname,
+          routeAfter: connectNavigation.href,
+          resultSummary: connectNavigation.resultSummary,
+        };
+      }
+
+      if (toolEvent.actionId === "connect.send_request") {
+        const proposal = resolveConnectSendRequestProposal(toolEvent.slots ?? {});
+        const idToken = await ApiService.getFirebaseIdToken();
+        if (!proposal || !idToken || !reviewIsCurrent()) {
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label || "Send a connection request",
+            routeBefore: pathname,
+            resultSummary: "Choose who you want to connect with before sending a request.",
+          };
+        }
+        try {
+          const { ConnectionsService } = await import(
+            "@/lib/services/connections-service"
+          );
+          if (!reviewIsCurrent()) throw new Error("This review has expired.");
+          if (proposal.userId) {
+            await ConnectionsService.sendRequest({
+              idToken,
+              addresseeUserId: proposal.userId,
+              ...(proposal.message ? { message: proposal.message } : {}),
+            });
+            CacheSyncService.onConnectionCapabilityMutated(userId);
+            const targetLabel = proposal.person || "them";
+            const summary = `Connection request sent to ${targetLabel}.`;
+            toast.success(summary);
+            return {
+              status: "succeeded",
+              actionId: toolEvent.actionId,
+              label: toolEvent.label || "Send a connection request",
+              routeBefore: pathname,
+              resultSummary: summary,
+            };
+          }
+
+          const requestedNames = splitConnectRequestedNames(proposal.person);
+          const sentNames: string[] = [];
+          const alreadyConnectedNames: string[] = [];
+          const blockedNotes: string[] = [];
+          const notFoundNames: string[] = [];
+
+          for (const spokenName of requestedNames) {
+            const searchTerm =
+              spokenName
+                .split(/\s+/)
+                .filter(Boolean)
+                .sort((left, right) => right.length - left.length)[0] ?? spokenName;
+            const candidates: Array<{
+              userId: string;
+              displayName?: string | null;
+              relationship?: string;
+            }> = [];
+            for (let pageNumber = 1; pageNumber <= 3; pageNumber += 1) {
+              const page = await ConnectionsService.searchDirectory({
+                idToken,
+                query: searchTerm,
+                page: pageNumber,
+                limit: 50,
+                nameOnly: true,
+              });
+              candidates.push(...page.items);
+              if (!page.hasMore) break;
+            }
+            const matches = matchConnectDirectoryEntries(candidates, spokenName);
+            if (matches.length === 0) {
+              notFoundNames.push(spokenName);
+              continue;
+            }
+            if (matches.length > 1) {
+              blockedNotes.push(
+                `more than one person in Connect matches ${spokenName}; open Connect to pick the right one`,
+              );
+              continue;
+            }
+            const person = matches[0]!;
+            const displayName = String(person.displayName || spokenName).trim();
+            const relationship = String(person.relationship || "none");
+            if (relationship === "connected") {
+              alreadyConnectedNames.push(displayName);
+            } else if (relationship === "pending_outgoing") {
+              blockedNotes.push(`you already asked ${displayName} to connect`);
+            } else if (relationship === "pending_incoming") {
+              blockedNotes.push(`${displayName} already asked to connect with you; open Connect to accept`);
+            } else if (relationship !== "none") {
+              blockedNotes.push(`a new request isn’t available for ${displayName}`);
+            } else {
+              await ConnectionsService.sendRequest({
+                idToken,
+                addresseeUserId: person.userId,
+                ...(proposal.message ? { message: proposal.message } : {}),
+              });
+              sentNames.push(displayName);
+            }
+          }
+
+          if (sentNames.length > 0) {
+            CacheSyncService.onConnectionCapabilityMutated(userId);
+          }
+
+          if (!sentNames.length && !alreadyConnectedNames.length) {
+            const summary = blockedNotes.length
+              ? `${blockedNotes.join("; ").replace(/^[a-z]/, (c) => c.toUpperCase())}.`
+              : `I could not find ${notFoundNames.join(", ") || proposal.person} in Connect.`;
+            return {
+              status: "blocked",
+              actionId: toolEvent.actionId,
+              label: toolEvent.label || "Send a connection request",
+              routeBefore: pathname,
+              resultSummary: summary,
+            };
+          }
+
+          const parts: string[] = [];
+          if (sentNames.length) {
+            parts.push(`Connection request sent to ${sentNames.join(" and ")}.`);
+          }
+          if (alreadyConnectedNames.length) {
+            parts.push(`You are already connected to ${alreadyConnectedNames.join(" and ")}.`);
+          }
+          if (blockedNotes.length || notFoundNames.length) {
+            const extras = [
+              ...blockedNotes,
+              ...(notFoundNames.length ? [`could not find ${notFoundNames.join(", ")}`] : []),
+            ];
+            parts.push(`Also: ${extras.join("; ")}.`);
+          }
+          const summary = parts.join(" ");
+          if (sentNames.length) toast.success(summary);
+          return {
+            status: "succeeded",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label || "Send a connection request",
+            routeBefore: pathname,
+            resultSummary: summary,
+          };
+        } catch (error) {
+          const reason =
+            error instanceof Error && error.message
+              ? error.message
+              : "Could not send that connection request right now.";
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label || "Send a connection request",
+            routeBefore: pathname,
+            resultSummary: reason,
+          };
+        }
+      }
+
       if (toolEvent.actionId === "advisor_reviews.create") {
         const {
           advisorCrd,
@@ -9326,11 +9644,21 @@ export function AgentChatWorkspace({
           ? (toolEvent.raw.resume as (status: "resolved" | "cancelled", payload?: unknown) => Promise<void>)
           : null;
       if (aguiResume || review) {
+        const connectNavigation = resolveConnectNavigationProposal(
+          toolEvent.actionId,
+          toolEvent.slots ?? {},
+        );
         setPendingAppAction({
           anchorMessageId: messagesRef.current.findLast(
             (item) => item.id !== "agent-greeting",
           )?.id,
-          event: review ? { ...toolEvent, message: review.summary } : toolEvent,
+          event: review
+            ? {
+                ...toolEvent,
+                label: toolEvent.label || connectNavigation?.confirmLabel || "Run",
+                message: review.summary,
+              }
+            : toolEvent,
           details: review?.details,
           cancel: aguiResume ? () => aguiResume("cancelled", { reason: "user_cancelled" }) : undefined,
           execute: async () => {
@@ -10587,7 +10915,7 @@ export function AgentChatWorkspace({
             updateMessage(assistantMessageId, (message) => ({
               ...message,
               text: reviewError
-                ? [message.text.trimEnd(), reviewError].filter(Boolean).join("\n\n")
+                ? reconcileUnverifiedActionMessage(message.text, reviewError, proposal?.label)
                 : proposal && !message.text.trim() ? "I prepared a change for your review." : message.text,
               status: "done",
               isThinkingStreaming: false,
@@ -10765,7 +11093,7 @@ export function AgentChatWorkspace({
       const rawMessage =
         error instanceof Error && error.message
           ? error.message
-          : "Agent chat request failed.";
+          : GENERIC_AGENT_CHAT_ERROR;
       const isCanceledError =
         (typeof DOMException !== "undefined" &&
           error instanceof DOMException &&
@@ -11221,7 +11549,7 @@ export function AgentChatWorkspace({
         const message =
           error instanceof Error && error.message
             ? error.message
-            : "Agent chat request failed.";
+            : GENERIC_AGENT_CHAT_ERROR;
         // A refused enrollment precedes dispatch. Neither consent history nor the
         // conversation list can reconcile it without repeating the refused POST.
         if (consentBundleId && !(error instanceof ChatEnrollmentRefusal)) {
@@ -11475,7 +11803,7 @@ export function AgentChatWorkspace({
         const message =
           error instanceof Error && error.message
             ? error.message
-            : "Agent chat request failed.";
+            : GENERIC_AGENT_CHAT_ERROR;
         updateIntroMessage(assistantMessageId, (current) =>
           settleAssistantMessageError(current, message, error),
         );
@@ -12079,6 +12407,7 @@ export function AgentChatWorkspace({
       failedText: string;
       run: () => Promise<DelegateResult>;
       onFailure?: (error: unknown) => void;
+      failureText?: (error: unknown) => string;
     },
   ) => {
     const chatEpoch = chatSessionRef.current.value;
@@ -12126,7 +12455,8 @@ export function AgentChatWorkspace({
           options.onFailure?.(error);
           updateMessage(resultMessageId, (message) => ({
             ...message,
-            text: error instanceof Error ? error.message : options.failedText,
+            text: options.failureText?.(error)
+              ?? (error instanceof Error ? error.message : options.failedText),
             status: "error",
           }));
         } finally {
@@ -12150,6 +12480,7 @@ export function AgentChatWorkspace({
       pendingText: "Scheduling…",
       doneText: "Calendar updated.",
       failedText: "The Calendar change could not be completed.",
+      failureText: calendarFailureText,
       onFailure: error => {
         if (!calendarSlot || !(error instanceof GoogleCalendarError) || error.status !== 409 || error.message !== "Calendar availability changed; review the proposed time again before confirming") return;
         setCalendarSlot(current => current === calendarSlot ? null : current);
@@ -13034,23 +13365,16 @@ export function AgentChatWorkspace({
     void handoffPromptSubmitRef.current?.(prompt, meeting, timeZoneOverride);
   }, [queuedHandoffPrompt, setQueuedHandoffPrompt]);
 
-  // The persistent Agent Bar owns audio. Chat only displays readiness and opens Profile.
+  // The persistent Agent Bar owns audio. Chat only surfaces voice feedback on tap.
   const startConversationalVoice = requestAgentConversation;
-  const openVoiceHostingPanel = useCallback(() => {
-    if (typeof window === "undefined") return;
-    openProfilePane(
-      window.location.pathname,
-      window.location.search,
-      { panel: "hosting", detail: null },
-      { returnsToOrigin: true },
-    );
-  }, []);
 
   const handleComposerVoiceAction = useCallback(() => {
     if (voiceUnavailableLabel) {
+      setVoiceUnavailableNotice(voiceUnavailableLabel);
       toast.info(voiceUnavailableLabel);
       return;
     }
+    setVoiceUnavailableNotice(null);
     startConversationalVoice();
   }, [startConversationalVoice, voiceUnavailableLabel]);
 
@@ -14414,7 +14738,18 @@ export function AgentChatWorkspace({
       setIsAwayFromBottom((current) => (current ? false : current));
       return;
     }
-    const overlay = isCanonicalChatRoute ? agentDockOccluder : composerStackRef.current;
+    const overlay = transcriptOccluder;
+    // The latest answer's own choices are where Jump to latest leads. Once
+    // they are on screen the pill retreats instead of floating over them.
+    if (latestResponseControlsReached(transcript, overlay)) {
+      for (let i = 0; i < messageNodes.length; i += 1) {
+        const id = messageNodes[i]?.dataset.messageId;
+        if (id) seenIds.add(id);
+      }
+      setMessagesBelow((current) => (current === 0 ? current : 0));
+      setIsAwayFromBottom((current) => (current ? false : current));
+      return;
+    }
     const end = messagesEndRef.current;
     // Collect ONLY message nodes not yet marked seen before triggering any row
     // layout read. Ordinary upward scrolling through history touches zero
@@ -14470,7 +14805,7 @@ export function AgentChatWorkspace({
       setIsAwayFromBottom((current) => (current ? false : current));
     }
     setMessagesBelow((current) => (current === count ? current : count));
-  }, [agentDockOccluder, conversationId, isCanonicalChatRoute, isPuppySurface, applicationOwnerId, vaultSessionEpoch]);
+  }, [transcriptOccluder, conversationId, isPuppySurface, applicationOwnerId, vaultSessionEpoch]);
   const countMessagesBelowRef = useRef(countMessagesBelow);
   const scheduleMessagesBelowCount = useCallback(() => {
     if (messagesBelowFrameRef.current !== null) return;
@@ -14558,7 +14893,7 @@ export function AgentChatWorkspace({
       const end = messagesEndRef.current;
       if (isCanonicalChatRoute && end && composerFocused &&
           !transcriptUserScrollRef.current && transcriptStuckToEndRef.current) {
-        const top = transcriptRevealScrollTop(measureTranscriptReveal(transcript, end, agentDockOccluder));
+        const top = transcriptRevealScrollTop(measureTranscriptReveal(transcript, end, transcriptOccluder));
         if (top > transcript.scrollTop + 1) {
           beginTranscriptProgrammaticScroll(top);
           transcript.scrollTop = top;
@@ -14593,7 +14928,7 @@ export function AgentChatWorkspace({
       window.removeEventListener("resize", scheduleLayout);
       cancelAnimationFrame(layoutFrame);
     };
-  }, [agentDockFrame, agentDockOccluder, beginTranscriptProgrammaticScroll, isCanonicalChatActive, isCanonicalChatRoute, isPuppySurface, nativeDockPorts, scheduleMessagesBelowCount]);
+  }, [agentDockFrame, transcriptOccluder, beginTranscriptProgrammaticScroll, isCanonicalChatActive, isCanonicalChatRoute, isPuppySurface, nativeDockPorts, scheduleMessagesBelowCount]);
   const openGetApp = useCallback((trigger: HTMLButtonElement) => {
     // The drawer is modal at every width. Close it before raising the sheet.
     getAppReturnFocusRef.current =
@@ -14995,8 +15330,8 @@ export function AgentChatWorkspace({
         void handleComposerVoiceAction();
       }}
       aria-label="Start voice mode"
-      aria-description={voiceUnavailableLabel}
-      title={voiceUnavailableLabel ?? "Start voice mode"}
+      aria-description={voiceUnavailableNotice ?? undefined}
+      title="Start voice mode"
     >
       <AudioLines className="size-4" />
     </ShellActionSurface>
@@ -15020,8 +15355,8 @@ export function AgentChatWorkspace({
             void handleComposerVoiceAction();
           }}
           aria-label="Start voice mode"
-          aria-description={voiceUnavailableLabel}
-          title={voiceUnavailableLabel ?? "Start voice mode"}
+          aria-description={voiceUnavailableNotice ?? undefined}
+          title="Start voice mode"
         >
           <ProfilePaneMicrophoneIcon size={20} />
         </ShellActionSurface>
@@ -15110,19 +15445,10 @@ export function AgentChatWorkspace({
   };
 
   const visibleMessageIdSet = new Set(visibleMessageIds);
-  const effectiveBrowserTaskAnchors: Record<string, string> = {};
-  for (const msg of visibleMessages) {
-    for (const receipt of msg.compactActivityReceipts ?? []) {
-      if (receipt.task_id) {
-        effectiveBrowserTaskAnchors[receipt.task_id] = msg.id;
-      }
-    }
-  }
-  for (const [taskId, msgId] of Object.entries(browserTaskAnchors)) {
-    if (visibleMessageIdSet.has(msgId)) {
-      effectiveBrowserTaskAnchors[taskId] = msgId;
-    }
-  }
+  const effectiveBrowserTaskAnchors = resolveEffectiveBrowserTaskAnchors(
+    visibleMessages,
+    browserTaskAnchors,
+  );
   const handleUiBrowserTaskStarted = (taskId: string) => {
     const anchorId = `msg-${crypto.randomUUID()}-browser`;
     appendMessage({
@@ -16347,6 +16673,9 @@ export function AgentChatWorkspace({
                       responseControls === "request"
                       ? personSelectionHandler
                       : null}>
+                    <A2uiFollowUpsRetiredContext.Provider
+                      value={message.id !== latestVisibleMessage?.id}
+                    >
                     <AgentBubble
                       message={
                         message.role === "assistant" &&
@@ -16799,6 +17128,7 @@ export function AgentChatWorkspace({
                         }
                       }}
                     />
+                    </A2uiFollowUpsRetiredContext.Provider>
                     </AgentPersonSelectionContext.Provider>
                   )}
                   {(
@@ -17377,6 +17707,11 @@ export function AgentChatWorkspace({
                           startAt={typeof payload.startAt === "string" ? payload.startAt : null}
                           endAt={typeof payload.endAt === "string" ? payload.endAt : null}
                           timeZone={calendarSlot?.selection.timeZone ?? (typeof payload.timeZone === "string" ? payload.timeZone : undefined)}
+                          {...(typeof payload.dateLabel === "string" && typeof payload.timeWindow === "string" &&
+                            (!calendarSlot || calendarSlot.selection.timeZone === payload.timeZone)
+                            ? { dateLabel: payload.dateLabel, timeWindow: payload.timeWindow }
+                            : {})}
+                          moveNote={typeof payload.moveNote === "string" ? payload.moveNote : undefined}
                           attendees={attendees}
                           location={typeof payload.location === "string" ? payload.location : null}
                           description={typeof payload.description === "string" ? payload.description : null}
@@ -17926,7 +18261,7 @@ export function AgentChatWorkspace({
             )}
           >
             {!isCanonicalChatRoute && (messagesBelow > 0 || isAwayFromBottom) ? (
-              <div className="one-card-swap-enter pointer-events-none relative z-20 mx-auto mb-3.5 flex w-full justify-center">
+              <div className="one-card-swap-enter pointer-events-none relative z-20 mx-auto mb-[var(--agent-chat-jump-gap)] flex w-full justify-center">
                 <button
                   type="button"
                   data-testid="agent-chat-messages-below"
@@ -17978,7 +18313,7 @@ export function AgentChatWorkspace({
                 visible={!showVoiceBar}
               >
                 {isCanonicalChatRoute && (messagesBelow > 0 || isAwayFromBottom) ? (
-                  <div className="one-card-swap-enter pointer-events-none absolute inset-x-0 bottom-full z-20 mx-auto mb-3.5 flex w-full justify-center">
+                  <div className="one-card-swap-enter pointer-events-none absolute inset-x-0 bottom-full z-20 mx-auto mb-[var(--agent-chat-jump-gap)] flex w-full justify-center">
                     <button
                       type="button"
                       data-testid="agent-chat-messages-below"
@@ -18110,18 +18445,9 @@ export function AgentChatWorkspace({
                 {composerVoiceStatus && !isPuppySurface && !showVoiceBar ? (
                   <div
                     data-testid="agent-chat-voice-unavailable-inline"
-                    className="flex min-w-0 items-center justify-center gap-2 px-2 text-xs leading-4 text-[color:var(--app-secondary-label)]"
+                    className="flex min-w-0 items-center justify-center px-2 text-xs leading-4 text-[color:var(--app-secondary-label)]"
                   >
                     <span role="status">{composerVoiceStatus}</span>
-                    {!checkingVoice ? (
-                      <button
-                        type="button"
-                        className="inline-flex min-h-11 shrink-0 items-center rounded-full px-2 font-medium text-foreground underline underline-offset-2 hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-ring"
-                        onClick={openVoiceHostingPanel}
-                      >
-                        Hosting
-                      </button>
-                    ) : null}
                   </div>
                 ) : null}
               </AgentDockExtrasPortal>

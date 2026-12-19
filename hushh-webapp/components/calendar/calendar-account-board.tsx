@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { useCoarseClock, usePeriodicTask } from "@/lib/perf/use-periodic-task";
 import { notifyCalendarChanged, calendarRefreshKey } from "@/lib/calendar/calendar-refresh";
@@ -33,13 +33,15 @@ import { type CalendarBoardAccount, type CalendarBoardConflict, type CalendarBoa
 import { CalendarInvitationActions } from "./calendar-invitation-actions";
 import { CalendarConflictPanel } from "./calendar-conflict-panel";
 import { CalendarCompactAction } from "./calendar-compact-action";
-import { CalendarInvitationsBoard } from "./calendar-invitations-board";
+import { CalendarInvitationsBoard, type InvitationSummary } from "./calendar-invitations-board";
+import { CalendarBannerFigure, CalendarBannerSummary, CalendarHeroBanner } from "./calendar-hero-banner";
 import { CalendarPersonAvatar } from "./calendar-person-avatar";
 import { CalendarDateField } from "./calendar-date-dialog";
 import { CalendarInsights } from "./calendar-insights";
 import { CalendarInsightsActivity } from "./calendar-insights-activity";
 import insightsPalette from "./calendar-insights-palette.module.css";
 import { CalendarAccountSwitcher } from "./calendar-account-switcher";
+import { useCalendarWarmup } from "./use-calendar-warmup";
 import { CalendarScheduleView, scopeAccounts, scopedDayEvents, type SchedulePeriod } from "./calendar-schedule-view";
 import { readScheduleDay, readScheduleRange } from "@/lib/calendar/calendar-schedule-reads";
 import { scheduleDaySnapshot, scheduleRangeSnapshot, storeScheduleDay, storeScheduleRange } from "@/lib/calendar/calendar-schedule-resource";
@@ -64,7 +66,7 @@ import { consumeCalendarMeetingOAuthReturn, type CalendarMeetingReturnContext } 
 import { calendarDate, eventTime, availabilityTimeRangeLabel, calendarResponse, meetingProvider, occasionDateLabel, occasionNote } from "./calendar-schedule-presentation";
 import { declineReason, invitationDescription } from "./calendar-invitation-detail";
 import styles from "./calendar-account-board.module.css";
-import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
+import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 
 type Props = {
   userId: string;
@@ -133,6 +135,24 @@ function accountEmailParts(email: string | null): [string, string] {
   return at > 0 ? [value.slice(0, at), value.slice(at)] : [value, ""];
 }
 
+/** The day is empty only when every connected account on screen has read it and none lists anything. */
+export function invitationsEmpty(accounts: GoogleCalendarAccount[], date: string, summaries: Record<string, InvitationSummary>) {
+  if (!accounts.length) return false;
+  const entries = accounts.map(account => summaries[account.account_id]);
+  return entries.every(entry => Boolean(entry) && entry!.date === date && entry!.ready && !entry!.failed && entry!.total === 0);
+}
+
+/** `4 invitations need your reply` over `2 overlap with your calendar`, summed over the accounts on screen for the day shown. */
+function InvitationsSummary({ accounts, date, summaries }: { accounts: GoogleCalendarAccount[]; date: string; summaries: Record<string, InvitationSummary> }) {
+  const entries = accounts.map(account => summaries[account.account_id]).filter((entry): entry is InvitationSummary => Boolean(entry) && entry!.date === date);
+  const ready = accounts.length === 0 || (entries.length === accounts.length && entries.every(entry => entry.ready));
+  const needs = ready ? entries.reduce((total, entry) => total + entry.needs, 0) : null;
+  const overlaps = ready ? entries.reduce((total, entry) => total + entry.overlaps, 0) : null;
+  return <CalendarBannerSummary busy={!ready}
+    headline={needs === 0 ? "All invitations handled" : <><CalendarBannerFigure value={needs} /> {needs === 1 ? "invitation needs" : "invitations need"} your reply</>}
+    detail={overlaps === 0 ? "No overlaps with your calendar" : <><CalendarBannerFigure value={overlaps} /> {overlaps === 1 ? "overlaps" : "overlap"} with your calendar</>} />;
+}
+
 export function CalendarAccountBoard({ userId, status, calendarPeople, busy, connectionRevision, connectionNotice, scheduleTasks = NO_TASKS, taskActions = null, token, getIdToken, getVaultOwnerToken, recoverVaultOwnerToken, onAddAccount, onReconnectAccount, onDisconnectAccount, onAllowMeetingFiles, onConnect, onMailConnect, onFollowupMailConnect, onChat }: Props) {
   const nativeFrame = useNativeCalendarFrame();
   const nativeEnabled = useNativeCalendarEnabled();
@@ -149,6 +169,12 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   const [tab, setTab] = useState<"board" | "invitations" | "insights">(restored ? "insights" : "board");
   const [scope, setScope] = useState(restored?.accountId || "all");
   const [invitationDate, setInvitationDate] = useState(today);
+  // What each account's board says about the day on screen, for the Invitations hero.
+  const [invitationSummaries, setInvitationSummaries] = useState<Record<string, InvitationSummary>>({});
+  const reportInvitations = useCallback((summary: InvitationSummary) => setInvitationSummaries(previous => {
+    const old = previous[summary.accountId];
+    return old && old.date === summary.date && old.needs === summary.needs && old.overlaps === summary.overlaps && old.ready === summary.ready ? previous : { ...previous, [summary.accountId]: summary };
+  }), []);
   const visibleAccounts = (status.accounts || []).filter(account => scope === "all" || scope === account.account_id).slice(0, 3);
   const invitationAccount = scope === "all" ? undefined : scope;
   const selectedInsightsAccount = visibleAccounts.find(account => account.connected);
@@ -202,6 +228,8 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   const board = snapshot.key === key ? snapshot.value : remembered;
   const error = snapshot.key === key ? snapshot.error : null;
   const loading = snapshot.key !== key && !remembered;
+  // Schedule has something to show: read Invitations and Insights quietly now, so switching to either is instant.
+  useCalendarWarmup({ enabled: Boolean(board) && !loading, userId, accounts: status.accounts || [], scope, zone, today, connectionRevision, getIdToken });
   const [selected, setSelected] = useState<Selection | null>(null);
   // A tablet or laptop opens the picked meeting beside the day timeline; a phone raises a bottom sheet.
   const wide = useCalendarSplit();
@@ -496,7 +524,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     <p>{account.google_email || "Calendar account"} needs to be reconnected.</p>
     <Button size="compact" variant="outline" onClick={() => onReconnectAccount(account.account_id)}>Reconnect</Button>
   </div>;
-  const content = <AppPageShell ref={nativeFrame} width="agent" headerContentSpacing="compact" fitContent className={`${styles.shell} ${presentationStyles.scope}${tab === "insights" ? ` ${insightsPalette.palette} ${styles.insightsCanvas}` : ""}`} data-one-type-scale="16-14-12" data-connect-type-scale="page" nativeTest={{ routeId: ROUTES.CALENDAR, marker: "native-route-calendar", authState: "authenticated", dataState: loading ? "loading" : error ? "error" : board?.complete ? "loaded" : "unavailable-valid" }}>
+  const content = <AppPageShell ref={nativeFrame} width="agent" headerContentSpacing="compact" fitContent className={`${styles.shell} ${presentationStyles.scope} ${insightsPalette.palette} ${styles.canvas}`} data-one-type-scale="16-14-12" data-connect-type-scale="page" nativeTest={{ routeId: ROUTES.CALENDAR, marker: "native-route-calendar", authState: "authenticated", dataState: loading ? "loading" : error ? "error" : board?.complete ? "loaded" : "unavailable-valid" }}>
     <AppPageHeaderRegion>
       {/* The app's top bar names the screen; the account chip and menu sit beside the profile, as in Mail, on every tab. */}
       {coverageWarning && <p role="status">{coverageWarning}</p>}
@@ -519,17 +547,18 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
       {connectionNotice}
       <div role="tabpanel" id={`top-shell-calendar-panel-${tab}`} aria-labelledby={`top-shell-calendar-tab-${tab}`}>
       {tab === "board" ? scheduleView : tab === "invitations" ? <section className={styles.secondary} aria-label="Invitations">
-        {/* The page's own heading with the Booking control beside it; the cards below are not titled a second time. */}
-        <div className={styles.invitationsHead}>
-          <h2>Needs your reply</h2>
-          <BookingWorkspace key={userId + String(connectionRevision)} variant="pill" getIdToken={getIdToken} status={status} preferredAccountId={invitationAccount} />
-        </div>
+        {/* The hero: Booking beside the illustration, what needs a reply and what overlaps underneath. The cards below are not titled a second time. */}
+        <CalendarHeroBanner kind="invitations" trailing={<BookingWorkspace key={userId + String(connectionRevision)} variant="banner" getIdToken={getIdToken} status={status} preferredAccountId={invitationAccount} />}>
+          <InvitationsSummary accounts={visibleAccounts.filter(account => account.connected)} date={invitationDate} summaries={invitationSummaries} />
+        </CalendarHeroBanner>
 
         {/* One date for every account on screen. `18 December 2026` opens the same Choose date dialog as the Schedule's month. */}
         <div className={styles.invitationDate}><CalendarDateField date={invitationDate} today={today} onChange={setInvitationDate} /></div>
+        {invitationsEmpty(visibleAccounts.filter(account => account.connected), invitationDate, invitationSummaries)
+          ? <p className={styles.empty}>No invitations {invitationDate === today ? "today" : "on this day"}.</p> : null}
         {visibleAccounts.map(account => account.connected ? <CalendarInvitationsBoard key={account.account_id} userId={userId}
           accountId={account.account_id} accountEmail={account.google_email} zone={zone} now={now} getIdToken={getIdToken}
-          accountDot={ACCOUNT_DOTS[accountSlot((status.accounts || []).map(item => item.account_id), account.account_id)]} hideNeedsTitle
+          accountDot={ACCOUNT_DOTS[accountSlot((status.accounts || []).map(item => item.account_id), account.account_id)]} hideNeedsTitle onSummary={reportInvitations}
           sharedDate={invitationDate}
           busy={busy} connectionRevision={connectionRevision}
           onReconnectAccount={id => id === "default" ? onConnect("manage", true) : onReconnectAccount(id)}
@@ -556,7 +585,6 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
             onReviewFollowupMeeting={followupBooking.get(insightsAccount)} /> : undefined} />
       </section>}
       </div>
-      <div className={styles.footer}><Button onClick={() => onChat()} disabled={busy}>Try Calendar Agent with One</Button></div>
       {booking ? <CalendarBookingDialog key={`${booking.start_at}:${booking.end_at}:${booking.accountId || "all"}:${booking.followupRequest?.id || ""}`} opening={booking} accounts={bookingAccounts} people={calendarPeople} accountPeople={people} userId={userId} token={token} getIdToken={getIdToken} timeZone={booking.timeZoneHint || zone} privateOwner={privateOwner} alternatives={board?.shared_free_windows || []} clashFor={(slot, day, tz) => board && board.date === day && board.time_zone === tz ? clashesFor(board, slot) : null} onClose={closeBooking} onConflict={() => setRevision(value => value + 1)} onRequireWrite={accountId => accountId === "default" ? onConnect("manage", true) : onReconnectAccount(accountId)} onConfirmed={async (result, startAt, accountId, accountEmail) => {
         const reservedTask = focusTask.current; focusTask.current = null;
         const created = result.event;

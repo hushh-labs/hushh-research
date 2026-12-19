@@ -21,7 +21,7 @@ import { OnboardingStepLicenseDetails } from "@/components/ria/onboarding/onboar
 import { OnboardingStepServices } from "@/components/ria/onboarding/onboarding-step-services";
 import { OnboardingStepReview } from "@/components/ria/onboarding/onboarding-step-review";
 import { useAuth } from "@/hooks/use-auth";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
 import { normalizeInternalRouteHref, ROUTES } from "@/lib/navigation/routes";
 import {
   buildRiaOnboardingSteps,

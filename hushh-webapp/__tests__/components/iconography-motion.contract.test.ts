@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 
-const APPLICATION_ROOTS = ["app", "components", "hooks", "lib", "scripts", "src"];
+const APPLICATION_ROOTS = ["app", "components", "hooks", "lib", "packages", "scripts", "src"];
 const SOURCE_EXTENSIONS = new Set([".css", ".js", ".jsx", ".mjs", ".ts", ".tsx"]);
 
 // Every glyph library an application file could reach for. Only the registry

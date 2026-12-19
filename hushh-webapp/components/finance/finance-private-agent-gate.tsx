@@ -9,7 +9,7 @@ import { HushhLoader } from "@/components/app-ui/hushh-loader";
 import { BodyText, PageTitle, SupportingText } from "@/components/app-ui/typography";
 import { useKaiPlacement } from "@/lib/finance/finance-placement";
 import { useAuth } from "@/lib/firebase/auth-context";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { resolveAppRouteLayoutMode } from "@/lib/navigation/app-route-layout";
 import { KAI_MARKET_PATH } from "@/lib/navigation/routes";
 

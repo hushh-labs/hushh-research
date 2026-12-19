@@ -1,4 +1,4 @@
-import { ConnectTypeScale } from "../../lib/morphy-ux/ui/connect-type-scale";
+import { ConnectTypeScale } from "../../packages/morphy/src/ui/connect-type-scale";
 import { MoonIcon } from "../../components/icons";
 import { FeedRow } from "../../components/feed/feed-row";
 import { presentFeedItem } from "../../lib/feed/feed-item-renderers";

@@ -1,6 +1,6 @@
 "use client";
 
-import { Card, CardContent } from "@/lib/morphy-ux/card";
+import { Card, CardContent } from "@hushh/morphy/ui/card";
 import type { KaiHomeSignal } from "@/lib/services/api-service";
 
 interface SignalChipsProps {

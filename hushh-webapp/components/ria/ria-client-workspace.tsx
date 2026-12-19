@@ -22,8 +22,8 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { buildRiaConsentManagerHref } from "@/lib/consent/consent-sheet-route";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
-import { Button } from "@/lib/morphy-ux/button";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
+import { Button } from "@hushh/morphy/ui/button";
 import {
   buildRiaClientAccountRoute,
   buildRiaClientWorkspaceRoute,

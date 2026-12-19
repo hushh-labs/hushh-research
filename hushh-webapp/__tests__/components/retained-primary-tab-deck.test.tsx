@@ -9,7 +9,7 @@ import {
   resolveRetainedDeckAdmission,
   resolveRetainedPrimaryTabSlot,
 } from "@/components/app-ui/retained-primary-tab-deck";
-import { runCompositorTransformSpring } from "@/lib/motion/closed-form-spring";
+import { runCompositorTransformSpring } from "@hushh/morphy/physics/closed-form-spring";
 import { stripTransientOverlaySearchString } from "@/lib/navigation/route-query-without-overlays";
 
 const mountCounts = vi.hoisted(() => ({

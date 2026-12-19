@@ -6,6 +6,8 @@ import asyncio
 import base64
 import hashlib
 import json
+import time
+from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 
@@ -18,6 +20,11 @@ from hushh_mcp.services.google_calendar_account_status import (
 from hushh_mcp.services.google_calendar_booking import _same_booking, execute_create
 from hushh_mcp.services.google_calendar_service import _event_meeting
 from hushh_mcp.services.google_connection_service import get_google_connection_service
+
+# One request admits an owner once. Every later check in the same request reuses that answer for a
+# moment instead of repeating the account and placement reads before each Google step.
+_ADMISSION_REUSE_SECONDS = 3.0
+_admitted: ContextVar[tuple[str, float] | None] = ContextVar("calendar_link_admitted", default=None)
 
 
 def incomplete():
@@ -84,7 +91,15 @@ class GoogleLinkProvider:
     async def admit(self, owner):
         from hushh_mcp.services.owner_placement_guard import admit_hub_content
 
+        recent = _admitted.get()
+        if (
+            recent
+            and recent[0] == owner
+            and time.monotonic() - recent[1] < _ADMISSION_REUSE_SECONDS
+        ):
+            return
         await admit_hub_content(owner, "calendar_booking_links")
+        _admitted.set((owner, time.monotonic()))
 
     async def inventory(self, owner):
         await self.admit(owner)
@@ -145,8 +160,9 @@ class GoogleLinkProvider:
                 raise outcome
 
     async def busy(self, owner, link, start, end):
-        await self.verify(owner, link)
-
+        # The grants are proved after the reads, against the same link record. A change before or
+        # during the reads fails that proof, so no availability is returned under a stale grant, and
+        # the second inventory read that used to run first is not needed.
         async def read(key):
             schedule = self.schedule(key)
             binding = await schedule._read_binding(owner)
@@ -258,8 +274,11 @@ class GoogleLinkProvider:
             if before_write:
                 await before_write()
 
-        await guard()
+        if operation != "create":
+            await guard()
         if operation == "create":
+            # The create call runs this same guard immediately before it is sent, with a fresher
+            # answer than one taken before the token and conference setup.
             key = provider_id(
                 link["id"],
                 datetime.fromisoformat(record["start_at"]),

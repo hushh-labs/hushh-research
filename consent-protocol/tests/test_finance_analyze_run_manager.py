@@ -324,7 +324,7 @@ def test_kai_completion_feed_projection_is_source_idempotent_and_terminal_is_imm
             "user_id": "user_feed",
             "source_domain": "kai",
             "event_type": "kai_analysis_completed",
-            "actor_label": "Kai",
+            "actor_label": "Finance",
             "metadata": {"ticker": "AAPL", "run_id": "run_stable"},
             "source_row_id": "run_stable",
         }

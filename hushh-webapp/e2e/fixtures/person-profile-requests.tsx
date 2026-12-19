@@ -6,7 +6,7 @@ import { RequestScopeButton } from "@/components/consent/request-scope-button";
 import { RequestCardsButton } from "@/components/wallet/request-cards-button";
 import { PersonProfileHero } from "@/components/connections/person-profile-hero";
 import { AppPageShell } from "@/components/app-ui/app-page-shell";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { ExternalConnectorService } from "@/lib/services/external-connector-service";
 import { DriveRequestPricingService } from "@/lib/services/drive-request-pricing-service";
 import { DriveRequestRequesterService } from "@/lib/services/drive-request-requester-service";

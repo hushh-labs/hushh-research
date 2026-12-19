@@ -7,7 +7,7 @@ import { useBackLayer } from "@/lib/navigation/back-layers";
 import { Switch } from "@/components/ui/switch";
 import { X, Compass, ClipboardList } from "@/components/icons";
 import styles from "./todo-workspace.module.css";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { TodoListPkmService, type TodoWriteParams } from "@/lib/services/todo-list-pkm-service";
 import { taskCapabilities, type TaskCapability, type TaskCoverage } from "@/lib/todos/task-suggestion-model";

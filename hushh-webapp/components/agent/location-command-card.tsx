@@ -4,7 +4,7 @@ import { useState } from "react";
 import { ChevronDown } from "@/components/icons";
 import { useLocationCommand } from "./location-command-provider";
 import { useOptionalOneLocationInteractionSurface } from "@/components/one-location/onboarding/location-onboarding-interaction-surface";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 
 /** Only real choices and required actions expand; no modal or page-wide backdrop. */
 export function LocationCommandCard() {

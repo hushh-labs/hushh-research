@@ -8,7 +8,7 @@ import { AgentChatActionContext, ChatMarkdownLink, useCopyConfirmation } from "@
 import { Check, Copy } from "@/components/icons";
 import { chatUrlTransform, remarkChatPhoneLinks } from "@/lib/agent/chat-links";
 import { remarkChatTextSpacing } from "@/lib/agent/chat-text-spacing";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { cn } from "@/lib/utils";
 
 type HastElement = NonNullable<ExtraProps["node"]>;
@@ -226,7 +226,7 @@ function OrderedList({ children, start }: { children?: ReactNode; start?: number
   return (
     <ol
       start={start}
-      className="my-2.5 list-decimal space-y-1.5 pl-5 leading-[1.6] tabular-nums marker:font-semibold marker:tabular-nums marker:text-[color:var(--app-accent-deep)] dark:marker:text-[color:var(--app-accent-bright)] first:mt-0 last:mb-0"
+      className="my-2.5 list-decimal space-y-1.5 pl-7 leading-[1.6] tabular-nums marker:font-semibold marker:tabular-nums marker:text-[color:var(--app-accent-deep)] dark:marker:text-[color:var(--app-accent-bright)] first:mt-0 last:mb-0"
     >
       {children}
     </ol>

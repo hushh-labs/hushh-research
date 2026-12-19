@@ -11,8 +11,8 @@ import { getAuthSessionGeneration, subscribeAuthSessionGeneration } from "@/lib/
 import { PERSON_PROFILE_PREVIEW_EVENT, type PersonProfilePreviewIdentity } from "@/lib/connections/person-profile-preview";
 import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 import { useBackLayer } from "@/lib/navigation/back-layers";
-import { TypographyScopeProvider } from "@/lib/morphy-ux/ui/typography-scope";
-import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
+import { TypographyScopeProvider } from "@hushh/morphy/ui/typography-scope";
+import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import calendarPresentation from "@/components/calendar/calendar-presentation.module.css";
 import { cn } from "@/lib/utils";
 import { discoveryNetworkPages, NetworkPageCache } from "@/lib/connect/network-page-cache";

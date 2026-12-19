@@ -1,7 +1,7 @@
 "use client";
 
 import { hasCalendarMeetingFileGrant } from "@/lib/google/google-oauth-popup";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { trackEvent } from "@/lib/observability/client";
 import { GoogleCalendarService, type GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
 

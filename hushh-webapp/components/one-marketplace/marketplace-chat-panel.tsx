@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { RotateCcw } from "@/components/icons";
 
 import { cn } from "@/lib/utils";
-import { Button } from "@/lib/morphy-ux/morphy";
+import { Button } from "@hushh/morphy/ui/morphy";
 import {
   MARKET_CARD_SURFACE,
   MARKET_MUTED_TEXT,

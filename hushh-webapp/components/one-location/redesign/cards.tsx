@@ -32,7 +32,7 @@ import {
 
 import type { ApproveDurationOption } from "@/lib/one-location/approve-duration-options";
 import { cn } from "@/lib/utils";
-import { roleClasses } from "@/lib/morphy-ux/tokens/semantic-roles";
+import { roleClasses } from "@hushh/morphy/tokens/semantic-roles";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import {
   FormLabel,

@@ -6,7 +6,7 @@
   "description": "Use when changing Hussh UI architecture, shared components, shell chrome, or styling rules inside the frontend owner family.",
   "owned_paths": [
     "hushh-webapp/components/ui",
-    "hushh-webapp/lib/morphy-ux",
+    "hushh-webapp/packages/morphy/src",
     "hushh-webapp/components/app-ui",
     "docs/development/quality/design-system.md"
   ],

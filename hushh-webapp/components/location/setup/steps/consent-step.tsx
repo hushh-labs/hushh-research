@@ -9,7 +9,7 @@ import {
   SectionLabel,
 } from "@/components/app-ui/typography";
 import { Button } from "@/components/ui/button";
-import { CARD_SURFACE, TRUST_SURFACE } from "@/lib/morphy-ux/tokens/surfaces";
+import { CARD_SURFACE, TRUST_SURFACE } from "@hushh/morphy/tokens/surfaces";
 import { cn } from "@/lib/utils";
 
 export type ConsentStepProps = {

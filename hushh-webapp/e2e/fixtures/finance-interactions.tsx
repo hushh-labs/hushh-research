@@ -48,7 +48,7 @@ import type { PortfolioData } from "../../components/finance/types/portfolio";
 import type { HoldingsListItem } from "../../components/finance/holdings/holding-view-model";
 import { groupHoldingPositions, prepareHoldingEntryEdit } from "../../lib/finance/holding-positions";
 import { EditHoldingModal } from "../../components/finance/modals/edit-holding-modal";
-import { SwipeViews } from "../../lib/morphy-ux/ui/swipe-views";
+import { SwipeViews } from "../../packages/morphy/src/ui/swipe-views";
 import { SettingsGroup, SettingsRow } from "../../components/app-ui/settings-ui";
 import type { StockQuoteLoader } from "../../lib/services/public-stock-quote";
 

@@ -140,7 +140,7 @@ try {
     define: { "process.env": JSON.stringify({ NODE_ENV: "development", NEXT_PUBLIC_APP_ENV: "development",
       NEXT_PUBLIC_FIREBASE_PROJECT_ID: "synthetic-auth", NEXT_PUBLIC_FIREBASE_API_KEY: "synthetic-only" }) },
     resolve: { alias: [...["firebase/app", "firebase/auth", "firebase/analytics", "firebase/messaging", "next/navigation", "next/link", "next/image"]
-      .map(find => ({ find, replacement: boundary })), { find: "@", replacement: root }] },
+      .map(find => ({ find, replacement: boundary })), { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root }] },
     server: { host: "127.0.0.1", port: 0, proxy: {
       "/api/vault": { target: config.backend, rewrite: value => value.replace(/^\/api\/vault/, "/db/vault") },
       "/api": config.backend, "/__phone_fixture": config.backend } },

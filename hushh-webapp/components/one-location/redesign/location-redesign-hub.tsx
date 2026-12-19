@@ -94,7 +94,7 @@ import {
 import { FlowActionGroup } from "@/components/app-ui/flow-actions";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { Button as MorphyButton } from "@/lib/morphy-ux/button";
+import { Button as MorphyButton } from "@hushh/morphy/ui/button";
 import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
 import {
@@ -220,7 +220,7 @@ import {
   SettingsRow,
 } from "@/components/app-ui/settings-ui";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
-import { roleClasses } from "@/lib/morphy-ux/tokens/semantic-roles";
+import { roleClasses } from "@hushh/morphy/tokens/semantic-roles";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { VirtualContactList } from "@/components/one-location/redesign/contact-picker/virtual-list";
 import { ContactAvatar } from "@/components/one-location/redesign/contact-picker/atoms";
@@ -232,7 +232,7 @@ import {
 import { ROUTES } from "@/lib/navigation/routes";
 import { circleMemberCountLabel } from "@/lib/one-location/circle-member-count";
 import { useScrollReset } from "@/lib/navigation/use-scroll-reset";
-import { usePageEnterAnimation } from "@/lib/morphy-ux/hooks/use-page-enter";
+import { usePageEnterAnimation } from "@hushh/morphy/ui/hooks/use-page-enter";
 import { resolveSmsContactsBackAction } from "@/lib/navigation/top-shell-breadcrumbs";
 import {
   CircleDetailFlow,
@@ -377,12 +377,12 @@ function waitingResponsesLabel(
 import type { PrivateCheckInRequest, PrivateCheckInResult } from "@/lib/one-location/command-private-check-in";
 export type { PrivateCheckInRequest, PrivateCheckInResult } from "@/lib/one-location/command-private-check-in";
 
-import { SwipeViews } from "@/lib/morphy-ux/ui/swipe-views";
+import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import {
   resolveRegisteredTopShellTabValue,
   TOP_SHELL_TAB_REGISTRY,
 } from "@/lib/navigation/top-shell-tabs";
-import { beginRouteTransition } from "@/lib/morphy-ux/hooks/use-route-transition";
+import { beginRouteTransition } from "@hushh/morphy/ui/hooks/use-route-transition";
 import { LocationTypographyProvider, withLocationTypography } from "./location-typography";
 
 const DialogContent = withLocationTypography(UnscopedDialogContent);

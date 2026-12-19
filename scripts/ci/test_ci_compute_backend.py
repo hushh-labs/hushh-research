@@ -109,10 +109,13 @@ class LaneSelectionParity(unittest.TestCase):
             for job_id, job in WORKFLOW["jobs"].items()
             if "preflight-gate" in (job.get("needs") or [])
             and str(job.get("runs-on", "")).startswith("ubuntu")
-            and job_id not in ("cloudbuild-lanes", "ci-status")
+            # iOS Web Export runs on Linux but is the iOS build's own input
+            # (an artifact ios-native-check downloads), so iOS keeps it on GitHub.
+            and job_id not in ("cloudbuild-lanes", "ci-status", "ios-web-export")
         }
         self.assertEqual(set(POLICY.lanes), linux)
         self.assertNotIn("ios-native-check", POLICY.lanes)
+        self.assertNotIn("ios-web-export", POLICY.lanes)
 
     def test_selection_matches_ci_yml_for_every_selection_combination(self):
         flags = ("true", "false")
@@ -438,7 +441,11 @@ class IdempotencyKey(unittest.TestCase):
             cb.referenced_needs(WORKFLOW["jobs"]["integration-check"]),
             [("preflight-gate", "document")],
         )
-        self.assertEqual(cb.referenced_needs(WORKFLOW["jobs"]["web-full-suite-check"]), [])
+        # The owner route widens the unit selection; Cloud Build lanes receive it too.
+        self.assertEqual(
+            cb.referenced_needs(WORKFLOW["jobs"]["web-full-suite-check"]),
+            [("preflight-gate", "unit_selection")],
+        )
 
     def test_tags_are_valid_and_carry_cancellation_handles(self):
         lane = cb.Lane("web-full-suite-check", "2/3")

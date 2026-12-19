@@ -5,7 +5,7 @@ import { WalletCardService } from "@/lib/services/wallet-card-service";
 import { copyWalletCardLink } from "@/components/wallet-card/wallet-card-share";
 import { createWalletCardImageFile } from "@/lib/wallet/wallet-card-image";
 import { shareFile } from "@/lib/share/share-file";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import type { ReferralSummary } from "@/lib/services/referral-service";
 
 vi.mock("@/components/wallet-card/wallet-card-share", () => ({

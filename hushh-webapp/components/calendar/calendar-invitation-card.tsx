@@ -101,8 +101,9 @@ export function InvitationCard(props: InvitationCardProps) {
       ? <div className={styles.outcome}><span className={styles.replyState}><InvitationGlyph name="check" size={16} />{OUTCOME[status!]}</span>
         {status === "accepted" && tile ? <div className={styles.actions}><div className={styles.rsvp}><button type="button" className={styles.accept} onClick={() => props.onSchedule(tile.civil)}>View in Schedule</button></div></div> : null}</div>
       : <>
-        {reply === "checking" && !unchecked ? <p role="status" className={styles.checking}>Checking your calendars…</p>
-          : unchecked ? <div className={styles.guidance}><strong>This time couldn’t be checked</strong><button type="button" className={styles.quiet} onClick={props.onRetry}>Try again</button></div>
+        {/* The overlap check settles quietly: no "checking" line that appears and vanishes. Accept simply becomes available
+            once the whole-interval check has answered, and the card then shows its one amber line only if the time clashes. */}
+        {unchecked ? <div className={styles.guidance}><strong>This time couldn’t be checked</strong><button type="button" className={styles.quiet} onClick={props.onRetry}>Try again</button></div>
             : note ? <div className={styles.guidance}><strong>{note.title}</strong><p>{note.reason}</p></div> : null}
         {respond}
       </>;

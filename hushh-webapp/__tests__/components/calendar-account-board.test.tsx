@@ -56,7 +56,7 @@ vi.mock("@/components/calendar/calendar-insights", () => ({
   },
 }));
 
-import { CalendarAccountBoard } from "@/components/calendar/calendar-account-board";
+import { CalendarAccountBoard, invitationsEmpty } from "@/components/calendar/calendar-account-board";
 import type { CalendarBoardDay, GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
 import { markCalendarMeetingOAuthReturn } from "@/lib/calendar/calendar-oauth-journey";
 import { notifyCalendarChanged } from "@/lib/calendar/calendar-refresh";
@@ -113,6 +113,26 @@ const chooseDate = async (day: string) => {
 };
 const firstSlot = (free: ReturnType<typeof within>) => free.getAllByRole("button").find(button => button.hasAttribute("data-opening"))!;
 const openMenu = (name: RegExp) => { fireEvent.keyDown(screen.getByRole("button", { name }), { key: "Enter" }); };
+
+describe("the one empty message for Invitations", () => {
+  const accountsOn = [{ account_id: "a" }, { account_id: "b" }] as Parameters<typeof invitationsEmpty>[0];
+  const summary = (accountId: string, over: Partial<{ ready: boolean; failed: boolean; total: number; date: string }> = {}) =>
+    ({ accountId, date, needs: 0, overlaps: 0, ready: true, failed: false, total: 0, ...over });
+
+  it("says nothing is left only when every account has read the day and none lists anything", () => {
+    const all = (a = {}, b = {}) => ({ a: summary("a", a), b: summary("b", b) });
+    expect(invitationsEmpty(accountsOn, date, all())).toBe(true);
+    // One account with a single invitation means the day is not empty, whichever account it is.
+    expect(invitationsEmpty(accountsOn, date, all({ total: 1 }))).toBe(false);
+    expect(invitationsEmpty(accountsOn, date, all({}, { total: 2 }))).toBe(false);
+    // Still reading, failed to read, or read for another day: not known to be empty.
+    expect(invitationsEmpty(accountsOn, date, all({ ready: false }))).toBe(false);
+    expect(invitationsEmpty(accountsOn, date, all({}, { failed: true }))).toBe(false);
+    expect(invitationsEmpty(accountsOn, date, all({ date: "2026-10-22" }))).toBe(false);
+    expect(invitationsEmpty(accountsOn, date, { a: summary("a") })).toBe(false);
+    expect(invitationsEmpty([], date, {})).toBe(false);
+  });
+});
 
 describe("three-account Calendar board", () => {
   afterEach(() => vi.useRealTimers());
@@ -385,9 +405,11 @@ describe("three-account Calendar board", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Insights" }));
     const insights = screen.getByRole("region", { name: "Calendar insights" });
     expect(within(insights).queryByRole("button", { name: /^Calendar account:/ })).toBeNull();
+    // The hero banner names what is pending; the page's own sections follow it, each once.
     expect(within(insights).getAllByRole("heading", { level: 2 }).map(heading => heading.textContent)).toEqual([
-      "After meetings", "Follow-ups", "Past meetings",
+      expect.stringMatching(/pending actions?$|all caught up$/), "After meetings", "Follow-ups", "Past meetings",
     ]);
+    expect(within(insights).getByRole("button", { name: "This week" })).toHaveAttribute("aria-haspopup", "dialog");
     for (const account of status.accounts) {
       openMenu(/Show schedule for/);
       fireEvent.click(await screen.findByRole("menuitemradio", { name: new RegExp(account.google_email) }));
@@ -433,10 +455,13 @@ describe("three-account Calendar board", () => {
     expect(screen.getByTestId("calendar-account-chip")).toHaveTextContent("third@example.com");
     fireEvent.click(screen.getByRole("tab", { name: "Invitations" }));
     expect(screen.getAllByRole("tab").map(tab => tab.textContent)).toEqual(["Schedule", "Invitations", "Insights"]);
-    // The page heading and the Booking control share one line; links open in a dialog from that control.
-    const heading = screen.getByRole("heading", { name: "Needs your reply" });
-    expect(heading.closest('[role="tabpanel"]')).toHaveAttribute("id", "top-shell-calendar-panel-invitations");
-    expect(within(heading.parentElement!).getByRole("button", { name: "Booking" })).toHaveAttribute("aria-haspopup", "dialog");
+    // The hero banner holds Booking (once) beside the illustration and names what needs a reply; links open in a dialog from that control.
+    const hero = document.querySelector<HTMLElement>('[data-calendar-hero-banner="invitations"]')!;
+    expect(hero.closest('[role="tabpanel"]')).toHaveAttribute("id", "top-shell-calendar-panel-invitations");
+    expect(within(hero).getByRole("heading", { level: 2 })).toHaveTextContent(/need your reply$|All invitations handled$/);
+    expect(within(hero).getByRole("button", { name: "Booking" })).toHaveAttribute("aria-haspopup", "dialog");
+    expect(screen.getAllByRole("button", { name: "Booking" })).toHaveLength(1);
+    expect(screen.queryByText(/Time requests/)).toBeNull();
     // Invitations has no picker of its own: the account chip beside the profile is the one selector.
     const invitations = screen.getAllByRole("region", { name: "Invitations" })[0]!;
     expect(within(invitations).queryByText("Calendar account")).toBeNull();

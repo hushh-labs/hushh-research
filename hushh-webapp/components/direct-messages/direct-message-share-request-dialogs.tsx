@@ -71,14 +71,14 @@ import {
 } from "@/lib/services/wallet-card-share-service";
 import { Dialog, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
-import { Button } from "@/lib/morphy-ux/button";
-import { SegmentedControl } from "@/lib/morphy-ux/ui/segmented-control";
+import { Button } from "@hushh/morphy/ui/button";
+import { SegmentedControl } from "@hushh/morphy/ui/segmented-control";
 import {
   TaskDialogContent,
   TaskSurfaceBody,
   TaskSurfaceFooter,
   TaskSurfaceHeader,
-} from "@/lib/morphy-ux/ui/task-surfaces";
+} from "@hushh/morphy/ui/task-surfaces";
 import {
   formatAnswerRequestReference,
   peopleShareMessageId,

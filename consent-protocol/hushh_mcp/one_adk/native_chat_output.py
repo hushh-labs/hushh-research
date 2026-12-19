@@ -685,6 +685,10 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
             directive_payload: dict[str, Any] = (
                 raw_directive_payload if isinstance(raw_directive_payload, dict) else {}
             )
+            if directive_payload.get("type") == "calendar.execute_proposal":
+                # The confirmation directive already renders this review as the chat's
+                # Calendar card; a second confirmable surface repeats it (R207-09).
+                return []
             raw_proposal = payload.get("proposal") or payload.get("plan")
             proposal: dict[str, Any] = raw_proposal if isinstance(raw_proposal, dict) else {}
             raw_current_event = proposal.get("current_event")
@@ -806,6 +810,10 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                         or proposal.get("proposal_id")
                         or proposal.get("id")
                         or ""
+                    )
+                    or None,
+                    confirm_label=str(
+                        directive_payload.get("confirmLabel") or payload.get("confirm_label") or ""
                     )
                     or None,
                 )

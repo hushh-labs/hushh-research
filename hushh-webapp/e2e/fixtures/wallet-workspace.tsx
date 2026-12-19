@@ -11,7 +11,7 @@ import { TopShellTabs } from "../../components/app-ui/top-shell-tabs";
 import { CalendarConnectHero } from "../../components/calendar/calendar-connect-hero";
 import { WalletCardFace } from "../../components/wallet/wallet-card-face";
 import { PAYMENT_CARD_ARTWORK, paymentCardArtwork } from "../../lib/wallet/wallet-payment-card-artwork";
-import { SwipeViews } from "../../lib/morphy-ux/ui/swipe-views";
+import { SwipeViews } from "../../packages/morphy/src/ui/swipe-views";
 
 const MOTION_TABS = [
   { value: "cards", label: "Cards" },

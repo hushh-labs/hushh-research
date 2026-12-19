@@ -46,8 +46,8 @@ import {
   APP_SHELL_FRAME_STYLE,
   APP_MEASURE_STYLES,
 } from "@/components/app-ui/app-page-shell";
-import { HushhMark } from "@/lib/morphy-ux/ui/hushh-mark";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { HushhMark } from "@hushh/morphy/ui/hushh-mark";
+import { Icon } from "@hushh/morphy/ui";
 import { OpenProfileAction } from "@/components/app-ui/open-profile-action";
 import {
   DropdownMenu,

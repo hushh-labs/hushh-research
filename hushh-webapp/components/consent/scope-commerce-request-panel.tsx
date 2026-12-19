@@ -8,7 +8,7 @@ import { ArrowRight, ConsentAgentIcon } from "@/components/icons";
 import { ProfilePaymentsLink } from "@/components/profile/profile-account-link";
 import { Button } from "@/components/ui/button";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { SectionCard } from "@/lib/morphy-ux/ui/surface-primitives";
+import { SectionCard } from "@hushh/morphy/ui/surface-primitives";
 import { formatStandardDurationSeconds } from "@/lib/agent/action-directive-summary";
 import { scopeCommerceStatusCopy, formatCommerceMoney as money, commerceReadinessCopy } from "@/lib/services/scope-commerce-service";
 import { useCoarseClock } from "@/lib/perf/use-periodic-task";

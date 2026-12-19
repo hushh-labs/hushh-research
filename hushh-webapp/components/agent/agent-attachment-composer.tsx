@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import Image from "next/image";
 import Link from "next/link";
 import { Capacitor } from "@capacitor/core";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
 
 import { ConnectorBrandMark, type ConnectorBrand } from "@/components/agent/connector-brand-mark";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
@@ -78,7 +78,7 @@ import { memoryPageFilename, memoryPagePreview } from "@/lib/pkm/memory-pages";
 import { isMemoryV2CorePage } from "@/lib/pkm/memory-v2";
 import { useMemoryFormat } from "@/lib/pkm/use-memory-format";
 import { useMemoryPages } from "@/lib/pkm/use-memory-pages";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { ApiService } from "@/lib/services/api-service";
 import {
   captureNativeCameraPhoto,

@@ -188,7 +188,7 @@ type StubButtonProps = {
   type?: "button" | "submit" | "reset";
 } & Record<string, unknown>;
 
-vi.mock("@/lib/morphy-ux/button", () => ({
+vi.mock("@hushh/morphy/ui/button", () => ({
   Button: (props: StubButtonProps) => {
     const {
       children,

@@ -28,18 +28,14 @@ function sharedDim(): string {
 type Stop = { strength: number; at: number };
 
 /**
- * Stop position as a fraction of the feather past the chrome bottom:
- * `var(--top-veil-chrome-bottom)` is 0, `+ feather * k` is k, `+ feather` is 1.
- * Anything else (a percentage of the box, a fixed px) is not anchored to the
- * chrome and returns NaN, which fails the anchoring assertions.
+ * Stop position as a fraction of the full exponential veil height (0% -> 0, 100% -> 1).
+ * No flat plateau stop is allowed: the veil decays smoothly from the top edge
+ * down through chrome-bottom + feather so no Mach-band horizontal shelf forms.
  */
-function featherOffset(position: string): number {
+function veilOffset(position: string): number {
   const p = position.trim();
-  if (p === "0px" || p === "0%") return -Infinity;
-  if (p === "var(--top-veil-chrome-bottom)") return 0;
-  const scaled = p.match(/^calc\(var\(--top-veil-chrome-bottom\) \+ var\(--top-veil-feather\) \* ([\d.]+)\)$/);
-  if (scaled) return Number(scaled[1]);
-  if (p === "calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather))") return 1;
+  const pct = p.match(/^(\d+(?:\.\d+)?)%$/);
+  if (pct) return Number(pct[1]) / 100;
   return Number.NaN;
 }
 
@@ -56,51 +52,44 @@ function stopLines(block: string, marker: string): string[] {
 function dimStops(block: string): Stop[] {
   return stopLines(block, "rgb(0 0 0 /").map((line) => {
     const scaled = line.match(/^rgb\(0 0 0 \/ calc\(var\(--top-chrome-dim\) \* ([\d.]+)\)\) (.+)$/);
-    if (scaled) return { strength: Number(scaled[1]), at: featherOffset(scaled[2]) };
+    if (scaled) return { strength: Number(scaled[1]), at: veilOffset(scaled[2]) };
     const full = line.match(/^rgb\(0 0 0 \/ var\(--top-chrome-dim\)\) (.+)$/);
-    if (full) return { strength: 1, at: featherOffset(full[1]) };
+    if (full) return { strength: 1, at: veilOffset(full[1]) };
     const clear = line.match(/^rgb\(0 0 0 \/ 0\) (.+)$/);
-    if (clear) return { strength: 0, at: featherOffset(clear[1]) };
-    // Fractional box positions (the old 76% / 90% / 100%) land here.
-    const other = line.match(/^rgb\(0 0 0 \/ calc\(var\(--top-chrome-dim\) \* ([\d.]+)\)\)|^rgb\(0 0 0 \/ var\(--top-chrome-dim\)\)/);
-    return { strength: other?.[1] ? Number(other[1]) : 1, at: Number.NaN };
+    if (clear) return { strength: 0, at: veilOffset(clear[1]) };
+    return { strength: Number.NaN, at: Number.NaN };
   });
 }
 
 function matteStops(block: string): Stop[] {
   return stopLines(block, "--top-veil-matte-color").map((line) => {
     const mixed = line.match(/^color-mix\(in srgb, var\(--top-veil-matte-color\) (\d+)%, transparent\) (.+)$/);
-    if (mixed) return { strength: Number(mixed[1]) / 100, at: featherOffset(mixed[2]) };
+    if (mixed) return { strength: Number(mixed[1]) / 100, at: veilOffset(mixed[2]) };
     const full = line.match(/^var\(--top-veil-matte-color\) (.+)$/);
-    if (full) return { strength: 1, at: featherOffset(full[1]) };
+    if (full) return { strength: 1, at: veilOffset(full[1]) };
     const clear = line.match(/^transparent (.+)$/);
-    if (clear) return { strength: 0, at: featherOffset(clear[1]) };
+    if (clear) return { strength: 0, at: veilOffset(clear[1]) };
     return { strength: Number.NaN, at: Number.NaN };
   });
 }
 
-function expectEasedTail(stops: Stop[], layer: string) {
-  // Full strength holds down to the chrome bottom, never a percentage of the box.
-  const hold = stops.find((s) => s.at === 0);
-  expect(hold?.strength, `${layer}: full strength must reach the chrome bottom`).toBe(1);
-  const tail = stops.filter((s) => !(s.at < 0));
-  expect(tail.every((s) => Number.isFinite(s.at)), `${layer}: every tail stop is anchored to the chrome bottom`).toBe(true);
-  // At least 8 eased steps after the chrome bottom, ending fully clear at the feather.
-  expect(tail.length, `${layer}: tail stops`).toBeGreaterThanOrEqual(9);
-  expect(tail.at(-1)).toEqual({ strength: 0, at: 1 });
-  for (let i = 1; i < tail.length; i += 1) {
-    const drop = tail[i - 1].strength - tail[i].strength;
-    const span = tail[i].at - tail[i - 1].at;
-    expect(drop, `${layer}: the tail never brightens`).toBeGreaterThanOrEqual(0);
-    // No step drops more than 20% of full strength, and none within less than
-    // an eighth of the feather (>= 4px at the 32px minimum feather).
-    expect(drop, `${layer}: step ${i} drops ${drop}`).toBeLessThanOrEqual(0.2);
-    expect(span, `${layer}: step ${i} spans ${span} of the feather`).toBeGreaterThanOrEqual(0.125 - 1e-9);
+function expectExponentialDissolve(stops: Stop[], layer: string, minStops: number) {
+  expect(stops.length, `${layer}: stop count`).toBeGreaterThanOrEqual(minStops);
+  expect(stops.every((s) => Number.isFinite(s.at) && Number.isFinite(s.strength)), `${layer}: valid stops`).toBe(true);
+  expect(stops[0]).toEqual({ strength: 1, at: 0 });
+  expect(stops.at(-1)).toEqual({ strength: 0, at: 1 });
+  // Zero flat plateau: second stop already starts decaying (eliminates Mach-band shelf).
+  expect(stops[1]!.strength, `${layer}: must start decaying immediately with no flat plateau`).toBeLessThan(1);
+  for (let i = 1; i < stops.length; i += 1) {
+    const drop = stops[i - 1]!.strength - stops[i]!.strength;
+    const span = stops[i]!.at - stops[i - 1]!.at;
+    expect(drop, `${layer}: monotonic decay at step ${i}`).toBeGreaterThan(0);
+    expect(span, `${layer}: strictly increasing stop position at step ${i}`).toBeGreaterThanOrEqual(0.1 - 1e-9);
+    expect(drop, `${layer}: no abrupt cliff drop at step ${i}`).toBeLessThanOrEqual(0.28);
   }
-  // Eased, not linear: the first and last steps are gentler than the steepest.
-  const drops = tail.slice(1).map((s, i) => tail[i].strength - s.strength);
-  expect(drops[0]).toBeLessThan(Math.max(...drops));
-  expect(drops.at(-1)!).toBeLessThan(Math.max(...drops));
+  // Smooth bottom landing: final step drop is gentler than peak mid-curve drop.
+  const drops = stops.slice(1).map((s, i) => stops[i]!.strength - s.strength);
+  expect(drops.at(-1)!, `${layer}: bottom edge eases smoothly to 0`).toBeLessThan(Math.max(...drops));
 }
 
 describe("Top dim over scrolled content (app top bar and Agent Chat)", () => {
@@ -114,36 +103,36 @@ describe("Top dim over scrolled content (app top bar and Agent Chat)", () => {
     expect(styles).not.toContain("--chat-header-matte");
   });
 
-  it("holds the approved matte dim under the chrome, with no solid band, blur or mask", () => {
+  it("holds the approved Option A exponential canvas dissolve, with no blur or mask", () => {
     const shared = sharedDim();
-    expect(styles).toContain("--top-veil-dim: 0.16;");
-    expect(styles).toContain("--top-veil-dim-dark: 0.38;");
-    expect(styles).toContain("--top-veil-matte: 50%;");
-    expect(styles).toContain("--top-veil-matte-dark: 40%;");
+    expect(styles).toContain("--top-veil-dim: 0.11;");
+    expect(styles).toContain("--top-veil-dim-dark: 0.42;");
+    expect(styles).toContain("--top-veil-matte: 92%;");
+    expect(styles).toContain("--top-veil-matte-dark: 94%;");
     expect(styles).not.toContain("--top-veil-blur");
     expect(shared).not.toContain("backdrop-filter");
     expect(shared).not.toContain("mask-image");
     expect(shared).toContain("opacity: var(--infinity-shell-top-edge, 0);");
     expect(shared).toContain("transition: opacity 180ms");
     expect(rule(`.dark ${TOP_BAR_DIM},\n.dark ${CHAT_DIM}`)).toContain(
-      "--top-chrome-dim: var(--top-veil-dim-dark, 0.38);",
+      "--top-chrome-dim: var(--top-veil-dim-dark, 0.42);",
     );
   });
 
-  it("eases out over a feather past the chrome bottom instead of a flat-then-cliff edge", () => {
+  it("decays exponentially from y=0 to 100% with no flat plateau or sharp bottom shelf", () => {
     const shared = sharedDim();
-    expectEasedTail(dimStops(shared), "dim");
-    expectEasedTail(matteStops(shared), "matte");
+    expectExponentialDissolve(dimStops(shared), "dim", 7);
+    expectExponentialDissolve(matteStops(shared), "matte", 9);
   });
 
-  it("sizes the feather from the chrome, 32 to 40px", () => {
+  it("sizes the extended feather from the chrome, 52 to 72px", () => {
     const shared = sharedDim();
     expect(shared).toContain("height: calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather));");
     expect(shared).toMatch(
-      /--top-veil-feather: clamp\(\s*var\(--top-veil-feather-min, 32px\),\s*calc\(var\(--top-veil-chrome-bottom\) \* 0\.35\),\s*var\(--top-veil-feather-max, 40px\)\s*\);/,
+      /--top-veil-feather: clamp\(\s*var\(--top-veil-feather-min, 52px\),\s*calc\(var\(--top-veil-chrome-bottom\) \* 0\.85\),\s*var\(--top-veil-feather-max, 72px\)\s*\);/,
     );
-    expect(styles).toContain("--top-veil-feather-min: 32px;");
-    expect(styles).toContain("--top-veil-feather-max: 40px;");
+    expect(styles).toContain("--top-veil-feather-min: 52px;");
+    expect(styles).toContain("--top-veil-feather-max: 72px;");
   });
 
   it("ends the app top bar dim at the measured chrome bottom, route extensions included", () => {

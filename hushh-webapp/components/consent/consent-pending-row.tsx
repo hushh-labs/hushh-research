@@ -9,7 +9,7 @@
  * an item opened the sheet; the sheet already decides the whole request, so
  * the expansion was a detour.
  *
- * A request that can be decided inline carries Don't allow (✗) and Allow (✓)
+ * A request that can be decided inline carries Decline (✗) and Allow (✓)
  * on the row itself. They sit beside the row's button, never inside it, so a
  * tap on either one never opens the sheet.
  */
@@ -30,7 +30,7 @@ import {
   consentEntryInformationLabel,
   consentInformationLabel,
 } from "@/lib/consent/consent-owner-copy";
-import { SEMANTIC_ROLE_CLASSES } from "@/lib/morphy-ux/tokens/semantic-roles";
+import { SEMANTIC_ROLE_CLASSES } from "@hushh/morphy/tokens/semantic-roles";
 import type { ConsentCenterEntry } from "@/lib/services/consent-center-service";
 import { cn } from "@/lib/utils";
 
@@ -145,7 +145,7 @@ export function ConsentRowDecisionButtons({
         type="button"
         size="icon-touch"
         variant="secondary"
-        aria-label="Don't allow"
+        aria-label="Decline"
         disabled={decision.disabled}
         onClick={(event) => {
           event.stopPropagation();

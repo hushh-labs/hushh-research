@@ -23,6 +23,7 @@ _OWNER_MESSAGES = {
     "calendar_reauthorization_required": "Google Calendar needs authorization before this booking link can be saved.",
     "booking_conflict": "The booking settings or Calendar access changed. Review them and try again.",
     "booking_unavailable": "This booking review or record expired. Open Booking Links and try again.",
+    "booking_revoked": "This booking link has been revoked.",
     "booking_too_large": "Shorten the booking details and try again.",
 }
 
@@ -66,6 +67,12 @@ async def safe(call, *, owner_action: str | None = None):
             detail = {"code": exc.reason_code, "message": message}
             return JSONResponse({"detail": detail}, status_code=code, headers=headers)
         if exc.reason_code == "calendar_booking_confirmation_pending":
+            return JSONResponse(
+                {"detail": {"code": exc.reason_code, "message": str(exc)}},
+                status_code=code,
+                headers=headers,
+            )
+        if exc.reason_code == "booking_revoked":
             return JSONResponse(
                 {"detail": {"code": exc.reason_code, "message": str(exc)}},
                 status_code=code,

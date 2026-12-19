@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { AppPageContentRegion } from "@/components/app-ui/app-page-shell";
 import { PageHeader } from "@/components/app-ui/page-sections";
 import { AccordionItem, AccordionTrigger, AccordionContent } from "@/components/ui/accordion";
-import { Card, CardHeader, CardTitle, CardContent } from "@/lib/morphy-ux/card";
+import { Card, CardHeader, CardTitle, CardContent } from "@hushh/morphy/ui/card";
 import financeStyles from "@/components/finance/shared/finance-workspace.module.css";
 import { cn } from "@/lib/utils";
 

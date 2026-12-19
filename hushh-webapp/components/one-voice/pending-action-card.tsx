@@ -27,11 +27,11 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import {
   roleClasses,
   type SemanticRole,
-} from "@/lib/morphy-ux/tokens/semantic-roles";
+} from "@hushh/morphy/tokens/semantic-roles";
 import {
   NAME_EDITABLE_TOOLS,
   NAME_EDIT_MAX_CHARS,

@@ -4,7 +4,7 @@ const mocks = vi.hoisted(() => ({ state: vi.fn(), recipients: vi.fn(), receipts:
 vi.mock("@/lib/services/wallet-card-access-service", () => ({ WalletCardAccessService: { state: mocks.state, revoke: mocks.revoke, recipients: mocks.recipients, share: mocks.share }, CardAccessUnavailableError: class extends Error {} }));
 vi.mock("@/lib/services/wallet-service", () => ({ WalletService: { listCardShareReceipts: mocks.receipts } }));
 vi.mock("@/lib/services/wallet-card-share-service", async original => ({ ...await original<typeof import("@/lib/services/wallet-card-share-service")>(), prepareTemporaryCardShares: mocks.encrypt }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("@/components/profile/profile-pane-icons", () => ({ ProfilePaneAccountIcon: () => <span data-testid="person-icon" />, ProfilePaneInviteIcon: () => <span />, ProfilePaneSecurityIcon: () => <span />, ProfilePaneCardIcon: () => <span /> }));
 vi.mock("@/components/profile/settings-ui", () => ({
  SettingsPresentationProvider: ({ children }: any) => children,

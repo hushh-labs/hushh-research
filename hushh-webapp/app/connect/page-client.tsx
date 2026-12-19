@@ -1,7 +1,7 @@
 "use client";
 
 import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision";
-import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
+import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import { isNetworkOnline } from "@/lib/runtime/network-status";
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy";
 import { NativeConnectWorkspace, type NativeConnectModel, type NativeConnectPerson } from "@/components/connect/native-connect-workspace";
@@ -147,7 +147,7 @@ import { subscribeToConnectionGraphChanges } from "@/lib/connections/connection-
 import { usePeriodicTask } from "@/lib/perf/use-periodic-task";
 import { useOutgoingRequestResolutionWatch } from "@/lib/connections/use-outgoing-request-resolution-watch";
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { FlowActionGroup } from "@/components/app-ui/flow-actions";
 import {
   ConnectionsService,
@@ -162,8 +162,8 @@ import {
 import { relationshipCta } from "@/lib/connections/relationship-label";
 import { connectPersonName } from "@/lib/connections/person-label";
 import { connectUnifiedTabs, TOP_SHELL_TAB_REGISTRY } from "@/lib/navigation/top-shell-tabs";
-import { SwipeViews } from "@/lib/morphy-ux/ui/swipe-views";
-import { beginRouteTransition } from "@/lib/morphy-ux/hooks/use-route-transition";
+import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
+import { beginRouteTransition } from "@hushh/morphy/ui/hooks/use-route-transition";
 import {
   VOICE_CONFIRM_DATA_KEY,
   VOICE_DISAMBIGUATION_DATA_KEY,
@@ -3573,6 +3573,10 @@ export default function ConnectPageClient() {
                             density="compact"
                           />
                         )}
+                        {/* Explore the network is offered here as well as in Find people,
+                            so a person with connections reaches discovery without
+                            switching views first. */}
+                        {sortedConnections.length > 0 ? exploreNetworkAction : null}
                         {sortedConnections.length === 0 &&
                         (!connectionsLoaded || connectionSearch.loading) ? (
                           <div role="status" aria-label="Loading connections">

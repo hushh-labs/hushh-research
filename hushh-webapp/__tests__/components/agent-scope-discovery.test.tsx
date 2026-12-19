@@ -26,8 +26,8 @@ vi.mock("@/lib/services/one-kyc-client-zk-service", () => ({ OneKycClientZkServi
   readStoredConnector: mocks.readStoredConnector,
   decryptScopedExport: mocks.decryptScopedExport,
 } }));
-vi.mock("@/lib/morphy-ux/button", () => ({ Button: ({ children, ...props }: { children: ReactNode }) => <button {...props}>{children}</button> }));
-vi.mock("@/lib/morphy-ux/ui/surface-primitives", () => ({
+vi.mock("@hushh/morphy/ui/button", () => ({ Button: ({ children, ...props }: { children: ReactNode }) => <button {...props}>{children}</button> }));
+vi.mock("@hushh/morphy/ui/surface-primitives", () => ({
   SectionCard: ({ children, title }: { children: ReactNode; title: string }) => <section><h4>{title}</h4>{children}</section>,
   StatusPill: ({ children }: { children: ReactNode }) => <span>{children}</span>,
 }));

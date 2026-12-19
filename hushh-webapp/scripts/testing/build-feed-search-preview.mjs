@@ -20,7 +20,7 @@ export async function buildFeedSearchPreview(outDir, beforeSource) {
     "components/direct-messages/direct-message-link.tsx":"DirectMessageLink",
   };
   const scanner=new Scanner({}), candidates=new Set();
-  await build({configFile:false,logLevel:"error",oxc:{jsx:{runtime:"automatic"}},resolve:{alias:[{find:"@",replacement:root}]},define:{"process.env.NODE_ENV":JSON.stringify("production"),"process.env":"{}"},plugins:[{
+  await build({configFile:false,logLevel:"error",oxc:{jsx:{runtime:"automatic"}},resolve:{alias:[{ find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, {find:"@",replacement:root}]},define:{"process.env.NODE_ENV":JSON.stringify("production"),"process.env":"{}"},plugins:[{
     name:"feed-preview-provider-boundaries",enforce:"pre",
     load(id){const clean=id.split("?")[0], relative=path.relative(root,clean).split(path.sep).join("/");
       if(beforeSource&&relative==="components/feed/feed-activity-search.tsx")return fs.readFileSync(beforeSource,"utf8");

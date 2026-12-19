@@ -6,7 +6,7 @@ import { Loader2 } from "@/components/icons";
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
 import { cn } from "@/lib/utils";
 import type { PersonProfilePreviewIdentity } from "@/lib/connections/person-profile-preview";
-import { roleClasses } from "@/lib/morphy-ux/tokens/semantic-roles";
+import { roleClasses } from "@hushh/morphy/tokens/semantic-roles";
 
 /**
  * Shared row furniture for the SMS contact picker.

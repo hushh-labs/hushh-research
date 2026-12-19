@@ -52,7 +52,7 @@ export async function buildWalletWorkspaceFixture(root: string) {
             find,
             replacement: path.join(root, "e2e/fixtures/wallet-workspace-boundaries.tsx"),
           })),
-          { find: "@", replacement: root },
+          { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
         ],
       },
       define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },

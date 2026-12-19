@@ -83,7 +83,7 @@ test.beforeAll(async () => {
       },
     ],
     resolve: {
-      alias: [{ find: "@", replacement: root }],
+      alias: [{ find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root }],
     },
     define: {
       "process.env.NODE_ENV": JSON.stringify("production"),

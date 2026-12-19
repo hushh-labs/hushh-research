@@ -68,7 +68,7 @@ vi.mock("@/lib/answers/answer-delivery-sweep", () => ({
 vi.mock("@/components/consent/answer-request-review", () => ({
   AnswerRequestReview: () => <p>Owner review</p>,
 }));
-vi.mock("@/lib/morphy-ux/button", () => ({
+vi.mock("@hushh/morphy/ui/button", () => ({
   Button: ({
     children,
     disabled,

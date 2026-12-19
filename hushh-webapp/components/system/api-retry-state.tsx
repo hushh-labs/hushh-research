@@ -2,7 +2,7 @@
 
 import { AlertTriangle, RefreshCcw } from "@/components/icons";
 
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 
 type ApiRetryStateProps = {
   title?: string;

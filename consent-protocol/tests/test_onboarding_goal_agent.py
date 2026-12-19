@@ -1,3 +1,4 @@
+import pytest
 from pydantic_core import PydanticUndefined
 
 from hushh_mcp.agents.onboarding.agent import (
@@ -6,6 +7,17 @@ from hushh_mcp.agents.onboarding.agent import (
     resolve_onboarding_goal,
 )
 from hushh_mcp.services.action_gateway import AVAILABLE_ACTION_IDS_CAP
+
+
+@pytest.fixture
+def local_crm_enabled(monkeypatch):
+    """Full-catalog cases run where the paused CRM product is admitted (03405e7524).
+
+    Hosted runtimes withhold connected-systems; see
+    test_hosted_setup_progress_and_actions_do_not_disclose_crm.
+    """
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("HUSHH_LOCAL_CRM_ENABLED", "true")
 
 
 def test_available_action_ids_bound_matches_the_frontend_publisher():
@@ -183,6 +195,7 @@ def test_capability_skip_is_admitted_only_when_the_visible_skip_action_is_publis
     assert goal.resolves_root is False
 
 
+@pytest.mark.usefixtures("local_crm_enabled")
 def test_static_capability_terminal_actions_are_admitted_only_when_visible() -> None:
     terminal_actions = [
         "setup.finish_location",
@@ -277,6 +290,7 @@ def test_stale_capability_does_not_override_the_setup_hub_phase() -> None:
     assert goal.permitted_action_ids == ["setup.open_finance"]
 
 
+@pytest.mark.usefixtures("local_crm_enabled")
 def test_setup_hub_admits_every_catalog_action() -> None:
     actions = [
         "setup.open_gmail",
@@ -333,6 +347,7 @@ def test_wrong_screen_intelligence_assessment_fails_closed() -> None:
     assert goal.reason_code == "action_not_available_on_screen"
 
 
+@pytest.mark.usefixtures("local_crm_enabled")
 def test_setup_progress_is_partitioned_in_authored_order() -> None:
     goal = resolve_onboarding_goal(
         OnboardingJourneyContext(

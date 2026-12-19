@@ -8,8 +8,8 @@ import { observeServerDate, resetServerClock } from "@/lib/agent/server-clock";
 vi.mock("@/lib/services/external-connector-service", () => ({ ExternalConnectorService: {
   reviewMcpCall: vi.fn(), confirmMcpCall: vi.fn(),
 } }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: { promise: vi.fn() } }));
-vi.mock("@/lib/morphy-ux/button", () => ({ Button: ({ children, variant: _v, effect: _e, ...props }: any) => <button {...props}>{children}</button> }));
+vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: { promise: vi.fn() } }));
+vi.mock("@hushh/morphy/ui/button", () => ({ Button: ({ children, variant: _v, effect: _e, ...props }: any) => <button {...props}>{children}</button> }));
 vi.mock("@/components/app-ui/surfaces", () => ({
   SurfaceCard: ({ children, ...props }: any) => <section {...props}>{children}</section>,
   SurfaceCardHeader: ({ children }: any) => <header>{children}</header>,

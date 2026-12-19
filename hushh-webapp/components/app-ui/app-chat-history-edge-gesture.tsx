@@ -10,8 +10,8 @@ import {
   runCompositorSpring,
   SPRING_PRESETS,
   type SpringDriverHandle,
-} from "@/lib/motion/closed-form-spring";
-import { afterNextPaint, createFrameWriter, softCeiling, trackedDistance } from "@/lib/motion/gesture-frame";
+} from "@hushh/morphy/physics/closed-form-spring";
+import { afterNextPaint, createFrameWriter, softCeiling, trackedDistance } from "@hushh/morphy/physics/gesture-frame";
 import { renderedDrawerOffset } from "./drawer-motion";
 
 const EDGE_BACK_LANE = 28;

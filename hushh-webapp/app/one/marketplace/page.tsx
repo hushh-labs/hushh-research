@@ -13,15 +13,15 @@ import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extensio
 import { PkmSectionPreview } from "@/components/profile/pkm-section-preview";
 import { PkmSettingsShell } from "@/components/profile/pkm-settings-shell";
 import { SegmentedTabs } from "@/components/profile/settings-ui";
-import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
-import { SwipeViews } from "@/lib/morphy-ux/ui/swipe-views";
+import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
+import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import {
   buildPkmSectionPreviewPresentation,
   type PkmSectionPreviewPresentation,
 } from "@/lib/profile/pkm-section-preview";
 import { openMarketplaceDeliveryPresentations } from "@/lib/one-marketplace/delivery";
 import { useAuth } from "@/hooks/use-auth";
-import { Button } from "@/lib/morphy-ux/morphy";
+import { Button } from "@hushh/morphy/ui/morphy";
 import { useVault } from "@/lib/vault/vault-context";
 import {
   PersonalKnowledgeModelService,

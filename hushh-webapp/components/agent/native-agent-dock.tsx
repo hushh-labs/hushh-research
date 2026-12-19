@@ -14,7 +14,7 @@ import { nativeDrawerIsolation, observeNativeDrawerIsolation } from "@/lib/capac
 import { isSessionChromeSuppressed, useSessionChromeSuppressed } from "@/lib/auth/use-session-chrome-suppression";
 import { activeAgentDockSeat, useAgentDockState } from "./agent-dock";
 import { useNativeDockPorts } from "./native-dock-port";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { setNativeBaseAperture, removeNativeBaseAperture } from "@/lib/capacitor/native-base-apertures";
 import { nativePresentationAdmission, syncNativePresentationRegions, setNativeDockPresentationFrame, useNativePresentationRegionRevision } from "@/lib/capacitor/native-presentation-regions";
 

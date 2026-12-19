@@ -44,9 +44,10 @@ from hushh_mcp.operons.finance.llm import (
 
 
 class TestStreamConcurrencyLimit:
-    def test_default_returns_2(self, monkeypatch):
+    # e3b3d46309 raised the default stream concurrency from 2 to 4.
+    def test_default_returns_4(self, monkeypatch):
         monkeypatch.delenv("KAI_GEMINI_STREAM_CONCURRENCY", raising=False)
-        assert _stream_concurrency_limit() == 2
+        assert _stream_concurrency_limit() == 4
 
     def test_valid_env_var_used(self, monkeypatch):
         monkeypatch.setenv("KAI_GEMINI_STREAM_CONCURRENCY", "5")
@@ -60,13 +61,13 @@ class TestStreamConcurrencyLimit:
         monkeypatch.setenv("KAI_GEMINI_STREAM_CONCURRENCY", "-3")
         assert _stream_concurrency_limit() == 1
 
-    def test_non_integer_defaults_to_2(self, monkeypatch):
+    def test_non_integer_defaults_to_4(self, monkeypatch):
         monkeypatch.setenv("KAI_GEMINI_STREAM_CONCURRENCY", "abc")
-        assert _stream_concurrency_limit() == 2
+        assert _stream_concurrency_limit() == 4
 
-    def test_empty_string_defaults_to_2(self, monkeypatch):
+    def test_empty_string_defaults_to_4(self, monkeypatch):
         monkeypatch.setenv("KAI_GEMINI_STREAM_CONCURRENCY", "")
-        assert _stream_concurrency_limit() == 2
+        assert _stream_concurrency_limit() == 4
 
     def test_whitespace_trimmed(self, monkeypatch):
         monkeypatch.setenv("KAI_GEMINI_STREAM_CONCURRENCY", "  10  ")

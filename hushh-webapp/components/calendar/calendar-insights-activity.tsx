@@ -19,9 +19,10 @@ import { shiftDate } from "@/lib/calendar/calendar-schedule-model";
 import type { FollowupTask, ScheduleTaskActions } from "@/lib/calendar/use-schedule-tasks";
 import { CalendarFollowupsService } from "@/lib/services/calendar-followups-service";
 import { readCalendarActivity, saveCalendarOutcome } from "@/lib/services/calendar-insights-activity-service";
+import { activityPageKey, readActivityPage, rememberedActivityPage, type ActivityPage } from "@/lib/calendar/calendar-warm-reads";
 import type { GoogleCalendarAccount } from "@/lib/services/google-calendar-service";
 import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
-import { CalendarInsightsView, PAST_PREVIEW, type NextStep } from "./calendar-insights-view";
+import { CalendarInsightsView, PAST_PAGE, PAST_PREVIEW, type NextStep, type PastPaging } from "./calendar-insights-view";
 import { FollowupsSheet, LibrarySheet, MeetingSheet, WeekSheet } from "./calendar-insights-sheets";
 import { useMeetingFileIndex } from "./use-meeting-file-index";
 import palette from "./calendar-insights-palette.module.css";
@@ -45,6 +46,13 @@ type Sheet =
   | { kind: "meeting"; key: string; focus: "notes" | "recording" | null; from: "notes" | "recordings" | null };
 
 const emptyState: State = {};
+/** How long a partial first read waits before its one quiet second try. */
+const QUIET_RETRY_MS = 400;
+/** One page of activity as the slice the Insights page keeps for an account and mode. */
+const sliceOf = (value: ActivityPage): ReadSlice => ({
+  events: value.events, complete: value.complete, memoryComplete: value.memory_complete !== false,
+  next: value.next_offset, loaded: true, updateRequired: value.schedule_only === true,
+});
 const label = (item: Pick<Account, "google_email">) => item.google_email || "Google Calendar";
 const dueWords = (due: string | null, today: string) => !due ? "" : due === today ? "Due today" : due === shiftDate(today, 1) ? "Due tomorrow"
   : due < today ? "Overdue" : `Due ${new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(`${due}T12:00:00Z`))}`;
@@ -88,9 +96,26 @@ export function CalendarInsightsActivity({
   const [reload, setReload] = useState(0);
   const [historyBusy, setHistoryBusy] = useState(false);
   const [mail, setMail] = useState<{ key: string; connected: boolean }>({ key: "", connected: false });
-  const data = result.key === identity ? result.data : emptyState;
+  // The first page of each account's activity and history is remembered (and warmed in the background), so
+  // opening Insights again, or for the first time after Schedule, shows what was read a moment ago while the
+  // read below re-checks it. Only an account never read yet shows the loading state.
+  const pageKey = (account: Account, mode: ReadMode) => activityPageKey({
+    userId, accountId: account.account_id, mode, today, zone, ownerGeneration: authOwner?.generation, epoch, grant: [account.grant_generation, account.provider_subject_sha256],
+  });
+  const pageKeyOf = useRef(pageKey); pageKeyOf.current = pageKey;
+  const remembered = useMemo<State>(() => {
+    if (result.key === identity) return emptyState;
+    const state: State = {};
+    for (const account of accountList) for (const mode of readModes) {
+      const page = rememberedActivityPage(pageKeyOf.current(account, mode));
+      if (page && account.connected) state[account.account_id] = { ...state[account.account_id], [mode]: sliceOf(page) };
+    }
+    return state;
+  }, [result.key, identity, accountList]);
+  const rememberedRef = useRef(remembered); rememberedRef.current = remembered;
+  const data = result.key === identity ? result.data : remembered;
   const read = useRef<AbortController | null>(null);
-  const retryRead = useRef<((account: Account, modes: readonly ReadMode[]) => void) | null>(null);
+  const retryRead = useRef<((account: Account, modes: readonly ReadMode[], deliberate?: boolean) => void) | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -99,21 +124,18 @@ export function CalendarInsightsActivity({
     const isCurrent = () => !controller.signal.aborted && current.current === identity &&
       isVaultSessionEpochCurrent(epoch) && (!owner || isValidatedAuthSessionOwnerCurrent(owner));
     const inFlight = new Set<string>();
-    async function load(account: Account, mode: ReadMode) {
+    async function load(account: Account, mode: ReadMode, quietRetry = true) {
       const accountId = account.account_id;
       const key = JSON.stringify([accountId, mode]);
       if (!isCurrent() || inFlight.has(key)) return;
       inFlight.add(key);
       let slice = failedRead;
       try {
-        const value = await readCalendarActivity({
-          accountId, accountEmail: account.google_email, today, timeZone: zone,
-          getIdToken: inputs.current.getIdToken, signal: controller.signal, mode,
+        const value = await readActivityPage({
+          key: pageKeyOf.current(account, mode), accountId, accountEmail: account.google_email, today, zone, mode,
+          getIdToken: inputs.current.getIdToken, signal: controller.signal,
         });
-        slice = {
-          events: value.events, complete: value.complete, memoryComplete: value.memory_complete !== false,
-          next: value.next_offset, loaded: true, updateRequired: value.schedule_only === true,
-        };
+        slice = sliceOf(value);
       } catch (error) {
         if (error instanceof GoogleCalendarError && error.reasonCode === "calendar_insights_update_required") {
           slice = { ...failedRead, updateRequired: true };
@@ -122,13 +144,20 @@ export function CalendarInsightsActivity({
         inFlight.delete(key);
       }
       if (!isCurrent()) return;
+      // A first read that came back partial is usually a momentary Google hiccup. Try once more, quietly, before
+      // the page says anything: the warning is for a read that failed twice, not for one that took a second go.
+      if (quietRetry && needsRetry(slice) && !slice.updateRequired) {
+        await new Promise(resolve => setTimeout(resolve, QUIET_RETRY_MS));
+        return load(account, mode, false);
+      }
       setResult(previous => {
-        const old = previous.key === identity ? previous.data : emptyState;
+        const old = previous.key === identity ? previous.data : rememberedRef.current;
         return { key: identity, data: { ...old, [accountId]: { ...old[accountId], [mode]: slice } } };
       });
     }
-    retryRead.current = (account, modes) => {
-      if (account.connected) modes.forEach(mode => { void load(account, mode); });
+    // The Retry button is the owner asking again: it reads once, and says so if that fails too.
+    retryRead.current = (account, modes, deliberate = false) => {
+      if (account.connected) modes.forEach(mode => { void load(account, mode, !deliberate); });
     };
     for (const account of inputs.current.accountList) retryRead.current(account, readModes);
     return () => { retryRead.current = null; controller.abort(); };
@@ -160,7 +189,14 @@ export function CalendarInsightsActivity({
   const rows = useMemo(() => buildPastRows([...activityEvents, ...historyEvents], { now, zone, files: fileIndex.files, actions }), [activityEvents, historyEvents, now, zone, fileIndex.files, actions]);
   const filtered = useMemo(() => filterRows(rows, query, zone), [rows, query, zone]);
   const showAll = expanded || query.trim() !== "";
-  const visible = useMemo(() => showAll ? filtered : filtered.slice(0, PAST_PREVIEW), [showAll, filtered]);
+  // The open list is read ten meetings at a time; a new search or a closed list always starts on page one.
+  const [pageState, setPageState] = useState({ key: "", page: 1 });
+  const pageScope = `${identity}|${query.trim()}|${expanded}`;
+  const pages = Math.max(1, Math.ceil(filtered.length / PAST_PAGE));
+  const page = Math.min(pageState.key === pageScope ? pageState.page : 1, pages);
+  const visible = useMemo(() => showAll ? filtered.slice((page - 1) * PAST_PAGE, page * PAST_PAGE) : filtered.slice(0, PAST_PREVIEW), [showAll, filtered, page]);
+  const paging: PastPaging | null = showAll && pages > 1 ? { page, pages, from: (page - 1) * PAST_PAGE + 1, to: Math.min(page * PAST_PAGE, filtered.length) } : null;
+  const goToPage = (next: number) => setPageState({ key: pageScope, page: Math.min(Math.max(next, 1), pages) });
   const groups = useMemo(() => groupByDay(visible, today), [visible, today]);
   const notesEntries = useMemo(() => libraryEntries(rows, "notes"), [rows]);
   const recordingEntries = useMemo(() => libraryEntries(rows, "recording"), [rows]);
@@ -171,6 +207,8 @@ export function CalendarInsightsActivity({
   const open = useMemo(() => actions.filter(action => !action.done)
     .sort((a, b) => (a.due ?? "9999").localeCompare(b.due ?? "9999") || b.meetingDate.localeCompare(a.meetingDate)), [actions]);
   const titles = useMemo(() => new Map(rows.flatMap(row => row.actions.map(action => [action.id, row.event.title] as const))), [rows]);
+  // Steps due today count with those already past due: both are waiting on the owner now.
+  const dueToday = open.filter(action => action.due !== null && action.due <= today).length;
   const top = open[0];
   const next: NextStep | null = top ? { id: top.id, title: top.title, detail: [titles.get(top.id), dueWords(top.due, today)].filter(Boolean).join(" · ") || "Follow-up" } : null;
 
@@ -302,17 +340,17 @@ export function CalendarInsightsActivity({
           ? <>could only be checked in part. Limited coverage for {missing.join(", ")}.{updateRequired ? " More details need a private agent update." : ""}</>
           : "needs you to sign in again."}</span>
         <CalendarCompactAction onClick={() => failure.connected
-          ? retryRead.current?.(failure, modes) : onReconnect?.(failure.account_id)}>Retry</CalendarCompactAction>
+          ? retryRead.current?.(failure, modes, true) : onReconnect?.(failure.account_id)}>Retry</CalendarCompactAction>
       </div>;
     })}
     {message && <p className={styles.feedback} role="status">{message}</p>}
   </>;
 
   return <>
-    <CalendarInsightsView zone={zone} next={next} nextBusy={busy === top?.id} followupsChecking={!followupsSettled} openCount={open.length}
+    <CalendarInsightsView zone={zone} next={next} nextBusy={busy === top?.id} followupsChecking={!followupsSettled} openCount={open.length} dueToday={dueToday}
       notesCount={rowsWith(rows, "notes").length} recordingsCount={rowsWith(rows, "recording").length} filesChecking={fileIndex.state === "loading"}
       week={week} groups={groups} shown={visible.length} total={filtered.length} query={query} expanded={expanded}
-      historyChecking={historyLoading} canLoadEarlier={hasOlder} earlierBusy={historyBusy}
+      historyChecking={historyLoading} canLoadEarlier={hasOlder} earlierBusy={historyBusy} paging={paging} onPage={goToPage}
       emptyText={!historyComplete && !historyLoading ? "Some meeting history could not be checked." : query ? "No meetings match that search." : "No past meetings in this window."}
       onQuery={setQuery} onToggleAll={() => setExpanded(value => !value)} onLoadEarlier={() => void loadEarlier()}
       onViewRequest={viewRequest} onMarkDone={id => void markDone(id)} onOpenFollowups={() => setSheet({ kind: "followups" })}

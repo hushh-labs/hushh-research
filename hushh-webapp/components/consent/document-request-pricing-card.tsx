@@ -8,7 +8,7 @@ import { ProfileAccountPriceIcon, ProfileAccountWalletIcon } from "@/components/
 import { FormLabel, HelperText } from "@/components/app-ui/typography";
 import { Input } from "@/components/ui/input";
 import { formatDocumentRequestPrice } from "@/lib/consent/document-request-price";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 
 /** Future-request default; an existing quote keeps its agreed price. */
 export function DocumentRequestPricingCard({ onSaved, model }: {

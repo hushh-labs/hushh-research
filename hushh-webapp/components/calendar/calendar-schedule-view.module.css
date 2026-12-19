@@ -103,6 +103,12 @@
 .openStrip .date[aria-current="date"]:not([aria-pressed="true"]) .weekday { color: #0071e3; }
 :global(.dark) .openStrip .week .date[aria-pressed="true"] .number { background: #2f8ff0; color: #fff; }
 :global(.dark) .openStrip .date[aria-current="date"]:not([aria-pressed="true"]) .number { outline-color: #5aa6f4; color: #8ac1ff; }
+/* Inside the hero banner the strip sits on mint: forest ink (the banner re-points --s-ink and --s-muted), a 12px selected tile. */
+/* The sideways strip is wider than the page by design; it must not widen the banner, so it asks for no width of its own and fills the banner. */
+.bannerStrip { margin-top: 0; width: 0; min-width: 100%; }
+.bannerStrip .number { border-radius: 12px; }
+.bannerStrip .date[aria-current="date"]:not([aria-pressed="true"]) .number { outline-color: #0071e3; }
+.bannerStrip .week .date[aria-pressed="true"] .weekday { color: var(--s-ink); }
 .week, .month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); align-items: center; margin: 0; text-align: center; }
 .week { padding: 6px; }
 .month { padding: 10px 4px; }

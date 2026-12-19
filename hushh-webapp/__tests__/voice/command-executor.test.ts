@@ -5,7 +5,7 @@ import { buildKaiImportRoute, buildKaiMarketRoute } from "@/lib/navigation/route
 const toastInfoMock = vi.fn();
 const toastErrorMock = vi.fn();
 
-vi.mock("@/lib/morphy-ux/morphy", () => ({
+vi.mock("@hushh/morphy/ui/morphy", () => ({
   morphyToast: {
     info: (...args: unknown[]) => toastInfoMock(...args),
     error: (...args: unknown[]) => toastErrorMock(...args),
