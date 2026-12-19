@@ -52,7 +52,7 @@ case "${PROJECT_ID}" in
     ;;
   hushh-pda)
     DEPLOY_ENV="production"
-    DEFAULT_SANDBOX_MEMORY="4Gi"
+    DEFAULT_SANDBOX_MEMORY="6Gi"
     DEFAULT_SANDBOX_SPOT="false"
     DEFAULT_CLUSTER="hussh-one-sandbox-prod"
     DEFAULT_EDGE_SA="hussh-sandbox-edge-prod@${PROJECT_ID}.iam.gserviceaccount.com"
@@ -65,9 +65,9 @@ case "${PROJECT_ID}" in
     exit 0
     ;;
 esac
-# Agent sandbox memory is scoped per environment. Dev and UAT run 6Gi (UAT
-# agents peaked at 4.48 GB over 72 h on 2026-12-18, above the old 4Gi limit).
-# Production stays 4Gi until its capacity check at the 23 Dec go or no-go.
+# Agent sandbox memory is scoped per environment. Dev, UAT, and Production all
+# run 6Gi (UAT agents peaked at 4.48 GB over 72 h on 2026-12-18, above the old
+# 4Gi limit, so Production matches 6Gi to avoid mid-turn OOM kills).
 # Owner agents hold a live chat stream, so a reclaimed Spot machine drops the
 # answer mid-turn (UAT, 2026-12-18: two preemptions in three minutes, both
 # turns lost). Every environment runs on standard capacity; SANDBOX_SPOT=true
@@ -747,6 +747,23 @@ SANDBOX_NOTICES_ENV=""
 if [[ "${DEPLOY_ENV}" == "dev" && "${HUSHH_SCHEDULE_RUN_NOTIFICATIONS_ENABLED:-false}" == "true" ]]; then
   SANDBOX_NOTICES_ENV=$'\n            - name: HUSHH_SCHEDULE_RUN_NOTIFICATIONS_ENABLED\n              value: "true"'
 fi
+SANDBOX_MAIL_ENABLED="${ONE_MAIL_ENABLED:-true}"
+SANDBOX_CALENDAR_ENABLED="${ONE_CALENDAR_ENABLED:-true}"
+SANDBOX_LOCATION_ENABLED="${ONE_MAIN_CHAT_LOCATION_ENABLED:-true}"
+for _connector_pair in \
+  "ONE_MAIL_ENABLED=${SANDBOX_MAIL_ENABLED}" \
+  "ONE_CALENDAR_ENABLED=${SANDBOX_CALENDAR_ENABLED}" \
+  "ONE_MAIN_CHAT_LOCATION_ENABLED=${SANDBOX_LOCATION_ENABLED}"; do
+  _connector_key="${_connector_pair%%=*}"
+  _connector_val="${_connector_pair#*=}"
+  case "${_connector_val}" in
+    true|false) ;;
+    *)
+      echo "Sandbox cluster reconcile (${DEPLOY_ENV}): invalid ${_connector_key} (${_connector_val})." >&2
+      exit 1
+      ;;
+  esac
+done
 cat > "${TEMPLATE_MANIFEST}" <<EOF
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxTemplate
@@ -807,6 +824,12 @@ spec:
               value: "${CHAT_TASKS_ENABLED}"
             - name: HUSSH_PUPPY_SANDBOX_RELAY_ENABLED
               value: "${PUPPY_RELAY}"
+            - name: ONE_MAIL_ENABLED
+              value: "${SANDBOX_MAIL_ENABLED}"
+            - name: ONE_CALENDAR_ENABLED
+              value: "${SANDBOX_CALENDAR_ENABLED}"
+            - name: ONE_MAIN_CHAT_LOCATION_ENABLED
+              value: "${SANDBOX_LOCATION_ENABLED}"
             - name: HUSSH_SANDBOX_PROFILE
               value: virgin_pool_v1${SANDBOX_NOTICES_ENV}
             - name: TMPDIR

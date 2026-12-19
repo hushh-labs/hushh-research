@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, StrictBool, StrictInt
 
 from api.middleware import require_firebase_auth, verify_user_id_match
 from api.middlewares.rate_limit import limiter
+from api.routes.one._connector_guards import require_one_calendar_enabled
 from hushh_mcp.services.google_calendar_account_status import CALENDAR_ACCOUNT_LIMIT
 from hushh_mcp.services.google_calendar_service import (
     calendar_reads_via_door,
@@ -22,7 +23,11 @@ from hushh_mcp.services.google_connection_service import (
 from hushh_mcp.services.owner_placement_guard import hub_content_firebase, hub_content_owner
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api/one/calendar", tags=["One Calendar"])
+router = APIRouter(
+    prefix="/api/one/calendar",
+    tags=["One Calendar"],
+    dependencies=[Depends(require_one_calendar_enabled)],
+)
 
 
 class _UserRequest(BaseModel):

@@ -29,6 +29,7 @@ SHARED_SUBSTITUTIONS = {
     "_GITHUB_RUN_ATTEMPT",
 }
 LOCATION_CHAT_FLAG = "_ONE_MAIN_CHAT_LOCATION_ENABLED"
+CONNECTOR_SWITCHES_FLAG = "_ONE_CONNECTOR_SWITCHES"
 PUPPY_FLAG = "_PUPPY_ONE_ENABLED"
 CUSTOM_SUBSTITUTION = re.compile(r"(?<!\$)\$\{(_[A-Z0-9_]+)\}")
 
@@ -172,6 +173,17 @@ def frontend_parallel_config(
         )
     if PUPPY_FLAG in values and PUPPY_FLAG in backend:
         shared = shared | {PUPPY_FLAG}
+    connectors = values.get(CONNECTOR_SWITCHES_FLAG, "mail=true:calendar=true")
+    if connectors != backend.get(
+        CONNECTOR_SWITCHES_FLAG, "mail=true:calendar=true"
+    ) or not re.fullmatch(
+        r"(?:|mail=(?:true|false):calendar=(?:true|false))", connectors
+    ):
+        raise ValueError(
+            "Parallel UAT connector switches require matching frontend and backend flags"
+        )
+    if CONNECTOR_SWITCHES_FLAG in values and CONNECTOR_SWITCHES_FLAG in backend:
+        shared = shared | {CONNECTOR_SWITCHES_FLAG}
     # Both UAT steps use the same reviewed network inputs. Share slots only
     # for equal effective values to stay within the 200 substitution limit.
     for key in ("_VPC_CONNECTOR", "_RATE_LIMIT_STORAGE_URI_SECRET"):

@@ -267,6 +267,7 @@ def test_ready_frontend_overlaps_providers_without_replacing_any_gate_or_backend
         in module.SHARED_SUBSTITUTIONS
         | {
             module.LOCATION_CHAT_FLAG,
+            module.CONNECTOR_SWITCHES_FLAG,
             module.PUPPY_FLAG,
             "_SECRET_PREFIX",
             "_VPC_CONNECTOR",
