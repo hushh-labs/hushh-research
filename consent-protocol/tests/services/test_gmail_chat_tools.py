@@ -2109,3 +2109,338 @@ async def test_open_gmail_email_draft_to_self_schedule_and_credential_warning(mo
     )
     assert res_past["status"] == "invalid_schedule_time"
     assert "already passed" in res_past["message"]
+
+
+# ---------------------------------------------------------------------------
+# PR-D (#10800): Needs-reply same-turn fallback, truthful errors, multi-account auth
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_gmail_list_needs_reply_internal_error_falls_back_to_recent_inbox_in_same_turn(
+    monkeypatch,
+):
+    """Internal failure in list_needs_reply falls back in the same turn to recent inbox scan."""
+    gmail = _FakeGmailService()
+    monkeypatch.setattr(chat_tools, "_additional_gmail_accounts", AsyncMock(return_value=[]))
+    monkeypatch.setattr(chat_tools, "_known_reauth_gmail_accounts", AsyncMock(return_value=[]))
+
+    catalog = {
+        "m_auto": _msg_payload(
+            "m_auto",
+            "t_auto",
+            sender="No-Reply Alerts <no-reply@alerts.example.com>",
+            subject="Automated digest",
+            date="Sun, 22 Nov 2026 19:00:00 +0000",
+            snippet="Daily digest",
+        )
+        | {"internalDate": "1795287600000", "labelIds": ["INBOX", "UNREAD"]},
+        "m_read_human": _msg_payload(
+            "m_read_human",
+            "t_read_human",
+            sender="Arjun <arjun@partner.example>",
+            subject="Contract revision",
+            date="Sun, 22 Nov 2026 18:30:00 +0000",
+            snippet="Can you sign off on section 3?",
+        )
+        | {"internalDate": "1795285800000", "labelIds": ["INBOX"]},
+        "m_unread_human": _msg_payload(
+            "m_unread_human",
+            "t_unread_human",
+            sender="Maya <maya@client.example>",
+            subject="Need your decision by EOD",
+            date="Sun, 22 Nov 2026 18:00:00 +0000",
+            snippet="Are we good for Tuesday launch?",
+        )
+        | {"internalDate": "1795284000000", "labelIds": ["INBOX", "UNREAD"]},
+    }
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith("/messages"):
+            return _json_response(
+                {
+                    "messages": [
+                        {"id": "m_auto", "threadId": "t_auto"},
+                        {"id": "m_read_human", "threadId": "t_read_human"},
+                        {"id": "m_unread_human", "threadId": "t_unread_human"},
+                    ]
+                }
+            )
+        mid = path.rsplit("/", 1)[-1]
+        return _json_response(catalog[mid])
+
+    transport = httpx.MockTransport(respond)
+
+    class _FailingNeedsReplyReader(GmailMetadataReader):
+        def __init__(self, **kwargs: Any) -> None:
+            super().__init__(transport=transport, **kwargs)
+
+        async def read(self, operation: Any, arguments: dict[str, Any]) -> dict[str, Any]:
+            if operation == "list_needs_reply":
+                raise RuntimeError("simulated internal nudge parser crash")
+            return await super().read(operation, arguments)
+
+    monkeypatch.setattr(chat_tools, "get_gmail_receipts_service", lambda: gmail)
+    monkeypatch.setattr(chat_tools, "GmailMetadataReader", _FailingNeedsReplyReader)
+
+    state = _owner_state("conv-needs-fallback")
+    ctx = _make_ctx(state)
+    res = await chat_tools.gmail_list_needs_reply(ctx, limit=5)
+
+    assert res["status"] == "ok"
+    assert res["coverage"]["fallback_used"] is True
+    assert res["coverage"]["scope"] == "recent_inbox_fallback"
+    assert res["coverage_note"]
+    assert "Gmail is temporarily unavailable" not in json.dumps(res)
+    assert "simulated internal nudge parser crash" not in json.dumps(res)
+    items = res["untrusted_external_content"]
+    # Automated sender excluded; unread human message prioritized before read human message.
+    assert [i["sender"] for i in items] == ["Maya", "Arjun"]
+    assert [i["source_ref"] for i in items] == ["mail:1", "mail:2"]
+    # Offer minted so follow-up "reply to #1" works immediately.
+    assert state["hussh:mail_read_offer"]["message_ids"] == ["m_unread_human", "m_read_human"]
+    assert state["hussh:mail_read_offer"]["thread_ids"] == ["t_unread_human", "t_read_human"]
+
+
+@pytest.mark.asyncio
+async def test_gmail_list_needs_reply_internal_double_failure_never_blames_gmail(monkeypatch):
+    """If both specialized scan and fallback hit internal errors, never falsely blame Gmail."""
+    gmail = _FakeGmailService()
+    monkeypatch.setattr(chat_tools, "_additional_gmail_accounts", AsyncMock(return_value=[]))
+    monkeypatch.setattr(chat_tools, "_known_reauth_gmail_accounts", AsyncMock(return_value=[]))
+
+    class _ExplodingReader(GmailMetadataReader):
+        async def read(self, operation: Any, arguments: dict[str, Any]) -> dict[str, Any]:
+            raise RuntimeError("internal needs_reply fault")
+
+        async def search_hybrid(self, **kwargs: Any) -> dict[str, Any]:
+            raise ValueError("internal fallback fault")
+
+    monkeypatch.setattr(chat_tools, "get_gmail_receipts_service", lambda: gmail)
+    monkeypatch.setattr(chat_tools, "GmailMetadataReader", _ExplodingReader)
+
+    ctx = _make_ctx(_owner_state("conv-double-internal"))
+    res = await chat_tools.gmail_list_needs_reply(ctx, limit=5)
+
+    assert res["status"] == "unavailable"
+    assert res["reason"] == "internal_error"
+    assert "Gmail is temporarily unavailable" not in res["message"]
+    assert "internal" not in res["message"].lower()
+
+
+@pytest.mark.asyncio
+async def test_gmail_list_needs_reply_verified_upstream_5xx_returns_honest_retryable_outage(
+    monkeypatch,
+):
+    """Verified upstream Gmail 503 outage must surface honest retryable outage handling."""
+    from hushh_mcp.services import gmail_metadata_reader as gmr
+
+    monkeypatch.setattr(gmr, "_RETRY_DELAY_SECONDS", 0)
+    monkeypatch.setattr(chat_tools, "_additional_gmail_accounts", AsyncMock(return_value=[]))
+    monkeypatch.setattr(chat_tools, "_known_reauth_gmail_accounts", AsyncMock(return_value=[]))
+    gmail = _FakeGmailService()
+
+    def respond_503(request: httpx.Request) -> httpx.Response:
+        return _json_response({"error": {"message": "Backend Error"}}, status=503)
+
+    transport = httpx.MockTransport(respond_503)
+    monkeypatch.setattr(chat_tools, "get_gmail_receipts_service", lambda: gmail)
+    monkeypatch.setattr(
+        chat_tools,
+        "GmailMetadataReader",
+        lambda **kwargs: GmailMetadataReader(transport=transport, **kwargs),
+    )
+
+    ctx = _make_ctx(_owner_state("conv-gmail-503"))
+    res = await chat_tools.gmail_list_needs_reply(ctx, limit=5)
+
+    assert res["status"] == "unavailable"
+    assert res["reason"] == "retryable"
+    assert res["message"] == "Gmail is temporarily unavailable. Please try again."
+
+
+@pytest.mark.asyncio
+async def test_gmail_multi_account_partial_auth_reads_healthy_mailbox_and_flags_only_broken_email(
+    monkeypatch,
+):
+    """Partial auth across multiple Gmail accounts reads healthy accounts cleanly and flags only the broken email."""
+    from hushh_mcp.services import pod_connector_credentials as pod_store
+    from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
+    from hushh_mcp.services.pod_gmail_local import PodGmailConnection
+
+    work_email = "work@hussh.si"
+    personal_email = "personal@gmail.com"
+
+    # Case 1: Primary (work@hussh.si) needs reconnect; secondary (personal@gmail.com) is healthy.
+    broken_primary = _FakeGmailService(account="sub-work", email=work_email)
+    broken_primary.row["status"] = "needs_reauth"
+    healthy_secondary = _FakeGmailService(account="sub-personal", email=personal_email)
+
+    monkeypatch.setattr(chat_tools, "get_gmail_receipts_service", lambda: broken_primary)
+    monkeypatch.setattr(
+        chat_tools,
+        "_additional_gmail_accounts",
+        AsyncMock(
+            return_value=[
+                {
+                    "account_id": "acct-personal",
+                    "google_email": personal_email,
+                    "connected": True,
+                    "gmail_read_enabled": True,
+                    "scope_csv": "https://www.googleapis.com/auth/gmail.readonly",
+                }
+            ]
+        ),
+    )
+    monkeypatch.setattr(
+        chat_tools,
+        "_make_additional_gmail_service",
+        lambda _uid, _acct: healthy_secondary,
+    )
+
+    class _PartialAuthReader:
+        def __init__(self, *, gmail: Any, **kwargs: Any) -> None:
+            del kwargs
+            self._gmail = gmail
+            self._email = (gmail.row or {}).get("google_email", "")
+            self.account = (gmail.row or {}).get("google_sub", "")
+            self._offered_message_ids: tuple[str, ...] = ()
+            self._offered_thread_ids: tuple[str, ...] = ()
+
+        def offered_message_ids(self) -> tuple[str, ...]:
+            return self._offered_message_ids
+
+        def offered_thread_ids(self) -> tuple[str, ...]:
+            return self._offered_thread_ids
+
+        async def read(self, operation: str, arguments: dict[str, Any]) -> dict[str, Any]:
+            del operation, arguments
+            if self._email == work_email:
+                raise GmailMetadataError("reconnect_required")
+            self._offered_message_ids = ("m_pers_1",)
+            self._offered_thread_ids = ("t_pers_1",)
+            return {
+                "status": "ok",
+                "untrusted_external_content": [
+                    {
+                        "source_ref": "mail:1",
+                        "sender": "Mom",
+                        "subject": "Dinner this weekend?",
+                        "received_at": "2026-11-22T18:00:00+00:00",
+                    }
+                ],
+                "coverage": {"operation": "list_needs_reply", "returned": 1},
+                "truncated": False,
+            }
+
+        async def search_hybrid(self, **kwargs: Any) -> dict[str, Any]:
+            del kwargs
+            if self._email == work_email:
+                raise GmailMetadataError("reconnect_required")
+            self._offered_message_ids = ("m_pers_2",)
+            self._offered_thread_ids = ("t_pers_2",)
+            return {
+                "status": "ok",
+                "untrusted_external_content": [
+                    {
+                        "source_ref": "mail:1",
+                        "sender": "Airline",
+                        "subject": "Flight itinerary",
+                        "received_at": "2026-11-22T19:00:00+00:00",
+                    }
+                ],
+                "coverage": {"operation": "search_hybrid", "returned": 1},
+                "truncated": False,
+            }
+
+    monkeypatch.setattr(chat_tools, "GmailMetadataReader", _PartialAuthReader)
+
+    state = _owner_state("conv-partial-auth")
+    ctx = _make_ctx(state)
+
+    needs_res = await chat_tools.gmail_list_needs_reply(ctx, limit=5)
+    assert needs_res["status"] == "ok"
+    assert len(needs_res["untrusted_external_content"]) == 1
+    assert needs_res["untrusted_external_content"][0]["account_email"] == personal_email
+    assert needs_res["accounts_checked"] == [personal_email]
+    assert needs_res["accounts_needing_reconnect"] == [
+        {"account_id": "default", "account_email": work_email, "reason": "reconnect_required"}
+    ]
+    assert work_email in needs_res["account_auth_note"]
+    assert personal_email in needs_res["account_auth_note"]
+    assert "hussh:pending_directive:gmail_mailbox" not in state
+
+    search_res = await chat_tools.gmail_search_mail(
+        intent="latest flight", tool_context=ctx, queries=["flight"]
+    )
+    assert search_res["status"] == "ok"
+    assert search_res["untrusted_external_content"][0]["account_email"] == personal_email
+    assert search_res["accounts_needing_reconnect"] == [
+        {"account_id": "default", "account_email": work_email, "reason": "reconnect_required"}
+    ]
+
+    # Case 2: Explicitly targeting the broken account names ONLY that account for reconnect.
+    targeted_broken = await chat_tools.gmail_search_mail(
+        intent="work mail", tool_context=ctx, account="work"
+    )
+    assert targeted_broken["status"] == "reconnect_required"
+    assert targeted_broken["account_email"] == work_email
+    assert work_email in targeted_broken["message"]
+    assert personal_email not in targeted_broken["message"]
+
+    # Case 3: Pod status reconciles healthy secondary + needs_reauth primary without blaming Gmail.
+    cred_reauth = pod_store.ConnectorCredential(
+        credential_id="cred-work-reauth",
+        connector_id="gmail",
+        provider="google",
+        account_subject="sub-work",
+        granted_scopes=("https://www.googleapis.com/auth/gmail.readonly",),
+        client_profile="web",
+        client_id="cid",
+        generation=1,
+        status=pod_store.STATUS_NEEDS_REAUTH,
+        connected_at_ms=1000,
+        issued_at_ms=1000,
+        refresh_token="rt-old",  # noqa: S106 - test fixture
+        account_id="",
+        account_email=work_email,
+    )
+    cred_healthy = pod_store.ConnectorCredential(
+        credential_id="cred-personal-ok",
+        connector_id="gmail",
+        provider="google",
+        account_subject="sub-personal",
+        granted_scopes=("https://www.googleapis.com/auth/gmail.readonly",),
+        client_profile="web",
+        client_id="cid",
+        generation=1,
+        status=pod_store.STATUS_CONNECTED,
+        connected_at_ms=2000,
+        issued_at_ms=2000,
+        refresh_token="rt-ok",  # noqa: S106 - test fixture
+        account_id="b" * 32,
+        account_email=personal_email,
+    )
+    monkeypatch.setattr(pod_store, "ensure_loaded", AsyncMock(return_value=None))
+    monkeypatch.setattr(pod_store, "mail_account_credentials", lambda: (cred_reauth, cred_healthy))
+    monkeypatch.setattr(
+        pod_store,
+        "active_connector_credential",
+        lambda cid, account_id="": cred_healthy if account_id == "b" * 32 else cred_reauth,
+    )
+    pod_primary = PodGmailConnection(OWNER)
+    monkeypatch.setattr(chat_tools, "get_gmail_receipts_service", lambda: pod_primary)
+    monkeypatch.setattr(chat_tools, "_additional_gmail_accounts", AsyncMock(return_value=[]))
+
+    status_ctx = _make_ctx(_owner_state("conv-pod-status"))
+    status_res = await chat_tools.gmail_mailbox_insights(status_ctx, mode="status")
+    assert status_res["status"] == "ok"
+    assert status_res["connected"] is True
+    assert status_res["connection_state"] == "connected"
+    assert status_res["google_email"] == personal_email
+    assert status_res["accounts_needing_reconnect"] == [
+        {"account_id": "default", "account_email": work_email, "reason": "reconnect_required"}
+    ]
+    assert work_email in status_res["account_auth_note"]
+    assert personal_email in status_res["account_auth_note"]

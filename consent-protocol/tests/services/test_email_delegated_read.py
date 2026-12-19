@@ -1820,3 +1820,61 @@ async def test_brief_leads_with_ranked_priorities_then_next_steps_then_coverage(
     steps = text[text.index("**Next steps**") : text.index("**Already handled**")]
     assert "[Draft reply](#one-mail-reply-1)" in steps
     assert "[Add to tasks](#one-mail-todo-2)" in steps
+
+
+async def test_delegated_pre_retrieval_internal_error_does_not_blame_gmail_or_mail():
+    """Pre-retrieval internal errors must never claim Gmail or Mail is temporarily unavailable."""
+    result = await _run(
+        _Reader(),
+        AsyncMock(side_effect=RuntimeError("internal planner fault")),
+    )
+    assert result["structured"]["status"] == "unavailable"
+    assert result["failure_stage"] == "planning"
+    assert result["failure_reason"] == "internal_error"
+    assert "Gmail is temporarily unavailable" not in result["response"]
+    assert "Mail is temporarily unavailable" not in result["response"]
+    assert "internal planner fault" not in result["response"]
+
+
+async def test_delegated_needs_reply_internal_error_falls_back_to_recent_inbox_same_turn():
+    """Internal failure in list_needs_reply triggers same-turn list_recent fallback with honest coverage."""
+
+    class _FallbackReader(_Reader):
+        async def read(self, operation, args):
+            self.calls.append((operation, args))
+            if operation == "list_needs_reply":
+                raise RuntimeError("internal needs-reply bug")
+            return self.metadata
+
+    reader = _FallbackReader()
+    gene = AsyncMock(
+        side_effect=[
+            {"operation": "list_needs_reply"},
+            {"answer": "One recent message may need a reply.", "source_refs": ["mail:1"]},
+        ]
+    )
+    result = await _run(reader, gene)
+    assert result["structured"]["status"] == "ok"
+    assert [op for op, _ in reader.calls] == ["list_needs_reply", "list_recent"]
+    assert result["coverage"]["fallback_used"] is True
+    assert result["coverage"]["scope"] == "recent_inbox_fallback"
+    assert "checked your recent inbox messages" in result["response"]
+    assert "Gmail is temporarily unavailable" not in result["response"]
+
+
+async def test_delegated_needs_reply_verified_upstream_retryable_is_not_masked_by_fallback():
+    """Verified upstream Gmail 5xx/retryable on list_needs_reply must surface honestly."""
+
+    class _OutageReader(_Reader):
+        async def read(self, operation, args):
+            self.calls.append((operation, args))
+            raise GmailMetadataError("retryable")
+
+    reader = _OutageReader()
+    gene = AsyncMock(return_value={"operation": "list_needs_reply"})
+    result = await _run(reader, gene)
+    assert result["structured"]["status"] == "unavailable"
+    assert result["failure_stage"] == "retrieval"
+    assert result["failure_reason"] == "retryable"
+    assert "temporarily unavailable" in result["response"]
+    assert [op for op, _ in reader.calls] == ["list_needs_reply"]
