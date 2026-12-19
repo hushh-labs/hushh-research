@@ -86,18 +86,20 @@ class CircleChatService:
     def __init__(self, db: Any = None):
         self.db = db or get_db()
 
-    def _circle(self, conn: Any, user: str, circle: str) -> dict:
-        # Same lock as all join/leave/remove/delete writers. Even reads use it to
-        # fence access loss while assembling an authorized response.
+    def _circle(self, conn: Any, user: str, circle: str, *, for_update: bool = True) -> dict:
+        # Writers use FOR UPDATE OF c; read-only revision polls use FOR SHARE OF c
+        # so they still fence against concurrent join/leave/remove/delete writers
+        # without serializing concurrent readers on the same circle.
+        lock_clause = "FOR UPDATE OF c" if for_update else "FOR SHARE OF c"
         rows = _rows(
             conn,
-            """
+            f"""
             SELECT c.name, mine.joined_at FROM one_location_circles c
             JOIN one_location_circle_memberships mine ON mine.circle_id = c.id
               AND mine.user_id = :user AND mine.status = 'active'
             WHERE c.id = CAST(:circle AS uuid) AND c.status = 'active'
               AND NOT c.is_system AND c.system_kind IS NULL
-            FOR UPDATE OF c
+            {lock_clause}
         """,
             {"user": user, "circle": circle},
         )
@@ -212,7 +214,7 @@ class CircleChatService:
     def revision(self, user: str, circle: str) -> dict:
         """Reauthorize every long-poll response without loading keys or content."""
         with self.db.engine.begin() as conn:
-            self._circle(conn, user, circle)
+            self._circle(conn, user, circle, for_update=False)
             row = _rows(
                 conn,
                 _visible_sql(
