@@ -616,6 +616,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const [forwardRequest, setForwardRequest] = useState<{ message: DirectMessage; ownerId: string; selection: string; generation: number; principal: NonNullable<ReturnType<typeof snapshotValidatedAuthSessionOwner>> } | null>(null);
   const forwardBusy = useRef(false);
   const [editingMessage, setEditingMessage] = useState<DirectMessage | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
   const [infoSelection, setInfoSelection] = useState<{ scope: object; opening: MessageMenuOpening } | null>(null);
   const [editingContent, setEditingContent] = useState("");
   const [editLimitError, setEditLimitError] = useState<string | null>(null);
@@ -623,6 +624,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     message: DirectMessage;
     scope: "me" | "everyone";
   } | null>(null);
+  const [deletingMessage, setDeletingMessage] = useState(false);
   const [messageActionError, setMessageActionError] = useState<{
     messageId: string;
     message: string;
@@ -2309,12 +2311,14 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   };
 
   const saveEdit = () => {
-    if (!user || !isCurrentRead || !editingMessage || editingMessage.conversationId !== activeConversationId || !editingContent.trim()) return;
+    if (savingEdit || !user || !isCurrentRead || !editingMessage || editingMessage.conversationId !== activeConversationId || !editingContent.trim()) return;
+    if (editingContent.trim() === editingMessage.content.trim()) return;
     if (editingContent.length > DIRECT_MESSAGE_MAX_LENGTH) { setEditLimitError(MESSAGE_LIMIT_FEEDBACK); return; }
     const message = editingMessage;
     const content = editingContent;
     const draftGeneration = editDraftGeneration.current;
     const generation = selectionGeneration.current;
+    setSavingEdit(true);
     void (async () => {
       try {
         const idToken = await user.getIdToken();
@@ -2339,6 +2343,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           message: "Couldn’t update this message. Try again.",
         });
         morphyToast.error("Couldn’t update this message. Try again.");
+      } finally {
+        setSavingEdit(false);
       }
     })();
   };
@@ -2386,10 +2392,11 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   };
 
   const confirmDelete = () => {
-    if (!user || !userId || !isCurrentRead || !deleteRequest || deleteRequest.message.conversationId !== activeConversationId) return;
+    if (deletingMessage || !user || !userId || !isCurrentRead || !deleteRequest || deleteRequest.message.conversationId !== activeConversationId) return;
     const { message, scope } = deleteRequest;
     const generation = selectionGeneration.current;
     const isCurrent = () => generation === selectionGeneration.current && ownerRef.current === userId && selectionRef.current === routeSelection;
+    setDeletingMessage(true);
     void (async () => {
       try {
         const idToken = await user.getIdToken();
@@ -2446,6 +2453,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           messageId: message.id,
           message: "Couldn’t delete this message. Try again.",
         });
+      } finally {
+        setDeletingMessage(false);
       }
     })();
   };
@@ -3688,7 +3697,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   messageListRef.current?.querySelector<HTMLElement>(`[data-chat-message="${CSS.escape(opening.messageId)}"] button[aria-label="Message options"]`)?.focus();
                 }} />
               <Dialog modal open={Boolean(editingMessage)} onOpenChange={(open) => {
-                if (!open) { editDraftGeneration.current += 1; setEditingMessage(null); setEditingContent(""); setEditLimitError(null); }
+                if (!open && !savingEdit) { editDraftGeneration.current += 1; setEditingMessage(null); setEditingContent(""); setEditLimitError(null); }
               }}>
                 <DialogContent className={styles.editDialog} data-one-type-scale="16-14-12" data-messages-type-scale srDescription="Update the text of your message."
                   onOpenAutoFocus={(event) => {
@@ -3703,6 +3712,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   <div className={styles.expandedMessageEditor}>
                   <textarea id="message-edit-text" ref={editingInputRef}
                     value={editingContent} maxLength={DIRECT_MESSAGE_MAX_LENGTH}
+                    disabled={savingEdit}
                     className={styles.messageEditInput}
                     aria-describedby="message-edit-length-feedback"
                     onChange={(event) => {
@@ -3725,8 +3735,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     {editLimitError ?? messageLengthLabel(editingContent.length)}
                   </p>
                   <div className={styles.messageEditActions}>
-                    <Button onClick={() => { editDraftGeneration.current += 1; setEditingMessage(null); setEditingContent(""); setEditLimitError(null); }}>Cancel</Button>
-                    <Button variant="blue-gradient" disabled={!editingContent.trim() || editingContent.length > DIRECT_MESSAGE_MAX_LENGTH} onClick={saveEdit}>Save</Button>
+                    <Button disabled={savingEdit} onClick={() => { editDraftGeneration.current += 1; setEditingMessage(null); setEditingContent(""); setEditLimitError(null); }}>Cancel</Button>
+                    <Button variant="blue-gradient" disabled={savingEdit || !editingContent.trim() || editingContent.trim() === (editingMessage?.content ?? "").trim() || editingContent.length > DIRECT_MESSAGE_MAX_LENGTH} onClick={saveEdit}>{savingEdit ? "Saving…" : "Save"}</Button>
                   </div>
                   </div>
                 </DialogContent>
@@ -3734,7 +3744,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               <AlertDialog
                 open={Boolean(deleteRequest)}
                 onOpenChange={(open) => {
-                  if (!open) setDeleteRequest(null);
+                  if (!open && !deletingMessage) setDeleteRequest(null);
                 }}
               >
                 <TaskAlertDialogContent taskSize="confirm" data-one-type-scale="16-14-12" data-messages-type-scale>
@@ -3751,9 +3761,9 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
-                    <AlertDialogCancel>No, keep it</AlertDialogCancel>
-                    <AlertDialogAction variant="destructive" onClick={confirmDelete}>
-                      Yes, delete
+                    <AlertDialogCancel disabled={deletingMessage}>No, keep it</AlertDialogCancel>
+                    <AlertDialogAction variant="destructive" disabled={deletingMessage} onClick={(event) => { event.preventDefault(); confirmDelete(); }}>
+                      {deletingMessage ? "Deleting…" : "Yes, delete"}
                     </AlertDialogAction>
                   </AlertDialogFooter>
                 </TaskAlertDialogContent>
