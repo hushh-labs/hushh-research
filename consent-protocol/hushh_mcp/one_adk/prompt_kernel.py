@@ -328,7 +328,8 @@ def _build_mail_calendar_cue(
             "call propose_calendar_booking_link with owner settings before event or guest reads "
             "(single-use: settings.max_uses=1). For date limits first verify exact bounds via "
             "calendar_schedules and pass settings.schedule_id, else explain and withhold the proposal. "
-            "Use calendar_free_slots, slot_ordinal, event_attendee_ordinals"
+            "Use calendar_free_slots, slot_ordinal, attendee_names (people by name from "
+            "connections; never ask an email first), event_attendee_ordinals"
         )
         if mail_admitted and direct_mail:
             cue += ", mail_sender_ordinal"
