@@ -1,7 +1,10 @@
 """Generation-aware Gemini configuration for the two supported text releases.
 
-Owner decision 2026-11-14 rolls support to Gemini 4 Hydrogen and 3.8 Flash, with
+Owner decision 2026-11-14 rolled support to Gemini 4 Hydrogen, with
 gemini-4-hydrogen as the fleet default across home Vertex projects on global.
+Owner decision 2026-12-18 replaces the second slot (formerly 3.8 Flash) with
+Gemini Helium on global; Hydrogen stays the default. Helium shares this adapter
+policy by owner decision; its sampling and thinking fields are not yet measured.
 The existing MINIMAL-to-LOW policy remains a fleet normalization rule; None
 engages the provider's dynamic auto-thinking default, and authored LOW, MEDIUM,
 and HIGH levels pass through. The adapter keeps sampling policy centralized.
@@ -12,8 +15,8 @@ from __future__ import annotations
 
 from typing import Any
 
-# Newest first. Exactly two ids, consecutive releases; the policy test enforces it.
-SUPPORTED_GEMINI_TEXT_MODELS: tuple[str, ...] = ("gemini-4-hydrogen", "gemini-3.8-flash")
+# Default first, then the second slot. Exactly two ids; the policy test enforces it.
+SUPPORTED_GEMINI_TEXT_MODELS: tuple[str, ...] = ("gemini-4-hydrogen", "gemini-helium")
 
 _SUPPORTED_MODEL_NAMES = frozenset(
     name for model in SUPPORTED_GEMINI_TEXT_MODELS for name in (model, f"models/{model}")
