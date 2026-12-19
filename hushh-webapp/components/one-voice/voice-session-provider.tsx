@@ -114,6 +114,7 @@ import type {
   VoiceUnavailableReason,
 } from "@/lib/one-voice/ticket";
 import { useOneVoiceReadiness } from "@/lib/one-voice/readiness";
+import { useVoiceMemory } from "@/lib/one-voice/use-voice-memory";
 import { useVault } from "@/lib/vault/vault-context";
 
 // --- injectable dependencies --------------------------------------------------
@@ -635,11 +636,12 @@ export function VoiceSessionProvider({
   deps?: VoiceSessionDeps;
 }) {
   const { user, userId } = useAuth();
-  const { isVaultUnlocked, vaultOwnerToken } = useVault();
+  const { isVaultUnlocked, vaultOwnerToken, vaultKey, getVaultOwnerToken } = useVault();
   const readiness = useOneVoiceReadiness();
   const runtime = useAgentRuntimeStateOptional();
   const pathname = usePathname();
   const state = useVoiceSessionState();
+  useVoiceMemory({ userId, vaultKey, getToken: getVaultOwnerToken, transcript: state.transcript });
   const [unlockOpen, setUnlockOpen] = useState(false);
   const [osPermissionOverride, setOsPermissionOverride] =
     useState<OsPermission | null>(null);

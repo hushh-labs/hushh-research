@@ -1,8 +1,16 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryKnowledgeHub } from "@/components/profile/memory-knowledge-hub";
+import * as markdownMemory from "@/lib/pkm/markdown-memory";
+import { emptyMemoryV2, spliceMemoryV2Page } from "@/lib/pkm/memory-v2";
 
 vi.mock("@/components/secrets/secrets-list-group", () => ({ SecretsListGroup: () => <div>Secrets</div> }));
+
+const hosting = vi.hoisted(() => ({ format: "v1" as "v1" | "v2" }));
+vi.mock("@/lib/pkm/memory-format", () => ({
+  resolveMemoryFormat: async () => hosting.format,
+  peekMemoryFormat: () => null,
+}));
 
 const wikiOverviewMock = vi.fn();
 const replaceMarkdownMock = vi.fn();
@@ -83,6 +91,7 @@ describe("MemoryKnowledgeHub", () => {
       ],
       candidateReceipts: [],
     });
+    hosting.format = "v1";
     replaceMarkdownMock.mockResolvedValue({ success: true, markdown: "# memory.md\n" });
   });
 
@@ -129,5 +138,22 @@ describe("MemoryKnowledgeHub", () => {
     expect(navigateSpy).toHaveBeenCalledWith(
       "/one/files?folder=personal-wiki&doc=soul.md",
     );
+  });
+
+  it("counts the pages of the one memory.md for Hussh Shared and has no style.md", async () => {
+    hosting.format = "v2";
+    const markdown = spliceMemoryV2Page(emptyMemoryV2(), "career", "# Career\n\n- Builds AI tools");
+    const load = vi.spyOn(markdownMemory, "loadMarkdownMemory")
+      .mockResolvedValue({ markdown } as Awaited<ReturnType<typeof markdownMemory.loadMarkdownMemory>>);
+    render(<MemoryKnowledgeHub onNavigate={vi.fn()} />);
+    await waitFor(() => expect(screen.getByTestId("memory-open-personal-wiki")).toHaveTextContent("4 pages"));
+    expect(screen.queryByTestId("memory-open-core-style")).toBeNull();
+    expect(wikiOverviewMock).not.toHaveBeenCalled();
+    load.mockRestore();
+  });
+
+  it("keeps style.md for Private Pod", async () => {
+    render(<MemoryKnowledgeHub onNavigate={vi.fn()} />);
+    expect(await screen.findByTestId("memory-open-core-style")).toBeInTheDocument();
   });
 });

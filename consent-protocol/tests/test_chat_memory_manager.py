@@ -144,3 +144,25 @@ async def test_shared_rewrite_checks_owner_before_model(monkeypatch):
         await pkm.rewrite_memory_document(request(), {"user_id": "synthetic-owner"})
     assert failed.value.status_code == 503
     assert "Private source text" not in failed.value.detail
+
+
+async def test_paged_format_carries_owner_requests_and_leaves_the_classic_contract_alone(
+    monkeypatch,
+):
+    build = __import__("unittest.mock", fromlist=["Mock"]).Mock(return_value="agent")
+    quote = {"page": "career", "action": "remove", "quote": "forget my career page"}
+    run = AsyncMock(
+        return_value={"markdown": "<!-- PAGE: memory -->\n# memory.md\n", "owner_requests": [quote]}
+    )
+    monkeypatch.setattr(memory, "build_single_turn_agent", build)
+    monkeypatch.setattr(memory, "run_single_turn", run)
+    paged = await memory.rewrite_chat_memory(request(format="v2", mode="edit"))
+    assert paged.model_dump()["owner_requests"] == [quote]
+    payload = json.loads(run.call_args.kwargs["prompt_parts"])
+    assert (payload["format"], payload["mode"]) == ("v2", "edit")
+
+    run.return_value = {"markdown": "# Memory\n"}
+    classic = await memory.rewrite_chat_memory(request())
+    assert classic.model_dump() == {"markdown": "# Memory\n"}
+    assert build.call_args.kwargs["output_schema"] is memory.RewriteMemoryResponse
+    assert "format" not in json.loads(run.call_args.kwargs["prompt_parts"])

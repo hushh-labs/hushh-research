@@ -8,11 +8,38 @@ export type LocationChatDirectorySnapshot = {
 };
 
 const CACHE_TTL_MS = 30_000;
+const MAX_DISMISSED_PROPOSALS_PER_USER = 100;
 
 const directoryByUser = new Map<string, LocationChatDirectorySnapshot>();
 const inflightByUser = new Map<string, Promise<LocationChatDirectorySnapshot>>();
 const generationByUser = new Map<string, number>();
+const dismissedProposalsByUser = new Map<string, Set<string>>();
 let globalGeneration = 0;
+
+export function markLocationProposalDismissed(
+  ownerId: string | null | undefined,
+  proposalId: string | null | undefined,
+): void {
+  if (!ownerId || !proposalId) return;
+  let set = dismissedProposalsByUser.get(ownerId);
+  if (!set) {
+    set = new Set<string>();
+    dismissedProposalsByUser.set(ownerId, set);
+  }
+  set.add(proposalId);
+  if (set.size > MAX_DISMISSED_PROPOSALS_PER_USER) {
+    const oldest = set.values().next().value;
+    if (typeof oldest === "string") set.delete(oldest);
+  }
+}
+
+export function isLocationProposalDismissed(
+  ownerId: string | null | undefined,
+  proposalId: string | null | undefined,
+): boolean {
+  if (!ownerId || !proposalId) return false;
+  return dismissedProposalsByUser.get(ownerId)?.has(proposalId) ?? false;
+}
 
 export function currentLocationChatDirectoryGeneration(ownerId: string): number {
   return globalGeneration + (generationByUser.get(ownerId) ?? 0);
@@ -28,6 +55,7 @@ export function discardLocationChatDirectory(ownerId: string | null | undefined)
   generationByUser.set(ownerId, (generationByUser.get(ownerId) ?? 0) + 1);
   directoryByUser.delete(ownerId);
   inflightByUser.delete(ownerId);
+  dismissedProposalsByUser.delete(ownerId);
 }
 
 export function discardAllLocationChatDirectories(): void {
@@ -35,6 +63,7 @@ export function discardAllLocationChatDirectories(): void {
   directoryByUser.clear();
   inflightByUser.clear();
   generationByUser.clear();
+  dismissedProposalsByUser.clear();
 }
 
 export function peekLocationChatDirectory(
