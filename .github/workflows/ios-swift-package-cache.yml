@@ -91,8 +91,8 @@ jobs:
       - name: Install web and local Swift-package dependencies
         run: npm ci --prefix hushh-webapp
 
-      # The PR lane builds the native web export (3.6-4.2 minutes on
-      # 2026-10-14) before cap sync, but nothing in the export reaches the
+      # The PR lane syncs over the native web export that ios-web-export built
+      # on Linux, but nothing in the export reaches the
       # package graph. Capacitor writes CapApp-SPM/Package.swift from the
       # installed plugins, the @capacitor/ios version and the project's
       # deployment target, and sync only requires an index.html in the web

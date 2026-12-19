@@ -9,8 +9,8 @@ import {
   SPRING_PRESETS,
   springLinearEasing,
   springSettleSeconds,
-} from "@/lib/motion/closed-form-spring";
-import { createFrameWriter, rubberBand, softCeiling, trackedDistance } from "@/lib/motion/gesture-frame";
+} from "@hushh/morphy/physics/closed-form-spring";
+import { createFrameWriter, rubberBand, softCeiling, trackedDistance } from "@hushh/morphy/physics/gesture-frame";
 import { installAnimationStub } from "../../components/drawer-motion-test-kit";
 
 const drawer = SPRING_PRESETS.drawer;

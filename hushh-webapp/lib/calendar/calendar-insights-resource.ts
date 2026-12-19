@@ -5,7 +5,8 @@ import { subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 const PREFIX = "calendar_insights_";
 const TTL_MS = 60_000;
-const MAX_STALE_MS = 5 * 60_000;
+/** Stale-while-revalidate: a remembered page up to this old paints at once, and the read that always follows replaces it. */
+const MAX_STALE_MS = 30 * 60_000;
 let subscribed = false;
 type PendingRead = { controller: AbortController; readers: number; promise: Promise<unknown> };
 const pendingReads = new Map<string, PendingRead>();

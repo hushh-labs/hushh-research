@@ -13,7 +13,7 @@ import {
 import { HushhLoader } from "@/components/app-ui/hushh-loader";
 import { KaiPreferencesWizard } from "@/components/finance/onboarding/FinancePreferencesWizard";
 import { KaiProfileService, type KaiProfileV2 } from "@/lib/services/finance-profile-service";
-import { useFadeInOnReady } from "@/lib/morphy-ux/hooks/use-fade-in-on-ready";
+import { useFadeInOnReady } from "@hushh/morphy/ui/hooks/use-fade-in-on-ready";
 
 export function KaiPreferencesSheet(props: {
   open: boolean;

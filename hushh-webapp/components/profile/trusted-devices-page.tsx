@@ -28,7 +28,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { TaskAlertDialogContent } from "@/lib/morphy-ux/ui/task-surfaces";
+import { TaskAlertDialogContent } from "@hushh/morphy/ui/task-surfaces";
 import {
   deriveBrowserSessionDisplay,
   deriveSyncDisplay,
@@ -36,6 +36,7 @@ import {
 import { isPuppyLiveOnBuild } from "@/lib/one/owner-cloud";
 import { cn } from "@/lib/utils";
 import { TrustedDeviceProofFields } from "./trusted-device-proof-fields";
+import { ProfileDisclosureGroup, ProfileInlineDisclosure } from "./profile-disclosure-group";
 import { PuppyPairingCard } from "@/components/agent/puppy-pairing-card";
 import { PUPPY_SETUP, UNLINK_WARNING, type TrustedDevicesModel } from "./use-trusted-devices-model";
 
@@ -62,6 +63,12 @@ export default function TrustedDevicesPage({
   const nowMs = Date.now();
 
   const linkedDevices = devices.filter((device) => device.platform !== "web");
+  const activeLinkedDevices = linkedDevices.filter(
+    (device) => device.status === "active" || pendingPodRevocations.includes(device.device_id),
+  );
+  const revokedLinkedDevices = linkedDevices.filter(
+    (device) => device.status !== "active" && !pendingPodRevocations.includes(device.device_id),
+  );
   const activeWebBrowsers = devices
     .filter((device) => device.platform === "web" && device.status === "active")
     .sort((a, b) => {
@@ -78,6 +85,8 @@ export default function TrustedDevicesPage({
   const otherActiveWebBrowsers = hasCurrentBrowser
     ? activeWebBrowsers.filter((device) => device.device_id !== currentBrowserDeviceId)
     : activeWebBrowsers;
+  const primaryWebBrowsers = activeWebBrowsers.slice(0, 2);
+  const overflowWebBrowsers = activeWebBrowsers.slice(2);
   const hasVisibleDevices = linkedDevices.length > 0 || activeWebBrowsers.length > 0;
   const hasActiveMac = linkedDevices.some(
     (device) => device.platform === "macos" && device.status === "active",
@@ -136,13 +145,13 @@ export default function TrustedDevicesPage({
             <p role="status" className="text-sm text-muted-foreground">{pruneNotice}</p>
           ) : null}
           <div className="space-y-5">
-            {linkedDevices.length > 0 ? (
+            {activeLinkedDevices.length > 0 ? (
               <SettingsGroup
                 title="Linked computers & apps"
                 separatorInset
                 testId="trusted-linked-devices-group"
               >
-                {linkedDevices.map((device) => {
+                {activeLinkedDevices.map((device) => {
                   const sync = deriveSyncDisplay(device, nowMs);
                   const isActive = device.status === "active";
                   return (
@@ -220,7 +229,7 @@ export default function TrustedDevicesPage({
                 separatorInset
                 testId="trusted-web-browsers-group"
               >
-                {activeWebBrowsers.map((device) => {
+                {primaryWebBrowsers.map((device) => {
                   const isCurrent =
                     Boolean(currentBrowserDeviceId) &&
                     device.device_id === currentBrowserDeviceId;
@@ -262,7 +271,65 @@ export default function TrustedDevicesPage({
                     />
                   );
                 })}
+                {overflowWebBrowsers.length > 0 ? (
+                  <ProfileInlineDisclosure
+                    icon={PROFILE_ICONS.globe}
+                    title={`Other browser sessions (${overflowWebBrowsers.length})`}
+                    description="Show older active browser sessions"
+                    testId="trusted-other-browsers-toggle"
+                  >
+                    {overflowWebBrowsers.map((device) => {
+                      const sessionDisplay = deriveBrowserSessionDisplay(device, {
+                        isCurrent: false,
+                        nowMs,
+                      });
+                      return (
+                        <SettingsRow
+                          key={device.device_id}
+                          icon={PROFILE_ICONS.globe}
+                          iconTone="capability"
+                          title={device.device_name}
+                          description={sessionDisplay.label}
+                          trailing={
+                            <Button
+                              aria-label={`Unlink ${device.device_name}`}
+                              onClick={() => model.choose(device.device_id)}
+                              disabled={revoking || pruningWeb || changingPuppy !== null || model.uncertain}
+                              size="icon-touch"
+                              variant="danger"
+                            >
+                              <Trash2 className="size-4" />
+                            </Button>
+                          }
+                          trailingInteractive
+                        />
+                      );
+                    })}
+                  </ProfileInlineDisclosure>
+                ) : null}
               </SettingsGroup>
+            ) : null}
+
+            {revokedLinkedDevices.length > 0 ? (
+              <ProfileDisclosureGroup
+                icon={panePresentation ? PROFILE_ICONS.devices : DevicesProfileIcon}
+                title={`Revoked devices (${revokedLinkedDevices.length})`}
+                description="Previously unlinked computers and apps"
+                testId="trusted-revoked-devices-toggle"
+              >
+                {revokedLinkedDevices.map((device) => {
+                  const sync = deriveSyncDisplay(device, nowMs);
+                  return (
+                    <SettingsRow
+                      key={device.device_id}
+                      icon={panePresentation ? PROFILE_ICONS.devices : DevicesProfileIcon}
+                      iconTone="capability"
+                      title={device.device_name}
+                      description={sync.label}
+                    />
+                  );
+                })}
+              </ProfileDisclosureGroup>
             ) : null}
           </div>
           {!loading && !hasVisibleDevices ? (

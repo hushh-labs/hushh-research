@@ -1,6 +1,6 @@
 "use client";
 
-import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
+import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import { useEffect, useState } from "react";
 import { Check, Loader2, Send, ShieldAlert } from "@/components/icons";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
@@ -14,7 +14,7 @@ import {
   TAKEOVER_SURFACE_Z_CLASSNAME,
 } from "@/components/one-location/onboarding/save-location-sheet-layout";
 import { Button } from "@/components/ui/button";
-import { Button as MorphyButton } from "@/lib/morphy-ux/button";
+import { Button as MorphyButton } from "@hushh/morphy/ui/button";
 import {
   LOCATION_CONNECT_ACTION_PILL_CLASSNAME,
   LOCATION_CONNECT_ACTION_TARGET_CLASSNAME,

@@ -22,17 +22,17 @@ import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/use-auth";
 import { coarsenPoint } from "@/lib/location/coarsen";
 import { useLocationSharingState } from "@/lib/location/sharing-state";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import {
   CARD_SURFACE,
   MUTED_TEXT,
   SUBCARD_SURFACE,
-} from "@/lib/morphy-ux/tokens/surfaces";
+} from "@hushh/morphy/tokens/surfaces";
 import {
   EmptyState,
   StatusPill,
   TaskFlowHeader,
-} from "@/lib/morphy-ux/ui/surface-primitives";
+} from "@hushh/morphy/ui/surface-primitives";
 import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
 import { publicInviteUrlLabel } from "@/lib/one-location/public-invite-url";
 import { OneLocationService } from "@/lib/one-location/service";

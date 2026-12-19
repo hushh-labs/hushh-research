@@ -2,8 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Check, Copy } from "@/components/icons";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { cn } from "@/lib/utils";
 import { copyTextToClipboard } from "@/components/agent/chat-markdown-link";
 

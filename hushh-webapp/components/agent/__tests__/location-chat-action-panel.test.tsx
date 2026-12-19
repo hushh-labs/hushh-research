@@ -424,9 +424,9 @@ test("Save My Soul reviews the authoritative audience and separates partial in-a
   expect(sendChatSos).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Send reviewed SOS" }));
   expect(await screen.findByText("Active alert controls")).toBeVisible();
-  expect(screen.getByText("In-app alerts confirmed Priya")).toBeVisible();
-  expect(screen.getByText("In-app delivery unknown Sam")).toBeVisible();
-  expect(screen.getByText("Email alerts sent 1")).toBeVisible();
+  expect(screen.getByText("SMS alerts sent Priya")).toBeVisible();
+  expect(screen.getByText("SMS delivery unknown Sam")).toBeVisible();
+  expect(screen.queryByText(/email/i)).toBeNull();
 });
 
 test("Circle review opens its inline workspace without restoring or preparing a person-level share plan", async () => {
@@ -482,10 +482,15 @@ test("a typed SOS confirmation uses the reviewed roster and reports the actual d
   expect(router.reply?.("yes", "Resume location updates?")).toBe(false);
   expect(router.reply?.("yes, but don't send an alert", transcript.mock.lastCall?.[1])).toBe(false);
   const withoutNote = transcript.mock.lastCall?.[1];
-  await act(async () => { router.reply?.("note Meet at the entrance", withoutNote); });
+  await act(async () => { router.reply?.('"note" I am not safe', withoutNote); });
+  expect(transcript.mock.lastCall?.[1]).toContain("I am not safe");
+  const withFirstNote = transcript.mock.lastCall?.[1];
+  await act(async () => { router.reply?.("note Meet at the entrance", withFirstNote); });
   expect(transcript.mock.lastCall?.[1]).toContain("Meet at the entrance");
   expect(router.reply?.("yes", withoutNote)).toBe(false);
   expect(sendChatSos).not.toHaveBeenCalled();
+  const noteInput = screen.getByRole("textbox", { name: "SMS alert note" });
+  expect(noteInput).toHaveValue("Meet at the entrance");
   fireEvent.click(screen.getByRole("button", { name: "Send Save My Soul alert" }));
   await waitFor(() => expect(sendChatSos).toHaveBeenCalledTimes(1));
   expect(sendChatSos).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ownerId: "owner", review, note: "Meet at the entrance" }));
@@ -839,6 +844,16 @@ test("stopAll and pause_updates execute inline E2E actions and parse new proposa
   expect(parsed?.shareMode).toBe("static_pin");
   expect(parsed?.precision).toBe("city");
 
+  vi.mocked(OneLocationService.getState).mockResolvedValueOnce({
+    recipients: [],
+    ownerGrants: [{ id: "g1", ownerUserId: "owner", recipientUserId: "maya", status: "active", expiresAt: location.expiry }],
+    receivedGrants: [],
+    requests: [],
+    referrals: [],
+    publicInvites: [],
+    publicInviteSubmissions: [],
+    capabilityScopes: [],
+  } as never);
   render(<LocationChatActionPanel proposal={{ id: "stop-all", action: "stop", stopAll: true }} ownerId="owner" token="token" allowReview onUnlock={() => {}} />);
   // Safety negative control: stopAll must NOT auto-execute on mount before explicit confirmation.
   expect(OneLocationService.revokeAllOwnerGrants).not.toHaveBeenCalled();
@@ -852,7 +867,7 @@ test("stopAll and pause_updates execute inline E2E actions and parse new proposa
   // Safety negative control: emergency_share (SMS / Save My Soul) must NOT auto-execute on mount.
   render(<LocationChatActionPanel proposal={{ id: "sms-emergency-1", action: "emergency_share", durationHours: 1 }} ownerId="owner" token="token" allowReview onUnlock={() => {}} />);
   expect(OneLocationService.startEmergencyOverride).not.toHaveBeenCalled();
-  expect(await screen.findByRole("button", { name: "Start Save My Soul" })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "Start SMS alert" })).toBeTruthy();
 
   const finished = vi.fn();
   vi.mocked(pauseLocationUpdates).mockResolvedValueOnce(paused);
@@ -908,7 +923,7 @@ test.each(["existing", "newer"])("resuming a timed pause preserves a separate de
 
 test.each([
   ["pause_updates", "Pause updates"],
-  ["sos_stop", "Stop Save My Soul"],
+  ["sos_stop", "Stop SMS alert"],
 ] as const)("%s requires a current, visible, trusted confirmation", (action, label) => {
   vi.clearAllMocks();
   const show = (allowReview: boolean, paused = false) => (
@@ -971,7 +986,7 @@ test.each([
     });
   }
 
-  const label = { pause: "Pause updates", resume: "Resume now", stop: "Stop Save My Soul" }[operation];
+  const label = { pause: "Pause updates", resume: "Resume now", stop: "Stop SMS alert" }[operation];
   const button = screen.getByRole("button", { name: label });
   await act(async () => {
     fireEvent.click(button);
@@ -999,7 +1014,7 @@ test("duplicate clicks and late SOS results cannot consume a new review", async 
       allowReview onConversationText={publish} onUnlock={() => {}} />
   );
   const panel = render(show("original"));
-  const stop = screen.getByRole("button", { name: "Stop Save My Soul" });
+  const stop = screen.getByRole("button", { name: "Stop SMS alert" });
   fireEvent.click(stop);
   fireEvent.click(stop);
   panel.rerender(show("refreshed"));
@@ -1098,14 +1113,14 @@ test("parses and executes next-44 E2E flows: SOS stop/test, referral, bulk publi
   } as unknown as Awaited<ReturnType<typeof OneLocationService.getState>>);
   render(<LocationChatActionPanel proposal={{ id: "sos-stop-1", action: "sos_stop" }} ownerId="owner" token="token" allowReview onUnlock={() => {}} />);
   expect(OneLocationService.stopEmergencySos).not.toHaveBeenCalled();
-  fireEvent.click(await screen.findByRole("button", { name: "Stop Save My Soul" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Stop SMS alert" }));
   await waitFor(() => expect(OneLocationService.stopEmergencySos).toHaveBeenCalledWith("token"));
   expect(await screen.findByText(/Trusted contacts notified you are safe/)).toBeTruthy();
 
-  // LOC-059: Dry-run Save My Soul test requires explicit tap and sends no location
+  // LOC-059: Dry-run SMS alert test requires explicit tap and sends no location
   render(<LocationChatActionPanel proposal={{ id: "sos-test-1", action: "sos_test" }} ownerId="owner" token="token" allowReview onUnlock={() => {}} />);
   expect(OneLocationService.testEmergencySos).not.toHaveBeenCalled();
-  fireEvent.click(await screen.findByRole("button", { name: "Run Save My Soul dry-run test" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Run SMS dry-run test" }));
   await waitFor(() => expect(OneLocationService.testEmergencySos).toHaveBeenCalledWith("token"));
   expect(await screen.findByText(/no location sent, contacts not alerted/i)).toBeTruthy();
 
@@ -1170,6 +1185,28 @@ test("conversational list_shares emits empty share status text via onConversatio
     expect(text).toHaveBeenCalledWith(
       "list-empty-1",
       "There are no active location shares, temporary links, or check-ins.",
+    ),
+  );
+});
+
+test("conversational incoming list_shares emits incoming-specific empty text without denying check-ins", async () => {
+  vi.clearAllMocks();
+  vi.mocked(resolveMainLocationChoices).mockResolvedValueOnce([{ label: "Location", targets: [] }]);
+  const text = vi.fn();
+  render(
+    <LocationChatActionPanel
+      proposal={{ id: "list-empty-incoming-1", action: "list_shares", direction: "incoming", conversation: true }}
+      ownerId="owner"
+      token="token"
+      allowReview
+      onUnlock={() => {}}
+      onConversationText={text}
+    />,
+  );
+  await waitFor(() =>
+    expect(text).toHaveBeenCalledWith(
+      "list-empty-incoming-1",
+      "No one is currently sharing their location with you.",
     ),
   );
 });

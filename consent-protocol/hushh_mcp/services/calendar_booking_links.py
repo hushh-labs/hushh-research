@@ -117,15 +117,29 @@ def confirmation_pending():
     )
 
 
+def revoked():
+    return refusal("booking_revoked", "This booking link has been revoked.", 410)
+
+
 def active(link, manage=False):
     event = EventType.model_validate(link["event"])
-    if (
-        not event.is_active
-        or (event.expires_at and event.expires_at <= datetime.now(UTC))
-        or (not manage and event.max_uses and link["uses"] >= event.max_uses)
+    if not event.is_active:
+        # Revoking stores the same inactive state a paused link used, so older paused links read as revoked.
+        raise revoked()
+    if (event.expires_at and event.expires_at <= datetime.now(UTC)) or (
+        not manage and event.max_uses and link["uses"] >= event.max_uses
     ):
         raise refusal("booking_unavailable", "This booking link is no longer available.", 410)
     return event
+
+
+def receipt_code(row):
+    """The short private address of a booking, ``<link code>.<booking code>``, for links with short ids."""
+    link, booking = row.get("link"), row.get("id")
+    if isinstance(link, str) and isinstance(booking, str):
+        if SHORT_CODE.fullmatch(link) and SHORT_CODE.fullmatch(booking):
+            return f"{link}.{booking}"
+    return None
 
 
 def receipt(row):
@@ -138,6 +152,7 @@ def receipt(row):
         "meet": row.get("provider", {}).get("meet"),
         "location": event["location_config"] if row["status"] == "confirmed" else None,
         "manage_token": row["manage_token"],
+        **({"receipt_code": code} if (code := receipt_code(row)) else {}),
         **({"receipt_only": True} if row["snapshot"].get("private_booking") else {}),
     }
 
@@ -214,6 +229,9 @@ class BookingLinks:
         old = await db.get("link", q.id) if q.action == "review" and q.id else None
         if q.action == "confirm" and previous_review["link_id"]:
             old = await db.get("link", previous_review["link_id"])
+        if old and not old["event"].get("is_active", True):
+            # Revoking is permanent: a revoked (or older paused) link is never edited or reopened.
+            raise revoked()
         private = old and old.get("private_booking")
         pod_id = (
             previous_review.get("private_pod") if previous_review else private and private["pod_id"]
@@ -320,12 +338,8 @@ class BookingLinks:
                         "The selected Calendar account changed.",
                     )
                 settings = event.model_dump(mode="json")
-                if event.is_active and not pod_id:
-                    await self.provider.check_booking_access(
-                        owner,
-                        settings,
-                        {k: accounts[k]["grant_generation"] for k in event.conflict_account_ids},
-                    )
+                # Confirm proves Calendar access right before the link is saved. Proving it here as well
+                # repeated every Google read once per save without protecting anything.
                 review.update(
                     event=settings,
                     schedule_preview=await db.get("schedule", event.schedule_id or "default"),
@@ -510,6 +524,16 @@ class BookingLinks:
                 pass
         return result
 
+    async def new_booking_code(self, db, link):
+        """A booking id for this link. Links with short ids get short ones, so the receipt has a short address."""
+        if not SHORT_CODE.fullmatch(link["id"]):
+            return identifier()
+        for _ in range(5):
+            code = short_code()
+            if not await db.list("reservation", code):
+                return code
+        raise refusal()
+
     async def new_link_code(self):
         """A short code no owner's link already uses. The unique index is the final guard."""
         for _ in range(5):
@@ -520,12 +544,25 @@ class BookingLinks:
 
     async def capability_for(self, value: str) -> str:
         """The sealed capability a guest holds: pass one through, or mint it for a short /b/<code>."""
-        if not SHORT_CODE.fullmatch(value):
+        link_code, _, booking_code = value.partition(".")
+        if booking_code and not (
+            SHORT_CODE.fullmatch(link_code) and SHORT_CODE.fullmatch(booking_code)
+        ):
+            raise refusal(status=410)
+        if not SHORT_CODE.fullmatch(link_code):
             return value
-        owner = await self.store.link_owner(value)
+        owner = await self.store.link_owner(link_code)
         if owner is None:
             raise refusal("booking_unavailable", "This booking link is no longer available.", 410)
-        sealed: str = capability(owner, value)
+        if not booking_code:
+            sealed: str = capability(owner, link_code)
+            return sealed
+        # A short receipt address names the booking inside its own link. Both halves must agree.
+        async with self.store.session(owner) as db:
+            row = await db.get("reservation", booking_code)
+        if row.get("link") != link_code:
+            raise refusal("booking_unavailable", "This booking link is no longer available.", 410)
+        sealed = capability(owner, link_code, booking_code)
         return sealed
 
     async def page(self, token, tz, month=None, *, receipt_only=False):
@@ -712,7 +749,7 @@ class BookingLinks:
                 until = datetime.now(UTC) + timedelta(minutes=10)
                 hold = {
                     **slot,
-                    "id": identifier(),
+                    "id": await self.new_booking_code(db, link),
                     "status": "held",
                     "link": link["id"],
                     "revision": link["revision"],

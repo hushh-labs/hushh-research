@@ -464,3 +464,81 @@ def test_row_state_keeps_provider_conditions_distinct(availability, expected):
 
     kinds = [kind for kind, state in availability.items() if state == "available"]
     assert _row_file_state({"artifact_kinds": kinds, "availability": availability}) == expected
+
+
+def _calendars(*roles):
+    return [{"id": f"cal-{i}", "access_role": role} for i, role in enumerate(roles)]
+
+
+def test_every_calendar_is_read_together_rather_than_one_after_another():
+    from datetime import UTC, datetime
+
+    entered, both_started = [], asyncio.Event()
+
+    async def list_events(**kwargs):
+        entered.append(kwargs["calendar_id"])
+        if len(entered) == 2:
+            both_started.set()
+        # Read one after another, the second calendar would never start and this would time out.
+        await asyncio.wait_for(both_started.wait(), 1)
+        return {"events": [], "next_page_token": None}
+
+    calendar = SimpleNamespace(list_events=list_events, _check_read_binding=AsyncMock())
+    schedule = SimpleNamespace(
+        calendar=calendar,
+        _read_binding=AsyncMock(return_value=BINDING),
+        _included_calendars=AsyncMock(return_value=_calendars("owner", "reader")),
+    )
+    now = datetime(2026, 10, 14, tzinfo=UTC)
+    events, complete = run(
+        CalendarInsightsService(schedule).events(user_id="owner", start=now, end=now)
+    )
+    assert (events, complete) == ([], True)
+    assert sorted(entered) == ["cal-0", "cal-1"]
+
+
+def _history(roles, *, pending_receipts=None, order=None):
+    from hushh_mcp.services.calendar_meeting_history import calendar_history
+
+    async def list_events(**kwargs):
+        if order is not None:
+            order.append("pages")
+        return {"events": [], "next_page_token": None}
+
+    schedule = SimpleNamespace(
+        calendar=SimpleNamespace(list_events=list_events),
+        _included_calendars=AsyncMock(return_value=_calendars(*roles)),
+    )
+    return run(
+        calendar_history(
+            schedule,
+            owner="owner",
+            binding=BINDING,
+            day="2026-10-14",
+            zone="UTC",
+            query="",
+            offset=0,
+            receipts=[],
+            present=lambda event: event,
+            pending_receipts=pending_receipts,
+        )
+    )
+
+
+def test_a_calendar_that_only_shares_free_busy_does_not_make_history_look_partial():
+    assert _history(["owner", "freeBusyReader"])["complete"] is True
+    # Negative control: a calendar that is readable in principle but absent from this answer still counts.
+    assert _history(["owner", "none"])["complete"] is False
+
+
+def test_cancellation_receipts_load_while_the_calendar_pages_are_read():
+    order = []
+
+    async def receipts():
+        order.append("receipts")
+        return [], False
+
+    result = _history(["owner"], pending_receipts=receipts(), order=order)
+    # Receipts ran, and a receipt store that could not answer still marks the history as partial.
+    assert sorted(order) == ["pages", "receipts"]
+    assert result["complete"] is False

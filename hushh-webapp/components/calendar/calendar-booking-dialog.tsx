@@ -20,7 +20,7 @@ import { calendarTimeZone } from "@/lib/calendar/calendar-time-zone";
 import { verifiedCalendarAccountPhoto, type CalendarHusshPeople } from "@/lib/calendar/calendar-hussh-people";
 import { GoogleCalendarService, type CalendarExecution, type GoogleCalendarAccount, type CalendarOpening } from "@/lib/services/google-calendar-service";
 import styles from "./calendar-booking-dialog.module.css";
-import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
+import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import { CalendarSelect } from "./calendar-select";
 import { CalendarPersonAvatar } from "./calendar-person-avatar";
 import type { ClashNote } from "@/lib/calendar/calendar-timeline-model";

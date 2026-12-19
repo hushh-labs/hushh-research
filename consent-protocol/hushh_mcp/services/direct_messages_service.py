@@ -1765,7 +1765,7 @@ class DirectMessagesService:
                         "message_id": f"direct-message-action:{message_id}:{uuid.uuid4()}",
                         "conversation_id": conversation_id,
                         "direct_message_id": message_id,
-                        "at": _iso(datetime.now()) or "",
+                        "at": _iso(datetime.now(UTC)) or "",
                         "deep_link": f"/one/messages?token={DirectMessageRouteCipher().seal(participant, 'conversation', conversation_id)}",
                         "request_url": f"/one/messages?token={DirectMessageRouteCipher().seal(participant, 'conversation', conversation_id)}",
                     },
@@ -2008,8 +2008,29 @@ class DirectMessagesService:
             ) from exc
         if result["scope"] == "everyone":
             self._notify_message_action(updated)
+            badge_targets = {
+                str(updated.get("participant_a_user_id") or "").strip(),
+                str(updated.get("participant_b_user_id") or "").strip(),
+            } - {""}
         else:
             self._notify_message_action(current, owner_user_id=viewer)
+            badge_targets = {viewer}
+        if self._transaction_connection is None:
+            from hushh_mcp.services.chat_notification_state import sync_chat_read
+
+            for target_user_id in sorted(badge_targets):
+                try:
+                    sync_chat_read(
+                        target_user_id,
+                        conversation=conversation_key,
+                        message_id=message_key,
+                        db=self.db,
+                    )
+                except Exception as exc:  # noqa: BLE001 - deletion is already committed
+                    logger.warning(
+                        "direct_messages.delete_badge_sync_failed error=%s",
+                        type(exc).__name__,
+                    )
         return result
 
     def react_to_message(
@@ -2433,7 +2454,7 @@ class DirectMessagesService:
         conversation_key = self._normalize_conversation_id(conversation_id)
         bounded_limit = max(1, min(int(limit or DEFAULT_MESSAGE_PAGE_SIZE), MAX_MESSAGE_PAGE_SIZE))
         if before is not None:
-            before = self._normalize_conversation_id(before)
+            before = self._normalize_message_id(before)
         conversation_row = self._conversation_for_participant(viewer, conversation_key)
         if not conversation_row:
             raise DirectMessagesError(

@@ -38,7 +38,7 @@ import { ConnectPortfolioCta } from "@/components/finance/cards/connect-portfoli
 import { SectorRotationChart, useSectorRotationModel, getMarketSectorPeriodVoiceInventory } from "@/components/finance/cards/sector-rotation-chart";
 export { SectorRotationChart, getMarketSectorPeriodVoiceInventory, sectorRowsForPeriod } from "@/components/finance/cards/sector-rotation-chart";
 import { OneMarketNewsBriefing } from "@/components/finance/cards/market-news-briefing";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 export { OneMarketNewsBriefing, OneMarketNewsCover, marketNewsImageUrl, shouldShowNewsCompanyLogo } from "@/components/finance/cards/market-news-briefing";
 import { PermissionGate } from "@/components/privacy/permission-gate/permission-gate";
 import {
@@ -53,11 +53,11 @@ import {
   isLocalMarketPreviewRequest,
 } from "@/components/finance/shared/local-market-preview";
 import type { ThemeFocusItem } from "@/components/finance/cards/theme-focus-list";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import type { KaiHomeInsightsV2 } from "@/lib/services/api-service";
 import { diversifyMarketNewsRows } from "@/lib/finance/market-news-diversity";
 import { useAuth } from "@/hooks/use-auth";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
+import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
 import { useIndiaMarketHome } from "@/lib/finance/use-india-market-home";
 import type { MarketRegion } from "@/lib/finance/market-region";
 import { useMarketCurrency } from "@/lib/finance/use-market-currency";

@@ -5,7 +5,7 @@ import { Mic, Send, X } from "@/components/icons";
 import { CommandCapture } from "@/lib/voice/command-capture";
 import { appInteractionCoordinator, type VoiceSessionLease } from "@/lib/interaction/interaction-intent-coordinator";
 import { inspectVoiceMessage, formatVoiceDuration } from "@/lib/direct-messages/voice-message";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import styles from "./direct-messages-page.module.css";
 
 const STARTUP_TIMEOUT_MS = 8_000;

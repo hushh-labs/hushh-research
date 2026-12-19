@@ -42,6 +42,10 @@ import type {
   OneLocationPublicInvite,
   OneLocationRecipient,
 } from "@/lib/one-location/types";
+import {
+  isLocationProposalDismissed,
+  markLocationProposalDismissed,
+} from "@/lib/agent/location-chat-cache-store";
 import type { MainLocationProposal } from "@/lib/agent/main-chat-location-contract";
 
 export function isE2eLocationAction(proposal: MainLocationProposal): boolean {
@@ -93,10 +97,37 @@ type Props = {
   allowReview: boolean;
   onConversationText?: (text: string) => void;
   onFinished?: (finished: boolean) => void;
+  onStartSmsAlert?: (note?: string) => void;
 };
 
 function normalizeLabel(value: string): string {
   return value.trim().toLocaleLowerCase().replace(/\s+/g, " ");
+}
+
+function mergeLocationRecipients(
+  primary: OneLocationRecipient[] | undefined,
+  secondary: OneLocationRecipient[] | undefined,
+  ownerId: string,
+): OneLocationRecipient[] {
+  const byId = new Map<string, OneLocationRecipient>();
+  for (const rec of [...(secondary ?? []), ...(primary ?? [])]) {
+    if (!rec?.userId || rec.userId === ownerId) continue;
+    const prev = byId.get(rec.userId);
+    if (!prev) {
+      byId.set(rec.userId, rec);
+    } else {
+      byId.set(rec.userId, {
+        ...prev,
+        ...rec,
+        displayName: rec.displayName?.trim() || prev.displayName,
+        canReceiveLocation: Boolean(rec.canReceiveLocation || prev.canReceiveLocation),
+        keyId: rec.keyId || prev.keyId,
+        publicKeyJwk: rec.publicKeyJwk || prev.publicKeyJwk,
+        maskedPhone: rec.maskedPhone || prev.maskedPhone,
+      });
+    }
+  }
+  return Array.from(byId.values());
 }
 
 function formatDurationMinutes(hours: number): string {
@@ -187,8 +218,10 @@ function LocationControlReview({
 }: Props & { announce: () => void }) {
   const pause = proposal.action === "pause_updates";
   const hours = proposal.durationHours ?? 1;
-  const title = pause ? "Pause location updates" : "Stop Save My Soul";
-  const [busy, setBusy] = useState(false);
+  const title = pause ? "Pause location updates" : "Stop SMS alert";
+  const [busy, setBusy] = useState(
+    () => allowReview && proposal.action === "sms_contacts",
+  );
   const [receipt, setReceipt] = useState<{ title?: string; text: string; until?: string }>();
   const [uncertain, setUncertain] = useState(false);
   const onConversationTextRef = useRef(onConversationText);
@@ -236,12 +269,12 @@ function LocationControlReview({
         );
         if (activeSos.length === 0) {
           available.current = null;
-          const msg = "You have no active Save My Soul alert right now.";
-          setReceipt({ title: "Save My Soul", text: msg });
+          const msg = "You have no active SMS alert right now.";
+          setReceipt({ title: "SMS alert", text: msg });
           onConversationTextRef.current?.(msg);
         }
       } catch {
-        // Fail-safe: keep Stop Save My Soul review card available on status read error.
+        // Fail-safe: keep Stop SMS alert review card available on status read error.
       }
     })();
     return () => {
@@ -321,8 +354,8 @@ function LocationControlReview({
         clearSosIncident();
         announce();
         const text = result.revokedCount > 0
-          ? `Save My Soul sharing stopped (${result.revokedCount} active ${result.revokedCount === 1 ? "share" : "shares"} ended).${result.notifiedRecipients > 0 ? " Trusted contacts notified you are safe." : ""}`
-          : "No active Save My Soul sharing was running.";
+          ? `SMS alert stopped (${result.revokedCount} active ${result.revokedCount === 1 ? "share" : "shares"} ended).${result.notifiedRecipients > 0 ? " Trusted contacts notified you are safe." : ""}`
+          : "No active SMS alert was running.";
         setReceipt({ text });
         onConversationText?.(text);
       }
@@ -350,7 +383,7 @@ function LocationControlReview({
       description: pause
         ? `Pause updates for ${formatDurationMinutes(hours)}. Active shares stay in place. The account pause ends automatically.`
         : "End emergency location sharing and notify trusted contacts that you are safe.",
-      confirmLabel: pause ? "Pause updates" : "Stop Save My Soul",
+      confirmLabel: pause ? "Pause updates" : "Stop SMS alert",
     }}
     busy={busy}
     onDismiss={(event?: MouseEvent<HTMLButtonElement>) => {
@@ -371,8 +404,11 @@ export function LocationChatE2eActions({
   allowReview,
   onConversationText,
   onFinished,
+  onStartSmsAlert,
 }: Props) {
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(
+    () => allowReview && proposal.action === "sms_contacts",
+  );
   const [error, setError] = useState<string>();
   const [ruleErrors, setRuleErrors] = useState<Record<string, string>>({});
   const [status, setStatus] = useState<string>();
@@ -399,9 +435,20 @@ export function LocationChatE2eActions({
   } | null>(null);
   const [settled, setSettled] = useState(false);
   const [emergencyStopped, setEmergencyStopped] = useState(false);
-  const [dismissed, setDismissed] = useState(false);
+  const [dismissed, setDismissed] = useState(() =>
+    !onConversationText && isLocationProposalDismissed(ownerId, proposal.id),
+  );
 
   const control = proposal.action === "pause_updates" || proposal.action === "sos_stop";
+  const [checkingStopAll, setCheckingStopAll] = useState(() =>
+    Boolean(
+      proposal.action === "stop" &&
+        proposal.stopAll &&
+        allowReview &&
+        !control &&
+        !(!onConversationText && isLocationProposalDismissed(ownerId, proposal.id)),
+    ),
+  );
   const isReadOnlyAction =
     proposal.action === "sharing_history" ||
     proposal.action === "manage_geofences" ||
@@ -412,9 +459,12 @@ export function LocationChatE2eActions({
   }, [allowReview, control, dismissed, isReadOnlyAction, onFinished, settled]);
 
   const dismiss = useCallback(() => {
+    if (!onConversationText) {
+      markLocationProposalDismissed(ownerId, proposal.id);
+    }
     setDismissed(true);
     onConversationText?.("Cancelled.");
-  }, [onConversationText]);
+  }, [onConversationText, ownerId, proposal.id]);
 
   const announce = useCallback(() => {
     OneLocationStateResource.invalidate(ownerId);
@@ -427,11 +477,56 @@ export function LocationChatE2eActions({
     let active = true;
     async function runInitial() {
       setError(undefined);
-      if ((proposal.action === "stop" && proposal.stopAll) || proposal.action === "emergency_share") {
+      if (proposal.action === "stop" && proposal.stopAll) {
+        if (!allowReview || (!onConversationText && isLocationProposalDismissed(ownerId, proposal.id))) {
+          setCheckingStopAll(false);
+          return;
+        }
+        setCheckingStopAll(true);
+        let hasActiveShares = true;
+        try {
+          const state = await OneLocationService.getState(token);
+          if (!active) return;
+          if (state && Array.isArray(state.ownerGrants)) {
+            const nowMs = Date.now();
+            const liveGrants = state.ownerGrants.filter(
+              (grant) =>
+                grant.ownerUserId === ownerId &&
+                grant.status === "active" &&
+                (!grant.expiresAt || Date.parse(grant.expiresAt) > nowMs) &&
+                !isSmsTriggeredGrant(grant),
+            );
+            const liveLinks = Array.isArray(state.publicInvites)
+              ? state.publicInvites.filter(
+                  (invite) =>
+                    invite.ownerUserId === ownerId &&
+                    invite.status === "active" &&
+                    (!invite.expiresAt || Date.parse(invite.expiresAt) > nowMs),
+                )
+              : [];
+            if (liveGrants.length === 0 && liveLinks.length === 0) {
+              hasActiveShares = false;
+              const msg = "You’re not actively sharing your location or any public links right now.";
+              setResultTitle("Location sharing");
+              setStatus(msg);
+              setSettled(true);
+              onConversationText?.(msg);
+            }
+          }
+        } catch {
+          // Fail-safe: keep Stop all review card available if status read fails.
+        } finally {
+          if (active) setCheckingStopAll(false);
+        }
+        if (active && hasActiveShares) {
+          onConversationText?.("Review stopping all active location shares and public links below.");
+        }
+        return;
+      }
+
+      if (proposal.action === "emergency_share") {
         if (allowReview) {
-          onConversationText?.(proposal.action === "stop"
-            ? "Review stopping all active location shares and public links below."
-            : "Review starting SMS alert below.");
+          onConversationText?.("Review starting SMS alert below.");
         }
         return;
       }
@@ -579,13 +674,21 @@ export function LocationChatE2eActions({
             proposal.action === "manage_circles" ||
             ((proposal.action === "set_geofence" || proposal.action === "sms_contacts") &&
               Boolean(proposal.circles?.length));
-          const [state, circles] = await Promise.all([
+          const [state, directoryRecipients, circles] = await Promise.all([
             OneLocationService.getState(token),
+            typeof OneLocationService.listRecipients === "function"
+              ? OneLocationService.listRecipients(token).catch(() => [] as OneLocationRecipient[])
+              : Promise.resolve([] as OneLocationRecipient[]),
             needsCircles
               ? OneLocationService.listCircles(token)
               : Promise.resolve([] as OneLocationCircleSummary[]),
           ]);
           if (!active) return;
+          const allRecipients = mergeLocationRecipients(
+            directoryRecipients,
+            state.recipients,
+            ownerId,
+          );
           const rawPeople = (proposal.people ?? [])
             .map((name) => name.trim())
             .filter(Boolean);
@@ -597,17 +700,28 @@ export function LocationChatE2eActions({
           const seenCandidateIds = new Set<string>();
           for (const rawName of rawPeople) {
             const query = normalizeLabel(rawName);
-            const matches = state.recipients.filter((rec) => {
-              const norm = normalizeLabel(rec.displayName);
+            let matches = allRecipients.filter((rec) => {
+              const norm = normalizeLabel(rec.displayName ?? "");
               return norm === query || norm.startsWith(`${query} `) || norm.split(" ").includes(query);
             });
+            // Safe unique-prefix fallback (e.g. "Roopman" -> "ROOPMANN V") when
+            // exact/whole-word matching found nothing; never guesses on ties.
+            if (matches.length === 0 && query.length >= 3) {
+              const prefixMatches = allRecipients.filter((rec) => {
+                const words = normalizeLabel(rec.displayName ?? "").split(" ");
+                return words.some((word) => word.startsWith(query));
+              });
+              if (prefixMatches.length === 1) {
+                matches = prefixMatches;
+              }
+            }
             for (const candidate of matches) {
               if (!seenCandidateIds.has(candidate.userId)) {
                 seenCandidateIds.add(candidate.userId);
                 allCandidates.push(candidate);
               }
             }
-            const exact = matches.filter((rec) => normalizeLabel(rec.displayName) === query);
+            const exact = matches.filter((rec) => normalizeLabel(rec.displayName ?? "") === query);
             const chosen = exact.length === 1 ? exact[0] : matches[0];
             if (chosen) {
               if (!seenPeerIds.has(chosen.userId)) {
@@ -625,7 +739,7 @@ export function LocationChatE2eActions({
             (proposal.action === "set_geofence" || proposal.action === "sms_contacts") &&
             proposal.circles?.length
           ) {
-            const recipientById = indexRecipientsByUserId(state.recipients);
+            const recipientById = indexRecipientsByUserId(allRecipients);
             const wantedCircles = proposal.circles.map((c) =>
               normalizeLabel(c.replace(/\s+circle$/i, "")),
             );
@@ -688,7 +802,7 @@ export function LocationChatE2eActions({
                 ? "Review adding emergency contacts below."
                 : smsOp === "remove"
                   ? "Review removing emergency contacts below."
-                  : "Review your SOS alert contact priority below.",
+                  : "Review your SMS alert contact priority below.",
             );
             return;
           }
@@ -837,6 +951,7 @@ export function LocationChatE2eActions({
   }
 
   if (dismissed) {
+    if (onConversationText) return null;
     return (
       <LocationChatActionCard
         model={{ phase: "result", title: "Location", status: "Cancelled" }}
@@ -863,12 +978,26 @@ export function LocationChatE2eActions({
 
   // US-022: Stop all shares (explicit confirmation required)
   if (proposal.action === "stop" && proposal.stopAll) {
-    if (settled) {
+    if (checkingStopAll) {
+      if (onConversationText) return null;
       return (
         <LocationChatActionCard
           model={{
             phase: "result",
-            title: "Sharing stopped",
+            title: "Location sharing",
+            status: "Checking active location shares…",
+          }}
+          busy
+        />
+      );
+    }
+    if (settled) {
+      if (onConversationText && !error) return null;
+      return (
+        <LocationChatActionCard
+          model={{
+            phase: "result",
+            title: resultTitle ?? "Sharing stopped",
             status: status ?? "Stopped all active location shares.",
             error,
           }}
@@ -918,7 +1047,7 @@ export function LocationChatE2eActions({
     );
   }
 
-  // US-031: SMS (Save My Soul) emergency override requires explicit owner confirmation
+  // US-031: SMS emergency override requires explicit owner confirmation
   if (proposal.action === "emergency_share") {
     const durationHours = proposal.durationHours ?? 2.0;
     if (settled) {
@@ -927,8 +1056,8 @@ export function LocationChatE2eActions({
           model={{
             phase: emergencyStopped ? "result" : "active",
             mode: emergencyStopped ? undefined : "live",
-            title: "SMS (Save My Soul) active",
-            status: status ?? "SMS (Save My Soul) sharing is active.",
+            title: "SMS alert active",
+            status: status ?? "SMS alert is active.",
             error,
             canStop: allowReview && !emergencyStopped,
           }}
@@ -942,10 +1071,10 @@ export function LocationChatE2eActions({
               clearSosIncident();
               announce();
               setEmergencyStopped(true);
-              setStatus("Save My Soul sharing stopped. Trusted contacts notified you are safe.");
-              onConversationText?.("Save My Soul sharing stopped. Trusted contacts notified you are safe.");
+              setStatus("SMS alert stopped. Trusted contacts notified you are safe.");
+              onConversationText?.("SMS alert stopped. Trusted contacts notified you are safe.");
             } catch (err) {
-              setError(err instanceof Error ? err.message : "Could not stop Save My Soul sharing.");
+              setError(err instanceof Error ? err.message : "Could not stop SMS alert.");
             } finally {
               setBusy(false);
             }
@@ -958,10 +1087,10 @@ export function LocationChatE2eActions({
         model={{
           phase: "review",
           mode: "live",
-          title: "Start SMS (Save My Soul)",
+          title: "Start SMS alert",
           facts: [{ label: "Duration", value: formatDurationMinutes(durationHours) }],
           description: `Immediately shares your precise live location with your emergency and trusted contacts for ${formatDurationMinutes(durationHours)}. Nothing is sent until you confirm.`,
-          confirmLabel: "Start Save My Soul",
+          confirmLabel: "Start SMS alert",
           confirmTone: "destructive",
           error,
         }}
@@ -974,16 +1103,24 @@ export function LocationChatE2eActions({
           try {
             let initialEnvelopes: Record<string, OneLocationEncryptedEnvelope> | undefined;
             try {
-              const [{ point }, state] = await Promise.all([
+              const [{ point }, state, directoryRecipients] = await Promise.all([
                 captureChatLocation(),
                 OneLocationService.getState(token),
+                typeof OneLocationService.listRecipients === "function"
+                  ? OneLocationService.listRecipients(token).catch(() => [] as OneLocationRecipient[])
+                  : Promise.resolve([] as OneLocationRecipient[]),
               ]);
               const precise = coarsenPoint(point, "precise", { sos: true });
-              const byId = indexRecipientsByUserId(state.recipients);
+              const mergedRecipients = mergeLocationRecipients(
+                directoryRecipients,
+                state.recipients,
+                ownerId,
+              );
+              const byId = indexRecipientsByUserId(mergedRecipients);
               const built: Record<string, OneLocationEncryptedEnvelope> = {};
               const targetIds = [
                 ...(state.smsContactUserIds ?? []),
-                ...state.recipients.filter((r) => r.canReceiveLocation).map((r) => r.userId),
+                ...mergedRecipients.filter((r) => r.canReceiveLocation).map((r) => r.userId),
               ].slice(0, 25);
               await Promise.all(
                 Array.from(new Set(targetIds)).map(async (uid) => {
@@ -1003,7 +1140,7 @@ export function LocationChatE2eActions({
               );
               initialEnvelopes = built;
             } catch {
-              // Still establish Save My Soul grants even if initial GPS capture is delayed.
+              // Still establish SMS alert grants even if initial GPS capture is delayed.
             }
             const result = await OneLocationService.startEmergencyOverride({
               vaultOwnerToken: token,
@@ -1011,12 +1148,12 @@ export function LocationChatE2eActions({
               durationHours,
             });
             announce();
-            const msg = `SMS (Save My Soul) started with ${result.recipientCount} trusted ${result.recipientCount === 1 ? "contact" : "contacts"} for ${formatDurationMinutes(result.durationHours)}.`;
+            const msg = `SMS alert started with ${result.recipientCount} trusted ${result.recipientCount === 1 ? "contact" : "contacts"} for ${formatDurationMinutes(result.durationHours)}.`;
             setStatus(msg);
             setSettled(true);
             onConversationText?.(msg);
           } catch (err) {
-            setError(err instanceof Error ? err.message : "Could not start Save My Soul sharing.");
+            setError(err instanceof Error ? err.message : "Could not start SMS alert.");
           } finally {
             setBusy(false);
           }
@@ -1025,14 +1162,14 @@ export function LocationChatE2eActions({
     );
   }
 
-  // LOC-059: Dry-run Save My Soul readiness test (no location sent, no alerts)
+  // LOC-059: Dry-run SMS alert readiness test (no location sent, no alerts)
   if (proposal.action === "sos_test") {
     if (settled && sosTestResult) {
       return (
         <LocationChatActionCard
           model={{
             phase: "result",
-            title: "Save My Soul dry-run test complete",
+            title: "SMS dry-run test complete",
             status: sosTestResult.summary,
             facts: [
               { label: "Location sent", value: "No (dry run)" },
@@ -1057,10 +1194,10 @@ export function LocationChatE2eActions({
       <LocationChatActionCard
         model={{
           phase: "review",
-          title: "Test SMS (Save My Soul) dry run",
+          title: "Test SMS alert dry run",
           description:
             "Checks your emergency contact roster, sharing state, and device readiness without sending your location or alerting anyone.",
-          confirmLabel: "Run Save My Soul dry-run test",
+          confirmLabel: "Run SMS dry-run test",
           error,
         }}
         busy={busy}
@@ -1076,7 +1213,7 @@ export function LocationChatE2eActions({
             setSettled(true);
             onConversationText?.(res.summary);
           } catch (err) {
-            setError(err instanceof Error ? err.message : "Could not run Save My Soul test.");
+            setError(err instanceof Error ? err.message : "Could not run SMS test.");
           } finally {
             setBusy(false);
           }
@@ -1160,7 +1297,7 @@ export function LocationChatE2eActions({
     );
   }
 
-  // LOC-058 & Save My Soul emergency contacts: Add / Remove emergency contacts OR Set priority order
+  // LOC-058 & SMS emergency contacts: Add / Remove emergency contacts OR Set priority order
   if (proposal.action === "sms_contacts") {
     const smsOp = proposal.smsContactOp ?? "priority";
     const smsSet = new Set(smsContactIds);
@@ -1180,28 +1317,42 @@ export function LocationChatE2eActions({
         [...(proposal.people ?? []), ...(proposal.circles ?? [])].join(", ") ||
         "Emergency contact";
 
+      const smsAlertAction =
+        allowReview && onStartSmsAlert
+          ? [{ id: "send-sms-alert", label: "Send SMS alert", variant: "primary" as const }]
+          : undefined;
+
       if (settled) {
         return (
           <LocationChatActionCard
             model={{
               phase: "result",
               title: resultTitle ?? "Emergency contact added",
-              status: status ?? `Added ${subjectLabel} to your Save My Soul emergency contacts.`,
+              status: status ?? `Added ${subjectLabel} to your SMS emergency contacts.`,
+              actions: smsAlertAction,
+            }}
+            onRecover={(id) => {
+              if (id === "send-sms-alert") onStartSmsAlert?.(proposal.checkInMessage);
             }}
           />
         );
       }
 
       if (!busy && matchedPeers.length > 0 && readyToAdd.length === 0) {
-        const msg = alreadyAdded.length === matchedPeers.length
-          ? `${alreadyAdded.map((p) => p.displayName).join(", ")} ${alreadyAdded.length === 1 ? "is" : "are"} already in your Save My Soul emergency contacts.`
-          : `${notReady.map((p) => p.displayName).join(", ")} ${notReady.length === 1 ? "is" : "are"} not ready to receive encrypted Save My Soul alerts yet.`;
+        const allAlreadyAdded = alreadyAdded.length === matchedPeers.length;
+        const msg = allAlreadyAdded
+          ? `${alreadyAdded.map((p) => p.displayName).join(", ")} ${alreadyAdded.length === 1 ? "is" : "are"} already in your SMS emergency contacts.`
+          : `${notReady.map((p) => p.displayName).join(", ")} ${notReady.length === 1 ? "is" : "are"} not ready to receive encrypted SMS alerts yet.`;
         return (
           <LocationChatActionCard
             model={{
               phase: "result",
               title: "Emergency contacts",
               status: msg,
+              actions: allAlreadyAdded ? smsAlertAction : undefined,
+            }}
+            onRecover={(id) => {
+              if (id === "send-sms-alert") onStartSmsAlert?.(proposal.checkInMessage);
             }}
           />
         );
@@ -1223,7 +1374,7 @@ export function LocationChatE2eActions({
               ...(unmatchedLabels ? [{ label: "Not found", value: unmatchedLabels }] : []),
             ],
             description:
-              "Adds this contact to your Save My Soul emergency list so they receive your live location if you ever trigger an alert. No alert is sent now.",
+              "Adds this contact to your SMS emergency list so they receive your live location if you ever trigger an alert. No alert is sent now.",
             confirmLabel: "Add emergency contact",
             error,
           }}
@@ -1252,7 +1403,7 @@ export function LocationChatE2eActions({
               setSmsContactIds(latestIds);
               announce();
               const msg = addedNames.length
-                ? `Added ${addedNames.join(", ")} to your Save My Soul emergency contacts.`
+                ? `Added ${addedNames.join(", ")} to your SMS emergency contacts.`
                 : "Could not add the selected emergency contact.";
               setResultTitle("Emergency contact added");
               setStatus(msg);
@@ -1283,7 +1434,7 @@ export function LocationChatE2eActions({
             model={{
               phase: "result",
               title: resultTitle ?? "Emergency contact removed",
-              status: status ?? `Removed ${subjectLabel} from your Save My Soul emergency contacts.`,
+              status: status ?? `Removed ${subjectLabel} from your SMS emergency contacts.`,
             }}
           />
         );
@@ -1295,7 +1446,7 @@ export function LocationChatE2eActions({
             model={{
               phase: "result",
               title: "Emergency contacts",
-              status: `${notInList.map((p) => p.displayName).join(", ")} ${notInList.length === 1 ? "is" : "are"} not in your Save My Soul emergency contacts.`,
+              status: `${notInList.map((p) => p.displayName).join(", ")} ${notInList.length === 1 ? "is" : "are"} not in your SMS emergency contacts.`,
             }}
           />
         );
@@ -1309,7 +1460,7 @@ export function LocationChatE2eActions({
             subject: { label: subjectLabel },
             ...(unmatchedLabels ? { facts: [{ label: "Not found", value: unmatchedLabels }] } : {}),
             description:
-              "Removes this person from your Save My Soul emergency contact list. Your Hussh connection stays intact.",
+              "Removes this person from your SMS emergency contact list. Your Hussh connection stays intact.",
             confirmLabel: "Remove emergency contact",
             confirmTone: "destructive",
             error,
@@ -1319,7 +1470,7 @@ export function LocationChatE2eActions({
           onConfirm={async (_, event) => {
             if (!event.nativeEvent.isTrusted) return;
             if (!removable.length) {
-              setError("That person is not currently in your Save My Soul emergency contacts.");
+              setError("That person is not currently in your SMS emergency contacts.");
               return;
             }
             setBusy(true);
@@ -1339,7 +1490,7 @@ export function LocationChatE2eActions({
               setSmsContactIds(latestIds);
               announce();
               const msg = removedNames.length
-                ? `Removed ${removedNames.join(", ")} from your Save My Soul emergency contacts.`
+                ? `Removed ${removedNames.join(", ")} from your SMS emergency contacts.`
                 : "Could not remove the selected emergency contact.";
               setResultTitle("Emergency contact removed");
               setStatus(msg);
@@ -1364,8 +1515,8 @@ export function LocationChatE2eActions({
         <LocationChatActionCard
           model={{
             phase: "result",
-            title: "SOS priority updated",
-            status: status ?? `SOS alert priority saved: ${orderedNames}.`,
+            title: "SMS priority updated",
+            status: status ?? `SMS alert priority saved: ${orderedNames}.`,
           }}
         />
       );
@@ -1374,11 +1525,11 @@ export function LocationChatE2eActions({
       <LocationChatActionCard
         model={{
           phase: "review",
-          title: "Set SOS alert priority",
+          title: "Set SMS alert priority",
           facts: [{ label: "Alert order", value: orderedNames }],
           description:
-            "Saves your preferred SOS emergency alert order without starting an alert now.",
-          confirmLabel: "Save SOS priority",
+            "Saves your preferred SMS emergency alert order without starting an alert now.",
+          confirmLabel: "Save SMS priority",
           error,
         }}
         busy={busy}
@@ -1397,12 +1548,12 @@ export function LocationChatE2eActions({
             });
             LocationAccountSettingsResource.write(ownerId, settings);
             announce();
-            const msg = `SOS alert priority saved: ${matchedPeers.map((p) => p.displayName).join(" → ")}.`;
+            const msg = `SMS alert priority saved: ${matchedPeers.map((p) => p.displayName).join(" → ")}.`;
             setStatus(msg);
             setSettled(true);
             onConversationText?.(msg);
           } catch (err) {
-            setError(err instanceof Error ? err.message : "Could not save SOS priority.");
+            setError(err instanceof Error ? err.message : "Could not save SMS priority.");
           } finally {
             setBusy(false);
           }
@@ -2032,7 +2183,7 @@ export function LocationChatE2eActions({
           : "Default to exact location";
     const description = turningOff
       ? turnOffNeedsSosConfirm
-        ? "Save My Soul is active. Turn off Location sharing and stop the emergency alert too?"
+        ? "SMS alert is active. Turn off Location sharing and stop the emergency alert too?"
         : "Turns off Location sharing for your account and ends any active shares and public links. Recipients are notified."
       : blockHistory
         ? "Locks your Location privacy posture so location sharing history is never exported or shared with anyone."
@@ -2058,7 +2209,7 @@ export function LocationChatE2eActions({
           description,
           confirmLabel: turningOff
             ? turnOffNeedsSosConfirm
-              ? "Turn off including Save My Soul"
+              ? "Turn off including SMS alert"
               : "Turn off location sharing"
             : "Save preference",
           confirmTone: turningOff ? "destructive" : "default",
@@ -2100,7 +2251,7 @@ export function LocationChatE2eActions({
               locationSettingsErrorCode(err) === "LOCATION_SOS_ACTIVE"
             ) {
               setTurnOffNeedsSosConfirm(true);
-              setError("Save My Soul is currently active. Confirm again to turn off Location sharing and stop the emergency alert.");
+              setError("SMS alert is currently active. Confirm again to turn off Location sharing and stop the emergency alert.");
             } else {
               setError(err instanceof Error ? err.message : "Could not save Location setting.");
             }

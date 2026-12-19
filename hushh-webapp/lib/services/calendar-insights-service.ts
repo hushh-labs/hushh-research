@@ -1,5 +1,6 @@
 import { privateScheduleRead } from "./google-calendar-service";
 import { ApiService } from "@/lib/services/api-service";
+import { calendarReadQuery } from "./google-calendar-transport";
 import type { CalendarEventSummary } from "./google-calendar-service";
 
 export type CalendarInsights = {
@@ -191,7 +192,7 @@ export class CalendarInsightsService {
   }
 
   static async read<T>(path: "insights" | "meetings" | "meetings/detail" | "meetings/context", body: object, idToken: string, signal?: AbortSignal, vaultOwnerToken?: string): Promise<T> {
-    const response = await ApiService.apiFetch(`/api/one/calendar/${path}`, {
+    const response = await ApiService.apiFetch(`/api/one/calendar/${path}${calendarReadQuery(path)}`, {
       method: "POST", cache: "no-store", signal,
       headers: { Authorization: `Bearer ${idToken}`, ...(vaultOwnerToken ? { "X-Hushh-Consent": `Bearer ${vaultOwnerToken}` } : {}), "Content-Type": "application/json" },
       body: JSON.stringify(body),

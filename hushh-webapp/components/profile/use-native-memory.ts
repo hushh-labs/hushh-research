@@ -317,7 +317,7 @@ export function useNativeMemory(model: NativeMemoryModel) {
       model.connections.length ? model.connections.map(connection => action(`connection:${connection.id}`, connection.requesterLabel, () => model.openConnection(connection.id),
         { detail: `${connection.accessCount} active access point${connection.accessCount === 1 ? "" : "s"} · ${connection.domains.join(" · ")}`, chevron: true })) : read("sharing-empty", "No active access right now");
     content.push(action("sharing-location", "Location sharing", () => model.navigate(ROUTES.ONE_LOCATION), { chevron: true }),
-      action("sharing-consents", "Consent center", () => model.navigate(ROUTES.CONSENTS), { chevron: true }));
+      action("sharing-consents", "Consent Center", () => model.navigate(ROUTES.CONSENTS), { chevron: true }));
     page("memory-sharing", "Access & sharing", content);
     if (model.detail.startsWith("connection:")) {
       const connection = model.selectedConnection;

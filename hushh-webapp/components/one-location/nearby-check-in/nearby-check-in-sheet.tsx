@@ -69,8 +69,8 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { TaskSheetContent, TaskSurfaceBody } from "@/lib/morphy-ux/ui/task-surfaces";
-import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
+import { TaskSheetContent, TaskSurfaceBody } from "@hushh/morphy/ui/task-surfaces";
+import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
 import sheetStyles from "./nearby-check-in-sheet.module.css";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -127,7 +127,7 @@ import type {
 } from "@/lib/one-location/types";
 import { isNative } from "@/lib/capacitor/platform";
 import { ROUTES } from "@/lib/navigation/routes";
-import { SEMANTIC_ROLE_CLASSES } from "@/lib/morphy-ux/tokens/semantic-roles";
+import { SEMANTIC_ROLE_CLASSES } from "@hushh/morphy/tokens/semantic-roles";
 import { useCoarseClock } from "@/lib/perf/use-periodic-task";
 import { cn } from "@/lib/utils";
 
@@ -1223,7 +1223,7 @@ export function NearbyCheckInSheet({
         setSearchResults([]);
         setSelectedPlaceId("");
         setLocationError(
-          "We couldn't get a location reading just now. This is usually momentary — try again in a second.",
+          "Couldn't get your location. Check that Location is on, then tap Try again.",
         );
       } finally {
         if (

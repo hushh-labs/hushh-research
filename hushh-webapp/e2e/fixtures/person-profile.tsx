@@ -8,7 +8,7 @@ import { PersonProfileHero, PersonProfileTaskContent, PersonProfileEmptyState } 
 import { PersonInformationRequestDialog } from "@/components/connections/person-information-request-dialog";
 import { FileText, MessageCircle, ShieldCheck, CreditCard, Share2, Settings, ChevronRight, ChevronDown, LockKeyhole, Mail, Phone } from "@/components/icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import type { ConsentScopeItem } from "@/lib/consent/consent-scope-items";
 import type { RequestablePersonScope } from "@/lib/services/person-profile-service";
 import styles from "@/components/connections/person-profile-page.module.css";

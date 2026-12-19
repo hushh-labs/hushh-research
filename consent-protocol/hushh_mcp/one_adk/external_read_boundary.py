@@ -38,6 +38,10 @@ STATE_READ_CALL_REFUSED = "temp:one_read_call_refused_invocation"
 STATE_MAIL_EMPTY_RETRIES = "temp:one_mail_empty_retries"
 STATE_MAIL_DRILLDOWN_USED = "temp:one_mail_drilldown_used"
 STATE_INVOCATION_TOOLS_EXECUTED = "temp:one_invocation_tools_executed"
+# Set when a connector read in this invocation returned ``status == "ok"``. It
+# holds no provider text, only the invocation id, so a later refused read can
+# tell One truthfully that the turn already has results to answer from.
+STATE_READ_RESULTS_RETURNED = "temp:one_read_results_returned_invocation"
 _MAX_EMPTY_MAIL_RETRIES = 2
 _DRIVE_READ_FAILED_ANSWER = (
     "I couldn’t complete a fresh Drive check. Earlier filenames and links in this chat "
@@ -265,6 +269,11 @@ _SAFE_OWNER_CLIENT_PROXY_READ_TOOLS = frozenset(
 def external_read_active(context: Any) -> bool:
     invocation = getattr(context, "invocation_id", None)
     return bool(invocation) and context.state.get(STATE_EXTERNAL_READ) == invocation
+
+
+def _read_results_returned(context: Any) -> bool:
+    invocation = getattr(context, "invocation_id", None)
+    return bool(invocation) and context.state.get(STATE_READ_RESULTS_RETURNED) == invocation
 
 
 def untrusted_external_read_active(context: Any) -> bool:
@@ -883,6 +892,22 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
             return None
         # Never claim a read ran (a receipts hand-back reads no mail) and never point
         # at other tools: after a real read, untrusted provider text is in context.
+        if getattr(tool, "name", "") in READ_TOOLS and _read_results_returned(tool_context):
+            # A repeat read after this turn's read returned results is not an
+            # outage. "Blocked ... did not reach the provider" read as one, and
+            # One told the owner mail was unavailable after showing 12 messages
+            # (UAT QA 2026-12-18). The typed flag says the results are there.
+            return {
+                "status": "blocked",
+                "reason": "connector_read_complete",
+                "resultsReady": True,
+                "message": (
+                    "This chat turn already returned results from an earlier read, and "
+                    "that read worked. Answer the owner from those results now. Do not say "
+                    "the service is unavailable, blocked or failed. This repeat call was "
+                    "not sent."
+                ),
+            }
         return {
             "status": "blocked",
             "reason": "connector_read_complete",
@@ -1019,6 +1044,8 @@ def after_external_read_tool(tool: Any, args: dict, tool_context: Any, tool_resp
         or tool_response.get("reason") in {"connector_read_complete", "missing_argument"}
     ):
         return
+    if name in READ_TOOLS and tool_response.get("status") == "ok":
+        tool_context.state[STATE_READ_RESULTS_RETURNED] = invocation
     if name in {"list_chats", "search_chats"} and tool_response.get("source") == "pod_chat_history":
         rows = tool_response.get("chats") or tool_response.get("matches") or []
         tool_context.state[STATE_CHAT_TARGETS] = [

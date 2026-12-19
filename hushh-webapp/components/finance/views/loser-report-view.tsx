@@ -13,9 +13,9 @@
 "use client";
 
 import { useState } from "react";
-import { Card, CardHeader, CardTitle, CardContent } from "@/lib/morphy-ux/card";
-import { Button as MorphyButton } from "@/lib/morphy-ux/button";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Card, CardHeader, CardTitle, CardContent } from "@hushh/morphy/ui/card";
+import { Button as MorphyButton } from "@hushh/morphy/ui/button";
+import { Icon } from "@hushh/morphy/ui";
 
 import {
   AlertTriangle,

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import { Textarea } from "@/components/ui/textarea";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { useAuth } from "@/lib/firebase/auth-context";
 import { ROUTES } from "@/lib/navigation/routes";
 import { previewAgentPkmMemory, addToPKM, resolveCardTargetDomain, type AgentPkmPreviewCard } from "@/lib/agent/agent-pkm-memory";

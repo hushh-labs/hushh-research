@@ -404,6 +404,7 @@ def test_p2_bug2_sos_dry_run_counts_only_configured_emergency_contacts(monkeypat
     assert empty_res["emergencyContactCount"] == 0
     assert empty_res["orderedContacts"] == []
     assert "no emergency contacts configured" in empty_res["summary"].lower()
+    assert "save my soul" not in empty_res["summary"].lower()
 
     # Once the connection is actually added as an emergency contact, dry-run reports them ready.
     monkeypatch.setattr(svc, "list_sms_contact_ids", lambda *, owner_user_id: ["u-conn"])
@@ -411,6 +412,42 @@ def test_p2_bug2_sos_dry_run_counts_only_configured_emergency_contacts(monkeypat
     assert ready_res["recipientCount"] == 1
     assert ready_res["emergencyContactCount"] == 1
     assert ready_res["orderedContacts"] == ["Neelesh Meena"]
+    assert "save my soul" not in ready_res["summary"].lower()
+
+
+def test_sms_chat_instructions_prioritize_add_before_alert_and_ban_save_my_soul():
+    """Compound SMS add+alert proposes sms_contacts(add) first; sos_review accepts check_in_message."""
+    from hushh_mcp.one_adk.location_chat_proposal import (
+        LOCATION_CHAT_INSTRUCTION,
+        LOCATION_CHAT_TYPED_INSTRUCTION,
+    )
+
+    ctx = SimpleNamespace(state={STATE_LOCATION_CHAT_CONVERSATION: True})
+    sms_with_note = propose_location_action(
+        action="sos_review",
+        check_in_message="I am not safe",
+        tool_context=ctx,
+    )
+    assert sms_with_note["status"] == "proposal_ready"
+    assert sms_with_note["action"] == "sos_review"
+    assert sms_with_note["checkInMessage"] == "I am not safe"
+
+    compound = propose_location_action(
+        action="sms_contacts",
+        sms_contact_op="add",
+        people=["Roopmann"],
+        check_in_message="I am not safe",
+        tool_context=ctx,
+    )
+    assert compound["status"] == "proposal_ready"
+    assert compound["action"] == "sms_contacts"
+    assert compound["smsContactOp"] == "add"
+    assert compound["checkInMessage"] == "I am not safe"
+
+    assert "never SOS and never Save My Soul" in LOCATION_CHAT_TYPED_INSTRUCTION
+    assert "FIRST propose sms_contacts(sms_contact_op='add'" in LOCATION_CHAT_TYPED_INSTRUCTION
+    assert "FIRST propose sms_contacts(sms_contact_op='add'" in LOCATION_CHAT_INSTRUCTION
+    assert "cannot see the review card" in LOCATION_CHAT_TYPED_INSTRUCTION
 
 
 def test_p2_proposals_support_sms_contact_op_withdraw_turn_off_place_and_delete_circle():
@@ -506,3 +543,54 @@ def test_p2_location_family_holds_sos_checkin_and_place_reads():
     summary, names = TOOL_FAMILIES["location"]
     assert {"get_last_sos_summary", "get_location_checkin_history", "get_my_location"} <= names
     assert f"- location: {summary}" in (load_tools.__doc__ or "")
+
+
+def test_audience_reply_keeps_the_duration_already_given_uat26():
+    """UAT-26: a duration stated before the audience is never asked again.
+
+    "Share my location for 2 hours" opens the audience step with 2 hours on the
+    card. When the person then names the recipient, the next proposal must keep
+    those 2 hours even if the model omits them. A negative control proves a
+    finished or duration-step card never leaks its terms into a new request.
+    """
+    from hushh_mcp.one_adk.location_chat_proposal import STATE_LOCATION_CHAT_CONTINUATION
+
+    def ctx(card: dict | None) -> SimpleNamespace:
+        state: dict = {STATE_LOCATION_CHAT_CONVERSATION: True}
+        if card is not None:
+            state[STATE_LOCATION_CHAT_CONTINUATION] = card
+        return SimpleNamespace(state=state)
+
+    audience_card = {"step": "audience", "action": "share_live", "durationHours": 2.0}
+    carried = propose_location_action(
+        "share_live", people=["Alex"], terms_check="as_requested", tool_context=ctx(audience_card)
+    )
+    assert carried["status"] == "proposal_ready"
+    assert carried["durationHours"] == 2.0
+
+    until_card = {"step": "audience", "action": "share_live", "durationMode": "until_stopped"}
+    until = propose_location_action(
+        "share_live", people=["Alex"], terms_check="as_requested", tool_context=ctx(until_card)
+    )
+    assert until["durationMode"] == "until_stopped" and "durationHours" not in until
+
+    # An explicitly restated duration always wins over the card.
+    restated = propose_location_action(
+        "share_live",
+        people=["Alex"],
+        duration_hours=0.5,
+        terms_check="explicit_replacement",
+        tool_context=ctx(audience_card),
+    )
+    assert restated["durationHours"] == 0.5
+
+    # Negative controls: a receipt, a review, or another action family carries nothing.
+    for card in (
+        {"step": "receipt", "action": "share_live", "durationHours": 2.0},
+        {"step": "review", "action": "share_live", "durationHours": 2.0},
+        {"step": "audience", "action": "ask", "durationHours": 2.0},
+    ):
+        fresh = propose_location_action(
+            "share_live", people=["Alex"], terms_check="as_requested", tool_context=ctx(card)
+        )
+        assert "durationHours" not in fresh, card

@@ -1,6 +1,6 @@
 "use client";
 
-import { Card, CardContent } from "@/lib/morphy-ux/card";
+import { Card, CardContent } from "@hushh/morphy/ui/card";
 import type { KaiHomeSectorItem } from "@/lib/services/api-service";
 import { cn } from "@/lib/utils";
 

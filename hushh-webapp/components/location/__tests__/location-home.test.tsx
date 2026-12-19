@@ -115,7 +115,7 @@ vi.mock("@/lib/one-voice/session-store", async () => {
     },
   };
 });
-vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: harness.toast }));
+vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: harness.toast }));
 
 import {
   LocationHome,

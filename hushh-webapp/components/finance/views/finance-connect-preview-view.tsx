@@ -25,7 +25,7 @@ import {
   kaiPreviewSectionTitleClassName,
   marketSurfaceVariablesClassName,
 } from "@/components/finance/shared/market-surface-theme";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
+import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
 import { cn } from "@/lib/utils";
 
 type ConnectTone = "indigo" | "teal" | "orange" | "purple" | "blue";

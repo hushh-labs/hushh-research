@@ -70,7 +70,7 @@ test.beforeAll(async () => {
           find: /^next\/navigation$/,
           replacement: path.join(root, "e2e/fixtures/agent-markdown-boundaries.ts"),
         },
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ],
     },
     define: {

@@ -41,8 +41,13 @@ const NOT_ESTABLISHED =
 const MOVED =
   "Agent One moved, and this device could not confirm its new address. Open Hosting in Profile to reconnect, then try again.";
 const NOT_CONFIRMED = "Hussh could not confirm this chat with Agent One. Try again in a moment.";
-/** The hub says AGENT_NOT_READY for a starting agent and for one that needs attention, so say neither. */
-const NOT_READY_TO_CHAT = "Agent One isn't ready to chat yet. Try again in a moment. If this keeps happening, open Hosting in Profile.";
+/**
+ * The hub says AGENT_NOT_READY for a starting agent and for one that needs attention, so say neither.
+ * A bare gateway status (502, 503, 504) from the agent's ingress means the same and uses this sentence.
+ */
+export const NOT_READY_TO_CHAT = "Agent One isn't ready to chat yet. Try again in a moment. If this keeps happening, open Hosting in Profile.";
+/** No answer reached this device at all. */
+export const ONE_UNREACHABLE = "One could not be reached. Check your internet connection, then try again.";
 /** The hub's own migrating sentence (pod_relay._not_ready), used if its copy is missing or unsafe. */
 const MIGRATING = "Your agent is moving to your cloud. This takes a minute or two.";
 /** A hub-written sentence is shown only when it is plain words: no links, codes, or dashes. */
@@ -204,7 +209,7 @@ export function ownerPodTurnErrorMessage(message: string, code?: string): string
   const grantsRefusal = chatGrantsRefusalMessage(connectionCode, message);
   if (grantsRefusal) return grantsRefusal;
   if (!code && BROWSER_NETWORK_FAILURES.has(message.trim())) {
-    return "One could not be reached. Check your internet connection, then try again.";
+    return ONE_UNREACHABLE;
   }
   return null;
 }

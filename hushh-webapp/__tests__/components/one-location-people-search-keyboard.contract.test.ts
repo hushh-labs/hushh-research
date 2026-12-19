@@ -30,7 +30,7 @@ describe("Location people-search keyboard contract", () => {
     expect(source).toContain("<AdaptiveSheetContent");
     expect(source).toContain("taskSurfaceStyles.people");
     expect(source).not.toContain("max-h-[88dvh]");
-    expect(read("lib/morphy-ux/ui/task-surfaces.module.css")).toContain(
+    expect(read("packages/morphy/src/ui/task-surfaces.module.css")).toContain(
       "height: calc(85dvh - var(--kb-height, 0px))",
     );
   });

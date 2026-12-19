@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Badge } from "../../components/ui/badge";
-import { Button } from "../../lib/morphy-ux/button";
+import { Button } from "../../packages/morphy/src/ui/button";
 import {
   SettingsGroup,
   SettingsPresentationProvider,

@@ -37,7 +37,7 @@ _REASONS: dict[str, str] = {
     "BROWSER_AUTHORIZATION_ENDED": "Browser access for this task ended, so it stopped.",
     "BROWSER_AUTHORIZATION_EXPIRED": "The task reached its time limit before finishing.",
     "BROWSER_TIME_LIMIT": "The task reached its time limit before finishing.",
-    "BROWSER_IDLE_CLOSED": "The browser was idle for too long and closed.",
+    "BROWSER_IDLE_CLOSED": "This session timed out. Continue where you left off.",
     "BROWSER_ACCESS_REVOKED": "Browser access was turned off, so the task stopped at once.",
     "BROWSER_QUALIFICATION_ENDED": "The browser is no longer available on this agent.",
     "BROWSER_STEP_LIMIT": "The task used its full step allowance before finishing.",

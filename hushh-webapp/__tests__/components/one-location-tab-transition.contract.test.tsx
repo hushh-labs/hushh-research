@@ -30,7 +30,7 @@ import { useState } from "react";
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { SwipeViews } from "@/lib/morphy-ux/ui/swipe-views";
+import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
 import type { TopShellTabSet } from "@/lib/navigation/top-shell-tabs";
 import {
@@ -120,7 +120,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/lib/interaction/interaction-intent-coordinator", () => ({
   useInteractionIntents: () => [],
 }));
-vi.mock("@/lib/morphy-ux/hooks/use-route-transition", () => ({
+vi.mock("@hushh/morphy/ui/hooks/use-route-transition", () => ({
   beginRouteTransition: (_href: string, navigate: () => void) => navigate(),
 }));
 

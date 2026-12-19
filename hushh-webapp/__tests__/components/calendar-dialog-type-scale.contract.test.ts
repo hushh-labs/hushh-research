@@ -22,7 +22,7 @@ const dialogs: Array<[string, string]> = [
 describe("Calendar dialogs carry the Connect v14 surface", () => {
   it.each(dialogs)("%s names the Connect surface class on its DialogContent", (file, classes) => {
     const source = readFileSync(join(process.cwd(), file), "utf8");
-    expect(source).toContain('import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css"');
+    expect(source).toContain('import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css"');
     expect(source).toContain(classes);
   });
 });

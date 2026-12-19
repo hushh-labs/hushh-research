@@ -13,10 +13,10 @@ import { HelperText } from "@/components/app-ui/typography";
 import { useAuth } from "@/hooks/use-auth";
 import type { Goal, GoalStatus } from "@/lib/goals/goal-model";
 import { goalTasksHref, readGoalLinkId } from "@/lib/goals/goal-navigation";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { Button as ActionButton } from "@/components/ui/button";
 import { Dialog, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { TaskAlertDialogContent, TaskDialogContent, TaskSurfaceBody } from "@/lib/morphy-ux/ui/task-surfaces";
+import { TaskAlertDialogContent, TaskDialogContent, TaskSurfaceBody } from "@hushh/morphy/ui/task-surfaces";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 import { usePkmDomainChangeRevision } from "@/lib/pkm/use-pkm-domain-change-revision";
@@ -31,7 +31,7 @@ import { GoalSteps, goalProgress } from "./goal-steps";
 import { GoalUnlockAction } from "./goal-unlock-action";
 import { Input } from "@/components/ui/input";
 import { TodoListPkmService } from "@/lib/services/todo-list-pkm-service";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { GoalScheduledRuns, useGoalScheduledRuns } from "./goal-scheduled-runs";
@@ -563,17 +563,34 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
             <Link href={tasksHref} data-one-type-role="action" className="inline-flex min-h-11 items-center text-one-action font-medium text-primary hover:underline">Open Tasks</Link>
             <GoalScheduledRuns {...goalRuns} />
             {error && !readbackPending ? <HelperText as="p" role="alert">{error}</HelperText> : null}
-            <div className="grid gap-2 border-t border-border pt-4">
-
-              <div className="flex flex-wrap gap-2">
-                <Button variant="none" disabled={saving || loadError || readbackPending} onClick={() => openEditor(selected)}>{editLabel}</Button>
-                <ActionButton variant={selected.status === "active" ? "default" : "secondary"}
-                  size={selected.status === "active" ? "flow" : "action"} disabled={saving || loadError || readbackPending}
-                  onClick={() => selected.status === "active" ? setConfirm("complete") : setStatus(selected, "active")}>
+            <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-border pt-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <ActionButton
+                  variant={selected.status === "active" ? "default" : "secondary"}
+                  size="action"
+                  disabled={saving || loadError || readbackPending}
+                  onClick={() => selected.status === "active" ? setConfirm("complete") : setStatus(selected, "active")}
+                >
                   {changeStatusLabel}
                 </ActionButton>
-                <Button variant="none" className="text-destructive" disabled={saving || loadError || readbackPending} onClick={() => setConfirm("delete")}>Delete</Button>
+                <ActionButton
+                  variant="secondary"
+                  size="action"
+                  disabled={saving || loadError || readbackPending}
+                  onClick={() => openEditor(selected)}
+                >
+                  {editLabel}
+                </ActionButton>
               </div>
+              <ActionButton
+                variant="ghost"
+                size="action"
+                className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                disabled={saving || loadError || readbackPending}
+                onClick={() => setConfirm("delete")}
+              >
+                Delete
+              </ActionButton>
             </div>
           </div>
         </SurfaceCard>

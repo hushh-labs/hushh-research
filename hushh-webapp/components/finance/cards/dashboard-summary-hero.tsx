@@ -3,8 +3,8 @@
 import { ArrowUpRight, ArrowDownRight } from "@/components/icons";
 
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent } from "@/lib/morphy-ux/card";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Card, CardContent } from "@hushh/morphy/ui/card";
+import { Icon } from "@hushh/morphy/ui";
 
 import { formatSavedPortfolioMoney as formatCurrency } from "@/lib/finance/market-value-format";
 function formatChange(value: number): string {

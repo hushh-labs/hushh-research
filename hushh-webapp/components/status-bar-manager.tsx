@@ -19,7 +19,7 @@ import { useNativeControlAppearance } from "@/lib/capacitor/native-control-appea
 import {
   AMBIENT_CHROME_TOP_SURFACE_ATTR,
   type AmbientChromeSurfaceTone,
-} from "@/lib/morphy-ux/ambient-chrome";
+} from "@hushh/morphy/ui/ambient-chrome";
 import { commitPaletteTransition } from "@/lib/theme/theme-preference";
 
 /**

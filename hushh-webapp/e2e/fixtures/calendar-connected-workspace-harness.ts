@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { awaitProductFont, productFontStyle, stripAppFontFaces } from "./product-font";
 import { calendarBoardDayFixture } from "./calendar-board-day";
+import { HUSHH_MARK_PATH } from "../../lib/brand/hushh-mark";
 
 // Real component + actual typed Calendar transport; only authentication/router
 // and HTTP provider boundaries are synthetic. This is rendered UI evidence,
@@ -40,7 +41,7 @@ export function registerCalendarConnectedFixture(entry = "e2e/fixtures/calendar-
         { find: /^(?:@\/lib\/services\/|\.\/)auth-service$/, replacement: boundary },
         { find: "@/lib/services/private-agent-specialist-chat", replacement: boundary },
         { find: "next/navigation", replacement: boundary },
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ] },
       define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
       build: { outDir, emptyOutDir: false, lib: { entry: path.join(root, entry), name: "CalendarFixture", formats: ["iife"], fileName: () => "fixture.js" } },
@@ -161,6 +162,11 @@ export async function openFixture(page: Page, width: number, locked = false, var
   await page.route("https://calendar-fixture.test/one-calendar/calendar-desk-blue.webp", route => route.fulfill({
     contentType: "image/webp", body: fs.readFileSync(path.join(process.cwd(), "public/one-calendar/calendar-desk-blue.webp")),
   }));
+  const hushhMark = fs.readFileSync(path.join(process.cwd(), "public/brand/hushh-mark.png"));
+  const hushhMarkUrl = new URL(HUSHH_MARK_PATH, "https://calendar-fixture.test");
+  await page.route(url => url.pathname === hushhMarkUrl.pathname ||
+    (url.pathname === "/_next/image" && url.searchParams.get("url")?.startsWith(`${hushhMarkUrl.pathname}?`) === true),
+    route => route.fulfill({ contentType: "image/png", body: hushhMark }));
   await page.route("**/api/one/connections", route => route.fulfill({ json: { items: [
     { connectionId: "qa-manish", userId: "qa-manish", email: "manish@example.test", emailVerified: true, displayName: "Manish", photoUrl: fixturePortraits[2], createdAt: null },
     { connectionId: "qa-priya", userId: "qa-priya", email: "qa-organizer-0@example.test", emailVerified: true, displayName: "Priya Mehta", photoUrl: fixturePortraits[1], createdAt: null },
@@ -359,7 +365,7 @@ export async function openFixture(page: Page, width: number, locked = false, var
 export async function assertActionsClearChrome(page: Page, width: number, suffix: string) {
   await page.getByTestId("calendar-scroll-root").evaluate(element => { element.scrollTop = element.scrollHeight; });
   const fixed = (await page.getByTestId("reserved-bottom-chrome").boundingBox())!;
-  for (const name of ["Try Calendar Agent with One", "Disconnect Calendar"]) {
+  for (const name of ["Disconnect Calendar"]) {
     const bounds = (await page.getByRole("button", { name, exact: true }).boundingBox())!;
     expect(bounds.y + bounds.height).toBeLessThanOrEqual(fixed.y);
   }

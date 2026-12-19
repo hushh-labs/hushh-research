@@ -61,7 +61,7 @@ test.beforeAll(async () => {
           "@/lib/cache/cache-sync-service", "@/lib/firebase/config", "next/link"].map((find) => ({
           find, replacement: path.join(root, "e2e/fixtures/requester-consent-card-boundaries.tsx"),
         })),
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ],
     },
     define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },

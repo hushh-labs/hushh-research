@@ -11,7 +11,7 @@ describe("Core design system craft reset & Reference-Design Storybook", () => {
       <div>
         <Button>Save changes</Button>
         <Button size="compact" variant="outline">
-          Optimize memory
+          Edit memory
         </Button>
         <Button size="prominent">Confirm order</Button>
         <Button size="row" variant="secondary">
@@ -24,7 +24,7 @@ describe("Core design system craft reset & Reference-Design Storybook", () => {
     expect(standardBtn).toHaveClass("h-9", "min-h-9", "rounded-full");
     expect(standardBtn.className).not.toContain("h-[50px]");
 
-    const compactBtn = screen.getByRole("button", { name: "Optimize memory" });
+    const compactBtn = screen.getByRole("button", { name: "Edit memory" });
     expect(compactBtn).toHaveClass("h-8", "min-h-8", "rounded-full");
 
     const prominentBtn = screen.getByRole("button", { name: "Confirm order" });
@@ -83,8 +83,8 @@ describe("Core design system craft reset & Reference-Design Storybook", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "360px phone" }));
     fireEvent.click(screen.getByRole("button", { name: "Dark" }));
-    fireEvent.click(screen.getByRole("button", { name: "Optimize memory" }));
-    expect(screen.getByTestId("storybook-last-action")).toHaveTextContent("Optimize memory");
+    fireEvent.click(screen.getByRole("button", { name: "Edit memory" }));
+    expect(screen.getByTestId("storybook-last-action")).toHaveTextContent("Edit memory");
     expect(screen.getByTestId("shared-with-you-chat-summary")).toBeVisible();
     expect(screen.queryByTestId("shared-with-you-values")).toBeNull();
     fireEvent.click(screen.getByTestId("shared-with-you-view-details"));

@@ -6,7 +6,7 @@ import { Mail } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/use-auth";
 import type { GmailSendReadiness } from "@/lib/agent/email-draft-tool-result";
-import { roleClasses } from "@/lib/morphy-ux/tokens/semantic-roles";
+import { roleClasses } from "@hushh/morphy/tokens/semantic-roles";
 import { useGmailConnectorStatus } from "@/lib/profile/gmail-connector-store";
 import type { GmailConnectionStatus } from "@/lib/services/gmail-receipts-service";
 import { cn } from "@/lib/utils";

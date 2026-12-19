@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Check } from "@/components/icons";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { HelperText } from "@/components/app-ui/typography";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import type { Goal } from "@/lib/goals/goal-model";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 import { useBackLayer } from "@/lib/navigation/back-layers";

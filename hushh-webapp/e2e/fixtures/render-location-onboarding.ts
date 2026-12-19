@@ -39,7 +39,7 @@ export async function buildOnboardingFixture() {
       },
     }],
     oxc: { jsx: { runtime: "automatic", development: false } },
-    resolve: { alias: [...Object.keys(stubs).map(find => ({ find, replacement: `\0${find}` })), { find: "@", replacement: root }] },
+    resolve: { alias: [...Object.keys(stubs).map(find => ({ find, replacement: `\0${find}` })), { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root }] },
     define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
     build: { outDir, emptyOutDir: false, minify: false, lib: { entry: path.join(root, "e2e/fixtures/location-onboarding.tsx"), name: "OnboardingFixture", formats: ["es"], fileName: () => "fixture.js" } },
   });

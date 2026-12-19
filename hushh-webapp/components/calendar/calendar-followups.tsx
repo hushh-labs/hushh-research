@@ -17,7 +17,7 @@ import styles from "./calendar-insights.module.css";
 import { PaginatedListFooter } from "@/components/app-ui/paginated-list-footer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { SectionCard } from "@/lib/morphy-ux/ui/surface-primitives";
+import { SectionCard } from "@hushh/morphy/ui/surface-primitives";
 import {
   SYNCED_NOTICE, coverageNotice, dueText, followupErrorText, gmailMessageUrl, isActive, rememberSyncedNotice, reminderText, rowSummary,
   primaryRequest, shortDate, syncedNoticeSeen,

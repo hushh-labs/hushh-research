@@ -10,7 +10,7 @@ import type { GoalTaskReview } from "@/lib/goals/goal-task-review";
 import { GoalTaskLinks } from "./goal-task-links";
 import { Plus, Trash2 } from "@/components/icons";
 import { MAX_GOAL_STEPS } from "@/lib/goals/goal-model";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import type { GoalPlanInput } from "@/lib/services/goals-pkm-service";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 

@@ -11,7 +11,7 @@ import { useStaleResource } from "@/lib/cache/use-stale-resource";
 import { KaiMarketHomeResourceService } from "@/lib/finance/finance-market-home-resource";
 import { toMoverGroups } from "@/lib/finance/market-mover-rows";
 import { usMarketRefreshSession } from "@/lib/finance/use-market-live-refresh";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 
 const marketViews = {
   gainers: { title: "Top Gainers", direction: "gain" },

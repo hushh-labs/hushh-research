@@ -12,7 +12,7 @@ import {
 import {
   MorphyCombobox,
   type MorphyComboboxOption,
-} from "@/lib/morphy-ux/ui/searchable-combobox";
+} from "@hushh/morphy/ui/searchable-combobox";
 import { cn } from "@/lib/utils";
 import styles from "./calendar-presentation.module.css";
 

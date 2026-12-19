@@ -13,7 +13,7 @@
  * - confirmed answers go to encrypted memory, client-side.
  */
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import { morphyToast } from "@/lib/morphy-ux/toast-utils";
+import { morphyToast } from "@hushh/morphy/ui/toast-utils";
 import {
   normalizeOneName,
   parseOneNameAnswer,

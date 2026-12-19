@@ -25,7 +25,7 @@ test.beforeAll(async () => {
       { find: /^\.\/config$/, replacement: boundary },
       ...modules.map((id) => ({ find: id, replacement: boundary })),
       { find: path.join(root, "lib/firebase/config"), replacement: boundary },
-      { find: "@", replacement: root },
+      { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
     ] },
     build: {
       write: false,

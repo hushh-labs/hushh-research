@@ -111,6 +111,7 @@ const OWNER_POD_ROUTES = new Set([
   "live/session",
   "memory/proposals",
   "memory/rewrite",
+  "memory/document",
   "answers/compose",
   "information-exchange/prepare",
   "memory/status",
@@ -654,6 +655,12 @@ export async function ownerPodRequest(
       throw new Error("POD_GOALS_PLAN_REQUEST_REFUSED");
     }
   }
+  if (
+    route === "memory/document" &&
+    (method !== "PUT" || session.role !== "app" || !session.scopes.includes("pod.config"))
+  ) {
+    throw new Error("POD_MEMORY_DOCUMENT_REQUEST_REFUSED");
+  }
   if (GOOGLE_CONNECTOR_ROUTE.test(route)) {
     if (
       !["GET", "PUT", "DELETE"].includes(method) ||
@@ -764,7 +771,7 @@ export async function ownerPodRequest(
           throw new Error("POD_OWNER_CHANGED");
       })
     : await ports.fetch(`${endpoint.url}/api/one/pod/${path}`, request);
-  if (!chatTurn && method === "GET" && isAgentStillWaking(response)) {
+  if (!chatTurn && method === "GET" && isAgentStillWaking(response) && !gatewaySaidAsleep(response)) {
     await untilCancelled(
       new Promise<void>((resolve) => setTimeout(resolve, 1_200)),
       init.signal,
@@ -857,6 +864,16 @@ export async function ownerPodRequest(
   if (response.ok && route === "agent-chat")
     ports.onChatAdmission?.(endpoint.hushhId);
   return response;
+}
+
+/**
+ * A background read never wakes an agent, so the gateway answers a sleeping one with a long
+ * `Retry-After` (a starting agent has none, a busy one a short one). Asking again in 1.2 s cannot
+ * change that answer; the caller decides when to ask again.
+ */
+function gatewaySaidAsleep(response: Response): boolean {
+  const seconds = Number(response.headers?.get?.("retry-after"));
+  return Number.isFinite(seconds) && seconds >= 5;
 }
 
 /** Stop waiting when the caller cancels; the shared work itself keeps running. */

@@ -16,4 +16,4 @@ export {
   surfaceInteractiveShellClassName,
   type SurfaceAccent,
   type SurfaceTone,
-} from "@/lib/morphy-ux/surfaces";
+} from "@hushh/morphy/ui/surfaces";

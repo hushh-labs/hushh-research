@@ -212,6 +212,41 @@ def test_finance_playbook_never_declares_bank_account_tools() -> None:
     assert "read_plaid_financial_posture" in TOOL_FAMILIES["wallet"][1]
 
 
+def test_consent_and_connections_skill_activates_messages_family_and_dedupes_toolset() -> None:
+    assert "messages" in tool_scoping.SKILL_TOOL_FAMILIES["consent-and-connections"]
+    names = [*_CORE_SAMPLE, "list_recent_messages", "propose_send_message"]
+    request = LlmRequest(
+        model="gemini-4-hydrogen",
+        contents=[
+            _call("load_skill", {"skill_name": "consent-and-connections"}),
+            genai_types.Content(role="user", parts=[genai_types.Part.from_text(text="hi")]),
+        ],
+        config=genai_types.GenerateContentConfig(
+            tools=[
+                genai_types.Tool(
+                    function_declarations=[
+                        genai_types.FunctionDeclaration(name=n, description=n) for n in names
+                    ]
+                )
+            ]
+        ),
+        tools_dict={n: _StubTool(n) for n in names},
+    )
+    state: dict[str, Any] = {}
+    scope_tools_on_use_before_model(SimpleNamespace(state=state), request)
+    assert "messages" in state[STATE_ACTIVE_TOOL_FAMILIES]
+    assert "list_recent_messages" in _declared(request)
+    assert "propose_send_message" in _declared(request)
+
+    class MessagesAndCircleToolset:
+        declared_names = ("list_recent_messages", "propose_send_message")
+
+    first = MessagesAndCircleToolset()
+    second = MessagesAndCircleToolset()
+    deduped = tool_scoping.deduplicate_root_roster_tools([first, second])
+    assert deduped == [first]
+
+
 def test_skill_family_map_names_real_skills_and_reaches_every_family() -> None:
     from hushh_mcp.one_adk.skill_toolset import load_one_domain_skills
 

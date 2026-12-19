@@ -102,7 +102,7 @@ test.describe("Contact scroll with the page-enter observer", () => {
         },
       }],
       oxc: { jsx: { runtime: "automatic" } },
-      resolve: { alias: { "@": root } },
+      resolve: { alias: { "@hushh/morphy": root + "/packages/morphy/src", "@": root } },
       define: {
         "process.env.NODE_ENV": JSON.stringify("production"),
         "process.env": "{}",

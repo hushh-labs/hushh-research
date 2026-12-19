@@ -22,9 +22,9 @@ import {
   hrefForLocationAction,
   hrefForLocationView,
 } from "@/lib/location/screen-ids";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
-import { CARD_SURFACE, MUTED_TEXT } from "@/lib/morphy-ux/tokens/surfaces";
-import { TaskFlowHeader } from "@/lib/morphy-ux/ui/surface-primitives";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
+import { CARD_SURFACE, MUTED_TEXT } from "@hushh/morphy/tokens/surfaces";
+import { TaskFlowHeader } from "@hushh/morphy/ui/surface-primitives";
 import { OneLocationService } from "@/lib/one-location/service";
 import type { OneLocationCircleKind } from "@/lib/one-location/types";
 import {

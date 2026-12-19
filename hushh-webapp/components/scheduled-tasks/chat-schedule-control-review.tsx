@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import type { PodScheduleControlOffer } from "@/lib/agent/pod-schedule-proposal";
 import { AgentRunResult } from "@/components/scheduled-tasks/agent-run-result";
 import { ScheduledRunApprovalDialog } from "@/components/scheduled-tasks/scheduled-run-approval-dialog";

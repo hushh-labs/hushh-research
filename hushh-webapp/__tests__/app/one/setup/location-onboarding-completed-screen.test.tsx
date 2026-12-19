@@ -50,7 +50,7 @@ vi.mock("@/components/onboarding/setup/setup-capability-coordinator", () => ({
   }),
 }));
 
-vi.mock("@/lib/morphy-ux/morphy", () => ({
+vi.mock("@hushh/morphy/ui/morphy", () => ({
   morphyToast: {},
 }));
 

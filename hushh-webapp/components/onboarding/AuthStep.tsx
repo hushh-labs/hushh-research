@@ -21,9 +21,9 @@ import { NativeTestBeacon } from "@/components/app-ui/native-test-beacon";
 import { OneWelcomeArtwork } from "@/components/onboarding/OneWelcomeStory";
 import { useStepProgress } from "@/lib/progress/step-progress-context";
 import { isAndroid, isWeb } from "@/lib/capacitor/platform";
-import { Icon } from "@/lib/morphy-ux/ui";
-import { AppleIcon, GoogleIcon } from "@/lib/morphy-ux/social-icons";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { Icon } from "@hushh/morphy/ui";
+import { AppleIcon, GoogleIcon } from "@hushh/morphy/ui/social-icons";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { cn } from "@/lib/utils";
 import { AuthProviderButton } from "@/components/onboarding/AuthProviderButton";
 import { EnterpriseSsoSection } from "@/components/onboarding/EnterpriseSsoSection";
@@ -125,6 +125,16 @@ function authErrorMessage(error: unknown): string {
     : "Sign-in failed. Please try again.";
 }
 
+/** Workspace names a signed-out link may open, keyed by route path. */
+const SIGN_IN_DESTINATION_LABELS: Readonly<Record<string, string>> = {
+  [ROUTES.ONE_FILES]: "Files",
+};
+
+function signInDestinationLabel(redirectPath: string): string | null {
+  const path = redirectPath.split(/[?#]/, 1)[0] ?? "";
+  return SIGN_IN_DESTINATION_LABELS[path] ?? null;
+}
+
 export function AuthStep({
   redirectPath,
 }: {
@@ -189,6 +199,9 @@ export function AuthStep({
     nativeTestConfig.enabled &&
     nativeTestConfig.expectedRoute === ROUTES.ONE_SETUP_FINANCE &&
     redirectPath === ROUTES.ONE_SETUP_FINANCE;
+  // A signed-out link into a private workspace says where it leads, so the
+  // person knows this sign-in opens Files rather than a generic One screen.
+  const signInDestination = signInDestinationLabel(redirectPath);
   const growthJourney = useMemo(
     () => resolveGrowthJourneyForPath(redirectPath),
     [redirectPath],
@@ -1081,6 +1094,14 @@ export function AuthStep({
                 Welcome to One
                 <span className="text-[#387BF5]">.</span>
               </h1>
+              {signInDestination ? (
+                <p
+                  data-testid="auth-sign-in-destination"
+                  className="mt-2 text-sm text-[color:var(--app-secondary-label)]"
+                >
+                  Sign in to open {signInDestination}.
+                </p>
+              ) : null}
             </div>
 
             <div className={cn("relative mx-auto w-full max-w-[344px] space-y-3.5", lightStyles.actions)}>

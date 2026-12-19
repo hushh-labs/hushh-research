@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { TaskDialogContent } from "@/lib/morphy-ux/ui/task-surfaces";
+import { TaskDialogContent } from "@hushh/morphy/ui/task-surfaces";
 import { Dialog, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { ArrowLeft } from "@/components/icons";
 import {
   CircleDetailFlow, CreateCircleFlowBody, useCreateCircleFlow,

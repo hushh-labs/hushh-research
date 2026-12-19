@@ -20,6 +20,12 @@
  */
 
 import { chatNavigation } from "./chat-navigation";
+import {
+  CONNECT_CONNECTIONS_LIST_HREF,
+  CONNECT_SEARCH_QUERY_PARAM,
+  CONNECT_SURFACE_PARAM,
+} from "@/lib/navigation/connect-routes";
+import { ROUTES } from "@/lib/navigation/routes";
 
 /**
  * How long a request's access lasts, worded one way on every surface: whole
@@ -186,6 +192,17 @@ export function describeDirectiveForOwner(
       const who = text(resolved.displayName);
       return who ? `Withdraw your request to ${who}.` : "Withdraw your request.";
     }
+    case "connect.send_request": {
+      const who = text(
+        resolved.person ??
+          resolved.displayName ??
+          resolved.display_name ??
+          resolved.recipientName ??
+          resolved.recipient_name ??
+          resolved.name,
+      );
+      return who ? `Send a connection request to ${who}.` : "Send the connection request One set up.";
+    }
     case "finance.review_portfolio_import":
       return "Open your brokerage statement holdings review in chat before saving anything to your vault.";
     case "finance.commit_portfolio_artifact": {
@@ -265,14 +282,240 @@ export function resolveAdvisorReviewCreateFields(slots: Record<string, unknown>)
   } as const;
 }
 
+/** Review preview and execution must read the exact same Connect destination. */
+export type ConnectNavigationProposal = {
+  actionId: string;
+  href: string;
+  confirmLabel: string;
+  summary: string;
+  details: Array<{ label: string; value: string }>;
+  resultSummary: string;
+};
+
+const CONNECT_NAVIGATION_ACTION_IDS = new Set([
+  "route.one_connect",
+  "route.connect",
+  "connect.open_people",
+  "connect.open_connections",
+  "connect.explore_network",
+  "connect.open_nearby",
+  "connect.search_people",
+]);
+
+export function resolveConnectNavigationProposal(
+  actionId: string,
+  slots: Record<string, unknown>,
+): ConnectNavigationProposal | null {
+  if (!CONNECT_NAVIGATION_ACTION_IDS.has(actionId)) return null;
+  const rawQuery = slots.query ?? slots.person ?? slots.searchQuery ?? slots.search_query;
+  const query = typeof rawQuery === "string" ? rawQuery.trim().slice(0, 160) : "";
+
+  if (actionId === "connect.open_connections") {
+    return {
+      actionId,
+      href: CONNECT_CONNECTIONS_LIST_HREF,
+      confirmLabel: "Open My connections",
+      summary: "Open My connections in Connect?",
+      details: [],
+      resultSummary: "Opened My connections in Connect.",
+    };
+  }
+
+  if (actionId === "connect.open_people") {
+    const params = new URLSearchParams({ [CONNECT_SURFACE_PARAM]: "all" });
+    if (query) params.set(CONNECT_SEARCH_QUERY_PARAM, query);
+    return {
+      actionId,
+      href: `${ROUTES.CONNECT}?${params.toString()}`,
+      confirmLabel: "Open Find people",
+      summary: query ? `Open Find people in Connect for ${query}?` : "Open Find people in Connect?",
+      details: query ? [{ label: "Search", value: query }] : [],
+      resultSummary: "Opened Find people in Connect.",
+    };
+  }
+
+  if (actionId === "connect.explore_network") {
+    return {
+      actionId,
+      href: ROUTES.CONNECT,
+      confirmLabel: "Explore your network",
+      summary: "Open Explore your network in Connect?",
+      details: [],
+      resultSummary: "Opened Connect.",
+    };
+  }
+
+  if (actionId === "connect.open_nearby") {
+    return {
+      actionId,
+      href: `${ROUTES.CONNECT}?${new URLSearchParams({ [CONNECT_SURFACE_PARAM]: "all", directory: "nearby" }).toString()}`,
+      confirmLabel: "Open advisors near you",
+      summary: "Open advisors near you in Connect?",
+      details: [],
+      resultSummary: "Opened advisors near you in Connect.",
+    };
+  }
+
+  if (actionId === "connect.search_people") {
+    const params = new URLSearchParams({ [CONNECT_SURFACE_PARAM]: "all" });
+    if (query) params.set(CONNECT_SEARCH_QUERY_PARAM, query);
+    return {
+      actionId,
+      href: `${ROUTES.CONNECT}?${params.toString()}`,
+      confirmLabel: query ? "Search Connect" : "Open Connect",
+      summary: query ? `Search Connect for ${query}?` : "Open Connect to search for people?",
+      details: query ? [{ label: "Search", value: query }] : [],
+      resultSummary: query ? `Opened Connect searching for ${query}.` : "Opened Connect.",
+    };
+  }
+
+  const href = query
+    ? `${ROUTES.CONNECT}?${new URLSearchParams({
+        [CONNECT_SURFACE_PARAM]: "all",
+        [CONNECT_SEARCH_QUERY_PARAM]: query,
+      }).toString()}`
+    : ROUTES.CONNECT;
+  return {
+    actionId,
+    href,
+    confirmLabel: "Open Connect",
+    summary: query ? `Open Connect to search for ${query}?` : "Open Connect?",
+    details: query ? [{ label: "Search", value: query }] : [],
+    resultSummary: "Opened Connect.",
+  };
+}
+
+/** Review preview and execution must read the exact same connection request slots. */
+export type ConnectSendRequestProposal = {
+  person: string;
+  userId: string;
+  message: string;
+  summary: string;
+  details: Array<{ label: string; value: string }>;
+};
+
+export function resolveConnectSendRequestProposal(
+  slots: Record<string, unknown>,
+): ConnectSendRequestProposal | null {
+  const rawUserId =
+    slots.userId ?? slots.user_id ?? slots.addresseeUserId ?? slots.addressee_user_id;
+  if (rawUserId !== undefined && rawUserId !== null) {
+    if (typeof rawUserId !== "string") return null;
+    const trimmedId = rawUserId.trim();
+    if (!trimmedId || trimmedId.length > 256 || trimmedId !== rawUserId) return null;
+  }
+  const userId = typeof rawUserId === "string" ? rawUserId.trim() : "";
+
+  const rawPerson =
+    slots.person ??
+    slots.displayName ??
+    slots.display_name ??
+    slots.recipientName ??
+    slots.recipient_name ??
+    slots.name;
+  if (rawPerson !== undefined && rawPerson !== null) {
+    if (typeof rawPerson !== "string") return null;
+    if (rawPerson.trim().length > 200) return null;
+  }
+  const person = typeof rawPerson === "string" ? rawPerson.trim() : "";
+  if (!person && !userId) return null;
+
+  const rawMessage = slots.message ?? slots.note;
+  const message = typeof rawMessage === "string" ? rawMessage.trim().slice(0, 500) : "";
+
+  const details: Array<{ label: string; value: string }> = [];
+  if (person) details.push({ label: "Person", value: person });
+  if (message) details.push({ label: "Note", value: message });
+
+  return {
+    person,
+    userId,
+    message,
+    summary: person
+      ? `Send a connection request to ${person}?`
+      : "Send this connection request?",
+    details,
+  };
+}
+
+const ABSENT_CONTROL_CLAIM_PATTERN =
+  /\b(?:tap|click|press|use|hit|select)\b[^.!?\n]{0,80}\b(?:button|card|control|below|above|confirm|approve|open\s+connect)\b|\b(?:button|card|control)\b[^.!?\n]{0,60}\b(?:below|above|here|shown|added|ready|staged|appears?)\b|\b(?:added|staged|prepared|shown|placed)\b[^.!?\n]{0,60}\b(?:button|card|control)\b/i;
+
+/**
+ * When a native action directive fails client verification and no confirmation
+ * card is rendered, never leave streamed prose claiming an absent button/card
+ * below. Strip any contradictory control-claiming sentence(s) and pair with a
+ * clear plain-English fallback.
+ */
+export function reconcileUnverifiedActionMessage(
+  streamedText: string,
+  reviewError: string,
+  actionLabel?: string | null,
+): string {
+  const trimmed = streamedText.trim();
+  const cleanLabel = text(actionLabel);
+  const claimsMissingControl = Boolean(trimmed && ABSENT_CONTROL_CLAIM_PATTERN.test(trimmed));
+  if (!claimsMissingControl) {
+    return [trimmed, reviewError].filter(Boolean).join("\n\n");
+  }
+
+  const keptParagraphs: string[] = [];
+  for (const paragraph of trimmed.split(/\n{2,}/)) {
+    const sentences = paragraph
+      .split(/(?<=[.!?])\s+/)
+      .map((part) => part.trim())
+      .filter(Boolean);
+    const nonClaiming = sentences.filter((sentence) => !ABSENT_CONTROL_CLAIM_PATTERN.test(sentence));
+    if (nonClaiming.length > 0) {
+      keptParagraphs.push(nonClaiming.join(" "));
+    }
+  }
+
+  const fallback =
+    reviewError.toLowerCase().includes("verify the details")
+      ? cleanLabel
+        ? `I couldn’t verify the details for ${cleanLabel}, so I didn’t show a button or run it. You can open it directly from the app or try again.`
+        : "I couldn’t verify the details for this action, so I didn’t show a button or run it. You can open it directly from the app or try again."
+      : reviewError;
+
+  return [...keptParagraphs, fallback].filter(Boolean).join("\n\n");
+}
+
 /** A label alone cannot authorize a write from a completed native turn. */
 export function nativeActionReview(actionId: string, slots: Record<string, unknown>) {
+  const connectNavigation = resolveConnectNavigationProposal(actionId, slots);
+  if (connectNavigation) {
+    return {
+      summary: connectNavigation.summary,
+      details: connectNavigation.details,
+    };
+  }
+  if (actionId === "connect.send_request") {
+    const connectRequest = resolveConnectSendRequestProposal(slots);
+    if (connectRequest) {
+      return {
+        summary: connectRequest.summary,
+        details: connectRequest.details,
+      };
+    }
+  }
   if (actionId === "messages.send_direct") {
     const message = directMessageProposal(slots);
     if (message) return {
       summary: `Send a message to ${message.name}?`,
       details: [{ label: "Message", value: message.body }],
     };
+  }
+  if (actionId === "circle_chat.send") {
+    const circleId = text(slots.circleId ?? slots.circle_id);
+    const circleName = text(slots.circleName ?? slots.circle_name);
+    const body = text(slots.body);
+    if (circleId && circleName && body) {
+      return {
+        summary: `Send a message to ${circleName}?`,
+        details: [{ label: "Message", value: body }],
+      };
+    }
   }
   const navigation = chatNavigation(actionId, slots);
   if (navigation?.kind === "new") {

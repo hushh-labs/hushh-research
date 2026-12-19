@@ -10,7 +10,7 @@ import { cardNetworkLabel } from "./card-network-mark";
 import { WalletCardFace } from "./wallet-card-face";
 import { openEncryptedCardFile, readEncryptedCardFile, type EncryptedCardFile } from "@/lib/wallet/wallet-card-file";
 import type { SharedPaymentCard } from "@/lib/wallet/shared-payment-card";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import styles from "./wallet-encrypted-card-viewer.module.css";
 import presentationStyles from "./wallet-connect-presentation.module.css";
 

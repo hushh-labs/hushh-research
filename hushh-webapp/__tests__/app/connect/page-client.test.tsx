@@ -8,7 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
+import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import type { NativeWorkspaceChoice } from "@/lib/capacitor/native-workspace";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 
@@ -3933,6 +3933,29 @@ describe("My connections before the first page answers", () => {
     expect(within(empty).getByRole("button", { name: "Find people" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Refresh contacts" })).toBeNull();
     expect(screen.queryByText(/^0 connections$/)).toBeNull();
+    // With no network yet, discovery stays in Find people.
+    expect(screen.queryByRole("button", { name: "Explore the network" })).toBeNull();
+  });
+
+  // UAT-18: discovery was reachable only after switching to Find people.
+  it("offers Explore the network on My connections once there is a network", async () => {
+    mocks.listConnections.mockResolvedValue([
+      { connectionId: "c-known", userId: "u-known", displayName: "Known Friend", photoUrl: null },
+    ]);
+    render(<ConnectPageClient />);
+    fireEvent.click(await screen.findByRole("tab", { name: /^Connections/ }), { button: 0, ctrlKey: false });
+    await screen.findByText("Known Friend");
+    expect(screen.getByRole("tab", { name: /^Connections/ })).toHaveAttribute("aria-selected", "true");
+    const explore = screen.getByRole("button", { name: "Explore the network" });
+    expect(explore.closest('[data-connect-surface="all"]')).not.toBeNull();
+    const preview = vi.fn();
+    window.addEventListener("hussh:person-profile-preview", preview, { once: true });
+    fireEvent.click(explore);
+    expect(preview).toHaveBeenCalledWith(expect.objectContaining({
+      detail: expect.objectContaining({ networkList: "discovery", returnFocus: explore }),
+    }));
+    // Opening discovery does not switch the view.
+    expect(screen.getByRole("tab", { name: /^Connections/ })).toHaveAttribute("aria-selected", "true");
   });
 
   it("paints the last first page on the first render of a revisit", () => {

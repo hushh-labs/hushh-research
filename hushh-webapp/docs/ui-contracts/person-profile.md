@@ -608,8 +608,8 @@ handle is present). Phone close target44×44; drag dismissal is handle-only.
 The primitive handle occupies44px with a40×4 grip below 640px, hidden at640–767.
 Short-height/keyboard conditions can switch to whole-frame scrolling. Packet
 groups radius17/border1; rows min58/padding9px12px/gap10; ≤380 uses10px side
-padding/gap7. Sources: [task surfaces](../../lib/morphy-ux/ui/task-surfaces.tsx),
-[task CSS](../../lib/morphy-ux/ui/task-surfaces.module.css), and
+padding/gap7. Sources: [task surfaces](../../packages/morphy/src/ui/task-surfaces.tsx),
+[task CSS](../../packages/morphy/src/ui/task-surfaces.module.css), and
 [account/packet styling](../../components/profile/profile-your-account.module.css).
 
 ### Dialog fonts and fields

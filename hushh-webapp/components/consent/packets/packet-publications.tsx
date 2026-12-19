@@ -7,7 +7,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { CONSENT_STATE_CHANGED_EVENT, dispatchConsentStateChanged } from "@/lib/consent/consent-events";
 import { FinancialPacketSummaryService, type PacketProfileVisibility } from "@/lib/services/financial-packet-summary-service";
 import { DrivePacketResourceService } from "@/lib/services/drive-packet-resource-service";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { useDrivePacketSession } from "@/components/consent/drive-packet-catalog";
 import type { NativeDrawerRow } from "@/lib/capacitor/native-drawers";
 

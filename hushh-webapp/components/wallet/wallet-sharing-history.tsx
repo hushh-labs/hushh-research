@@ -16,7 +16,7 @@ import { WalletCollectionSkeleton } from "./wallet-collection-skeleton";
 import { WalletCardFace } from "./wallet-card-face";
 import { isCardNetworkId } from "@/lib/wallet/card-validation";
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from "@/components/ui/alert-dialog";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { withNativeFeedbackScope } from "@/lib/capacitor/native-feedback-sink";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import browserStyles from "./wallet-card-browser.module.css";

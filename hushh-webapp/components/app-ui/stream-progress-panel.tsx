@@ -16,8 +16,8 @@ import {
 } from "@/components/ui/collapsible";
 import { Progress } from "@/components/ui/progress";
 import { HelperText } from "@/components/app-ui/typography";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
-import { StreamingCursor } from "@/lib/morphy-ux/streaming-cursor";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
+import { StreamingCursor } from "@hushh/morphy/ui/streaming-cursor";
 import { cn } from "@/lib/utils";
 
 /** `waiting` is paused on the person (e.g. a review), neither running nor done. */

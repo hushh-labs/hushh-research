@@ -24,7 +24,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import type { GeminiRuntimeTransport } from "@/lib/services/personal-knowledge-model-service";
 
 export type CredentialValidationState =

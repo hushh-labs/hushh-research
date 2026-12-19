@@ -1,6 +1,6 @@
 "use client";
 
-import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
+import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import { NativeLocationLayer } from "./redesign/native-location-workspace";
 import { SavedLocationCategoryIcon, savedLocationCategoryPresentation } from "./saved-location-category-icon";
 import { checkedInPlaceCategory, type CheckedInPlaceCategory } from "@/lib/one-location/nearby-places";
@@ -20,7 +20,7 @@ import { SaveLocationModal } from "@/components/one-location/onboarding/save-loc
 import type { PickedLocation } from "@/components/one-location/onboarding/location-picker-map";
 import { LocationPermissionRecoveryCard } from "./location-permission-recovery-card";
 import { SectionLabel } from "@/components/app-ui/typography";
-import { isLocationPermissionDeniedError } from "@/lib/one-location/location-readiness";
+import { FRESH_FIX_MAX_AGE_MS, isLocationPermissionDeniedError, isUsableFixAge } from "@/lib/one-location/location-readiness";
 import { GOOGLE_MAPS_RENDERER_CONSENT_VERSION } from "@/lib/one-location/map-renderer-consent";
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
 import { useAuth } from "@/lib/firebase/auth-context";
@@ -73,14 +73,29 @@ export type SavedLocationInitialDraft = {
   longitude?: number;
 };
 
-function draftCategoryForLabel(label?: string): { category: SavedLocationCategory; label: string } {
+export function draftCategoryForLabel(label?: string): { category: SavedLocationCategory; label: string } {
   const trimmed = (label ?? "").trim();
   const normalized = trimmed.toLowerCase();
   if (normalized === "home" || normalized === "my home") return { category: "home", label: "Home" };
-  if (normalized === "work" || normalized === "office" || normalized === "my work") {
-    return { category: "work", label: "Work" };
-  }
+  if (normalized === "work" || normalized === "my work") return { category: "work", label: "Work" };
   return { category: "other", label: trimmed };
+}
+
+export function saveLocationFailureMessage(error: unknown): string {
+  if (error instanceof DuplicateSavedLocationError) {
+    return error.message;
+  }
+  const raw = error instanceof Error ? error.message.trim() : "";
+  if (/vault|unlock|passphrase|key/i.test(raw)) {
+    return "Unlock your vault to save this place.";
+  }
+  if (/network|fetch|timeout|offline|abort/i.test(raw)) {
+    return "Could not reach your vault to save this place. Check your connection and try again.";
+  }
+  if (/address|coordinate|latitude|longitude|label/i.test(raw) && raw.length <= 140) {
+    return raw;
+  }
+  return "Could not save this location. Please try again.";
 }
 
 export function SavedLocationsSection({
@@ -447,15 +462,13 @@ export function SavedLocationsSection({
     captureRequestIdRef.current = captureRequestId;
     const session = { userId, vaultKey, vaultOwnerToken };
     try {
-      // Reuse the already-captured position when Location is already on so
-      // Settings -> Add place opens immediately instead of hanging on a fresh
-      // desktop GPS timeout (Report 3 Fix #10 / #12). When no fix is held yet,
-      // capture cleanly with fast network fallback and full denial detection.
+      // Reuse the already-captured fresh position when available so Settings ->
+      // Add place opens immediately instead of hanging on a desktop GPS timeout.
       const busState = LocationBus.getState();
       const alreadyCaptured: PlainLocationPoint | null =
-        readOneLocationControlState(userId).selfPreviewEnabled &&
         busState.permission !== "denied" &&
-        busState.snapshot
+        busState.snapshot &&
+        isUsableFixAge(busState.snapshot.capturedAt, FRESH_FIX_MAX_AGE_MS)
           ? {
               latitude: busState.snapshot.latitude,
               longitude: busState.snapshot.longitude,
@@ -537,7 +550,13 @@ export function SavedLocationsSection({
         setLocationBlocked(true);
         return;
       }
-      toast.error("Check location permission and try again.", { className: connectTypography.toast });
+      // On non-denial GPS/network capture failures (e.g. desktop timeout), fall
+      // back to opening the modal in manual place-search mode instead of failing
+      // silently so the user can still search and save a place.
+      setSaveLocationPoint(null);
+      setSaveLocationAddress(null);
+      setSaveLocationAddressLoading(false);
+      setSaveLocationModalOpen(true);
     } finally {
       if (
         captureRequestIdRef.current === captureRequestId &&
@@ -554,6 +573,57 @@ export function SavedLocationsSection({
     vaultKey,
     vaultOwnerToken,
   ]);
+
+  const searchSavedPlaces = useCallback(
+    async (input: string) => {
+      if (!vaultOwnerToken) {
+        throw new Error("Vault owner token required.");
+      }
+      return OneLocationService.placesAutocomplete({
+        vaultOwnerToken,
+        input,
+      });
+    },
+    [vaultOwnerToken],
+  );
+
+  const selectSavedPlace = useCallback(
+    async (placeId: string) => {
+      if (!vaultOwnerToken) {
+        throw new Error("Vault owner token required.");
+      }
+      const place = await OneLocationService.placeDetails({
+        vaultOwnerToken,
+        placeId,
+      });
+      if (
+        !Number.isFinite(place.latitude) ||
+        !Number.isFinite(place.longitude) ||
+        place.latitude < -90 ||
+        place.latitude > 90 ||
+        place.longitude < -180 ||
+        place.longitude > 180
+      ) {
+        throw new Error("The selected place did not return valid coordinates.");
+      }
+      const label = place.label.trim();
+      if (!label) {
+        throw new Error("The selected place did not return an address.");
+      }
+      addressResolutionIdRef.current += 1;
+      const selectedPoint: PlainLocationPoint = {
+        latitude: place.latitude,
+        longitude: place.longitude,
+        accuracyM: null,
+        capturedAt: new Date().toISOString(),
+        sourcePlatform: "web",
+      };
+      setSaveLocationPoint(selectedPoint);
+      setSaveLocationAddress(label);
+      setSaveLocationAddressLoading(false);
+    },
+    [vaultOwnerToken],
+  );
 
   useEffect(() => {
     if (!userId || !hasVaultAccess || capturing || saveLocationModalOpen) return;
@@ -742,10 +812,7 @@ export function SavedLocationsSection({
       } catch (error) {
         if (!isCurrentVaultSession(session)) return;
         console.error("[SavedLocationsSection] Save place failed:", error);
-        const message =
-          error instanceof DuplicateSavedLocationError
-            ? error.message
-            : "Could not save this location. Please try again.";
+        const message = saveLocationFailureMessage(error);
         setSaveLocationError(message);
         toast.error(message, { className: connectTypography.toast });
       } finally {
@@ -1251,6 +1318,8 @@ export function SavedLocationsSection({
         saving={saveLocationSaving}
         saveError={saveLocationError}
         onClearSaveError={() => setSaveLocationError(null)}
+        onSearchPlaces={vaultOwnerToken ? searchSavedPlaces : undefined}
+        onSelectPlace={vaultOwnerToken ? selectSavedPlace : undefined}
         mapInitial={
           saveLocationPoint
             ? {

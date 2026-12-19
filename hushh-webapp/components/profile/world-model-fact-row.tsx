@@ -4,7 +4,7 @@ import { SettingsRow } from "@/components/profile/settings-ui";
 import { HelperText } from "@/components/app-ui/typography";
 import { Badge } from "@/components/ui/badge";
 import { Check, X } from "@/components/icons";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 
 /** One short Personal World Model statement with its owner decision controls. */
 export function WorldModelFactRow({

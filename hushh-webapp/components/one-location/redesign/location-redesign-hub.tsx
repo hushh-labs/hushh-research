@@ -94,7 +94,7 @@ import {
 import { FlowActionGroup } from "@/components/app-ui/flow-actions";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { Button as MorphyButton } from "@/lib/morphy-ux/button";
+import { Button as MorphyButton } from "@hushh/morphy/ui/button";
 import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
 import {
@@ -209,6 +209,7 @@ import {
 } from "@/components/one-location/redesign/live-share-status-card";
 import { SosPanel, type SosDispatchStatus } from "@/components/one-location/redesign/sos-panel";
 import { SmsContactsFlow } from "@/components/one-location/redesign/sms-contacts-flow";
+import { PlaceRatings } from "@/components/location/ratings/place-ratings";
 import { PlacesVisitedFlow } from "@/components/one-location/redesign/places-visited-flow";
 import { CheckInFlow } from "@/components/one-location/redesign/check-in-flow";
 import { SavedLocationsSection } from "@/components/one-location/saved-locations-section";
@@ -219,7 +220,7 @@ import {
   SettingsRow,
 } from "@/components/app-ui/settings-ui";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
-import { roleClasses } from "@/lib/morphy-ux/tokens/semantic-roles";
+import { roleClasses } from "@hushh/morphy/tokens/semantic-roles";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { VirtualContactList } from "@/components/one-location/redesign/contact-picker/virtual-list";
 import { ContactAvatar } from "@/components/one-location/redesign/contact-picker/atoms";
@@ -231,7 +232,7 @@ import {
 import { ROUTES } from "@/lib/navigation/routes";
 import { circleMemberCountLabel } from "@/lib/one-location/circle-member-count";
 import { useScrollReset } from "@/lib/navigation/use-scroll-reset";
-import { usePageEnterAnimation } from "@/lib/morphy-ux/hooks/use-page-enter";
+import { usePageEnterAnimation } from "@hushh/morphy/ui/hooks/use-page-enter";
 import { resolveSmsContactsBackAction } from "@/lib/navigation/top-shell-breadcrumbs";
 import {
   CircleDetailFlow,
@@ -376,12 +377,12 @@ function waitingResponsesLabel(
 import type { PrivateCheckInRequest, PrivateCheckInResult } from "@/lib/one-location/command-private-check-in";
 export type { PrivateCheckInRequest, PrivateCheckInResult } from "@/lib/one-location/command-private-check-in";
 
-import { SwipeViews } from "@/lib/morphy-ux/ui/swipe-views";
+import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import {
   resolveRegisteredTopShellTabValue,
   TOP_SHELL_TAB_REGISTRY,
 } from "@/lib/navigation/top-shell-tabs";
-import { beginRouteTransition } from "@/lib/morphy-ux/hooks/use-route-transition";
+import { beginRouteTransition } from "@hushh/morphy/ui/hooks/use-route-transition";
 import { LocationTypographyProvider, withLocationTypography } from "./location-typography";
 
 const DialogContent = withLocationTypography(UnscopedDialogContent);
@@ -871,6 +872,7 @@ type FlowKind =
   | "sms-contacts"
   | "settings"
   | "places-visited"
+  | "ratings"
   | "active-shares"
   | "shared-with-me"
   | "needs-review";
@@ -932,6 +934,7 @@ const FLOW_TO_ACTION: Record<Exclude<FlowKind, "none">, string> = {
   "sms-contacts": "sms-contacts",
   settings: "settings",
   "places-visited": "places-visited",
+  ratings: "ratings",
   "active-shares": "active-shares",
   "shared-with-me": "shared-with-me",
   "needs-review": "needs-review",
@@ -989,6 +992,7 @@ const ACTION_TO_FLOW: Record<string, FlowKind> = {
       flow as FlowKind,
     ]),
   ),
+  sms: "sos",
   [PRIVATE_CHECK_IN_ACTION]: "check-in",
 };
 
@@ -1192,11 +1196,17 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
     ),
   );
   const [flow, setFlow] = useState<FlowKind>(() => {
-    const action = searchParams.get(FLOW_ACTION_PARAM)?.trim() ?? "";
+    const rawAction = searchParams.get(FLOW_ACTION_PARAM)?.trim() ?? "";
+    const action = LEGACY_ACTION_TO_FLOW[rawAction] ?? rawAction;
     const requested = ACTION_TO_FLOW[action];
-    // Notification detail is already known before Next normalizes the URL.
-    // Render it on the first commit, including with a warm presentation cache.
-    return requested === "shared-with-me" || requested === "needs-review"
+    // Notification detail and deep-linked task flows (circle-detail, sos/sms,
+    // settings) are already known before Next normalizes the URL. Render them
+    // on the first commit instead of flashing the hub or a blank frame.
+    return requested === "shared-with-me" ||
+      requested === "needs-review" ||
+      requested === "circle-detail" ||
+      requested === "sos" ||
+      requested === "settings"
       ? requested
       : resolveLocationNotificationFocus(searchParams).detailAction ?? "none";
   });
@@ -1612,6 +1622,14 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
     router.replace(nearbyCheckInReturnHref, { scroll: false });
   }, [nearbyCheckInReturnHref, router, vm]);
 
+  const setShareReviewOpenRef = useRef(vm.setShareReviewOpen);
+  const clearNamedCircleShareContextRef = useRef(vm.clearNamedCircleShareContext);
+  useLayoutEffect(() => {
+    setShareReviewOpenRef.current = vm.setShareReviewOpen;
+    clearNamedCircleShareContextRef.current = vm.clearNamedCircleShareContext;
+  });
+  const searchParamsKey = searchParams.toString();
+
   // Keep the flow view in sync with the URL action param: the chrome/OS back
   // button strips the param, which closes the flow back to the hub. A direct
   // deep-link to `?action=…` opens the matching flow on load. Resetting the
@@ -1711,12 +1729,15 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
     }
     activeFlowRef.current = desired;
     setFlow((current) => (current === desired ? current : desired));
-    setSelectedCircleId(searchParams.get("circleId"));
+    const urlCircleId = searchParams.get("circleId");
+    setSelectedCircleId((current) =>
+      desired === "circle-detail" && !urlCircleId ? current : urlCircleId,
+    );
     setFlowSource(searchParams.get(FLOW_SOURCE_PARAM));
     if (desired === "none") {
       setShareStep("person");
-      vm.setShareReviewOpen(false);
-      vm.clearNamedCircleShareContext();
+      setShareReviewOpenRef.current(false);
+      clearNamedCircleShareContextRef.current();
     }
   }, [
     nearbyCheckInAvailable,
@@ -1724,7 +1745,7 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
     resetShareDraft,
     router,
     searchParams,
-    vm,
+    searchParamsKey,
   ]);
 
   // When a share completes successfully (page bumps shareCompletedTick), close
@@ -1881,7 +1902,7 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
               selectedCircleId || String(searchParams.get("circleId") || "")
             }
             currentUserId={vm.userId}
-            sessionScope={vm.onLoadNamedCircleOverview}
+            sessionScope={vm.circleSessionScope}
             initialCircleSummary={vm.circles.find((circle) => circle.id === (selectedCircleId || String(searchParams.get("circleId") || "")))}
             busy={vm.busy === "namedCircle"}
             onBack={() =>
@@ -1969,6 +1990,8 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
           />
         ) : flow === "places-visited" ? (
           <PlacesVisitedFlow />
+        ) : flow === "ratings" ? (
+          <PlaceRatings />
         ) : // Every FlowKind above is matched, and `none` never reaches here.
         // This used to fall through to the temporary-link screen, so any
         // flow slug nobody had wired up quietly rendered "Share outside your
@@ -3416,9 +3439,10 @@ function LocationSettingsFlow({
   const [scopeSheetOpen, setScopeSheetOpen] = useState(false);
   const [draftScope, setDraftScope] = useState<AutoApproveScope | null>(null);
   const [draftDurationHours, setDraftDurationHours] = useState<number | null>(null);
+  const onLoadAccountSettings = vm.onLoadAccountSettings;
   useEffect(() => {
-    vm.onLoadAccountSettings?.();
-  }, [vm]);
+    onLoadAccountSettings?.();
+  }, [onLoadAccountSettings]);
   const ownedCircles = useMemo(
     () => ownedUserCircleScopeOptions(vm.circles),
     [vm.circles],
@@ -4227,9 +4251,7 @@ function peopleDirectoryStatus(input: {
 }
 
 function personalCircleSummary(circles: readonly OneLocationCircleSummary[]) {
-  const personal = circles.filter(
-    (circle) => circle.systemKind == null && !Boolean(circle.isSystem),
-  );
+  const personal = circles.filter((circle) => !isForeignSmsSystemCircle(circle));
   const created = personal.filter((circle) => circle.role === "owner").length;
   const joined = personal.filter((circle) => circle.role === "member").length;
   return { personal, created, joined };

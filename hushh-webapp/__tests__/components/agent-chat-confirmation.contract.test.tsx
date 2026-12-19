@@ -8,7 +8,7 @@ import { AgentChatWorkspace } from "@/components/agent/agent-chat-workspace";
 import { AgentDockProvider, AgentDockVoiceBoundary } from "@/components/agent/agent-dock";
 import { AgentBarSurface } from "@/components/agent/agent-bar-surface";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import * as chatClient from "@/lib/services/agent-chat-client";
 import { ApiService } from "@/lib/services/api-service";
 

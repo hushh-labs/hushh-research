@@ -42,7 +42,7 @@ import {
   SettingsGroup,
   SettingsRow,
 } from "@/components/app-ui/settings-ui";
-import { Button } from "@/lib/morphy-ux/morphy";
+import { Button } from "@hushh/morphy/ui/morphy";
 import { Button as ActionButton } from "@/components/ui/button";
 import {
   buildPkmAccessConnections,

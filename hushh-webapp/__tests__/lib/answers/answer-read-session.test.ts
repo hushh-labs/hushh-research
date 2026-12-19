@@ -8,6 +8,7 @@ vi.mock("@/lib/capacitor", () => ({ HushhPersonalKnowledgeModel: {}, HushhVault:
 vi.mock("@/lib/services/api-service", () => ({ ApiService: transport }));
 vi.mock("@/lib/firebase/config", () => ({ auth: { get currentUser() { return transport.firebaseUser; } } }));
 
+import { emptyMemoryV2, spliceMemoryV2Page } from "@/lib/pkm/memory-v2";
 import { ensureMarketplaceRecipientKey, encryptSliceForRecipient, decryptMarketplaceEnvelope } from "@/lib/one-marketplace/encryption";
 import { loadMarkdownMemory, clearMarkdownMemory, replaceMarkdownMemoryDocument } from "@/lib/pkm/markdown-memory";
 import { buildMemoryDocument } from "@/lib/pkm/memory-document";
@@ -131,6 +132,9 @@ async function rawCache(): Promise<unknown[]> {
     };
   });
 }
+
+const pagedMarkdown = (facts: string) => spliceMemoryV2Page(emptyMemoryV2(), "memory", `# memory.md\n\n${facts}`.trim());
+const paged = (facts: string) => ({ markdown: "", _memory_v2: { markdown: pagedMarkdown(facts) } });
 
 beforeEach(async () => {
   // Stable age calculations and timestamps keep synthetic stale ages from
@@ -341,16 +345,17 @@ describe("actual application Gemini preparation and encrypted staging", () => {
     expect(JSON.stringify(readable)).not.toContain("999");
   });
 
+  // Sandbox owners keep these facts in the one paged memory.md.
   it.each(["identity", "professional"])("suppresses a deleted explicit sex on the exact %s profile alias after cold readback", async domain => {
     const scope = `attr.${domain}.profile.sex`;
     const saved = await storedDomain({ domain, data: { profile: { sex: "stale legacy sex" } }, approved: { "profile.sex": "profile" } });
-    const soul = await storedDomain({ domain: "one_memory", data: { root: { markdown: "- Sex: explicitly supplied\n" } }, approved: {}, revision: 12 });
+    const soul = await storedDomain({ domain: "one_memory", data: { root: paged("- Sex: explicitly supplied") }, approved: {}, revision: 12 });
     const work = await applicationWork([scope]);
     const state = applicationTransport({ work, domains: [saved, soul] });
     expect(await sweep()).toMatchObject({ delivered: 1, empty: 0, retry: 0 });
     expect(state.projections[0]!.values).toEqual({ [scope]: { profile: { sex: "explicitly supplied" } } });
     expect(JSON.stringify(state.projections[0])).not.toContain("stale legacy sex");
-    expect(await replaceMarkdownMemoryDocument({ ...PARAMS, expectedMarkdown: "- Sex: explicitly supplied\n", expectedPersisted: true, markdown: "", beforeEffect: async () => {} })).toMatchObject({ success: true });
+    expect(await replaceMarkdownMemoryDocument({ ...PARAMS, expectedMarkdown: pagedMarkdown("- Sex: explicitly supplied"), expectedPersisted: true, markdown: pagedMarkdown(""), beforeEffect: async () => {} })).toMatchObject({ success: true });
     clearMarkdownMemory(); CacheService.getInstance().clear();
     expect(await sweep()).toMatchObject({ delivered: 0, empty: 1, retry: 0 });
     expect(state.projections).toHaveLength(1);
@@ -364,7 +369,7 @@ describe("actual application Gemini preparation and encrypted staging", () => {
     const scope = "attr.professional.profile.*";
     const saved = await storedDomain({ domain: "professional", data: { profile: { employment_status: "employed", age: 999, sex: "stale legacy sex" } },
       approved: { "profile.employment_status": "profile", "profile.age": "profile", "profile.sex": "profile" } });
-    const soul = await storedDomain({ domain: "one_memory", data: { root: { markdown: "- Sex: explicitly supplied\n" } }, approved: {}, revision: 12 });
+    const soul = await storedDomain({ domain: "one_memory", data: { root: paged("- Sex: explicitly supplied") }, approved: {}, revision: 12 });
     const canonical = await storedDomain({ data: { identity_profile: { date_of_birth: "1998-03-14" } }, approved: { "identity_profile.date_of_birth": "identity_profile" } });
     const work = await applicationWork([scope]);
     const state = applicationTransport({ work, domains: [saved, soul, canonical] });
@@ -497,9 +502,9 @@ describe("actual application Gemini preparation and encrypted staging", () => {
   });
 
   it.each(["edit", "delete"])("withdraws Gemini's in-flight answer after an owner %s and retries against the saved source", async action => {
-    const initialMarkdown = "- Sex: female\n";
+    const initialMarkdown = pagedMarkdown("- Sex: female");
     const soul = await storedDomain({ domain: "one_memory", data: { root: {
-      markdown: initialMarkdown, private_sibling: "PRESERVED_PRIVATE_SOURCE",
+      ...paged("- Sex: female"), private_sibling: "PRESERVED_PRIVATE_SOURCE",
     } }, approved: {}, revision: 12 });
     const work = await applicationWork([SEX]);
     let release!: (response: Response) => void;
@@ -512,7 +517,7 @@ describe("actual application Gemini preparation and encrypted staging", () => {
     expect(JSON.stringify(state.projections[0])).toContain("female");
     expect(await replaceMarkdownMemoryDocument({
       ...PARAMS, expectedMarkdown: initialMarkdown, expectedPersisted: true,
-      markdown: action === "edit" ? "- Sex: male\n" : "",
+      markdown: pagedMarkdown(action === "edit" ? "- Sex: male" : ""),
       beforeEffect: async () => {},
     })).toMatchObject({ success: true });
     release(Response.json({ answerMode: "agent", compositionReceipt: "synthetic-composition-receipt", answer: "STALE_FEMALE_GEMINI_ANSWER", covers: [SEX], gaps: [] }));
@@ -908,8 +913,10 @@ describe("actual paid-answer coherent reads and encrypted projection reuse", () 
   });
 });
 
-it("round-trips existing-owner edits through encrypted storage, cold readback and both projections", async () => {
-  const initial = { markdown: "- Legal name: Synthetic Ava\n- Date of birth: 1980-01-01\n- Sex: old value\n", private_sibling: "preserve this private source" };
+it.each(["classic", "paged"])("round-trips existing-owner %s edits through encrypted storage, cold readback and both projections", async (format) => {
+  const before = "- Legal name: Synthetic Ava\n- Date of birth: 1980-01-01\n- Sex: old value";
+  if (format === "classic") transport.getPersonalAgentStatusForRouting.mockResolvedValue({ hostingMode: "byoc", deploymentTarget: "gcp" });
+  const initial = { ...(format === "paged" ? paged(before) : { markdown: `${before}\n` }), private_sibling: "preserve this private source" };
   let soul = await storedDomain({ domain: "one_memory", data: { root: initial }, approved: {}, revision: 1 });
   const legacy = await storedDomain({ data: { identity_profile: { full_name: "Old name", sex: "legacy sex", declared_age: 46 } }, approved: { "identity_profile.full_name": "identity_profile", "identity_profile.sex": "identity_profile", "identity_profile.declared_age": "identity_profile" }, revision: 2 });
   const writes: unknown[] = [];
@@ -944,7 +951,8 @@ it("round-trips existing-owner edits through encrypted storage, cold readback an
   });
   const memory = await loadMarkdownMemory({ ...PARAMS, forceRefresh: true });
   expect(memory?.markdown).toContain("old value");
-  const edited = "- Legal name: Synthetic Ava\n- Date of birth: 1998-03-14\n- Sex: female\n";
+  const after = "- Legal name: Synthetic Ava\n- Date of birth: 1998-03-14\n- Sex: female";
+  const edited = format === "paged" ? pagedMarkdown(after) : `${after}\n`;
   expect(await replaceMarkdownMemoryDocument({ ...PARAMS, expectedMarkdown: memory!.markdown, expectedPersisted: true, markdown: edited, beforeEffect: async () => {} })).toMatchObject({ success: true });
   clearMarkdownMemory(); CacheService.getInstance().clear();
   const cold = await loadMarkdownMemory({ ...PARAMS, forceRefresh: true });

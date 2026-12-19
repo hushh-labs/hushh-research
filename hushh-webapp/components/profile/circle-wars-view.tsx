@@ -1,6 +1,6 @@
 import { ArrowRight, ArrowUpRight, Crown, Target, Timer, Trophy, UsersThreeIcon as Users } from "@/components/icons";
 import { SurfaceCard } from "@/components/app-ui/surfaces";
-import { Button } from "@/lib/morphy-ux/morphy";
+import { Button } from "@hushh/morphy/ui/morphy";
 import { ReferralRankingList, ReferralRankingRow } from "@/components/referrals/referral-ranking-row";
 import type { CircleWarsLeaderboard, CircleWarsState } from "@/lib/services/circle-wars-service";
 

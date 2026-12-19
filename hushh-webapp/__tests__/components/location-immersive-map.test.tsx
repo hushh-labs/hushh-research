@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useEffect, type ReactNode } from "react";
 import { unwindBackLayer } from "@/lib/navigation/back-layers";
 import * as idleScheduler from "@/lib/perf/idle-scheduler";
-import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
+import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 
 const mapHarness = vi.hoisted(() => {
   type CameraListener = (data: unknown) => void;
@@ -159,7 +159,7 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(experienceHarness.query),
 }));
 
-vi.mock("@/lib/morphy-ux/hooks/use-route-transition", () => ({
+vi.mock("@hushh/morphy/ui/hooks/use-route-transition", () => ({
   beginRouteTransition: navigationHarness.beginRouteTransition,
 }));
 

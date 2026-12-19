@@ -9,21 +9,21 @@ from api.routes.consent import (
     RefreshExportUploadRequest,
     RelationshipDisconnectRequest,
 )
+from tests.test_refresh_export_upload_bounds import _valid_payload as _valid_upload_payload
+
+_CLAIM_ID = "123e4567-e89b-12d3-a456-426614174111"
 
 
 def _upload_valid(**overrides):
-    base = {
-        "userId": "user_1",
-        "consentToken": "token_1",
-        "encryptedData": "ciphertext",
-        "encryptedIv": "iv",
-        "encryptedTag": "tag",
-        "wrappedExportKey": "key",
-        "wrappedKeyIv": "key_iv",
-        "wrappedKeyTag": "key_tag",
-        "senderPublicKey": "public_key",
-    }
-    return {**base, **overrides}
+    # Owner authority moved from a body consentToken to the vault-owner bearer
+    # (6120209fd5); uploads now also carry a refresh claim and a v2 envelope.
+    return {**_valid_upload_payload(), **overrides}
+
+
+def _assert_rejects_only(model, payload, field):
+    with pytest.raises(ValidationError) as exc_info:
+        model(**payload)
+    assert {error["loc"][0] for error in exc_info.value.errors()} == {field}
 
 
 def test_cancel_consent_request_rejects_empty_and_long_ids():
@@ -79,26 +79,31 @@ def test_relationship_disconnect_request_bounds_optional_ids():
 def test_refresh_export_upload_request_bounds_large_fields():
     RefreshExportUploadRequest(
         **_upload_valid(
-            consentToken="t" * 2048,
             wrappedExportKey="k" * 8192,
             senderPublicKey="s" * 8192,
             sourceContentRevision=1,
             sourceManifestRevision=1,
         )
     )
-    with pytest.raises(ValidationError):
-        RefreshExportUploadRequest(**_upload_valid(consentToken=""))
-    with pytest.raises(ValidationError):
-        RefreshExportUploadRequest(**_upload_valid(wrappedExportKey="k" * 8193))
-    with pytest.raises(ValidationError):
-        RefreshExportUploadRequest(**_upload_valid(sourceContentRevision=0))
+    for field, value in (
+        ("userId", ""),
+        ("jobClaimId", "c" * 31),
+        ("expectedPriorRevision", 0),
+        ("wrappedExportKey", "k" * 8193),
+        ("senderPublicKey", "s" * 8193),
+        ("sourceContentRevision", 0),
+        ("sourceManifestRevision", 0),
+    ):
+        _assert_rejects_only(RefreshExportUploadRequest, _upload_valid(**{field: value}), field)
 
 
 def test_refresh_export_failure_request_bounds_error_text():
-    RefreshExportFailureRequest(userId="user", consentToken="t" * 2048, lastError="e" * 2000)
-    with pytest.raises(ValidationError):
-        RefreshExportFailureRequest(userId="", consentToken="token")
-    with pytest.raises(ValidationError):
-        RefreshExportFailureRequest(userId="user", consentToken="t" * 2049)
-    with pytest.raises(ValidationError):
-        RefreshExportFailureRequest(userId="user", consentToken="token", lastError="e" * 2001)
+    RefreshExportFailureRequest(userId="user", jobClaimId=_CLAIM_ID, lastError="e" * 2000)
+    valid = {"userId": "user", "jobClaimId": _CLAIM_ID}
+    _assert_rejects_only(RefreshExportFailureRequest, {**valid, "userId": ""}, "userId")
+    _assert_rejects_only(
+        RefreshExportFailureRequest, {**valid, "jobClaimId": "c" * 65}, "jobClaimId"
+    )
+    _assert_rejects_only(
+        RefreshExportFailureRequest, {**valid, "lastError": "e" * 2001}, "lastError"
+    )
