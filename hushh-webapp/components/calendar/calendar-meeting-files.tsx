@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Download, ExternalLink, FileText } from "@/components/icons";
-import { SectionCard } from "@/lib/morphy-ux/ui/surface-primitives";
+import { SectionCard } from "@hushh/morphy/ui/surface-primitives";
 import { buildInviteToOneUrl } from "@/lib/connect/invite-to-one";
 import { coalescedInsightsRead, insightsResourceKey } from "@/lib/calendar/calendar-insights-resource";
 import { markCalendarMeetingOAuthReturn, type CalendarMeetingReturnContext } from "@/lib/calendar/calendar-oauth-journey";

@@ -13,7 +13,7 @@ import presentationStyles from "./calendar-presentation.module.css";
 import styles from "./calendar-invitations-board.module.css";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { CacheService } from "@/lib/services/cache-service";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { calendarRefreshKey, notifyCalendarChanged } from "@/lib/calendar/calendar-refresh";
 import { calendarEventPeople } from "@/lib/calendar/calendar-hussh-people";
 import { INVITATION_SNAPSHOT_TTL, invitationBoardKey, invitationWindow, pendingInvitationRead, type InvitationOffers, type InvitationSnapshot, type LoadedInvitations } from "@/lib/calendar/calendar-warm-reads";

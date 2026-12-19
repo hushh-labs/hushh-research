@@ -5,7 +5,7 @@ import { ProfilePaymentsLink } from "@/components/profile/profile-account-link";
 import { ConnectorVectorGlyph } from "@/components/agent/connector-brand-mark";
 import { SettingsGroup } from "@/components/app-ui/settings-ui";
 import { Button } from "@/components/ui/button";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { loadCustomConnectorSnapshot } from "@/lib/connections/custom-connector-configuration";
 import {

@@ -73,12 +73,12 @@ const SHEET_CONSUMERS = [
   "components/todos/todo-add-item-sheet.tsx",
   "components/todos/todo-task-sources.tsx",
   "components/ui/sidebar.tsx",
-  "lib/morphy-ux/ui/task-surfaces.tsx",
+  "packages/morphy/src/ui/task-surfaces.tsx",
 ] as const;
 
 describe("the shared bottom sheet stays shared", () => {
   it("still has exactly the consumers this change was checked against", () => {
-    const discovered = ["app", "components", "lib"].flatMap(root =>
+    const discovered = ["app", "components", "lib", "packages"].flatMap(root =>
       readdirSync(path.join(REPO_ROOT, root), { recursive: true, encoding: "utf8" })
         .map(file => file.split(path.sep).join("/"))
         .filter(file => file.endsWith(".tsx") && !file.includes("__tests__/") && !file.endsWith(".test.tsx"))

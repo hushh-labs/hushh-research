@@ -1,7 +1,7 @@
 "use client";
 
 import { getGsap } from "./gsap";
-import { getMotionCssVars, type MotionEasingKey } from "./motion";
+import { getMotionCssVars, type MotionEasingKey } from "../tokens/motion";
 
 let initPromise: Promise<void> | null = null;
 let hasCustomEase = false;

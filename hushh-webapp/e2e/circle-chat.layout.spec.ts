@@ -31,7 +31,7 @@ test.beforeAll(async () => {
         { find: "@/lib/services/circle-chat-service", replacement: path.join(root, "e2e/fixtures/circle-chat-boundary.ts") },
         { find: "@/lib/services/api-service", replacement: path.join(root, "e2e/fixtures/circle-chat-http-boundary.ts") },
         { find: "@/lib/cache/cache-sync-service", replacement: path.join(root, "e2e/fixtures/circle-chat-cache-boundary.ts") },
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ] }, define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}",
         __CIRCLE_CHAT_FIXTURE_MEDIA__: JSON.stringify(fs.readFileSync(path.join(root, "public/one-location/onboarding/orbit-office.webp")).toString("base64")) },
       build: { outDir, emptyOutDir: false, rolldownOptions: { output: { codeSplitting: false } }, lib: { entry: path.join(root, "e2e/fixtures/circle-chat.tsx"), name: "Fixture", formats: ["es"], fileName: () => "fixture.js" } },

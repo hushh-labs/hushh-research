@@ -5,7 +5,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { AdaptiveDetailSurface, SettingsPresentationProvider } from "@/components/app-ui/settings-ui";
 import { HelperText } from "@/components/app-ui/typography";
 import accountStyles from "@/components/profile/profile-your-account.module.css";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { payoutChangeTouches, subscribePayoutStateChanged } from "@/lib/payouts/payout-events";
 import { usePayoutFreshness } from "@/lib/payouts/payout-live-store";
 import { usePeriodicTask } from "@/lib/perf/use-periodic-task";

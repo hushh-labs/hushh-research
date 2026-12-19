@@ -1,6 +1,6 @@
 "use client";
 
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { openExternalUrl } from "@/lib/utils/browser-navigation";

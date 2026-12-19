@@ -14,7 +14,7 @@ vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(m
 vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ user: mocks.user, userId: mocks.user?.uid ?? null, loading: false }) }));
 vi.mock("@/lib/services/direct-messages-service", () => ({ DirectMessagesService: { routeSelection: (...args: unknown[]) => mocks.routeSelection(...args) } }));
 vi.mock("@/lib/services/auth-service", () => ({ AuthService: { getIdTokenWithRetry: async () => "auth" } }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: { error: vi.fn() } }));
+vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: { error: vi.fn() } }));
 vi.mock("@/components/system/route-suspense-fallback", () => ({ RouteSuspenseFallback: () => <div>Loading</div> }));
 vi.mock("@/components/direct-messages/direct-messages-page", () => ({ DirectMessagesPage: ({ selection, onSelect, onClearSelection }: { selection: { ref: string } | null; onSelect: (selection: { kind: "conversation"; ref: string }) => void; onClearSelection: () => void }) => {
   mocks.renders.push([mocks.user.uid, selection?.ref || null]);

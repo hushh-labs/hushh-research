@@ -39,7 +39,7 @@ import {
   FieldLabel,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { useVoiceToolEffects } from "@/lib/one-voice/session-store";
 import { recordLiveActivity } from "@/lib/pkm/live-activity/live-activity-journal";
 import { AccountIdentityService } from "@/lib/services/account-identity-service";

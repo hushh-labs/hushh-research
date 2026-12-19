@@ -28,7 +28,7 @@ test.beforeAll(async () => {
         ...["next/navigation", "@/components/agent/agent-structured-experience"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/agent-markdown-boundaries.ts") })),
         ...["@/lib/firebase", "@/lib/services/api-service", "@/lib/vault/vault-context", "@/lib/services/owner-pod-endpoint", "@/lib/hermes/local-host", "@/lib/hermes/use-puppy-link", "@/lib/services/puppy-one-service"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/puppy-machine-boundary.ts") })),
         { find: "@/lib/agent/use-puppy-catalog", replacement: path.join(root, "e2e/fixtures/puppy-catalog-boundary.ts") },
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ] }, define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
       build: { outDir, emptyOutDir: false, lib: { entry: path.join(root, "e2e/fixtures/puppy-chat-controls.tsx"), name: "Fixture", formats: ["iife"], fileName: () => "fixture.js" } },
     });

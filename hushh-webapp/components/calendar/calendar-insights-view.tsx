@@ -3,8 +3,8 @@
 import type { ReactNode } from "react";
 import { CameraIcon, ChevronDown, ChevronRight, FileText, Search, TrendingUp } from "@/components/icons";
 import { Input } from "@/components/ui/input";
-import { Button as MorphyButton } from "@/lib/morphy-ux/button";
-import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
+import { Button as MorphyButton } from "@hushh/morphy/ui/button";
+import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import { insightAttendees } from "@/lib/calendar/calendar-insights-model";
 import { firstName, noun, savedLabel, upperMeridiem, type PastRow, type WeekSummary } from "@/lib/calendar/calendar-insights-library-model";
 import { compactRange } from "@/lib/calendar/calendar-invitation-model";

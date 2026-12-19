@@ -9,8 +9,8 @@ import {
   PageSubtitle,
   RowDescription,
 } from "@/components/app-ui/typography";
-import { Button } from "@/lib/morphy-ux/button";
-import { cn } from "@/lib/morphy-ux/cn";
+import { Button } from "@hushh/morphy/ui/button";
+import { cn } from "@hushh/morphy/ui/cn";
 
 /**
  * The presentational parts every "near you" directory shares.

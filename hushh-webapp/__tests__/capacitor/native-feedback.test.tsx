@@ -5,7 +5,7 @@ import { nativeFeedbackOptions, nativeFeedbackToast, reconcileNativeFeedback, re
 import { NativeFeedbackToaster } from "@/components/app-ui/native-feedback-toaster";
 import { toast, Toaster as Sonner, type ToastT } from "sonner";
 import { setNativeShellFeedbackAvailable } from "@/lib/capacitor/native-workspace-presence";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { activateNativeSinkFeedback, dismissNativeSinkFeedback, nativeSinkFeedbackOptions, reconcileNativeSinkFeedback,
   retainNativeFeedbackSink, withNativeFeedbackScope } from "@/lib/capacitor/native-feedback-sink";
 import { workspaceChoiceDomainAllowed, type NativeWorkspaceChoice, type NativeWorkspaceProjection } from "@/lib/capacitor/native-workspace";

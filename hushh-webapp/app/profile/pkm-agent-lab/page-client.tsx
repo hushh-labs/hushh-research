@@ -31,7 +31,7 @@ import {
   AccordionTrigger,
 } from "@/components/ui/accordion";
 import { SegmentedTabs } from "@/components/profile/settings-ui";
-import { SwipeViews } from "@/lib/morphy-ux/ui/swipe-views";
+import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
@@ -61,7 +61,7 @@ import {
 } from "@/lib/services/pkm-upgrade-service";
 import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
 import { VaultService } from "@/lib/services/vault-service";
-import { Button } from "@/lib/morphy-ux/morphy";
+import { Button } from "@hushh/morphy/ui/morphy";
 import { useVault } from "@/lib/vault/vault-context";
 import {
   usePublishVoiceSurfaceMetadata,

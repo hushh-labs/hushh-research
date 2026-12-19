@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useLayoutEffect, type RefObject } from "react";
-import { prefersReducedMotion, getGsap } from "@/lib/morphy-ux/gsap";
+import { prefersReducedMotion, getGsap } from "../gsap";
 import {
   ensureMorphyGsapReady,
   getMorphyEaseName,
-} from "@/lib/morphy-ux/gsap-init";
-import { getMotionCssVars } from "@/lib/morphy-ux/motion";
+} from "../gsap-init";
+import { getMotionCssVars } from "../../tokens/motion";
 
 const useIsoLayoutEffect =
   typeof window !== "undefined" ? useLayoutEffect : useEffect;

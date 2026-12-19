@@ -30,7 +30,7 @@ test.beforeAll(async () => {
       { find: "next/navigation", replacement: path.join(root, "e2e/fixtures/memory-workspace-ports.ts") },
       { find: "@/lib/pkm/use-live-mirror-view", replacement: path.join(root, "e2e/fixtures/memory-workspace-ports.ts") },
       { find: "./use-soul-memory-model", replacement: path.join(root, "e2e/fixtures/memory-workspace-ports.ts") },
-      { find: "@", replacement: root },
+      { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
     ] },
     define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": JSON.stringify({
       NEXT_PUBLIC_FIREBASE_API_KEY: "synthetic-fixture-key",

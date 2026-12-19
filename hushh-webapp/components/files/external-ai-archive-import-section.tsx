@@ -17,7 +17,7 @@ import {
   reduceGuidedExportTerminalSnapshot,
   resolveGuidedBrowserEligibility,
 } from "@/lib/files/wiki/guided-export";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ComputerUseClient } from "@/lib/services/computer-use-client";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";

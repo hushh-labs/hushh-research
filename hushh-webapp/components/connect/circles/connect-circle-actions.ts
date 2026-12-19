@@ -1,6 +1,6 @@
 "use client";
 
-import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
+import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import { toast } from "sonner";
 import { notifyCircleAddResult } from "@/components/one-location/redesign/circles/circle-grow-actions";
 

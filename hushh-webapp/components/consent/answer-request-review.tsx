@@ -29,7 +29,7 @@ import { retrieveApprovedMemoryScopes } from "@/lib/pkm/memory-scope-retrieval";
 import { subscribeToPkmDomainChanges } from "@/lib/pkm/pkm-domain-change-events";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { DocumentRequestPriceSheet } from "@/components/consent/document-request-price-sheet";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { FlowActionGroup } from "@/components/app-ui/flow-actions";
 import { BodyText, HelperText } from "@/components/app-ui/typography";
 import { Label } from "@/components/ui/label";

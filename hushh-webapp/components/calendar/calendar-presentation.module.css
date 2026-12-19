@@ -195,7 +195,7 @@
 
 /* Calendar surfaces use Connect's roles while keeping their own layout. */
 .scope {
-  composes: scale from "../../lib/morphy-ux/ui/connect-type-scale.module.css";
+  composes: scale from "../../packages/morphy/src/ui/connect-type-scale.module.css";
   --connect-display-size: var(--one-type-title-size);
   --connect-display-line: 22px;
   --connect-display-weight: 600;
@@ -287,7 +287,7 @@
 
 /* Toasts mount beside the current route, so the Calendar event supplies the scope. */
 .toast {
-  composes: scale from "../../lib/morphy-ux/ui/connect-type-scale.module.css";
+  composes: scale from "../../packages/morphy/src/ui/connect-type-scale.module.css";
 }
 
 .toast:global([data-sonner-toast][data-styled]) :global([data-title]) {

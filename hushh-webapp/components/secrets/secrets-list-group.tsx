@@ -33,9 +33,9 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { useAuth } from "@/hooks/use-auth";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
-import { SwipeViews } from "@/lib/morphy-ux/ui/swipe-views";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
+import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
+import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import {
   buildOneVaultRoute,
   ROUTES,

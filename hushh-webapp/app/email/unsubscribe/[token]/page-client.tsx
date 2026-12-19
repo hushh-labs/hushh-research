@@ -10,7 +10,7 @@ import {
 } from "@/components/app-ui/app-page-shell";
 import { AlertTriangle, Check, Mail, RefreshCw } from "@/components/icons";
 import { Button } from "@/components/ui/button";
-import { HushhMark } from "@/lib/morphy-ux/ui/hushh-mark";
+import { HushhMark } from "@hushh/morphy/ui/hushh-mark";
 import {
   EmailUnsubscribeService,
   manageHrefForCategory,

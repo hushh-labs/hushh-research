@@ -2,8 +2,8 @@
 
 import { googleAccountAccessLabel } from "@/lib/agent/connector-access-copy";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { Button } from "@/lib/morphy-ux/button";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { Button } from "@hushh/morphy/ui/button";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { useAuth } from "@/hooks/use-auth";
 import { useGmailConnectorStatus } from "@/lib/profile/gmail-connector-store";
 import { useCalendarConnectionStatus } from "@/lib/calendar/use-calendar-connection-status";

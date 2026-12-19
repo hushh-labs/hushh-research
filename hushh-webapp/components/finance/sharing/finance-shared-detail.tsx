@@ -9,8 +9,8 @@ import { useFinanceShareContext } from "@/lib/finance-sharing/use-finance-share-
 import { FinanceSharingService } from "@/lib/services/finance-sharing-service";
 import type { FinanceGrant, FinanceProjection } from "@/lib/finance-sharing/contract";
 import { FinanceSharingPreview } from "./finance-sharing-preview";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
-import { SwipeViews } from "@/lib/morphy-ux/ui/swipe-views";
+import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
+import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import finance from "@/components/finance/shared/finance-workspace.module.css";
 import styles from "./finance-sharing.module.css";
 

@@ -2,7 +2,7 @@
 
 import { ChevronRight, MapPin, Siren } from "@/components/icons";
 
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Icon } from "@hushh/morphy/ui";
 
 export function EmergencySmsNotificationToast({
   title,

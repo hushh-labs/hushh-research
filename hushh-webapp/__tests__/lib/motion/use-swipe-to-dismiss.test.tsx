@@ -5,7 +5,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 
-import { useSwipeToDismiss } from "@/lib/motion/use-swipe-to-dismiss";
+import { useSwipeToDismiss } from "@hushh/morphy/physics/use-swipe-to-dismiss";
 
 function SwipeHarness({
   direction = "down",

@@ -5,7 +5,7 @@ import { calendarTimeZoneChoiceLabel, calendarTimeZoneChoiceLabelForWallTime, ca
 import {
   MorphyCombobox,
   type MorphyComboboxOption,
-} from "@/lib/morphy-ux/ui/searchable-combobox";
+} from "@hushh/morphy/ui/searchable-combobox";
 
 /** Searchable combobox accessibility, with readable labels and exact IANA values. */
 export function CalendarTimeZoneSelect({ value, at, date, time, onChange, disabled, className }: {

@@ -101,7 +101,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   beginRouteTransition,
   useRouteTransition,
-} from "@/lib/morphy-ux/hooks/use-route-transition";
+} from "@hushh/morphy/ui/hooks/use-route-transition";
 import { WorldModelProvider } from "@/components/profile/world-model-provider";
 import { PostAuthOnboardingSyncBridge } from "@/components/onboarding/PostAuthOnboardingSyncBridge";
 import { FinanceSharePublisher } from "@/components/finance/sharing/finance-share-publisher";

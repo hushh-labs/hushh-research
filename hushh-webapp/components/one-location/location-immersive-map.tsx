@@ -1,6 +1,6 @@
 "use client";
 
-import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
+import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import { PersonProfileButton } from "@/components/connections/person-profile-button";
 import { PersonSelectionSurface } from "@/components/connections/person-selection-surface";
 import { MapPersonTrayChip, MapSharingPersonRow, activeSharePeopleFromGrants, type MapSharingPerson } from "./map-connection-rows";
@@ -136,13 +136,13 @@ import {
   isLocationMapDemoEnabled,
   locationMapDemoPeople,
 } from "@/lib/testing/location-map-demo";
-import { beginRouteTransition } from "@/lib/morphy-ux/hooks/use-route-transition";
+import { beginRouteTransition } from "@hushh/morphy/ui/hooks/use-route-transition";
 import {
   appInteractionCoordinator,
   useInteractionIntents,
 } from "@/lib/interaction/interaction-intent-coordinator";
-import { motionDurations, motionEasings } from "@/lib/morphy-ux/motion";
-import { roleClasses } from "@/lib/morphy-ux/tokens/semantic-roles";
+import { motionDurations, motionEasings } from "@hushh/morphy/tokens/motion";
+import { roleClasses } from "@hushh/morphy/tokens/semantic-roles";
 import { useVault } from "@/lib/vault/vault-context";
 import {
   claimNativeMap,

@@ -1,4 +1,4 @@
-# Morphy UX
+# Morphy (`@hushh/morphy`)
 
 Morphy UX is the frontend design-system root for reusable UI primitives and interaction behavior.
 
@@ -20,6 +20,49 @@ Those stay in:
 
 - `hushh-webapp/components/app-ui/*` for semantic shared app composition
 - `hushh-webapp/components/<feature>/*` for feature composition
+
+## Package layout (`@hushh/morphy`)
+
+Morphy ships as the in-repo workspace package `hushh-webapp/packages/morphy`,
+versioned with the uniform `YY.M.N` release (`./bin/hushh release
+verify-versions` checks `packages/morphy/package.json`). Import it by subpath;
+there are no compatibility re-exports at the old `lib/morphy-ux` paths.
+
+| Subpath | Owns |
+| --- | --- |
+| `@hushh/morphy/tokens` | Color, surface, typography and motion tokens, plus the generated spring easing tokens (`src/tokens/motion-springs.generated.css`) |
+| `@hushh/morphy/physics` | Springs (critically damped by default, one small `press` bounce preset), the one pan recognizer, momentum and snap points |
+| `@hushh/morphy/ui` | Primitive components: buttons, comboboxes, sheets and drawers (`task-surfaces`), the `SwipeViews` pager, segmented controls, ripple |
+| `@hushh/morphy` | The legacy root barrel (utilities, GSAP presets, streaming text) |
+
+The package may use stock primitives (`@/components/ui`, `@/components/icons`)
+and small host contracts (`@/lib/capacitor/app-haptics`, `@/lib/utils`), but
+never app routes, services or `app-ui` composition; ESLint enforces that.
+
+### Motion
+
+1. Springs live in `src/physics/closed-form-spring.ts` (`SPRING_PRESETS`):
+   `default` and `drawer` are critically damped; `press` carries the only
+   bounce and is reserved for press-release of small controls. Releases are
+   seeded with the finger's velocity and every spring is interruptible.
+2. `src/physics/gesture-recognizer.ts` is the single pan recognizer (scroll-first
+   lockout, horizontal cone, 1:1 tracking from the recognition point,
+   velocity, rubber-band, edge lane). `src/physics/decay.ts` adds momentum and
+   snap points.
+3. CSS runs the same curves: `node packages/morphy/scripts/generate-motion-tokens.mjs`
+   samples the presets into `linear()` tokens (`--morphy-spring-<name>-duration`
+   / `-ease`), with an `@supports` fallback to the previous duration and curve
+   for WebKit without `linear()`. Tailwind's default transition duration and
+   timing function resolve to `--morphy-spring-default-*`, so every bare
+   `transition-*` class is spring-driven. The default spring is pinned to
+   Tailwind's 150ms so timers that wait on a transition keep their timing.
+4. `npm run verify:design-system` runs `scripts/design/verify-motion-tokens.mjs`,
+   which refuses new raw `cubic-bezier(`, Tailwind `ease-*` or arbitrary easing,
+   and literal transition durations outside this package. Today's debt is the
+   allowlist in `scripts/design/motion-token-allowlist.json`, which can only
+   shrink. Keyboard-synced motion, indefinite loops and reduced-motion
+   branches are exempt; mark any other deliberate exception with
+   `motion-gate: allow <rule-id> -- <reason>`.
 
 ## Start Here
 
@@ -64,7 +107,7 @@ Morphy adopts the Apple web design principles as enforceable grammar
 1. **Press physics.** A press is flat: a colour or opacity state change plus
    the md-ripple from the pointerdown point, clipped to the control's shape.
    No press scale, spring, or bounce anywhere (`active:scale-*` included).
-   Both Buttons (`components/ui/button.tsx`, `lib/morphy-ux/button.tsx`) ship
+   Both Buttons (`components/ui/button.tsx`, `packages/morphy/src/ui/button.tsx`) ship
    the ripple on by default; a plain `<button>` adds `<MaterialRipple />` and
    `relative`. Under `prefers-reduced-motion` the ripple becomes an
    opacity-only press layer. The legacy `.press-scale` utility is now a flat

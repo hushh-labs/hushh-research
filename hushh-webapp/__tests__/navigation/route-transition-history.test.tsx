@@ -8,7 +8,7 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(window.location.search),
 }));
 
-import { beginRouteTransition, useRouteTransition } from "@/lib/morphy-ux/hooks/use-route-transition";
+import { beginRouteTransition, useRouteTransition } from "@hushh/morphy/ui/hooks/use-route-transition";
 
 function RouteTransitionHarness() {
   useRouteTransition();

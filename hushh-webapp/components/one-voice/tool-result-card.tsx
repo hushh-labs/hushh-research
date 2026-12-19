@@ -40,7 +40,7 @@ import type {
   OpenedDraft,
   OpenedMailMessage,
 } from "@/lib/one-voice/mail-open";
-import { roleClasses } from "@/lib/morphy-ux/tokens/semantic-roles";
+import { roleClasses } from "@hushh/morphy/tokens/semantic-roles";
 import {
   NOT_SUCCESS_STATUSES,
   SOS_GRANTS_CREATED,

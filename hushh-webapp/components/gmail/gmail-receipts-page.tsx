@@ -1,7 +1,7 @@
 "use client";
 
 import { MAX_MAIL_ACCOUNTS, useMailOnScreen, usePrivateMailSession } from "@/lib/mail/private-mail-session";
-import { TaskAlertDialogContent } from "@/lib/morphy-ux/ui/task-surfaces";
+import { TaskAlertDialogContent } from "@hushh/morphy/ui/task-surfaces";
 import { MailFollowupsScreen, type MailDraftRequest } from "./mail-followups-screen";
 import { PrivateMailConnectRefusal, PrivateMailState } from "./private-mail-state";
 import { usePrivateMailboxConnect } from "./use-private-mailbox-connect";
@@ -85,8 +85,8 @@ import {
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 import { MailActionButton as Button } from "./mail-action-button";
 import mailStyles from "./mail-workspace.module.css";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
-import { roleSolid } from "@/lib/morphy-ux/tokens/semantic-roles";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
+import { roleSolid } from "@hushh/morphy/tokens/semantic-roles";
 import { withDeadline } from "@/lib/utils/with-deadline";
 import { useAuth } from "@/hooks/use-auth";
 import { useMailboxPortrait } from "@/lib/mail/use-mailbox-portrait";

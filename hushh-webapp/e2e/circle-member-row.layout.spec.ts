@@ -33,7 +33,7 @@ import {
   CIRCLE_MEMBER_SECONDARY_CLASSNAME,
   CIRCLE_MEMBER_TRAILING_CLASSNAME,
 } from "../components/one-location/redesign/circles/circle-member-row-layout";
-import { CARD_SURFACE } from "../lib/morphy-ux/tokens/surfaces";
+import { CARD_SURFACE } from "../packages/morphy/src/tokens/surfaces";
 import { buttonVariants } from "../lib/ui/button-variants";
 import { cn } from "../lib/utils";
 
@@ -320,7 +320,7 @@ root.render(<App />);`,
       resolve: {
         alias: [
           { find: "@/lib/services/direct-messages-service", replacement: path.join(dir, "src/direct-messages-service.ts") },
-          { find: "@", replacement: webappRoot },
+          { find: "@hushh/morphy", replacement: webappRoot + "/packages/morphy/src" }, { find: "@", replacement: webappRoot },
           { find: "next/link", replacement: path.join(dir, "src/next-link.tsx") },
           { find: "next/navigation", replacement: path.join(dir, "src/next-navigation.ts") },
           {

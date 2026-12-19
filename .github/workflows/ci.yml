@@ -716,7 +716,7 @@ jobs:
             # app/globals.css with Tailwind. These are their transitive imports, the files they read from disk, and
             # the configs and lockfile that build and run them. components/icons
             # (12 of its 14 files, reached through index barrels) and
-            # lib/morphy-ux (13 primitives that import one another) are listed
+            # packages/morphy (the Morphy package: primitives that import one another) are listed
             # whole, so a new import inside either stays covered. Elsewhere
             # name runtime inputs only: Vite/Oxc erases explicit type imports.
             # Keep unrelated families excluded; blanket lib/** would also
@@ -819,7 +819,7 @@ jobs:
               - 'hushh-webapp/lib/kai/actions/voice-surface-metadata.ts'
               - 'hushh-webapp/lib/legal/legal-documents.ts'
               - 'hushh-webapp/lib/legal/private-text-disclosure.ts'
-              - 'hushh-webapp/lib/morphy-ux/**'
+              - 'hushh-webapp/packages/morphy/**'
               - 'hushh-webapp/lib/navigation/back-layers.ts'
               - 'hushh-webapp/lib/navigation/kai-bottom-chrome-visibility.ts'
               - 'hushh-webapp/lib/theme/accent.ts'

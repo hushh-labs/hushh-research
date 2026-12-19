@@ -19,7 +19,7 @@ import { Dialog, DialogContent } from "@/components/ui/dialog";
 Use when an action needs upgraded CTA behavior (ripple, premium treatment).
 
 ```tsx
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 
 <Button variant="blue-gradient" effect="fill" showRipple>
   Continue
@@ -31,14 +31,14 @@ import { Button } from "@/lib/morphy-ux/button";
 Use when defining or extending the shared card system itself.
 
 ```tsx
-import { SurfaceCard, SurfaceInset } from "@/lib/morphy-ux/surfaces";
+import { SurfaceCard, SurfaceInset } from "@hushh/morphy/ui/surfaces";
 
 <SurfaceCard>...</SurfaceCard>;
 ```
 
 Rules:
 
-1. Primitive surface tokens and shell classes live in `lib/morphy-ux/*`.
+1. Primitive surface tokens and shell classes live in `packages/morphy/src/*`.
 2. The analysis-datatable surface treatment is the baseline for shared card chrome.
 3. Do not recreate a parallel shared card primitive in `components/app-ui/*` or feature folders.
 
@@ -107,13 +107,13 @@ Rules:
 Use the shared segmented control for app-facing rounded tab groups.
 
 ```tsx
-import { SegmentedTabs } from "@/lib/morphy-ux/ui";
+import { SegmentedTabs } from "@hushh/morphy/ui";
 ```
 
 Rules:
 
 1. `@/components/ui/tabs` remains the low-level Radix/shadcn semantic primitive.
-2. `@/lib/morphy-ux/ui/segmented-tabs` is the canonical app-facing segmented visual system.
+2. `@hushh/morphy/ui/segmented-tabs` is the canonical app-facing segmented visual system.
 3. Route files should not fork their own segmented shell styling.
 
 ## Pattern: App Shell Action Surface
@@ -299,7 +299,7 @@ toast helper where the route already uses Morphy helpers; direct `sonner` usage
 is acceptable in routes already standardized on shadcn Sonner.
 
 ```tsx
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 
 morphyToast.success("Saved");
 ```
@@ -354,7 +354,7 @@ geometry, weight, and sizing behavior.
 
 ```tsx
 import { Shield } from "@/components/icons";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Icon } from "@hushh/morphy/ui";
 
 <Icon icon={Shield} size="sm" className="text-primary" />;
 ```

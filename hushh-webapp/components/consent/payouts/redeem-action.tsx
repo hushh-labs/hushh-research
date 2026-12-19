@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { HelperText } from "@/components/app-ui/typography";
 import { CaretRightIcon } from "@/components/icons";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { isNative } from "@/lib/capacitor/platform";
 import { dispatchPayoutStateChanged } from "@/lib/payouts/payout-events";
 import type { PayoutResource } from "@/lib/payouts/payout-live-store";

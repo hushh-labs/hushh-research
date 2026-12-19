@@ -9,7 +9,7 @@ import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner }
 import { areGoalsAvailable } from "@/lib/goals/availability";
 import { beginGoalTaskReview, GOAL_MATCH_DESCRIPTION, type GoalTaskReview } from "@/lib/goals/goal-task-review";
 import type { GoalPlanProposal } from "@/lib/goals/goal-plan-proposal";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 import { GoalsPkmService, type GoalPlanInput } from "@/lib/services/goals-pkm-service";

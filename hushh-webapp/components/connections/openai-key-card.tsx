@@ -22,7 +22,7 @@ import {
 } from "@/lib/connections/gemini-runtime-configuration";
 import { RUNTIME_PROVIDER_CATALOG } from "@/lib/connections/runtime-provider-catalog";
 import { dispatchFeedStateChanged } from "@/lib/feed/feed-events";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
 import {
   agentUpdateApprovalToast,
   approveAgentUpdate,

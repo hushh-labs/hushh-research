@@ -76,7 +76,7 @@ test.beforeAll(async () => {
           { find: "@/lib/services/private-mail-state-service", replacement: path.join(root, "e2e/fixtures/private-mail-state-stub.ts") },
           { find: "@/lib/firebase/config", replacement: path.join(root, "e2e/fixtures/private-mail-state-stub.ts") },
           { find: path.join(root, "lib/firebase/config"), replacement: path.join(root, "e2e/fixtures/private-mail-state-stub.ts") },
-          { find: "@", replacement: root },
+          { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
         ],
       },
     });

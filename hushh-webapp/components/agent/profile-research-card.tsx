@@ -7,9 +7,9 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/lib/morphy-ux/card";
-import { Button } from "@/lib/morphy-ux/button";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { Card, CardContent, CardHeader, CardTitle } from "@hushh/morphy/ui/card";
+import { Button } from "@hushh/morphy/ui/button";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import {
   Accordion,
   AccordionContent,

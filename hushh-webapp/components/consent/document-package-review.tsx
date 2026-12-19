@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import { BodyText, HelperText, MediumRowLabel } from "@/components/app-ui/typography";
 import { FlowActionGroup } from "@/components/app-ui/flow-actions";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { formatDocumentRequestPrice } from "@/lib/consent/document-request-price";
 import type { AgentDocumentPackage, SharingReview } from "@/lib/services/drive-sharing-service";
 import type { ArmedAction } from "@/lib/ui/use-armed-action";

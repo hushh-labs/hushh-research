@@ -36,7 +36,7 @@ test.beforeAll(async () => {
     oxc: { jsx: { runtime: "automatic", development: false } },
     resolve: { alias: [
       ...["@/lib/firebase/auth-context", "@/lib/vault/vault-context", "@/components/vault/vault-lock-guard", "@/components/app-ui/native-test-beacon", "@/lib/capacitor/native-navigation", "@/lib/navigation/back-layers", "@/lib/auth/session-owner", "@/lib/agent/one-conversation-session", "@/lib/services/initial-contacts-onboarding-service", "./initial-contacts-bridge", "@/components/connect/circles/connect-circle-actions", "@/lib/one-location/service", "@/lib/services/referral-service", "@/lib/connect/invite-to-one", "@/lib/share/share-link", "@/lib/contacts/use-contact-invitations", "@/components/connections/contact-invitation-sheet", "@/components/one-location/redesign/circles/circle-grow-actions", "next/navigation"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/initial-contacts-welcome-boundaries.tsx") })),
-      { find: "@", replacement: root },
+      { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
     ] },
     define: {
       "process.env.NODE_ENV": JSON.stringify("production"),

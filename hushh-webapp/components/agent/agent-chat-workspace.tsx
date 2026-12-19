@@ -77,7 +77,7 @@ import {
 import { readVoicePreferences } from "@/lib/agent/voice-preferences";
 import { coreFileReplacement, describeDirectiveForOwner, directMessageProposal, nativeActionReview, resolveAdvisorReviewCreateFields } from "@/lib/agent/action-directive-summary";
 import { useSettings } from "@/lib/services/settings-service";
-import { useMediaQuery } from "@/lib/morphy-ux/use-media-query";
+import { useMediaQuery } from "@hushh/morphy/ui/use-media-query";
 import { OnePresenceAvatar, resolveOnePresenceState } from "@/components/agent/one-presence-avatar";
 import { whileNotAborted } from "@/lib/agent/puppy-abort";
 import {
@@ -249,7 +249,7 @@ import {
   transitionConnectionsDrawer,
   type ConnectionsDrawerMode,
 } from "@/components/agent/agent-connections-drawer";
-import { SegmentedControl } from "@/lib/morphy-ux/ui/segmented-control";
+import { SegmentedControl } from "@hushh/morphy/ui/segmented-control";
 import {
   mergeScopeItems,
 } from "@/lib/consent/consent-scope-items";
@@ -475,9 +475,9 @@ import {
   watchDetachedAgentTurn,
 } from "@/lib/agent/agent-chat-turn-watch";
 import { dispatchAgentChatHistoryInvalidated } from "@/lib/agent/agent-chat-history-events";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
 import { executeConfirmedFinanceAnalysis } from "@/lib/agent/finance-chat-confirmation";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { usePersonaState } from "@/lib/persona/persona-context";
 import { isRiaAdvisoryAccessReady } from "@/lib/ria/ria-profile-view-model";
 import { CacheService, CACHE_KEYS } from "@/lib/services/cache-service";

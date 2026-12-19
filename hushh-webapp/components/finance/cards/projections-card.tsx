@@ -3,10 +3,10 @@
 import { useMemo } from "react";
 import { TrendingUp, Calendar } from "@/components/icons";
 import { cn } from "@/lib/utils";
-import { Card, CardContent, CardHeader, CardTitle } from "@/lib/morphy-ux/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@hushh/morphy/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Icon } from "@hushh/morphy/ui";
 import { BarChart, Bar, XAxis, Tooltip, ResponsiveContainer, Cell } from "recharts";
 import { CHART_ANIMATION_ACTIVE, CHART_TOOLTIP_TRIGGER, CHART_RESIZE_DEBOUNCE_MS } from "@/components/ui/chart";
 

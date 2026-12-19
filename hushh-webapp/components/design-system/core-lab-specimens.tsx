@@ -11,7 +11,7 @@ import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { type A2uiSurface } from "@/lib/a2ui/surface-store";
 import { AGENT_WAKE_MESSAGES } from "@/lib/boot/boot-sequence";
-import { HushhMark } from "@/lib/morphy-ux/ui/hushh-mark";
+import { HushhMark } from "@hushh/morphy/ui/hushh-mark";
 import {
   AudioLines,
   Bell,
@@ -51,8 +51,8 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
-import { SegmentedPill, SegmentedTabs } from "@/lib/morphy-ux/ui";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
+import { SegmentedPill, SegmentedTabs } from "@hushh/morphy/ui";
 import { cn } from "@/lib/utils";
 
 const LAB_ACCENT_MARKDOWN = `## Executive Pulse

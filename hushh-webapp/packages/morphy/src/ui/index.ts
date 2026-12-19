@@ -7,11 +7,11 @@
  *
  * ARCHITECTURE RULE:
  * - Shadcn/ui components live in: components/ui (stock, updatable)
- * - Morphy-UX components live in: lib/morphy-ux/ui (enhanced, custom)
+ * - Morphy-UX components live in: packages/morphy/src/ui (enhanced, custom)
  *
  * When a shadcn component needs morphy physics:
  * 1. Create a morphy-ux version in this folder
- * 2. Import from lib/morphy-ux/ui instead of components/ui when a documented extension exists
+ * 2. Import from packages/morphy/src/ui instead of components/ui when a documented extension exists
  * 3. Keep shadcn/ui stock for easy package updates
  */
 

@@ -1,4 +1,4 @@
-// lib/morphy-ux/ui/segmented-control.tsx
+// packages/morphy/src/ui/segmented-control.tsx
 
 /**
  * Morphy-UX Segmented Control
@@ -23,7 +23,7 @@
 
 import * as React from "react";
 import { cn } from "@/lib/utils";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "./material-ripple";
 import { appHaptic } from "@/lib/capacitor/app-haptics";
 
 // =============================================================================

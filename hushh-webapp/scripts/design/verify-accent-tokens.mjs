@@ -66,7 +66,7 @@ const FORBIDDEN_HEXES = [
   "#3b82f6",
 ];
 
-const SCAN_DIRS = ["app", "components", "lib"];
+const SCAN_DIRS = ["app", "components", "lib", "packages"];
 
 const ALLOWLIST = new Set([
   "app/globals.css",
@@ -148,7 +148,7 @@ for (const scanDir of SCAN_DIRS) {
 // otherwise never trip a gate. (Code-syntax palettes like Monokai are not accent hexes and
 // are not in FORBIDDEN_HEXES, so they pass.)
 const CANONICAL_PIPELINE_FILES = [
-  "lib/morphy-ux/pdf-document-formatter.mjs",
+  "packages/morphy/src/tokens/pdf-document-formatter.mjs",
   "scripts/reports/export-markdown-pdf.mjs",
   // The PR-governance contributor dashboard is a second PDF exporter (Molten Gold variant);
   // it must resolve its palette from globals.css too, never a frozen hex copy. Repo-root path.
@@ -212,8 +212,8 @@ if (goldBlockStart === -1) {
 // ── Apple design grammar (see design-system.md → Radius/Weight/Elevation) ──
 // 1. Weight ladder is 300 / 400 / 600 / 700 for prose and general emphasis.
 //    The Apple-system web spec allows 500 for segmented/bottom-tab labels.
-const WEIGHT_500_ALLOWLIST = new Set(["lib/morphy-ux/ui/segmented-pill.tsx"]);
-const morphyDir = path.join(repoRoot, "lib/morphy-ux");
+const WEIGHT_500_ALLOWLIST = new Set(["packages/morphy/src/ui/segmented-pill.tsx"]);
+const morphyDir = path.join(repoRoot, "packages/morphy/src");
 if (fs.existsSync(morphyDir)) {
   for (const filePath of listFiles(morphyDir)) {
     const repoPath = path

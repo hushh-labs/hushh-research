@@ -101,7 +101,7 @@ test.beforeAll(async () => {
             "e2e/fixtures/document-share-boundaries.tsx",
           ),
         })),
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ],
     },
     define: {

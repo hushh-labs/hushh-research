@@ -36,7 +36,7 @@ const SERIES_TAG = /<(Line|Bar|Area|Pie|Radar|Scatter|RadialBar)(?=[\s\n>/])/g;
 const TOOLTIP_TAG = /<(ChartTooltip|Tooltip)(?=[\s\n>/])/g;
 
 describe("kai charts animation contract", () => {
-  const rechartsFiles = ["components", "app", "lib"]
+  const rechartsFiles = ["components", "app", "lib", "packages"]
     .flatMap((dir) => walk(path.join(webRoot, dir)))
     .filter((file) => fs.readFileSync(file, "utf8").includes('from "recharts"'))
     .map((file) => path.relative(webRoot, file));

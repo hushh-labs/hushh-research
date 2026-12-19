@@ -47,7 +47,7 @@ import {
   PaginationPrevious,
 } from "@/components/ui/pagination";
 import { Search } from "@/components/icons";
-import { surfaceDataTableShellClassName } from "@/lib/morphy-ux/surfaces";
+import { surfaceDataTableShellClassName } from "@hushh/morphy/ui/surfaces";
 import { cn } from "@/lib/utils";
 import { SearchClearButton } from "@/components/app-ui/search-clear-button";
 

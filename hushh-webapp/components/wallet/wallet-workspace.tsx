@@ -1,6 +1,6 @@
 "use client";
 
-import { TaskAlertDialogContent } from "@/lib/morphy-ux/ui/task-surfaces";
+import { TaskAlertDialogContent } from "@hushh/morphy/ui/task-surfaces";
 import { useNativeWorkspacePresentation } from "@/lib/capacitor/use-native-workspace";
 import { withNativeFeedbackScope } from "@/lib/capacitor/native-feedback-sink";
 import { subscribeToPkmDomainChanges } from "@/lib/pkm/pkm-domain-change-events";
@@ -87,10 +87,10 @@ import browserStyles from "@/components/wallet/wallet-card-browser.module.css";
 import presentationStyles from "@/components/wallet/wallet-connect-presentation.module.css";
 import { WalletSharing } from "@/components/wallet/wallet-sharing";
 import { useAuth } from "@/hooks/use-auth";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
-import { SwipeViews } from "@/lib/morphy-ux/ui/swipe-views";
+import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import { trackEvent } from "@/lib/observability/client";
 import {
   WalletService,

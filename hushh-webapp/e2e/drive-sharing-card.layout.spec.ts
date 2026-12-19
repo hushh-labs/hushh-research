@@ -68,7 +68,7 @@ test.beforeAll(async () => {
           "@/lib/profile/pkm-agent-lab-capture",
           "@/lib/pkm/pkm-natural-language-ingestion",
         ].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/drive-memory-boundaries.ts") })),
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ],
     },
     define: {

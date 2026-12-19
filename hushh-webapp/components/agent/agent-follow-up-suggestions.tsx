@@ -1,7 +1,7 @@
 "use client";
 
 import { Check, ChevronRight } from "@/components/icons";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 
 type FollowUpMessage = {
   id: string;

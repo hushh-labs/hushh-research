@@ -21,7 +21,7 @@ import type {
   WalletCardSecrets,
   WalletCardSummary,
 } from "@/lib/services/wallet-service";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { cn } from "@/lib/utils";
 import { formatCardExpiry, formatCardNumber } from "@/lib/wallet/wallet-card-presentation";
 import presentationStyles from "./wallet-connect-presentation.module.css";

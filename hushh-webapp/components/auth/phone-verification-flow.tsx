@@ -37,7 +37,7 @@ import {
   FieldSet,
 } from "@/components/ui/field";
 import { InputGroup, InputGroupInput } from "@/components/ui/input-group";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { useLocalOnboardingActionHandler } from "@/lib/agent/local-onboarding-actions";
 import {
   Combobox,
@@ -48,8 +48,8 @@ import {
   ComboboxInput,
   ComboboxItem,
   ComboboxList,
-} from "@/lib/morphy-ux/ui/combobox";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+} from "@hushh/morphy/ui/combobox";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { isPhoneOwnershipConflict, resolvePhoneFailureMessage } from "@/lib/auth/phone-conflict-copy";
 import { apiErrorCode } from "@/lib/services/api-client";
 import { trackEvent } from "@/lib/observability/client";

@@ -1,7 +1,7 @@
 "use client";
 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui";
+import { SegmentedTabs } from "@hushh/morphy/ui";
 
 export type ReviewHoldingsFilter = "all" | "analyze" | "non-analyze" | "cash";
 

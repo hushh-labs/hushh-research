@@ -4,7 +4,7 @@ import { getCompanyLogoUrl } from "@/components/finance/shared/symbol-avatar";
 import type { KaiHomeNewsItem } from "@/lib/services/api-service";
 import { openExternalUrl } from "@/lib/utils/browser-navigation";
 import { cn } from "@/lib/utils";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import marketBriefingStyles from "@/components/finance/shared/market-briefing.module.css";
 function normalizeMarketSymbol(value: unknown) { return String(value || "").trim().toUpperCase(); }
 function validArticleUrl(value: string): string | null {

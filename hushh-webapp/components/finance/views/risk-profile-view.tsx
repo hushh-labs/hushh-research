@@ -8,8 +8,8 @@
 
 "use client";
 
-import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from "@/lib/morphy-ux/card";
-import { Button as MorphyButton } from "@/lib/morphy-ux/button";
+import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from "@hushh/morphy/ui/card";
+import { Button as MorphyButton } from "@hushh/morphy/ui/button";
 
 import { Shield, Scale, TrendingUp } from "@/components/icons";
 import { cn } from "@/lib/utils";
