@@ -13,6 +13,12 @@ vi.mock("@/lib/pkm/memory-format", () => ({
 }));
 
 const wikiOverviewMock = vi.fn();
+const peekCoreFileMock = vi.hoisted(() => vi.fn());
+
+vi.mock("@/lib/pkm/agent-core-markdown-files", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/pkm/agent-core-markdown-files")>();
+  return { ...actual, peekCoreAgentMarkdownFile: (...args: Parameters<typeof actual.peekCoreAgentMarkdownFile>) => peekCoreFileMock(...args) };
+});
 const replaceMarkdownMock = vi.fn();
 
 vi.mock("@/hooks/use-auth", () => ({
@@ -93,6 +99,24 @@ describe("MemoryKnowledgeHub", () => {
     });
     hosting.format = "v1";
     replaceMarkdownMock.mockResolvedValue({ success: true, markdown: "# memory.md\n" });
+    peekCoreFileMock.mockReturnValue(null);
+  });
+
+  it("never says nothing is saved when core files hold memory", async () => {
+    wikiOverviewMock.mockResolvedValue({
+      captureOptIn: true, migrationState: "wiki_primary_with_v1_rollback", migrationRevision: 2,
+      pages: [], candidateReceipts: [],
+    });
+    peekCoreFileMock.mockImplementation((_userId: string, docId: string) =>
+      docId === "memory.md"
+        ? { id: docId, markdown: "# memory.md\n- Favorite color: maroon\n", storedMarkdown: "", persisted: true, isDefaultTemplate: false, updatedAt: "2026-12-15T00:00:00Z" }
+        : null,
+    );
+    render(<MemoryKnowledgeHub onNavigate={vi.fn()} />);
+    await waitFor(() => expect(wikiOverviewMock).toHaveBeenCalled());
+    const row = screen.getByTestId("memory-open-personal-wiki");
+    await waitFor(() => expect(row).toHaveTextContent("1 core file"));
+    expect(row).not.toHaveTextContent(/No saved pages/i);
   });
 
   it("renders streamlined Wiki and Core files (memory.md, identity.md, soul.md) and routes straight to /one/files", async () => {

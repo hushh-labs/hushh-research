@@ -494,6 +494,8 @@ import {
   snapKaiBottomChromeVisible,
 } from "@/lib/navigation/finance-bottom-chrome-visibility";
 import {
+  AgentChatDeleteError,
+  chatDeleteFailureCause,
   createQueuedInputPorts,
   deleteAgentChatConversation,
   getAgentChatConsentOutcomes,
@@ -7190,7 +7192,8 @@ export function AgentChatWorkspace({
           !conversations.some(row => row.id === targetConversationId && row.is_main_chat === false)) {
         throw new Error("CHAT_IDENTITY_PROTECTED");
       }
-      void chatMemory.withdrawConversation(targetConversationId).catch(() => undefined);
+      // Memory from this chat is withdrawn only after the server confirms the
+      // deletion: a failed delete keeps both the chat and what One learned from it.
       const hasDraft = currentDraftRef.current.input.length > 0 || currentDraftRef.current.attachment !== null;
       if (conversationIdRef.current === targetConversationId && !hasDraft) {
         handleHistoryDrawerOpenChange(false);
@@ -7207,6 +7210,11 @@ export function AgentChatWorkspace({
       });
       try {
         await deletion;
+        // The server confirmed the delete: withdraw this chat's memory for the
+        // same owner even if the screen or vault session has moved on since.
+        if (workspaceOwnerIdRef.current === owner.userId) {
+          void chatMemory.withdrawConversation(targetConversationId).catch(() => undefined);
+        }
         if (!stillCurrent()) return;
         useOneConversationSession.getState().forgetComposerDraft(owner.userId, targetConversationId);
         // Fence any pre-delete list/transcript read before warming again.
@@ -7226,9 +7234,13 @@ export function AgentChatWorkspace({
           vaultKey: vaultKeyRef.current ?? "",
           force: true,
         }).catch(() => undefined);
-      } catch {
+      } catch (error) {
+        console.warn("[one-chat] chat delete failed", {
+          status: error instanceof AgentChatDeleteError ? error.status : null,
+          requestId: error instanceof AgentChatDeleteError ? error.requestId : null,
+        });
         if (stillCurrent()) {
-          toast.error("Could not delete chat.");
+          toast.error("Could not delete chat.", { description: chatDeleteFailureCause(error) });
         }
         throw new Error("CHAT_DELETE_FAILED");
       } finally {
