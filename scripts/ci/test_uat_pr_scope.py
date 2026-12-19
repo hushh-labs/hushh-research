@@ -307,7 +307,7 @@ class IsolatedQualificationTest(unittest.TestCase):
         )
         jobs = definition["jobs"]
         by_name = {job["name"]: job for job in jobs.values() if "name" in job}
-        for name in subject.REQUIRED_JOBS - subject.AGGREGATE_JOBS:
+        for name in (subject.REQUIRED_JOBS | {subject.IOS_WEB_EXPORT_JOB}) - subject.AGGREGATE_JOBS:
             steps = by_name[name]["steps"]
             prepared = next(i for i, step in enumerate(steps) if step.get("name") == "Prepare isolated UAT source")
             self.assertEqual(prepared, 1, name)

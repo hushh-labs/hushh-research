@@ -615,6 +615,16 @@ jobs.
    diagnostic shards remain available through `WEB_FULL_SUITE_SHARD`.
    Planning runs before Governance finishes; the final status gate still requires
    Governance independently. Historical recovery keeps its three-shard plan.
+   A pull request into `dev` runs the tests whose executed imports reach a
+   changed file, the tests that read it from disk by name, and every changed
+   test. Modules a test replaces with a complete mock do not count. Package,
+   Vitest and TypeScript configuration, the shared test setup, and any input
+   with no proven owner still run the whole suite. Merge groups and pull
+   requests into `uat` or `main` keep the wider selection: shared components
+   and unknown inputs run everything. Every frontend source change also runs
+   the tests that scan the whole source tree, such as `press-ripple`,
+   `shared-sheet-consumers` and `ambient-chrome-tabs`; a new test that lists a
+   directory joins them automatically.
    The selector sends registered JSON contract inputs through Vitest's related
    dependency graph, keeps unknown runtime JSON fail-closed, and leaves the exact
    iOS XCTest and phone-flow browser harness to their platform/browser owners.
