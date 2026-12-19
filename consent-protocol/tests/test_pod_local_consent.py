@@ -25,6 +25,7 @@ from hushh_mcp.services.pod_consent_client import (  # noqa: E402
     require_owner_scope,
     verify_consent,
 )
+from hushh_mcp.services.pod_local_consent import ALLOW_LOCAL_SNAPSHOT_ENV  # noqa: E402
 
 OWNER = "owner-uid"
 POD = "ha1_owner_pod"
@@ -123,7 +124,10 @@ class _HubSaysValid:
         )()
 
 
-async def test_an_ed25519_token_is_verified_inside_the_agent_and_never_sent_to_the_hub(keys):
+async def test_an_ed25519_token_is_verified_inside_the_agent_when_offline_opt_in_enabled(
+    keys, monkeypatch
+):
+    monkeypatch.setenv(ALLOW_LOCAL_SNAPSHOT_ENV, "1")
     token = _token()
     assert _install(live=[token])
     verdict = await verify_consent(token, expected_scope=SCOPE, client=_HubNeverAsked())
@@ -131,7 +135,10 @@ async def test_an_ed25519_token_is_verified_inside_the_agent_and_never_sent_to_t
     assert (verdict.user_id, verdict.hushh_id, verdict.scope) == (OWNER, POD, SCOPE)
 
 
-async def test_require_owner_scope_admits_a_locally_verified_token(keys):
+async def test_require_owner_scope_admits_a_locally_verified_token_when_offline_opt_in_enabled(
+    keys, monkeypatch
+):
+    monkeypatch.setenv(ALLOW_LOCAL_SNAPSHOT_ENV, "1")
     token = _token()
     _install(live=[token])
 
@@ -149,7 +156,8 @@ async def test_a_revoked_token_is_refused_as_a_clean_denial(keys):
     assert verdict.should_refuse and verdict.reason == "consent has been revoked"
 
 
-async def test_a_stale_list_is_unavailable_never_valid(keys):
+async def test_a_stale_list_is_unavailable_never_valid(keys, monkeypatch):
+    monkeypatch.setenv(ALLOW_LOCAL_SNAPSHOT_ENV, "1")
     _install(issued_at_ms=_now() - revocation.MAX_AGE_MS - 1_000)
     verdict = await verify_consent(_token(), expected_scope=SCOPE, client=_HubNeverAsked())
     assert not verdict.valid and not verdict.available
@@ -342,7 +350,10 @@ async def test_reserved_and_paid_grants_keep_canonical_policy_even_when_snapshot
 @pytest.mark.parametrize(
     "changed", [{"epoch": 2}, {"pod_key_id": "pod-other"}, {"environment": "prod"}]
 )
-async def test_snapshot_cannot_authorize_another_incarnation_or_deployment(keys, changed):
+async def test_snapshot_cannot_authorize_another_incarnation_or_deployment(
+    keys, monkeypatch, changed
+):
+    monkeypatch.setenv(ALLOW_LOCAL_SNAPSHOT_ENV, "1")
     token = _token()
     _install(live=[token])  # positive control: exact current binding authorizes locally
     assert (await verify_consent(token, expected_scope=SCOPE, client=_HubNeverAsked())).valid
@@ -355,7 +366,8 @@ async def test_snapshot_cannot_authorize_another_incarnation_or_deployment(keys,
         _install(live=[token])
 
 
-async def test_a_fenced_or_unreadable_owner_lease_cannot_use_a_fresh_snapshot(keys):
+async def test_a_fenced_or_unreadable_owner_lease_cannot_use_a_fresh_snapshot(keys, monkeypatch):
+    monkeypatch.setenv(ALLOW_LOCAL_SNAPSHOT_ENV, "1")
     token = _token()
     _install(live=[token])
     assert (await verify_consent(token, expected_scope=SCOPE, client=_HubNeverAsked())).valid
@@ -397,3 +409,48 @@ async def test_a_conflicting_equal_time_snapshot_cannot_replace_authority(keys):
     assert revocation.installed_revocation_list() is None
     assert _install(live=[token], issued_at_ms=now + 1)
     assert revocation.installed_revocation_list() is not None
+
+
+async def test_hub_revocation_blocks_next_pod_request_immediately_even_with_fresh_local_snapshot(
+    keys, monkeypatch
+):
+    """Proof #5: revoking on Hub must deny the very next pod check with zero lag."""
+    monkeypatch.delenv(ALLOW_LOCAL_SNAPSHOT_ENV, raising=False)
+    token = _token()
+    # Local heartbeat snapshot still believes this grant is live and fresh.
+    assert _install(live=[token])
+
+    # Before revoke: Hub confirms live, so pod admits.
+    live_hub = _HubSaysValid()
+    allowed = await verify_consent(token, expected_scope=SCOPE, client=live_hub)
+    assert allowed.valid and allowed.available and live_hub.asked == 1
+
+    # Immediately after Hub revoke (before next 60s heartbeat): local snapshot is stale,
+    # yet verify_consent consults Hub synchronously and refuses immediately.
+    revoked_hub = _HubDenies()
+    denied = await verify_consent(token, expected_scope=SCOPE, client=revoked_hub)
+    assert denied.should_refuse and not denied.valid and denied.available
+    assert revoked_hub.asked == 1
+
+
+async def test_default_mode_still_validates_ed25519_signature_locally_and_fails_closed_on_hub_outage(
+    keys, monkeypatch
+):
+    monkeypatch.delenv(ALLOW_LOCAL_SNAPSHOT_ENV, raising=False)
+    token = _token()
+    assert _install(live=[token])
+
+    # Forged Ed25519 signature is still denied locally before reaching Hub.
+    forged = token[: token.rindex(".") + 1] + base64.urlsafe_b64encode(b"x" * 64).decode().rstrip(
+        "="
+    )
+    forged_verdict = await verify_consent(forged, expected_scope=SCOPE, client=_HubNeverAsked())
+    assert forged_verdict.should_refuse and forged_verdict.reason == "invalid signature"
+
+    # Unreachable Hub fails closed as unavailable (never falls back to stale local valid=True).
+    class _HubDown:
+        def post(self, *_a, **_k):
+            raise ConnectionError("hub unreachable")
+
+    down_verdict = await verify_consent(token, expected_scope=SCOPE, client=_HubDown())
+    assert not down_verdict.valid and not down_verdict.available and not down_verdict.should_refuse
