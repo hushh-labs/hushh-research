@@ -8,8 +8,11 @@ const store = vi.hoisted(() => ({
   }>,
   forgotten: new Set<string>(),
 }));
-const mocks = vi.hoisted(() => ({ rewrite: vi.fn(), chatReplace: vi.fn(), ownerReplace: vi.fn() }));
+const mocks = vi.hoisted(() => ({ rewrite: vi.fn(), chatReplace: vi.fn(), ownerReplace: vi.fn(), style: vi.fn(async () => undefined) }));
 
+vi.mock("@/lib/pkm/memory-format", () => ({ resolveMemoryFormat: async () => (store.markdown.includes("<!-- PAGE:") ? "v2" : "v1") }));
+vi.mock("@/lib/pkm/agent-core-markdown-files", () => ({ clearCoreAgentMarkdownCache: vi.fn(), syncStyleFromMemoryV2: mocks.style }));
+vi.mock("@/lib/agent/agent-pkm-memory", () => ({ clearAgentPkmContext: vi.fn() }));
 vi.mock("@/lib/agent/chat-memory-rewrite", () => ({ rewriteChatMemory: mocks.rewrite }));
 vi.mock("@/lib/pkm/markdown-memory", () => ({
   loadMarkdownMemory: vi.fn(async () => ({ markdown: store.markdown, persisted: true })),
@@ -69,6 +72,7 @@ vi.mock("@/lib/files/service", () => {
 });
 
 import { FilesService } from "@/lib/files/service";
+import { emptyMemoryV2, readMemoryV2Page, spliceMemoryV2Page } from "@/lib/pkm/memory-v2";
 import { applyMemoryEditToWiki, diffMemoryMarkdown, patchMemoryMarkdown, proposeMemoryEdit, saveMemoryEdit } from "../memory-edit";
 
 const session = { userId: "owner", vaultKey: "key", vaultOwnerToken: "token" };
@@ -201,5 +205,66 @@ describe("change list", () => {
     const markdown = "## Food\n- Likes tea\n\n## Work\n- Engineer\n";
     expect(patchMemoryMarkdown(markdown, [{ kind: "remove", before: "Likes tea" }])).toBe("## Work\n- Engineer\n");
     expect(patchMemoryMarkdown("", [{ kind: "add", text: "Likes tea", section: "Food" }])).toBe("## Food\n- Likes tea\n");
+  });
+});
+
+describe("memory edits on the one paged memory.md", () => {
+  const career = "# Career\n\n## Work\n- Works at Acme";
+  const propose = async (request: string, rewrite: (markdown: string) => string, ownerRequests: unknown[] = []) => {
+    mocks.rewrite.mockImplementationOnce(async (_session, input) => ({ markdown: rewrite(input.currentMarkdown), ownerRequests }));
+    return proposeMemoryEdit({ session, request });
+  };
+  const body = (slug: string) => readMemoryV2Page(store.markdown, slug)?.body ?? null;
+
+  beforeEach(() => {
+    store.markdown = spliceMemoryV2Page(
+      spliceMemoryV2Page(emptyMemoryV2(), "identity", "# identity.md\n\n## Owner Profile\n- Preferred name: Asha", { owner: false }),
+      "career", career, { folder: "career", owner: false });
+  });
+
+  it("asks for the paged edit and never touches the wiki", async () => {
+    const { changes } = await propose("I now work at Hussh", (text) => text.replace("Works at Acme", "Works at Hussh"));
+    expect(mocks.rewrite.mock.lastCall![1]).toMatchObject({ format: "v2", mode: "edit", currentMarkdown: store.markdown });
+    expect(changes).toEqual([{ kind: "change", before: "Works at Acme", text: "Works at Hussh", section: "Work" }]);
+    await expect(saveMemoryEdit(session, changes)).resolves.toEqual({ wiki: false });
+    expect(body("career")).toBe("# Career\n\n## Work\n- Works at Hussh");
+    expect(FilesService.wikiOverview).not.toHaveBeenCalled();
+    expect(mocks.ownerReplace).toHaveBeenCalledOnce();
+  });
+
+  it("adds a fact to the page it belongs on, making the page when it is new", async () => {
+    const { changes } = await propose("I run daily", (text) =>
+      `${text}\n<!-- PAGE: health | folder: health -->\n# Health\n\n- Runs daily\n`.replace("- Works at Acme", "- Works at Acme\n- Leads design"));
+    expect(changes).toEqual([
+      { kind: "add", text: "Leads design", section: "Work", page: { slug: "career", title: "Career", folder: "career" } },
+      { kind: "add", text: "Runs daily", section: "", page: { slug: "health", title: "Health", folder: "health" } },
+    ]);
+    await saveMemoryEdit(session, changes);
+    expect(body("career")).toBe(`${career}\n- Leads design`);
+    expect(readMemoryV2Page(store.markdown, "health")).toMatchObject({ folder: "health", body: "# Health\n- Runs daily" });
+    // An addition must not withdraw chat messages still waiting to be read.
+    expect(mocks.ownerReplace).not.toHaveBeenCalled();
+  });
+
+  it("drops a page left empty but always keeps the core pages", async () => {
+    await saveMemoryEdit(session, [{ kind: "remove", before: "Works at Acme" }, { kind: "remove", before: "Preferred name: Asha" }]);
+    expect(body("career")).toBeNull();
+    expect(body("identity")).toBe("# identity.md");
+    expect(store.markdown.match(/<!-- PAGE:/g)).toHaveLength(3);
+  });
+
+  it("puts back a page the model lost without being asked", async () => {
+    const { changes, keptPages } = await propose("I like tea", (text) => text.replace(/<!-- PAGE: career[\s\S]*$/, ""));
+    expect(changes).toEqual([]);
+    expect(keptPages).toEqual(["career"]);
+  });
+
+  it("refuses an answer that is not a memory file", async () => {
+    await expect(propose("tidy up", () => "Sure, done!")).rejects.toThrow("so nothing changed");
+  });
+
+  it("applies a new preferred name to chat as well", async () => {
+    await saveMemoryEdit(session, [{ kind: "change", before: "Preferred name: Asha", text: "Preferred name: Ash", section: "Owner Profile" }]);
+    expect(mocks.style).toHaveBeenCalledWith(expect.objectContaining({ changedPages: ["identity"] }));
   });
 });
