@@ -75,7 +75,16 @@ import {
   type PendingCardAnswer,
 } from "@/lib/agent/typed-confirmation";
 import { readVoicePreferences } from "@/lib/agent/voice-preferences";
-import { coreFileReplacement, describeDirectiveForOwner, directMessageProposal, nativeActionReview, resolveAdvisorReviewCreateFields } from "@/lib/agent/action-directive-summary";
+import {
+  coreFileReplacement,
+  describeDirectiveForOwner,
+  directMessageProposal,
+  nativeActionReview,
+  reconcileUnverifiedActionMessage,
+  resolveAdvisorReviewCreateFields,
+  resolveConnectNavigationProposal,
+  resolveConnectSendRequestProposal,
+} from "@/lib/agent/action-directive-summary";
 import { useSettings } from "@/lib/services/settings-service";
 import { useMediaQuery } from "@hushh/morphy/ui/use-media-query";
 import { OnePresenceAvatar, resolveOnePresenceState } from "@/components/agent/one-presence-avatar";
@@ -1456,6 +1465,94 @@ export function isEmptySettledAssistantMessage(
     !(nativeVisual?.assistantMessageId === message.id && nativeVisual.surfaces.size > 0);
 }
 
+/**
+ * Only anchor browser task cards that belong to the active turn (at or after
+ * the latest visible user message). Once the user starts a new unrelated turn,
+ * closed, completed, cancelled, or timed-out browser task cards from earlier
+ * turns retire to their compact historical receipts instead of lingering as
+ * active cards, while genuinely running tasks remain tracked by live discovery.
+ */
+export function resolveEffectiveBrowserTaskAnchors(
+  visibleMessages: readonly Pick<AgentMessage, "id" | "role" | "hiddenContinuation" | "compactActivityReceipts">[],
+  browserTaskAnchors: Readonly<Record<string, string>>,
+): Record<string, string> {
+  let latestUserTurnIndex = -1;
+  const indexById = new Map<string, number>();
+  for (let idx = 0; idx < visibleMessages.length; idx += 1) {
+    const msg = visibleMessages[idx];
+    if (!msg) continue;
+    indexById.set(msg.id, idx);
+    if (msg.role === "user" && !msg.hiddenContinuation) {
+      latestUserTurnIndex = idx;
+    }
+  }
+
+  const effective: Record<string, string> = {};
+  for (let idx = 0; idx < visibleMessages.length; idx += 1) {
+    const msg = visibleMessages[idx];
+    if (!msg || idx < latestUserTurnIndex) continue;
+    for (const receipt of msg.compactActivityReceipts ?? []) {
+      if (receipt.task_id) {
+        effective[receipt.task_id] = msg.id;
+      }
+    }
+  }
+  for (const [taskId, msgId] of Object.entries(browserTaskAnchors)) {
+    const anchorIndex = indexById.get(msgId);
+    if (anchorIndex !== undefined && anchorIndex >= latestUserTurnIndex) {
+      effective[taskId] = msgId;
+    }
+  }
+  return effective;
+}
+
+function normalizeConnectPersonName(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\p{M}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function splitConnectRequestedNames(raw: string): string[] {
+  return raw
+    .split(/(?:\s*,\s*|\s+and\s+|\s*&\s*)/i)
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+}
+
+function matchConnectDirectoryEntries<T extends { displayName?: string | null }>(
+  rows: readonly T[],
+  spokenName: string,
+): T[] {
+  const target = normalizeConnectPersonName(spokenName);
+  if (!target) return [];
+  const named = rows
+    .map((row) => ({ row, normalized: normalizeConnectPersonName(String(row.displayName ?? "")) }))
+    .filter((entry) => entry.normalized.length > 0);
+  const exact = named.filter((entry) => entry.normalized === target).map((entry) => entry.row);
+  if (exact.length > 0) return exact;
+  const prefix = named
+    .filter((entry) => entry.normalized.startsWith(`${target} `))
+    .map((entry) => entry.row);
+  if (prefix.length > 0) return prefix;
+  const targetTokens = target.split(" ");
+  if (targetTokens.length === 1) {
+    const single = targetTokens[0]!;
+    return named
+      .filter((entry) => entry.normalized.split(" ").includes(single))
+      .map((entry) => entry.row);
+  }
+  return named
+    .filter((entry) => {
+      const candidateTokens = entry.normalized.split(" ");
+      return targetTokens.every((tok) => candidateTokens.some((cand) => cand.startsWith(tok)));
+    })
+    .map((entry) => entry.row);
+}
+
 export function AgentChatWorkspace({
   className,
   retainedCanonicalRoot = false,
@@ -2766,10 +2863,29 @@ export function AgentChatWorkspace({
     : checkingVoice
       ? "Checking voice connection…"
       : azureVoiceHosting
-        ? "Live voice unavailable on Azure hosting"
+        ? "Voice isn’t available on this setup right now. You can type instead."
         : voiceReadiness.status === "resolved" && voiceReadiness.serverStatus === "not_configured"
-          ? "Live voice isn’t set up"
-          : "Live voice unavailable. You can type instead.";
+          ? "Voice isn’t set up right now. You can type instead."
+          : "Voice isn’t available right now. You can type instead.";
+  const [voiceUnavailableNotice, setVoiceUnavailableNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!voiceUnavailableLabel) {
+      setVoiceUnavailableNotice(null);
+    }
+  }, [voiceUnavailableLabel]);
+  useEffect(() => {
+    if (!voiceUnavailableNotice || typeof window === "undefined") return;
+    const timer = window.setTimeout(() => setVoiceUnavailableNotice(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [voiceUnavailableNotice]);
+  useEffect(() => {
+    if (input.length > 0 && voiceUnavailableNotice) {
+      setVoiceUnavailableNotice(null);
+    }
+  }, [input, voiceUnavailableNotice]);
+  useEffect(() => {
+    setBrowserTaskAnchors({});
+  }, [conversationId]);
   const liveVoiceError = useVoiceSessionStore(state => state.state.error !== null);
   const liveVoicePlaying = useVoiceSessionStore(state => state.state.speaking);
   const showVoiceBar = voiceActive || (liveVoiceEnabled
@@ -3366,9 +3482,10 @@ export function AgentChatWorkspace({
     // Do not trim a potentially very large expanded attachment on every
     // keystroke. The submit path performs the authoritative empty check.
     (input.length > 0 || longPromptAttachment !== null || readyMediaAttachments.length > 0);
-  const composerVoiceStatus = applicationOwnerId && agentVoiceEnabled ? voiceUnavailableLabel : undefined;
+  const composerVoiceStatus =
+    applicationOwnerId && agentVoiceEnabled ? voiceUnavailableNotice : null;
   const canToggleVoice =
-    agentVoiceEnabled && !composerVoiceStatus && !recoveryInspectionPending && !isVoiceConnecting && !emailDraftOpen;
+    agentVoiceEnabled && !recoveryInspectionPending && !isVoiceConnecting && !emailDraftOpen;
   const createNewChatDisabled =
     isChatLoading ||
     isStreaming ||
@@ -8224,6 +8341,8 @@ export function AgentChatWorkspace({
     // replace the card in place instead of wiping it mid-turn.
     pendingMcpReviewsRef.current = [];
     setPendingMcpReviews([]);
+    setBrowserTaskAnchors({});
+    setVoiceUnavailableNotice(null);
 
     const userId = applicationOwnerId;
     const token = getVaultOwnerToken();
@@ -8963,6 +9082,182 @@ export function AgentChatWorkspace({
         }
       }
 
+      const connectNavigation = resolveConnectNavigationProposal(
+        toolEvent.actionId,
+        toolEvent.slots ?? {},
+      );
+      if (connectNavigation) {
+        if (!reviewIsCurrent()) {
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label || connectNavigation.confirmLabel,
+            routeBefore: pathname,
+            resultSummary: "This review has expired.",
+          };
+        }
+        router.push(connectNavigation.href);
+        return {
+          status: "succeeded",
+          actionId: toolEvent.actionId,
+          label: toolEvent.label || connectNavigation.confirmLabel,
+          routeBefore: pathname,
+          routeAfter: connectNavigation.href,
+          resultSummary: connectNavigation.resultSummary,
+        };
+      }
+
+      if (toolEvent.actionId === "connect.send_request") {
+        const proposal = resolveConnectSendRequestProposal(toolEvent.slots ?? {});
+        const idToken = await ApiService.getFirebaseIdToken();
+        if (!proposal || !idToken || !reviewIsCurrent()) {
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label || "Send a connection request",
+            routeBefore: pathname,
+            resultSummary: "Choose who you want to connect with before sending a request.",
+          };
+        }
+        try {
+          const { ConnectionsService } = await import(
+            "@/lib/services/connections-service"
+          );
+          if (!reviewIsCurrent()) throw new Error("This review has expired.");
+          if (proposal.userId) {
+            await ConnectionsService.sendRequest({
+              idToken,
+              addresseeUserId: proposal.userId,
+              ...(proposal.message ? { message: proposal.message } : {}),
+            });
+            CacheSyncService.onConnectionCapabilityMutated(userId);
+            const targetLabel = proposal.person || "them";
+            const summary = `Connection request sent to ${targetLabel}.`;
+            toast.success(summary);
+            return {
+              status: "succeeded",
+              actionId: toolEvent.actionId,
+              label: toolEvent.label || "Send a connection request",
+              routeBefore: pathname,
+              resultSummary: summary,
+            };
+          }
+
+          const requestedNames = splitConnectRequestedNames(proposal.person);
+          const sentNames: string[] = [];
+          const alreadyConnectedNames: string[] = [];
+          const blockedNotes: string[] = [];
+          const notFoundNames: string[] = [];
+
+          for (const spokenName of requestedNames) {
+            const searchTerm =
+              spokenName
+                .split(/\s+/)
+                .filter(Boolean)
+                .sort((left, right) => right.length - left.length)[0] ?? spokenName;
+            const candidates: Array<{
+              userId: string;
+              displayName?: string | null;
+              relationship?: string;
+            }> = [];
+            for (let pageNumber = 1; pageNumber <= 3; pageNumber += 1) {
+              const page = await ConnectionsService.searchDirectory({
+                idToken,
+                query: searchTerm,
+                page: pageNumber,
+                limit: 50,
+                nameOnly: true,
+              });
+              candidates.push(...page.items);
+              if (!page.hasMore) break;
+            }
+            const matches = matchConnectDirectoryEntries(candidates, spokenName);
+            if (matches.length === 0) {
+              notFoundNames.push(spokenName);
+              continue;
+            }
+            if (matches.length > 1) {
+              blockedNotes.push(
+                `more than one person in Connect matches ${spokenName}; open Connect to pick the right one`,
+              );
+              continue;
+            }
+            const person = matches[0]!;
+            const displayName = String(person.displayName || spokenName).trim();
+            const relationship = String(person.relationship || "none");
+            if (relationship === "connected") {
+              alreadyConnectedNames.push(displayName);
+            } else if (relationship === "pending_outgoing") {
+              blockedNotes.push(`you already asked ${displayName} to connect`);
+            } else if (relationship === "pending_incoming") {
+              blockedNotes.push(`${displayName} already asked to connect with you; open Connect to accept`);
+            } else if (relationship !== "none") {
+              blockedNotes.push(`a new request isn’t available for ${displayName}`);
+            } else {
+              await ConnectionsService.sendRequest({
+                idToken,
+                addresseeUserId: person.userId,
+                ...(proposal.message ? { message: proposal.message } : {}),
+              });
+              sentNames.push(displayName);
+            }
+          }
+
+          if (sentNames.length > 0) {
+            CacheSyncService.onConnectionCapabilityMutated(userId);
+          }
+
+          if (!sentNames.length && !alreadyConnectedNames.length) {
+            const summary = blockedNotes.length
+              ? `${blockedNotes.join("; ").replace(/^[a-z]/, (c) => c.toUpperCase())}.`
+              : `I could not find ${notFoundNames.join(", ") || proposal.person} in Connect.`;
+            return {
+              status: "blocked",
+              actionId: toolEvent.actionId,
+              label: toolEvent.label || "Send a connection request",
+              routeBefore: pathname,
+              resultSummary: summary,
+            };
+          }
+
+          const parts: string[] = [];
+          if (sentNames.length) {
+            parts.push(`Connection request sent to ${sentNames.join(" and ")}.`);
+          }
+          if (alreadyConnectedNames.length) {
+            parts.push(`You are already connected to ${alreadyConnectedNames.join(" and ")}.`);
+          }
+          if (blockedNotes.length || notFoundNames.length) {
+            const extras = [
+              ...blockedNotes,
+              ...(notFoundNames.length ? [`could not find ${notFoundNames.join(", ")}`] : []),
+            ];
+            parts.push(`Also: ${extras.join("; ")}.`);
+          }
+          const summary = parts.join(" ");
+          if (sentNames.length) toast.success(summary);
+          return {
+            status: "succeeded",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label || "Send a connection request",
+            routeBefore: pathname,
+            resultSummary: summary,
+          };
+        } catch (error) {
+          const reason =
+            error instanceof Error && error.message
+              ? error.message
+              : "Could not send that connection request right now.";
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label || "Send a connection request",
+            routeBefore: pathname,
+            resultSummary: reason,
+          };
+        }
+      }
+
       if (toolEvent.actionId === "advisor_reviews.create") {
         const {
           advisorCrd,
@@ -9349,11 +9644,21 @@ export function AgentChatWorkspace({
           ? (toolEvent.raw.resume as (status: "resolved" | "cancelled", payload?: unknown) => Promise<void>)
           : null;
       if (aguiResume || review) {
+        const connectNavigation = resolveConnectNavigationProposal(
+          toolEvent.actionId,
+          toolEvent.slots ?? {},
+        );
         setPendingAppAction({
           anchorMessageId: messagesRef.current.findLast(
             (item) => item.id !== "agent-greeting",
           )?.id,
-          event: review ? { ...toolEvent, message: review.summary } : toolEvent,
+          event: review
+            ? {
+                ...toolEvent,
+                label: toolEvent.label || connectNavigation?.confirmLabel || "Run",
+                message: review.summary,
+              }
+            : toolEvent,
           details: review?.details,
           cancel: aguiResume ? () => aguiResume("cancelled", { reason: "user_cancelled" }) : undefined,
           execute: async () => {
@@ -10610,7 +10915,7 @@ export function AgentChatWorkspace({
             updateMessage(assistantMessageId, (message) => ({
               ...message,
               text: reviewError
-                ? [message.text.trimEnd(), reviewError].filter(Boolean).join("\n\n")
+                ? reconcileUnverifiedActionMessage(message.text, reviewError, proposal?.label)
                 : proposal && !message.text.trim() ? "I prepared a change for your review." : message.text,
               status: "done",
               isThinkingStreaming: false,
@@ -13060,23 +13365,16 @@ export function AgentChatWorkspace({
     void handoffPromptSubmitRef.current?.(prompt, meeting, timeZoneOverride);
   }, [queuedHandoffPrompt, setQueuedHandoffPrompt]);
 
-  // The persistent Agent Bar owns audio. Chat only displays readiness and opens Profile.
+  // The persistent Agent Bar owns audio. Chat only surfaces voice feedback on tap.
   const startConversationalVoice = requestAgentConversation;
-  const openVoiceHostingPanel = useCallback(() => {
-    if (typeof window === "undefined") return;
-    openProfilePane(
-      window.location.pathname,
-      window.location.search,
-      { panel: "hosting", detail: null },
-      { returnsToOrigin: true },
-    );
-  }, []);
 
   const handleComposerVoiceAction = useCallback(() => {
     if (voiceUnavailableLabel) {
+      setVoiceUnavailableNotice(voiceUnavailableLabel);
       toast.info(voiceUnavailableLabel);
       return;
     }
+    setVoiceUnavailableNotice(null);
     startConversationalVoice();
   }, [startConversationalVoice, voiceUnavailableLabel]);
 
@@ -15032,8 +15330,8 @@ export function AgentChatWorkspace({
         void handleComposerVoiceAction();
       }}
       aria-label="Start voice mode"
-      aria-description={voiceUnavailableLabel}
-      title={voiceUnavailableLabel ?? "Start voice mode"}
+      aria-description={voiceUnavailableNotice ?? undefined}
+      title="Start voice mode"
     >
       <AudioLines className="size-4" />
     </ShellActionSurface>
@@ -15057,8 +15355,8 @@ export function AgentChatWorkspace({
             void handleComposerVoiceAction();
           }}
           aria-label="Start voice mode"
-          aria-description={voiceUnavailableLabel}
-          title={voiceUnavailableLabel ?? "Start voice mode"}
+          aria-description={voiceUnavailableNotice ?? undefined}
+          title="Start voice mode"
         >
           <ProfilePaneMicrophoneIcon size={20} />
         </ShellActionSurface>
@@ -15147,19 +15445,10 @@ export function AgentChatWorkspace({
   };
 
   const visibleMessageIdSet = new Set(visibleMessageIds);
-  const effectiveBrowserTaskAnchors: Record<string, string> = {};
-  for (const msg of visibleMessages) {
-    for (const receipt of msg.compactActivityReceipts ?? []) {
-      if (receipt.task_id) {
-        effectiveBrowserTaskAnchors[receipt.task_id] = msg.id;
-      }
-    }
-  }
-  for (const [taskId, msgId] of Object.entries(browserTaskAnchors)) {
-    if (visibleMessageIdSet.has(msgId)) {
-      effectiveBrowserTaskAnchors[taskId] = msgId;
-    }
-  }
+  const effectiveBrowserTaskAnchors = resolveEffectiveBrowserTaskAnchors(
+    visibleMessages,
+    browserTaskAnchors,
+  );
   const handleUiBrowserTaskStarted = (taskId: string) => {
     const anchorId = `msg-${crypto.randomUUID()}-browser`;
     appendMessage({
@@ -18156,18 +18445,9 @@ export function AgentChatWorkspace({
                 {composerVoiceStatus && !isPuppySurface && !showVoiceBar ? (
                   <div
                     data-testid="agent-chat-voice-unavailable-inline"
-                    className="flex min-w-0 items-center justify-center gap-2 px-2 text-xs leading-4 text-[color:var(--app-secondary-label)]"
+                    className="flex min-w-0 items-center justify-center px-2 text-xs leading-4 text-[color:var(--app-secondary-label)]"
                   >
                     <span role="status">{composerVoiceStatus}</span>
-                    {!checkingVoice ? (
-                      <button
-                        type="button"
-                        className="inline-flex min-h-11 shrink-0 items-center rounded-full px-2 font-medium text-foreground underline underline-offset-2 hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-ring"
-                        onClick={openVoiceHostingPanel}
-                      >
-                        Hosting
-                      </button>
-                    ) : null}
                   </div>
                 ) : null}
               </AgentDockExtrasPortal>
