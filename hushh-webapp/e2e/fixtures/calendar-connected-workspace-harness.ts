@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { awaitProductFont, productFontStyle, stripAppFontFaces } from "./product-font";
 import { calendarBoardDayFixture } from "./calendar-board-day";
+import { HUSHH_MARK_PATH } from "../../lib/brand/hushh-mark";
 
 // Real component + actual typed Calendar transport; only authentication/router
 // and HTTP provider boundaries are synthetic. This is rendered UI evidence,
@@ -161,6 +162,11 @@ export async function openFixture(page: Page, width: number, locked = false, var
   await page.route("https://calendar-fixture.test/one-calendar/calendar-desk-blue.webp", route => route.fulfill({
     contentType: "image/webp", body: fs.readFileSync(path.join(process.cwd(), "public/one-calendar/calendar-desk-blue.webp")),
   }));
+  const hushhMark = fs.readFileSync(path.join(process.cwd(), "public/brand/hushh-mark.png"));
+  const hushhMarkUrl = new URL(HUSHH_MARK_PATH, "https://calendar-fixture.test");
+  await page.route(url => url.pathname === hushhMarkUrl.pathname ||
+    (url.pathname === "/_next/image" && url.searchParams.get("url")?.startsWith(`${hushhMarkUrl.pathname}?`) === true),
+    route => route.fulfill({ contentType: "image/png", body: hushhMark }));
   await page.route("**/api/one/connections", route => route.fulfill({ json: { items: [
     { connectionId: "qa-manish", userId: "qa-manish", email: "manish@example.test", emailVerified: true, displayName: "Manish", photoUrl: fixturePortraits[2], createdAt: null },
     { connectionId: "qa-priya", userId: "qa-priya", email: "qa-organizer-0@example.test", emailVerified: true, displayName: "Priya Mehta", photoUrl: fixturePortraits[1], createdAt: null },
