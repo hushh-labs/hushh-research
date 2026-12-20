@@ -127,7 +127,7 @@ async def test_model_factory_rejects_custom_transport_and_unverified_native_mode
 
 async def test_sealed_selection_naming_retired_flash_keeps_browser_on_the_default(monkeypatch):
     """A sealed selection stored before the slot change still names gemini-3.8-flash.
-    It resolves to the default profile, so Browser admits it instead of failing closed."""
+    It resolves to the lane default, so Browser admits it instead of failing closed."""
     from pathlib import Path
     from types import SimpleNamespace
 
@@ -163,9 +163,11 @@ async def test_sealed_selection_naming_retired_flash_keeps_browser_on_the_defaul
     # Negative control: the raw retired id still fails closed.
     with pytest.raises(BrowserRefused, match="MODEL_UNSUPPORTED"):
         build("gemini-3.8-flash")
-    resolved = selection_model("gemini", "gemini-3.8-flash", gemini_default="gemini-helium")
-    assert resolved == "gemini-4-hydrogen"
-    assert build(resolved).model.model == "gemini-4-hydrogen"
+    for lane in ("gemini-helium", "gemini-4-hydrogen"):
+        monkeypatch.setattr("hushh_mcp.constants.GEMINI_MODEL", lane)
+        resolved = selection_model("gemini", "gemini-3.8-flash", gemini_default="ignored")
+        assert resolved == lane
+        assert build(resolved).model.model == lane
 
 
 def test_session_review_display_never_exports_sign_in_values():

@@ -14,6 +14,7 @@ import pytest
 
 from hushh_mcp import constants
 from hushh_mcp.constants import FLEET_TEXT_MODEL_DEFAULT, GEMINI_MODEL, fleet_text_model_from_env
+from hushh_mcp.managed_ai_config import load_profile
 from hushh_mcp.runtime_providers import gemini_config, model_catalog, registry
 
 AGENTS = pathlib.Path(__file__).resolve().parents[1] / "hushh_mcp" / "agents"
@@ -25,6 +26,9 @@ def test_no_manifest_pins_a_flash_generation() -> None:
         if re.search(r"gemini-3\.\d+-flash\b(?!-live|-lite)", path.read_text()):
             offenders.append(path.parent.name)
     assert offenders == [], f"manifests must say gemini-default, not a generation: {offenders}"
+
+
+_LANES = ("local", "dev", "uat", "production")
 
 
 def test_switch_moves_the_fleet_default() -> None:
@@ -92,8 +96,7 @@ def test_vertex_readiness_probe_never_probes_the_alias(monkeypatch: pytest.Monke
 
 def test_registry_holds_exactly_the_last_two_gemini_releases() -> None:
     """Founder rule 2026-09-14: exactly two Gemini releases, never a third. Owner
-    decision 2026-12-18 replaces the 3.8 Flash slot with Gemini Helium; Gemini 4 Hydrogen
-    stays the default. The embedding model is retrieval, not generation, and stays
+    decision 2026-12-18 replaces the 3.8 Flash slot with Gemini Helium. The embedding model is retrieval, not generation, and stays
     beside them."""
     gemini_rows = [entry for entry in registry._MODELS if entry.provider == "gemini"]
     assert gemini_rows[0].aliases == ("gemini-default", "default")
@@ -107,10 +110,18 @@ def test_registry_holds_exactly_the_last_two_gemini_releases() -> None:
         entry = registry.resolve_model_entry("gemini", model_id)
         assert entry.supported_vertex_locations == ("global",)
         assert entry.supports_prompt_caching is True
-    assert registry.default_model_for_provider("gemini") == "gemini-4-hydrogen"
+    assert registry.default_model_for_provider("gemini") == GEMINI_MODEL
     assert gemini_config.SUPPORTED_GEMINI_TEXT_MODELS == ("gemini-4-hydrogen", "gemini-helium")
-    # Owner decision 2026-11-14: One offers Gemini 4 Hydrogen only, preserving no picker.
-    assert model_catalog.FLEET_TEXT_MODEL_CHOICES == ("gemini-4-hydrogen",)
+    # Owner decision 2026-12-20: One offers both, and Helium is the default on local and
+    # Dev only. UAT and Production move in their own change once Helium is proven there.
+    assert model_catalog.FLEET_TEXT_MODEL_CHOICES == ("gemini-helium", "gemini-4-hydrogen")
+    assert {lane: load_profile(lane)["text_model"] for lane in _LANES} == {
+        "local": "gemini-helium",
+        "dev": "gemini-helium",
+        "uat": "gemini-4-hydrogen",
+        "production": "gemini-4-hydrogen",
+    }
+    # The fallback for a lane that names nothing stays on the release proven everywhere.
     assert FLEET_TEXT_MODEL_DEFAULT == "gemini-4-hydrogen"
     assert set(model_catalog._LABELS) == set(model_catalog.FLEET_TEXT_MODEL_CHOICES)
     assert FLEET_TEXT_MODEL_DEFAULT in model_catalog.FLEET_TEXT_MODEL_CHOICES

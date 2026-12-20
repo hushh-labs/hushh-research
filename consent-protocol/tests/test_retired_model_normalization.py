@@ -2,8 +2,8 @@
 
 gemini-3.8-flash left the supported pair on 2026-12-18 (gemini-helium took its slot).
 A selection sealed before then must not fail closed or lose the adapter's sampling and
-thinking rules, and normalization must land on the default profile, never on helium,
-which is unbenchmarked and must not reach people silently.
+thinking rules, and it must land on the lane's own default, so a lane still on Hydrogen
+never moves to Helium through an old setting.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ import logging
 import pytest
 
 from api.routes.one.pod_turn import PodTurnRequest
-from hushh_mcp.constants import FLEET_TEXT_MODEL_DEFAULT
+from hushh_mcp import constants
 from hushh_mcp.runtime_providers import gemini_config
 from hushh_mcp.services import pod_ai_selection
 from hushh_mcp.services.pod_ai_selection import AiSelection
@@ -39,24 +39,19 @@ def _selection(model: str | None) -> AiSelection:
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch):
     monkeypatch.setattr(gemini_config, "_NORMALIZATIONS_LOGGED", set())
+    monkeypatch.setattr(constants, "GEMINI_MODEL", "gemini-4-hydrogen")
     pod_ai_selection.set_active_ai_selection(None)
     yield
     pod_ai_selection.set_active_ai_selection(None)
 
 
-def test_the_retired_alias_map_targets_only_the_default_never_helium() -> None:
-    assert FLEET_TEXT_MODEL_DEFAULT == "gemini-4-hydrogen"
-    assert gemini_config.RETIRED_GEMINI_TEXT_MODEL_ALIASES == {RETIRED: "gemini-4-hydrogen"}
-    for retired, target in gemini_config.RETIRED_GEMINI_TEXT_MODEL_ALIASES.items():
-        assert retired not in gemini_config.SUPPORTED_GEMINI_TEXT_MODELS
-        assert target == FLEET_TEXT_MODEL_DEFAULT
-        assert target != "gemini-helium"
-
-
+@pytest.mark.parametrize("lane", ["gemini-4-hydrogen", "gemini-helium"])
 @pytest.mark.parametrize("stored", [RETIRED, f"models/{RETIRED}", RETIRED.upper()])
-def test_a_retired_selection_resolves_to_the_default_even_when_helium_is_offered(stored) -> None:
-    # gemini_default=helium proves normalization never borrows the second slot.
-    assert selection_model("gemini", stored, gemini_default="gemini-helium") == "gemini-4-hydrogen"
+def test_a_retired_selection_runs_on_the_lane_default(monkeypatch, stored, lane) -> None:
+    assert gemini_config.RETIRED_GEMINI_TEXT_MODELS == {RETIRED}
+    assert RETIRED not in gemini_config.SUPPORTED_GEMINI_TEXT_MODELS
+    monkeypatch.setattr(constants, "GEMINI_MODEL", lane)
+    assert selection_model("gemini", stored, gemini_default="ignored") == lane
 
 
 def test_current_ids_and_other_providers_pass_through_unchanged() -> None:
