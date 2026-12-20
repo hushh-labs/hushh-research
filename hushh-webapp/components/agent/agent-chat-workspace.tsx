@@ -3604,7 +3604,7 @@ export function AgentChatWorkspace({
     if (isChatLoading || isStreaming) return ONE_TURN_PHASE_LABELS.thinking;
     if (agentFault) return AGENT_FAULT_TEXT[agentFault];
     if (milestoneMoment || replyJustFinished) return "Done";
-    if (appOpening) return wakeLine;
+    if (appOpening) return "Connecting";
     if (chatWake.livePresence === "unknown") return wakeLine;
     return "Ready";
   }, [
