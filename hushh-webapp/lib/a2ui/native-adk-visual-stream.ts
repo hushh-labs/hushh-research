@@ -16,6 +16,23 @@ const STRUCTURED_REVIEW_TOOLS = new Set([
   "propose_drive_share",
   "propose_drive_bulk_share",
 ]);
+const MAIL_DRAFT_TOOLS = new Set([
+  "open_gmail_email_draft",
+  "open_gmail_reply_draft",
+  "open_gmail_forward_draft",
+  "open_gmail_information_request_reply",
+]);
+export type NativeMailDraftToolName =
+  | "open_gmail_email_draft"
+  | "open_gmail_reply_draft"
+  | "open_gmail_forward_draft"
+  | "open_gmail_information_request_reply";
+export type NativeMailDraftToolEvent = {
+  id: string;
+  callId: string;
+  toolName: NativeMailDraftToolName;
+  response: Record<string, unknown>;
+};
 const NATIVE_ERROR_CODES = [
   "CHAT_LIMIT_REACHED",
   "POD_CHAT_BUSY", "POD_CHAT_UPDATING", "AGENT_ERROR", "PUPPY_NOT_CONFIGURED",
@@ -76,6 +93,7 @@ export type NativeAdkTurnOutput = {
     toolName: string;
     response: Record<string, unknown>;
   }>;
+  emailDraftEvents?: NativeMailDraftToolEvent[];
   followUps?: string[];
   portfolioContext?: { requestId: string; request: unknown; allocationValues?: true };
   plaidContext?: { requestId: string; tool: "read_plaid_mirror" | "sync_plaid_connector"; request: unknown };
@@ -132,6 +150,7 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
   let fileScheduleProposal = output.fileScheduleProposal;
   let podScheduleProposal = output.podScheduleProposal;
   let structuredToolResponses = output.structuredToolResponses;
+  let emailDraftEvents = output.emailDraftEvents;
   let followUps = output.followUps;
   const rawEventId = typeof event.id === "string" && /^[A-Za-z0-9_.:-]{1,160}$/.test(event.id)
     ? event.id : "native";
@@ -141,6 +160,29 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
     partIdx += 1;
     if (response?.name === FOLLOW_UP_TOOL_NAME) {
       followUps = parseFollowUpSuggestions(response.response) ?? followUps;
+      continue;
+    }
+    if (
+      output.sessionId &&
+      typeof response?.name === "string" &&
+      MAIL_DRAFT_TOOLS.has(response.name)
+    ) {
+      const payload = object(response.response);
+      if (payload && payload.status === "draft_opened") {
+        const toolName = response.name as NativeMailDraftToolName;
+        const entryId = `${rawEventId}:${toolName}:${partIdx}`;
+        const callId =
+          typeof response.id === "string" && /^[A-Za-z0-9_.:-]{1,200}$/.test(response.id)
+            ? response.id
+            : `${toolName}:${rawEventId}`;
+        const existing = emailDraftEvents ?? [];
+        if (!existing.some((item) => item.id === entryId)) {
+          emailDraftEvents = [
+            ...existing,
+            { id: entryId, callId, toolName, response: payload },
+          ];
+        }
+      }
       continue;
     }
     if (
@@ -195,6 +237,7 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
       goalPlanProposal === output.goalPlanProposal && fileScheduleProposal === output.fileScheduleProposal &&
       podScheduleProposal === output.podScheduleProposal &&
       structuredToolResponses === output.structuredToolResponses &&
+      emailDraftEvents === output.emailDraftEvents &&
       followUps === output.followUps) return output;
   const next = {
     ...output,
@@ -204,6 +247,7 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
     fileScheduleProposal,
     podScheduleProposal,
     structuredToolResponses,
+    emailDraftEvents,
     followUps,
   };
   if (!text) return next;

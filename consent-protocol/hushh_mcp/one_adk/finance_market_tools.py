@@ -687,7 +687,7 @@ async def get_cached_stock_verdict(ticker: str) -> dict[str, Any]:
         _fetch_quote(symbol),
         _fetch_screening_verdict(symbol),
     )
-    if quote is not None and fetch_market_data.__module__ == "hushh_mcp.operons.kai.fetchers":
+    if quote is not None and fetch_market_data.__module__ == "hushh_mcp.operons.finance.fetchers":
         quote = await _enrich_quote_with_company_facts(quote)
     if quote is None and screening is None:
         return {"status": "unavailable", "ticker": symbol}

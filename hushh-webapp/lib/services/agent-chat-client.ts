@@ -19,6 +19,7 @@ import { createAgentStreamLiveness } from "./agent-chat-liveness";
 import { AGENT_RESPONSE_REFUSAL_MESSAGE } from "./agent-event-boundary";
 import { publicAgentOutput } from "./agent-output-privacy";
 import { ApiService, type ApiFetchOptions } from "@/lib/services/api-service";
+import { combineAbortSignals } from "@/lib/utils/abort-signal";
 import { captureProductAttempt, type ProductAttempt } from "@/lib/observability/product-activity-client";
 import { assertNoUnguardedSecrets } from "@/lib/pkm/secret-span-guard";
 import { serverNow } from "@/lib/agent/server-clock";
@@ -1999,6 +2000,81 @@ export function buildNativeAdkToolEvent(
   };
 }
 
+export function buildNativeAdkEmailDraftToolEvent(
+  item: {
+    callId: string;
+    toolName:
+      | "open_gmail_email_draft"
+      | "open_gmail_reply_draft"
+      | "open_gmail_forward_draft"
+      | "open_gmail_information_request_reply";
+    response: Record<string, unknown>;
+  },
+  conversationId: string,
+): AgentChatToolEvent | null {
+  const { callId, toolName, response } = item;
+  if (!callId || response.status !== "draft_opened") return null;
+  const presentation = SERVER_TOOL_PRESENTATION[toolName];
+  const slots: Record<string, unknown> = { provider: "gmail" };
+
+  if (toolName === "open_gmail_reply_draft" || toolName === "open_gmail_information_request_reply") {
+    if (typeof response.body === "string" && response.body.trim()) {
+      slots.body = response.body.trim();
+    }
+  } else {
+    const draft =
+      response.draft && typeof response.draft === "object" && !Array.isArray(response.draft)
+        ? (response.draft as Record<string, unknown>)
+        : {};
+    const envelope =
+      response.envelope && typeof response.envelope === "object" && !Array.isArray(response.envelope)
+        ? (response.envelope as Record<string, unknown>)
+        : {};
+    const readStr = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+    const subject = readStr(draft.subject) || readStr(envelope.subject);
+    const body = readStr(draft.body) || readStr(envelope.body);
+    const request =
+      readStr(draft.instruction) ||
+      (toolName === "open_gmail_forward_draft"
+        ? subject
+          ? `Forward: ${subject}`
+          : "Forward email"
+        : "Draft an email");
+    slots.request = request;
+    slots.to = readStr(envelope.to) || readStr(draft.to);
+    slots.cc = readStr(envelope.cc) || readStr(draft.cc);
+    slots.bcc = readStr(envelope.bcc) || readStr(draft.bcc);
+    slots.subject = subject;
+    slots.body = body;
+    const driveFileId = readStr(draft.drive_file_id);
+    if (driveFileId) {
+      slots.drive_file_id = driveFileId;
+    }
+  }
+
+  return {
+    callId,
+    directiveId: null,
+    conversationId,
+    contextRevision: null,
+    expiresAt: null,
+    actionId: null,
+    label: presentation?.label ?? "Gmail",
+    activity: presentation?.activity ?? "Drafting an email",
+    execution: "server",
+    slots,
+    message: presentation?.message ?? "Opening an email draft.",
+    requiresConfirmation: false,
+    trustedActivationRequired: false,
+    raw: {
+      protocol: "native-adk",
+      toolName,
+      provider: "gmail",
+      result: response,
+    },
+  };
+}
+
 export const TURN_ACTIVITY_TYPE = "one.turn_activity.v1" as const;
 
 /** A restored Activity row: the same app-authored fields the live panel renders. */
@@ -2513,7 +2589,7 @@ async function streamAgentChatAttempt(input: {
     Boolean(input.vaultKey && input.vaultOwnerToken) &&
     !recovered && !input.consentContinuation && !input.financeShare &&
     !input.feedAttention && !input.gmailInformationRequestWorkflowId &&
-    !input.driveSearchSelection && !input.pendingEmailDraft &&
+    !input.driveSearchSelection &&
     !input.emailMemoryCommit;
   // Sandbox owners have one memory.md. The flag tells their agent to leave its
   // own older memories alone; agents on this transport ignore what they don't know.
@@ -2529,10 +2605,14 @@ async function streamAgentChatAttempt(input: {
     // Capability discovery is read-only and happens before the stream watchdog.
     // A timed-out read is not evidence that a legacy turn can be sent safely.
     const deadline = new AbortController();
-    const admissionSignal = input.signal ? AbortSignal.any([input.signal, deadline.signal]) : deadline.signal;
-    const admissionTimer = setTimeout(() => deadline.abort(), 30_000);
+    const { signal: admissionSignal, cleanup: cleanupAdmissionSignal } = combineAbortSignals([
+      input.signal,
+      deadline.signal,
+    ]);
+    const admissionTimer = setTimeout(() => deadline.abort(), 125_000);
     let admitted: boolean;
     let agentSupportsSingleMemory = false;
+    let agentSupportsPendingEmailDraft = false;
     let agentReadsReceipts = false;
     try {
       admitted = await admitsNativeCloudChat(headers, turnSessionCurrent, admissionSignal,
@@ -2540,6 +2620,7 @@ async function streamAgentChatAttempt(input: {
         visualMode, () => handlers.onStreamHealth?.({ kind: "waking" }),
         (capabilities) => {
           agentSupportsSingleMemory = capabilities.singleMemory;
+          agentSupportsPendingEmailDraft = capabilities.pendingEmailDraft;
           agentReadsReceipts = capabilities.receiptReads;
         },
       );
@@ -2555,9 +2636,11 @@ async function streamAgentChatAttempt(input: {
       admitted = false;
     } finally {
       clearTimeout(admissionTimer);
+      cleanupAdmissionSignal();
     }
     // This transport refuses unknown fields, so an older agent is not sent the flag.
     const sendSingleMemory = admitted && agentSupportsSingleMemory && await singleMemoryOwner;
+    const sendPendingEmailDraft = admitted && agentSupportsPendingEmailDraft && Boolean(input.pendingEmailDraft);
     assertTurnSessionCurrent();
     if (nativeResume && !admitted) throw new Error("Reconnect to resume the connector review.");
     if (admitted) {
@@ -2625,6 +2708,7 @@ async function streamAgentChatAttempt(input: {
           portfolioSwitchContract: 1,
           ...(mergedNativePkmContext ? { pkmContext: mergedNativePkmContext } : {}),
           ...(sendSingleMemory ? { singleMemory: true } : {}),
+          ...(sendPendingEmailDraft && input.pendingEmailDraft ? { pendingEmailDraft: input.pendingEmailDraft } : {}),
           ...(nativeFin.nwsReport ? { nwsReport: nativeFin.nwsReport } : {}),
           ...(nativeFin.plaidPosture ? { plaidPosture: nativeFin.plaidPosture } : {}),
           ...(input.personSelectionHandle ? { personSelectionHandle: input.personSelectionHandle } : {}),
@@ -4801,6 +4885,10 @@ export async function getAgentChatHistory(input: {
         kind?: string;
         display?: string;
         locationChatProposal?: unknown;
+        locationConversationText?: boolean;
+        locationReplyFor?: string;
+        queuedInput?: "joined";
+        hiddenContinuation?: boolean;
         compactActivityReceipts?: unknown;
         structuredExperience?: {
           activityType?: string;
@@ -4882,6 +4970,14 @@ export async function getAgentChatHistory(input: {
               kind: message.metadata.kind,
               display: message.metadata.display,
               ...(locationChatProposal ? { locationChatProposal } : {}),
+              ...(message.metadata.locationConversationText === true
+                ? { locationConversationText: true } : {}),
+              ...(typeof message.metadata.locationReplyFor === "string" && message.metadata.locationReplyFor
+                ? { locationReplyFor: message.metadata.locationReplyFor } : {}),
+              ...(message.metadata.queuedInput === "joined"
+                ? { queuedInput: "joined" as const } : {}),
+              ...(message.metadata.hiddenContinuation === true
+                ? { hiddenContinuation: true } : {}),
               structuredExperience: message.metadata.structuredExperience,
               structuredExperienceId: message.metadata.structuredExperienceId,
               structuredExperiences: message.metadata.structuredExperiences,

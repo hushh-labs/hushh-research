@@ -399,9 +399,9 @@ def drop_replayed_tool_placeholders(llm_request: Any) -> int:
         removed += len(parts) - len(kept)
         if not kept:
             if role == "model" and any(
-                getattr(part, "text", None) == PRIVATE_PORTFOLIO_ANSWER
+                getattr(part, "text", None) in {PRIVATE_PORTFOLIO_ANSWER, PRIVATE_ACCOUNT_ANSWER}
                 or getattr(getattr(part, "function_call", None), "name", None)
-                == "read_portfolio_context"
+                in {"read_portfolio_context", "read_account_context"}
                 for part in parts
             ):
                 dropped_private_portfolio_since_last_user = True

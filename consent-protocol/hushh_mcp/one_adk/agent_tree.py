@@ -1807,6 +1807,12 @@ async def open_gmail_email_draft(
 ) -> dict[str, Any]:
     """Open an editable Gmail draft for an explicit personal-email request.
 
+    Always write a complete, ready-to-review subject and body directly in every
+    call rather than leaving them blank for a second pass. When revising an open
+    draft shown in PENDING MAIL DRAFT, always re-call open_gmail_email_draft
+    with the complete revised fields (carrying unchanged to, cc, bcc, subject,
+    body, and drive_file_id forward); never claim in chat that a draft was
+    updated without calling this tool.
     Before drafting, even with an address, verify any requested attachment by
     owner selection or authorized lookup. If unresolved, ask the owner to choose
     and wait. Put the exact verified Drive file ID in drive_file_id for review.
@@ -1913,6 +1919,18 @@ async def open_gmail_email_draft(
         "payload": payload,
     }
     result = await draft_opened_result(user_id, envelope, prefilled=bool(body.strip()))
+    # Transient live-only draft fields for the native SSE editable card;
+    # external_read_projection replaces the entire tool response with a
+    # redaction marker before durable session persistence.
+    result["draft"] = {
+        "instruction": instruction[:12_000],
+        "to": str(envelope.get("to") or ""),
+        "cc": str(envelope.get("cc") or ""),
+        "bcc": str(envelope.get("bcc") or ""),
+        "subject": str(subject or "").strip()[:512],
+        "body": str(body or "").strip()[:12_000],
+        **({"drive_file_id": file_id} if file_id else {}),
+    }
     if action_mode != "send":
         result["primary_action"] = action_mode
         if action_mode == "save_draft":
@@ -1981,6 +1999,7 @@ async def open_gmail_information_request_reply(
     }
     return {
         "status": "draft_opened",
+        "body": draft_body,
         "message": (
             "An editable reply for the selected Gmail request is open. It will not send until "
             "the person reviews it and presses Send email."
@@ -3164,7 +3183,7 @@ def build_one_text_agent(
             genai_types.GenerateContentConfig(thinking_config=chat_thinking)
             if (
                 chat_thinking := _one_chat_thinking_config(
-                    model, include_summaries=include_thought_summaries
+                    root_model, include_summaries=include_thought_summaries
                 )
             )
             is not None

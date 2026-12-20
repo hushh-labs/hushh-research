@@ -46,7 +46,7 @@ function renderedEmailDraft(input: {
     emailDraftInitialValue: input.draft, gmailKycEmailDraftEnvelope: input.kycEnvelope ?? null,
     workspaceOwnerIdRef: { current: "draft-owner" },
     emailScopeRef: { current: { ownerId: "draft-owner", epoch: snapshotVaultSessionEpoch() } },
-    isVaultSessionEpochCurrent, emailDraftAnchorMessageId: "draft-message",
+    isVaultSessionEpochCurrent, emailDraftAnchorMessageId: "draft-message", emailDraftRevision: 0,
     emailDraftInstruction: "Review the reply", emailDraftAutoDraft: false,
     closeEmailDraft: vi.fn(), handleEmailSendStarted: vi.fn(), handleEmailDraftChange: vi.fn(),
     setIsEmailDrafting: vi.fn(), openConnectorSurface: vi.fn(), emailDraftGmailSend: null,
@@ -296,7 +296,7 @@ describe("Initial history warm return", () => {
   it.each(["current", "watched turn", "selection", "typed turn", "foreground stream", "owner ABA", "vault change", "cache invalidation", "refresh failure"])(
     "renders expired memory before network and fences %s", async (transition) => {
       publishValidatedAuthSessionPrincipal({ firebaseUid: "history-owner", ownerId: "history-owner", accountGeneration: 0 });
-      const start = source.indexOf('    const loadKey = `${applicationOwnerId}:${vaultOwnerToken.slice(0, 12)}`;');
+      const start = source.indexOf('    const loadKey = `${applicationOwnerId}:${vaultKeyRef.current ? "unlocked" : "locked"}`;');
       const end = source.indexOf("    // History is never on the workspace", start);
       expect(start).toBeGreaterThan(0); expect(end).toBeGreaterThan(start);
       const compiled = ts.transpileModule(source.slice(start, end) + "\nreturn loadRecentConversation;",
@@ -390,7 +390,9 @@ describe("Agent Chat email draft layout contract", () => {
     );
     expect(workspaceUnitSource).toContain("openGmailEmailDraftFromDirective");
     expect(workspaceUnitSource).toContain('event.raw.toolName !== "open_gmail_email_draft"');
-    expect(workspaceUnitSource).toContain("setEmailDraftAutoDraft(!payload.initialDraft?.body);");
+    expect(workspaceUnitSource).toContain("mergeOpenEmailDraft(");
+    expect(workspaceUnitSource).toContain("emailDraftRevision");
+    expect(workspaceUnitSource).toContain("setEmailDraftAutoDraft(!mergedDraft?.body?.trim());");
     expect(workspaceUnitSource).toContain("getGmailInformationRequestReplyPayload");
     expect(workspaceUnitSource).toContain('event.raw.toolName !== "open_gmail_information_request_reply"');
     expect(workspaceUnitSource).toContain(

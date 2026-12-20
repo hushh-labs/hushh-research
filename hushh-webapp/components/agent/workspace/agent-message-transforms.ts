@@ -587,15 +587,54 @@ export function getGmailEmailDraftPayload(
   scheduledSendDisplay?: string | null;
   credentialWarning?: boolean;
 } | null {
-  if (!event || event.raw.toolName !== "open_gmail_email_draft") return null;
+  if (
+    !event ||
+    (event.raw.toolName !== "open_gmail_email_draft" &&
+      event.raw.toolName !== "open_gmail_forward_draft")
+  ) return null;
   // A refusal opens no card; an event without a result (an older server) still does.
   const result = parseEmailDraftToolResult(event.raw.result);
   if (result && result.status !== "draft_opened") return null;
-  const instruction = typeof event.slots.request === "string" ? event.slots.request.trim() : "";
-  const driveFileId = typeof event.slots.drive_file_id === "string" ? event.slots.drive_file_id.trim() : "";
+  let rawResultRecord: Record<string, unknown> | null = null;
+  if (typeof event.raw.result === "string") {
+    try {
+      const parsed = JSON.parse(event.raw.result) as unknown;
+      rawResultRecord =
+        parsed && typeof parsed === "object" && !Array.isArray(parsed)
+          ? (parsed as Record<string, unknown>)
+          : null;
+    } catch {
+      rawResultRecord = null;
+    }
+  } else if (
+    event.raw.result &&
+    typeof event.raw.result === "object" &&
+    !Array.isArray(event.raw.result)
+  ) {
+    rawResultRecord = event.raw.result as Record<string, unknown>;
+  }
+  const rawDraftRecord =
+    rawResultRecord?.draft &&
+    typeof rawResultRecord.draft === "object" &&
+    !Array.isArray(rawResultRecord.draft)
+      ? (rawResultRecord.draft as Record<string, unknown>)
+      : null;
+  const instruction =
+    (typeof event.slots.request === "string" && event.slots.request.trim()) ||
+    (typeof rawDraftRecord?.instruction === "string" && rawDraftRecord.instruction.trim()) ||
+    "";
+  const driveFileId =
+    (typeof event.slots.drive_file_id === "string" && event.slots.drive_file_id.trim()) ||
+    (typeof rawDraftRecord?.drive_file_id === "string" && rawDraftRecord.drive_file_id.trim()) ||
+    "";
   const draftField = (name: "to" | "cc" | "bcc" | "subject" | "body", limit: number) => {
     // Recipients the server resolved win over the model's arguments.
-    const value = result?.envelope && name !== "subject" && name !== "body" ? result.envelope[name] : event.slots[name];
+    const value =
+      result?.envelope && name !== "subject" && name !== "body"
+        ? result.envelope[name]
+        : typeof event.slots[name] === "string" && event.slots[name].trim()
+          ? event.slots[name]
+          : rawDraftRecord?.[name];
     return typeof value === "string" && value.trim().length <= limit ? value.trim() : "";
   };
   const body = draftField("body", 12_000);
@@ -618,6 +657,73 @@ export function getGmailEmailDraftPayload(
         ...(result?.credentialWarning ? { credentialWarning: true } : {}),
       }
     : null;
+}
+
+/**
+ * Merge a follow-up draft directive into the currently open editable draft card.
+ * Preserves live user-typed edits when a partial follow-up omits unchanged fields,
+ * while avoiding stale cc/bcc/subject/driveFileId bleed when starting a brand-new
+ * email to a different recipient with a fresh body.
+ */
+export function mergeOpenEmailDraft(
+  currentOpenDraft: EmailDraft | null,
+  incomingDraft: EmailDraft | null,
+  incomingDriveFileId: string | null,
+): EmailDraft | null {
+  const hasCurrent = Boolean(
+    currentOpenDraft &&
+      !currentOpenDraft.sourceMailRef &&
+      !currentOpenDraft.sourceWorkflowId &&
+      (currentOpenDraft.to.trim() ||
+        currentOpenDraft.cc.trim() ||
+        currentOpenDraft.bcc.trim() ||
+        currentOpenDraft.subject.trim() ||
+        currentOpenDraft.body.trim() ||
+        currentOpenDraft.driveFileId?.trim()),
+  );
+  if (!hasCurrent || !currentOpenDraft) {
+    if (!incomingDraft && !incomingDriveFileId) return null;
+    return {
+      to: incomingDraft?.to ?? "",
+      cc: incomingDraft?.cc ?? "",
+      bcc: incomingDraft?.bcc ?? "",
+      subject: incomingDraft?.subject ?? "",
+      body: incomingDraft?.body ?? "",
+      ...(incomingDriveFileId ? { driveFileId: incomingDriveFileId } : {}),
+    };
+  }
+  const incomingTo = incomingDraft?.to?.trim() ?? "";
+  const incomingBody = incomingDraft?.body?.trim() ?? "";
+  const currentTo = currentOpenDraft.to.trim();
+  const isDifferentRecipientNewEmail =
+    Boolean(incomingTo) &&
+    Boolean(currentTo) &&
+    incomingTo.toLowerCase() !== currentTo.toLowerCase() &&
+    Boolean(incomingBody);
+
+  if (isDifferentRecipientNewEmail) {
+    return {
+      to: incomingDraft?.to ?? "",
+      cc: incomingDraft?.cc ?? "",
+      bcc: incomingDraft?.bcc ?? "",
+      subject: incomingDraft?.subject ?? "",
+      body: incomingDraft?.body ?? "",
+      ...(incomingDriveFileId ? { driveFileId: incomingDriveFileId } : {}),
+    };
+  }
+
+  const pick = (incoming: string | undefined, current: string) =>
+    incoming?.trim() ? incoming : current;
+  const mergedDriveFileId =
+    incomingDriveFileId?.trim() || currentOpenDraft.driveFileId?.trim() || "";
+  return {
+    to: pick(incomingDraft?.to, currentOpenDraft.to),
+    cc: pick(incomingDraft?.cc, currentOpenDraft.cc),
+    bcc: pick(incomingDraft?.bcc, currentOpenDraft.bcc),
+    subject: pick(incomingDraft?.subject, currentOpenDraft.subject),
+    body: pick(incomingDraft?.body, currentOpenDraft.body),
+    ...(mergedDriveFileId ? { driveFileId: mergedDriveFileId } : {}),
+  };
 }
 
 /**
@@ -1706,6 +1812,20 @@ function toStoredSafeStructuredExperiences(
             provider: exp.provider,
             status: exp.status,
           },
+        });
+        break;
+      case "one.native_finance_receipt.v1":
+        out.push({
+          id: entry.id,
+          activityType: exp.type,
+          content: { type: exp.type, label: exp.label },
+        });
+        break;
+      case "one.turn_location_permission.v1":
+        out.push({
+          id: entry.id,
+          activityType: exp.type,
+          content: exp,
         });
         break;
       case "one.a2ui_surface.v1": {

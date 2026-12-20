@@ -1084,13 +1084,18 @@ for (const scenario of ["open", "wrong-thread", "draft", "preserve-input", "rena
         ] } });
       }
       const id = path.split("/").at(-1)!;
+      if (scenario === "preserve-input" && request.method() === "GET" && path.endsWith("/history/" + turns[0]))
+        return route.fulfill({ json: { conversation_id: id, messages: [
+          { id: "first", conversation_id: id, role: "assistant", status: "complete", content: "Ready to review" },
+        ] } });
       if (request.method() === "PATCH") {
         patches.push({ id, title: request.postDataJSON().title });
         return route.fulfill({ json: { id, title, is_main_chat: false } });
       }
       if (request.method() === "GET" && path.includes("/conversations/")) {
         if (proposed) verified = true;
-        return route.fulfill({ json: { conversations: proposed && scenario === "rename" ? [{ id: target, title, is_main_chat: false, status: "active" }] : [] } });
+        const listed = scenario === "rename" ? { id: target, title } : scenario === "preserve-input" ? { id: turns[0], title: "First chat" } : null;
+        return route.fulfill({ json: { conversations: proposed && listed ? [{ ...listed, is_main_chat: false, status: "active" }] : [] } });
       }
       return route.fallback();
     });
@@ -1113,8 +1118,13 @@ for (const scenario of ["open", "wrong-thread", "draft", "preserve-input", "rena
       await card.getByTestId("specialist-directive-confirm").click();
       await expect(card).toHaveCount(0);
       if (scenario === "preserve-input") {
+        // Leaving a saved chat parks its unsent draft there: the other chat opens clean, and going back restores it.
+        await expect(page.getByText("Saved thread", { exact: true })).toBeVisible();
+        await expect(composer).toHaveValue("");
+        await page.getByRole("button", { name: "Open chat history", exact: true }).click();
+        await page.getByRole("button", { name: /^First chat/ }).click();
+        await expect(page.getByText("Ready to review", { exact: true })).toBeVisible();
         await expect(composer).toHaveValue("Keep this local draft");
-        expect(reads).toEqual([]);
       } else if (scenario === "draft") {
         expect(patches).toEqual([]);
         await send("First message in budget chat");

@@ -144,6 +144,7 @@ async def native_chat_frames(
         opened = checked_at
         visible = False
         final_answer_id: str | None = None
+        last_visible_answer_id: str | None = None
         final_answer_text = ""
         awaiting_review = False
         unfinished_work = False
@@ -164,9 +165,16 @@ async def native_chat_frames(
                 is_pure_sidecar_response = bool(responses) and all(
                     r.name in SIDECAR_PRESENTATION_TOOL_NAMES for r in responses
                 )
-                if not is_pure_sidecar_response:
+                is_skip_summarization_response = bool(responses) and bool(
+                    getattr(getattr(event, "actions", None), "skip_summarization", False)
+                )
+                if is_skip_summarization_response:
+                    if announce_start and last_visible_answer_id and not final_answer_id:
+                        final_answer_id = last_visible_answer_id
+                elif not is_pure_sidecar_response:
                     # A later tool or model step supersedes an earlier answer.
                     final_answer_id = None
+                    last_visible_answer_id = None
                 if event.error_code or event.error_message:
                     logger.warning(
                         "one.native_stream_event_error code=%s",
@@ -233,6 +241,7 @@ async def native_chat_frames(
                         ]
                         if visible_chunks:
                             final_answer_text = "\n".join(visible_chunks)
+                            last_visible_answer_id = event.id
                             if announce_start and event.is_final_response():
                                 final_answer_id = event.id
                     yield frame

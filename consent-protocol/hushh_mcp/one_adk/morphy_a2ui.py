@@ -1464,6 +1464,7 @@ def build_finance_portfolio_surface(
     *,
     section: Literal["holdings", "allocation", "performance", "sources"] = "holdings",
     surface_id: str | None = None,
+    currency: str | None = None,
 ) -> dict[str, Any]:
     """Compose the client-hydrated Portfolio Editorial Ledger A2UI v1.0 surface.
 
@@ -1473,6 +1474,7 @@ def build_finance_portfolio_surface(
     if section not in {"holdings", "allocation", "performance", "sources"}:
         raise ValueError(f"Unsupported portfolio section: {section!r}")
     sid = surface_id or f"portfolio_{section}_{uuid4().hex[:12]}"
+    clean_currency = str(currency or "USD").strip().upper()[:8] or "USD"
     return _compose_card_surface(
         surface_id=sid,
         title="Portfolio overview",
@@ -1533,7 +1535,7 @@ def build_finance_portfolio_surface(
                 "id": "tab_performance",
                 "component": "TimeSeriesChart",
                 "label": "Portfolio performance",
-                "unit": "USD",
+                "unit": clean_currency,
                 "points": {"@path": "/portfolio/performancePoints"},
             },
             {
@@ -1571,8 +1573,9 @@ def build_finance_portfolio_surface(
         data_model={
             "surfaceKind": "finance_portfolio",
             "section": section,
+            **({"currency": clean_currency} if clean_currency else {}),
             "portfolio": {
-                "asOfLabel": "Hydrated locally from your unlocked vault",
+                "asOfLabel": "Loaded from your vault",
                 "totalValue": "Loading...",
                 "totalDelta": "Encrypted vault",
                 "investedValue": "--",
@@ -1585,7 +1588,7 @@ def build_finance_portfolio_surface(
                     {"label": "Current", "value": 100},
                 ],
                 "sourceLabel": "Private vault record",
-                "coverageLabel": "Zero-knowledge client hydration",
+                "coverageLabel": "Private to your device",
             },
         },
     )
@@ -1840,11 +1843,14 @@ def build_stock_preview_surface(
     quality_badge: str | None = None,
     price_points: list[dict[str, Any]] | None = None,
     surface_id: str | None = None,
+    currency: str | None = None,
 ) -> dict[str, Any]:
     """Compose the single-ticker Stock Preview A2UI v1.0 surface."""
     clean_ticker = (ticker or "").strip().upper()
     if not clean_ticker or len(clean_ticker) > 16:
         raise ValueError(f"Invalid ticker for stock preview: {ticker!r}")
+    inferred_currency = "INR" if clean_ticker.endswith((".NS", ".BO")) else "USD"
+    clean_currency = str(currency or inferred_currency).strip().upper()[:8] or inferred_currency
     intent_ticker = clean_ticker.lower()
     sid = surface_id or f"stock_{intent_ticker}_{uuid4().hex[:12]}"
     subtitle_parts: list[str] = []
@@ -1857,7 +1863,7 @@ def build_stock_preview_surface(
     subtitle = (
         " · ".join(subtitle_parts)[:140]
         if subtitle_parts
-        else "Confirm before starting multi-horizon Kai analysis."
+        else "Confirm before starting multi-horizon Finance analysis."
     )
     clean_price = str(price_label or "").strip()[:32] or "Loading..."
     clean_change = str(change_label or "").strip()[:32] or "--"
@@ -1902,7 +1908,7 @@ def build_stock_preview_surface(
                 "id": "stock_chart",
                 "component": "TimeSeriesChart",
                 "label": f"{clean_ticker} price trend",
-                "unit": "USD",
+                "unit": clean_currency,
                 "delayed": True,
                 "points": {"@path": "/stock/points"},
             }
@@ -1932,6 +1938,7 @@ def build_stock_preview_surface(
         data_model={
             "surfaceKind": "stock_preview",
             "ticker": clean_ticker,
+            "currency": clean_currency,
             "stock": {
                 "price": clean_price,
                 "change": clean_change,

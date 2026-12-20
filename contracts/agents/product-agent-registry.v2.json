@@ -3628,7 +3628,7 @@
         "voice": false,
         "web": false
       },
-      "system_instruction_sha256": "718e82ca4245c399064eedefc05f793c32b68f064a83701d9c0517aa88590a1c",
+      "system_instruction_sha256": "1d1e1bc047bd32bf5a90f85d8444c60085c7635725e8c42e3c93f19c087e596c",
       "telemetry_namespace": "agent.kai",
       "tools": [
         {

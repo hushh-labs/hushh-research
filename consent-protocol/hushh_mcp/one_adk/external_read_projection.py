@@ -369,7 +369,6 @@ def durable_external_read_projection(session: Session) -> Session:
     has_post_tool_a2ui = any(
         event.author == "one"
         and not event.partial
-        and event.invocation_id not in receipt_invocations
         and bool(
             project_durable_post_tool_a2ui_surfaces(
                 part.function_response.name or "", part.function_response.response
@@ -403,11 +402,7 @@ def durable_external_read_projection(session: Session) -> Session:
         if event.content is None:
             continue
         post_tool_surfaces: list[dict[str, Any]] = []
-        if (
-            event.author == "one"
-            and not event.partial
-            and event.invocation_id not in receipt_invocations
-        ):
+        if event.author == "one" and not event.partial:
             from hushh_mcp.one_adk.morphy_a2ui_toolset import sanitize_a2ui_surfaces_for_history
 
             for part in event.content.parts or []:
