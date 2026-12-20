@@ -174,8 +174,116 @@ class CalendarMeetingArtifacts:
                 or CALENDAR_MEET_DRIVE_READ_SCOPE not in scopes
             )
         ):
+            # CASA-safe reuse: when Calendar holds Calendar-only scopes, reuse the user's
+            # already-consented Google Drive connector token (same Google subject) instead of
+            # adding Drive/Meet scopes to Calendar OAuth.
+            drive_token, drive_scopes = await self._connected_drive_connector_token(
+                user_id=user_id, grant=grant, force_refresh=force_refresh
+            )
+            if drive_token and drive_scopes.intersection(
+                metadata_scopes | {CALENDAR_MEET_DRIVE_READ_SCOPE}
+            ):
+                return (drive_token, drive_scopes) if with_scopes else drive_token
             raise ArtifactUnavailable("permission_required")
         return (token, scopes) if with_scopes else token
+
+    async def _connected_drive_connector_token(
+        self, *, user_id: str, grant: CalendarGrantIdentity, force_refresh: bool = False
+    ) -> tuple[str | None, set[str]]:
+        """Silently reuse an already-connected Google Drive connector for the exact same subject."""
+        try:
+            drive_token = await self.insights.calendar.connections.access_token(
+                user_id=user_id,
+                service="drive",
+                access_level="read",
+                **({"force_refresh": True} if force_refresh else {}),
+            )
+        except Exception:  # noqa: BLE001
+            return None, set()
+        if not isinstance(drive_token, str) or not drive_token.strip():
+            return None, set()
+        try:
+            scopes = await inspect_token(drive_token, grant.provider_subject)
+        except ArtifactUnavailable:
+            return None, set()
+        return drive_token, scopes
+
+    async def discover_drive_shared_meeting_files(
+        self,
+        *,
+        user_id: str,
+        grant: CalendarGrantIdentity,
+        title: str,
+        start_iso: str | None = None,
+        end_iso: str | None = None,
+    ) -> list[dict]:
+        """Discover owned & organizer-shared workspace meeting recordings/notes via existing Drive ACLs.
+
+        Zero new scopes: uses only an already-consented Drive connector token matching this exact
+        Google subject, querying Drive's native `corpora=user` + `includeItemsFromAllDrives=true`
+        so files shared with invitees by the organizer appear cleanly without bypassing Drive ACLs.
+        """
+        clean_title = " ".join(str(title or "").split()).strip()
+        if len(clean_title) < 3:
+            return []
+        token, scopes = await self._connected_drive_connector_token(user_id=user_id, grant=grant)
+        if not token or not scopes:
+            return []
+        escaped = clean_title.replace("\\", "\\\\").replace("'", "\\'")[:80]
+        query = (
+            f"trashed = false and name contains '{escaped}' "
+            "and (mimeType contains 'video/' or mimeType = 'application/vnd.google-apps.document' "
+            "or mimeType = 'text/plain')"
+        )
+        list_fn = getattr(self.drive, "list_files", None)
+        if not callable(list_fn):
+            return []
+        try:
+            page = await list_fn(
+                access_token=token,
+                query=query,
+                page_size=12,
+                order_by="modifiedTime desc",
+            )
+        except Exception:  # noqa: BLE001
+            return []
+        files = page.get("files") if isinstance(page, dict) else None
+        if not isinstance(files, list):
+            return []
+        discovered: list[dict] = []
+        for item in files:
+            if not isinstance(item, dict):
+                continue
+            file_id = str(item.get("id") or "").strip()
+            name = str(item.get("name") or "").strip()
+            mime = str(item.get("mimeType") or "").strip()
+            if not file_id or not name:
+                continue
+            lowered = name.lower()
+            kind = (
+                "transcript"
+                if "transcript" in lowered
+                else "recording"
+                if mime.startswith("video/") or "recording" in lowered
+                else "notes"
+                if mime in {"application/vnd.google-apps.document", "text/plain"}
+                else None
+            )
+            if not kind:
+                continue
+            discovered.append(
+                {
+                    "file_id": file_id,
+                    "kind": kind,
+                    "title": name[:200],
+                    "mime_type": mime,
+                    "url": item.get("webViewLink"),
+                    "association": "drive_shared_workspace",
+                    "provenance": "drive_connector",
+                    "shared_with_me": bool(item.get("sharedWithMeTime") or item.get("sharingUser")),
+                }
+            )
+        return discovered
 
     async def _meet(self, token, path, params=None):
         return await meet_request(token, path, params)
@@ -402,6 +510,27 @@ class CalendarMeetingArtifacts:
         refs, discovery, states = await self._references(
             user_id, grant, event, calendar_id, for_chat=for_chat
         )
+        if not for_chat and discovery in {
+            "attendee_discovery_limited",
+            "meet_discovery_denied",
+            "permission_required",
+            "unavailable",
+        }:
+            shared_refs = await self.discover_drive_shared_meeting_files(
+                user_id=user_id,
+                grant=grant,
+                title=str(event.get("summary") or event.get("title") or ""),
+                start_iso=(event.get("start") or {}).get("dateTime"),
+                end_iso=(event.get("end") or {}).get("dateTime"),
+            )
+            seen_shared = {(item["file_id"], item["kind"]) for item in refs}
+            for item in shared_refs:
+                key = (item["file_id"], item["kind"])
+                if key not in seen_shared:
+                    refs.append(item)
+                    seen_shared.add(key)
+            if shared_refs:
+                discovery = "checked"
         requests = []
         if include_approved and occurrence_id and not for_chat:
             from hushh_mcp.services.drive_sharing_service import DriveSharingService

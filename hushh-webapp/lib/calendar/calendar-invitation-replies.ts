@@ -114,6 +114,13 @@ export async function declineWithoutEmail(ctx: ReplyContext, reason = ""): Promi
   return confirmReview(ctx, review, "rsvp");
 }
 
+/** Mark an invitation as tentative (`Maybe`) on Calendar for the matching account. */
+export async function answerTentative(ctx: ReplyContext): Promise<CalendarAttendanceResult> {
+  if (ctx.custody === "private") return answerPrivately(ctx, { response: "tentative" });
+  const review = await GoogleCalendarService.reviewRsvp({ ...base(ctx, await ctx.getIdToken()), responseStatus: "tentative" });
+  return confirmReview(ctx, review, "rsvp");
+}
+
 /* ---------------------------------------------------------------------------------------------
  * The email: drafted from one line, edited by the owner, prepared, then sent after Calendar.
  * ------------------------------------------------------------------------------------------- */

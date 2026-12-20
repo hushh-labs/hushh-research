@@ -245,20 +245,31 @@ describe("Calendar Insights page", () => {
     expect(within(dialog).getByRole("heading", { name: "Pinned series" })).toBeVisible();
   });
 
-  it("drafts mail in One when Mail is already connected, and in the owner's own mail app otherwise", async () => {
+  it("drafts mail in One when Mail is already connected, and shows the Connect Mail/Drive popup cleanly otherwise", async () => {
     const onChat = vi.fn();
     mocks.mail.mockResolvedValue({ mail_connected: true, monitoring_enabled: true, scan_state: "complete" });
     const view = workspace({ followups: [followup()], followupsAvailable: true, onChat });
     fireEvent.click(await screen.findByRole("button", { name: "View request" }));
     await waitFor(() => expect(mocks.mail).toHaveBeenCalled());
-    fireEvent.click(await within(await screen.findByRole("dialog")).findByRole("button", { name: "Draft mail" }));
+    const meetingDialog = await screen.findByRole("dialog");
+    // Screenshot 5 linked files + footer controls are present on Past Meeting Detail.
+    expect(within(meetingDialog).getByRole("button", { name: "Transcript" })).toBeVisible();
+    expect(within(meetingDialog).getByRole("button", { name: "Notes doc" })).toBeVisible();
+    expect(within(meetingDialog).getByRole("button", { name: "Shared files" })).toBeVisible();
+    expect(within(meetingDialog).getByRole("button", { name: "Pin" })).toBeVisible();
+    fireEvent.click(await within(meetingDialog).findByRole("button", { name: "Draft mail" }));
     await waitFor(() => expect(onChat).toHaveBeenCalledWith(expect.stringContaining("Send Manish the final test results")));
+    // Clicking Transcript when Drive is not connected opens the Connect your Drive connector popup.
+    fireEvent.click(within(meetingDialog).getByRole("button", { name: "Transcript" }));
+    const drivePopup = await screen.findByRole("dialog", { name: "Connect your Drive connector" });
+    expect(within(drivePopup).getByRole("link", { name: "Connect Drive" })).toHaveAttribute("href", "/one/connected-systems");
     view.unmount();
 
     mocks.mail.mockResolvedValue({ mail_connected: false, monitoring_enabled: false, scan_state: "off" });
     workspace({ followups: [followup()], followupsAvailable: true, onChat });
     fireEvent.click(await screen.findByRole("button", { name: "View request" }));
     fireEvent.click(await within(await screen.findByRole("dialog")).findByRole("button", { name: "Draft mail" }));
-    await waitFor(() => expect(mocks.open).toHaveBeenCalledWith(expect.stringMatching(/^mailto:/), "_self"));
+    const mailPopup = await screen.findByRole("dialog", { name: "Connect your Mail connector" });
+    expect(within(mailPopup).getByRole("link", { name: "Connect Mail" })).toHaveAttribute("href", "/one/connected-systems");
   });
 });
