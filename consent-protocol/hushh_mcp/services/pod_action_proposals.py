@@ -175,6 +175,10 @@ class PodActionProposalStore:
     def _hushh_id(self) -> str:
         return self._explicit_hushh_id or (os.environ.get("HUSSH_ID") or "").strip()
 
+    async def prepare(self) -> None:
+        """Save the starting point, so the first Send reads only newer records."""
+        await self._snapshot(self._log())
+
     async def _snapshot(self, log: Any) -> tuple[dict[str, dict[str, Any]], int]:
         """(proposal id -> {payload, status}, log head seq) for this agent's owner.
 
