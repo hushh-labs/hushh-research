@@ -4,6 +4,7 @@ import {
   getAgentChatHistory,
   listAgentChatConversations,
   type AgentChatConversation,
+  type AgentChatConversationList,
   type AgentChatHistoryList,
   type AgentChatMessage,
 } from "@/lib/services/agent-chat-client";
@@ -37,6 +38,7 @@ type ConversationPaginationState = {
 
 type AgentChatHistoryCacheEntry = {
   conversations: AgentChatConversation[];
+  totalFocusedCount?: number;
   messagesByConversation: Map<string, AgentChatMessage[]>;
   paginationByConversation?: Map<string, ConversationPaginationState>;
   locationRepliesByConversation?: Map<string, AgentChatMessage[]>;
@@ -45,6 +47,7 @@ type AgentChatHistoryCacheEntry = {
 
 type PersistedAgentChatHistoryEntry = {
   conversations: AgentChatConversation[];
+  totalFocusedCount?: number;
   messagesByConversation: Record<string, AgentChatMessage[]>;
   paginationByConversation?: Record<string, ConversationPaginationState>;
   locationRepliesByConversation?: Record<string, AgentChatMessage[]>;
@@ -54,6 +57,7 @@ export type AgentChatHistorySnapshot = {
   ownerId: string;
   cacheGeneration: string;
   conversations: AgentChatConversation[];
+  totalFocusedCount?: number;
   latestConversationId: string | null;
   latestMessages: AgentChatMessage[];
   isFresh: boolean;
@@ -121,6 +125,9 @@ function snapshot(entry: AgentChatHistoryCacheEntry, userId: string): AgentChatH
     ownerId: userId,
     cacheGeneration: generationFor(userId),
     conversations: [...entry.conversations],
+    ...(typeof entry.totalFocusedCount === "number"
+      ? { totalFocusedCount: entry.totalFocusedCount }
+      : {}),
     latestConversationId,
     latestMessages: latestConversationId
       ? [...(entry.messagesByConversation.get(latestConversationId) || [])]
@@ -154,6 +161,9 @@ function persistEntryToEncryptedCache(
   }
   const payload: PersistedAgentChatHistoryEntry = {
     conversations: boundedConversations,
+    ...(typeof entry.totalFocusedCount === "number"
+      ? { totalFocusedCount: entry.totalFocusedCount }
+      : {}),
     messagesByConversation,
     paginationByConversation,
     ...(entry.locationRepliesByConversation?.size ? { locationRepliesByConversation: Object.fromEntries(
@@ -216,6 +226,10 @@ export function hydrateAgentChatHistoryFromEncryptedCache(input: {
       }
       const hydrated: AgentChatHistoryCacheEntry = {
         conversations: stored.value.conversations,
+        ...(typeof stored.value.totalFocusedCount === "number" &&
+        Number.isFinite(stored.value.totalFocusedCount)
+          ? { totalFocusedCount: Math.max(0, Math.trunc(stored.value.totalFocusedCount)) }
+          : {}),
         messagesByConversation: messagesMap,
         paginationByConversation: paginationMap,
         locationRepliesByConversation: new Map(Object.entries(stored.value.locationRepliesByConversation ?? {})
@@ -302,8 +316,17 @@ export function upsertAgentChatHistoryConversation(input: {
   const locationRepliesByConversation = new Map(existing.locationRepliesByConversation);
   const replies = collectLocationReplies(input.conversationId, locationRepliesByConversation.get(input.conversationId) ?? [], safeMessages);
   if (replies.length) locationRepliesByConversation.set(input.conversationId, replies);
+  const nextTotalFocusedCount =
+    typeof existing.totalFocusedCount === "number"
+      ? !prior && updated.is_main_chat !== true
+        ? existing.totalFocusedCount + 1
+        : existing.totalFocusedCount
+      : undefined;
   const nextEntry: AgentChatHistoryCacheEntry = {
     conversations: nextConversations,
+    ...(typeof nextTotalFocusedCount === "number"
+      ? { totalFocusedCount: nextTotalFocusedCount }
+      : {}),
     messagesByConversation: nextMessagesByConversation,
     locationRepliesByConversation,
     paginationByConversation: existing.paginationByConversation,
@@ -399,7 +422,7 @@ export function warmAgentChatHistoryCache(input: HistoryWarmupInput): Promise<Ag
 
   const run = async () => {
     try {
-      let conversations: AgentChatConversation[];
+      let conversations: AgentChatConversationList;
       for (;;) {
         try {
           conversations = await listAgentChatConversations({
@@ -425,8 +448,12 @@ export function warmAgentChatHistoryCache(input: HistoryWarmupInput): Promise<Ag
         if (!validIds.has(conversationId)) messagesByConversation.delete(conversationId);
       }
 
+      const fetchedFocusedCount = conversations._countMeta?.focusedCount;
       const next: AgentChatHistoryCacheEntry = {
         conversations,
+        ...(typeof fetchedFocusedCount === "number"
+          ? { totalFocusedCount: fetchedFocusedCount }
+          : {}),
         messagesByConversation,
         paginationByConversation: previous?.paginationByConversation,
         locationRepliesByConversation: new Map([...previous?.locationRepliesByConversation ?? []].filter(([id]) => validIds.has(id))),

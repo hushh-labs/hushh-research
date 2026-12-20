@@ -1151,3 +1151,10 @@ async def test_rename_and_single_use_undo_bind_current_owner_chat_and_title(pod,
     assert change(undo_title_revision=latest["title_revision"]).json()["title"] == "Version two"
     sealed = json.dumps(await pod["log"].replay())
     assert "Version two" not in sealed and revision not in sealed
+
+    capped = client.get(f"{endpoint}{USER}?limit=2", headers=headers)
+    assert capped.status_code == 200
+    capped_payload = capped.json()
+    assert len(capped_payload["conversations"]) == 2
+    assert capped_payload["total_count"] == 3
+    assert capped_payload["focused_count"] == 2
