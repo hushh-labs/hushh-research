@@ -52,7 +52,7 @@ function services() {
     track: vi.fn(async () => finding),
     recent: vi.fn(async () => ({ items: [] })),
     sendReply: vi.fn(async () => ({ proposalId: "gmod_synthetic_proposal_1", source: sid("sentmail") })),
-    reconcileSend: vi.fn(async () => ({ state: "not_found" as const })),
+    settleSend: vi.fn(async () => ({ state: "not_sent" as const })),
     forgetDrafts: vi.fn(),
     attach: vi.fn(async (file: File) => held(file)),
     discardAttachments: vi.fn(async () => undefined),
@@ -193,7 +193,7 @@ describe("a draft the Overview asked for", () => {
     expect(mail.sendReply.mock.calls[0]![1]).toMatchObject({ draft: expect.objectContaining({ to: "raj@example.test", delegate: true }) });
     // The card is not recorded as answered, and the outcome is never looked for in the original thread.
     expect(todos.updateMail).not.toHaveBeenCalled();
-    expect(mail.reconcileSend).not.toHaveBeenCalled();
+    expect(mail.settleSend).not.toHaveBeenCalled();
   });
 
   it("cannot send a message for the person who must act when no address was found, and says why", async () => {
@@ -242,33 +242,49 @@ describe("a draft the Overview asked for", () => {
   it("settles a send whose answer was lost against the sent mail before anything is sent again", async () => {
     const { mail } = mount();
     mail.sendReply.mockRejectedValueOnce(new SendUnconfirmed("We could not confirm this reply went out. Checking your Sent mail."));
-    mail.reconcileSend.mockResolvedValueOnce({ state: "sent", source: sid("sentmail") } as never);
+    mail.settleSend.mockResolvedValueOnce({ state: "sent", source: sid("sentmail") } as never);
     todos.load.mockResolvedValue({ tasks: [{ id: `gmail_mail_thread:${KEY}`, title: finding.title, status: "pending", sourceAgent: "gmail", revision: 1, mailFollowup: finding }] });
     fireEvent.click(await screen.findByRole("button", { name: "Send now" }));
     // The email is in Sent mail, so it is recorded as sent and never sent a second time.
     await waitFor(() => expect(screen.getByText("Sent.")).toBeVisible());
     expect(mail.sendReply).toHaveBeenCalledTimes(1);
-    expect(mail.reconcileSend).toHaveBeenCalledTimes(1);
+    expect(mail.settleSend).toHaveBeenCalledTimes(1);
   });
 
   it("does not send again when it cannot tell whether the last send went out", async () => {
     const { mail } = mount();
     mail.sendReply.mockRejectedValueOnce(new SendUnconfirmed("We could not confirm this reply went out."));
-    mail.reconcileSend.mockRejectedValue(new Error("unavailable"));
+    mail.settleSend.mockRejectedValue(new Error("unavailable"));
     fireEvent.click(await screen.findByRole("button", { name: "Send now" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Check your Sent mail before sending again");
     expect(todos.updateMail).not.toHaveBeenCalled();
     // A second click settles the first attempt first, finds it cannot, and still sends nothing.
     fireEvent.click(screen.getByRole("button", { name: "Send now" }));
-    await waitFor(() => expect(mail.reconcileSend).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(mail.settleSend).toHaveBeenCalledTimes(2));
     expect(mail.sendReply).toHaveBeenCalledTimes(1);
     expect(await screen.findByRole("alert")).toHaveTextContent("Check your Sent mail before sending again");
+  });
+
+  it("confirms the same review again when the first try never started, instead of preparing a second email", async () => {
+    const { mail } = mount();
+    mail.sendReply.mockImplementationOnce((async (_box: unknown, input: { onPrepared?: (id: string) => void }) => {
+      input.onPrepared?.("gmod_synthetic_proposal_1");
+      throw new SendUnconfirmed("lost");
+    }) as never);
+    mail.settleSend.mockResolvedValue({ state: "waiting" } as never);
+    fireEvent.click(await screen.findByRole("button", { name: "Send now" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("We could not confirm this reply went out");
+    todos.load.mockResolvedValue({ tasks: [{ id: `gmail_mail_thread:${KEY}`, title: finding.title, status: "pending", sourceAgent: "gmail", revision: 1, mailFollowup: finding }] });
+    fireEvent.click(screen.getByRole("button", { name: "Send now" }));
+    await waitFor(() => expect(screen.getByText("Sent.")).toBeVisible());
+    expect((mail.settleSend.mock.calls as unknown[][]).at(-1)![1]).toMatchObject({ proposalId: "gmod_synthetic_proposal_1", inThread: true });
+    expect(mail.sendReply.mock.calls.at(-1)![1]).toMatchObject({ resume: "gmod_synthetic_proposal_1" });
   });
 
   it("allows a retry once the sent mail shows the first attempt never went out", async () => {
     const { mail } = mount();
     mail.sendReply.mockRejectedValueOnce(new SendUnconfirmed("lost"));
-    mail.reconcileSend.mockResolvedValue({ state: "not_found" });
+    mail.settleSend.mockResolvedValue({ state: "not_sent" });
     fireEvent.click(await screen.findByRole("button", { name: "Send now" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("it was not sent");
     todos.load.mockResolvedValue({ tasks: [{ id: `gmail_mail_thread:${KEY}`, title: finding.title, status: "pending", sourceAgent: "gmail", revision: 1, mailFollowup: finding }] });
@@ -312,12 +328,12 @@ describe("a draft the Overview asked for", () => {
     expect(mail.forgetDrafts).toHaveBeenCalledWith(request.sourceId);
     // The attempt stays on record, so sending the same words again reads the Sent mail first.
     cleanup();
-    mail.reconcileSend.mockResolvedValue({ state: "sent" as never, source: sid("sentmail") } as never);
+    mail.settleSend.mockResolvedValue({ state: "sent" as never, source: sid("sentmail") } as never);
     todos.updateMail.mockResolvedValue({ success: true });
     render(<MailFollowupsScreen mail={mail as never} session={session} account={box.account} connection={box.connection}
       verifiedAddress={box.address} savedTasks={Promise.resolve({ tasks: [] }) as never} draftRequest={request} />);
     fireEvent.click(await screen.findByRole("button", { name: "Send now" }));
-    await waitFor(() => expect(mail.reconcileSend).toHaveBeenCalled());
+    await waitFor(() => expect(mail.settleSend).toHaveBeenCalled());
     expect(mail.sendReply).toHaveBeenCalledTimes(1);
   }, 15000);
 
@@ -926,11 +942,11 @@ describe("files on a reply", () => {
     choose(pdf());
     await screen.findByTestId("attachment-row");
     mail.sendReply.mockRejectedValueOnce(new SendUnconfirmed("We could not confirm this reply went out."));
-    mail.reconcileSend.mockResolvedValueOnce({ state: "sent", source: sid("sentmail") } as never);
+    mail.settleSend.mockResolvedValueOnce({ state: "sent", source: sid("sentmail") } as never);
     fireEvent.click(screen.getByRole("button", { name: "Send now" }));
     await waitFor(() => expect(screen.getByText("Sent.")).toBeVisible());
     expect(mail.sendReply).toHaveBeenCalledTimes(1);
-    expect(mail.reconcileSend.mock.calls[0]![1]).toMatchObject({ body: "Thirty days works for us.", files: [{ name: "Plan.pdf", size: 18 }] });
+    expect(mail.settleSend.mock.calls[0]![1]).toMatchObject({ body: "Thirty days works for us.", files: [{ name: "Plan.pdf", size: 18 }] });
   });
 
   it("keeps the same words with other files apart from a send whose outcome is unknown", async () => {
@@ -939,14 +955,14 @@ describe("files on a reply", () => {
     choose(pdf());
     await screen.findByTestId("attachment-row");
     mail.sendReply.mockRejectedValueOnce(new SendUnconfirmed("lost"));
-    mail.reconcileSend.mockRejectedValue(new Error("unavailable"));
+    mail.settleSend.mockRejectedValue(new Error("unavailable"));
     fireEvent.click(screen.getByRole("button", { name: "Send now" }));
     await screen.findByText(/Check your Sent mail before sending again/);
     fireEvent.click(screen.getByRole("button", { name: "Remove Plan.pdf" }));
-    mail.reconcileSend.mockReset().mockResolvedValue({ state: "not_found" });
+    mail.settleSend.mockReset().mockResolvedValue({ state: "not_sent" });
     fireEvent.click(screen.getByRole("button", { name: "Send now" }));
     await waitFor(() => expect(mail.sendReply).toHaveBeenCalledTimes(2));
-    expect(mail.reconcileSend).not.toHaveBeenCalled();
+    expect(mail.settleSend).not.toHaveBeenCalled();
   });
 });
 

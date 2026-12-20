@@ -8,7 +8,8 @@ borrow one, so it keeps the same hand-off in its own commit log (the log
 * ``pod_action_proposal_v1`` records one prepared change: who it belongs to, what
   kind it is (``calendar``, ``gmail_mailbox``, ``drive``), its payload and its expiry;
 * ``pod_action_proposal_settled_v1`` records each later status: ``executing`` when the
-  owner's confirmation claims it, then ``executed`` or ``failed``.
+  owner's confirmation claims it, then ``executed``, ``failed`` (which includes an
+  outcome nobody can know) or ``expired`` (claimed, then never sent to the provider).
 
 A claim is a compare-and-set against the log head it read, so two confirmations of
 one proposal cannot both run: the second sees ``executing`` and gets nothing. An
@@ -45,7 +46,8 @@ PREFIXES = {
 }
 STATUS_PENDING = "pending"
 STATUS_EXECUTING = "executing"
-TERMINAL = frozenset({"executed", "failed"})
+STATUS_EXPIRED = "expired"
+TERMINAL = frozenset({"executed", "failed", STATUS_EXPIRED})
 DEFAULT_TTL_S = 600
 _ATTEMPTS = 3
 _CHECKPOINT_MAX_BYTES = 8 * 1024 * 1024
@@ -255,6 +257,8 @@ class PodActionProposalStore:
             )
         elif observed == "executed":
             outcome = "sent"
+        elif observed == STATUS_EXPIRED:
+            outcome = "expired"
         else:
             # Executing may have lost its response; failed includes uncertain dispatch.
             outcome = "outcome_unknown"
@@ -515,9 +519,9 @@ class PodActionProposalStore:
         calendar_event_id: str | None = None,
         receipt: dict[str, Any] | None = None,
     ) -> None:
-        """Record ``executed`` or ``failed``. Best effort: a claimed proposal never reruns."""
+        """Record how it ended. Best effort: a claimed proposal never reruns."""
         if status not in TERMINAL:
-            raise ValueError("a proposal settles as executed or failed")
+            raise ValueError("a proposal settles as executed, failed or expired")
         try:
             settlement = self._settled(proposal_id, status)
             if status == "executed" and calendar_event_id:
