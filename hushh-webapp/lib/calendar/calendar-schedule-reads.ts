@@ -164,10 +164,7 @@ export async function readScheduleDay(params: ReadAuth & ScheduleAccountHint & {
   const complete = !params.unsupportedAccountCount && !overLimit && read.every(account => account.status === "complete" && !account.unreadable_calendars.length);
   // One account's free time is the shared free time; several are shared only where every one is free for long enough.
   const openings = complete ? sharedOpenings(read.map(account => account.free_windows), params.durationMinutes) : [];
-  const accounts = read.map(account => ({
-    ...account,
-    free_windows: account.status === "complete" && !account.unreadable_calendars.length ? account.free_windows : [],
-  }));
+  const accounts = complete ? read : read.map(account => ({ ...account, free_windows: [] }));
   return {
     date: params.date, time_zone: params.timeZone, duration_minutes: params.durationMinutes, accounts,
     complete, ...(overLimit ? { over_limit: true, reason_code: "account_cap_exceeded" as const } : {}),
