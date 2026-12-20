@@ -41,6 +41,47 @@ function requestBody(call: number): Record<string, unknown> {
 describe("EmailDeliveryService", () => {
   beforeEach(() => { vi.clearAllMocks(); placement.mockResolvedValue(false); sessionStorage.clear(); });
 
+  it("routes EmailDeliveryService.draft through the owner's private pod in private custody mode", async () => {
+    placement.mockResolvedValue(true);
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          to: ["pat@example.com"],
+          cc: ["priya@example.com"],
+          bcc: [],
+          subject: "Launch update",
+          body: "Hi Pat,\n\nSharing the launch update.",
+          missing_details: [],
+        }),
+        { status: 200 },
+      ),
+    );
+    await expect(
+      EmailDeliveryService.draft({ ...AUTH, instruction: "Email Pat the launch update" }),
+    ).resolves.toEqual({
+      to: "pat@example.com",
+      cc: "priya@example.com",
+      bcc: "",
+      subject: "Launch update",
+      body: "Hi Pat,\n\nSharing the launch update.",
+      missingDetails: [],
+    });
+    expect(ApiService.ownerPodRequest).toHaveBeenCalledWith("gmail/draft", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ instruction: "Email Pat the launch update" }),
+      cache: "no-store",
+    });
+    expect(ApiService.apiFetch).not.toHaveBeenCalled();
+
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(
+      new Response(JSON.stringify({ detail: { code: "DRAFT_INVALID" } }), { status: 502 }),
+    );
+    await expect(
+      EmailDeliveryService.draft({ ...AUTH, instruction: "Email Pat" }),
+    ).rejects.toMatchObject({ code: "DRAFT_INVALID", status: 502 });
+  });
+
   it("refuses source-bound replies in private mode before any proposal can drop the binding", async () => {
     placement.mockResolvedValue(true);
     await expect(EmailDeliveryService.prepare({ ...AUTH, draft: replyDraft(), idempotencyKey: "reply-review" }))

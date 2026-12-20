@@ -42,13 +42,20 @@ describe("native chat admission", () => {
     expect(onWaking).not.toHaveBeenCalled();
   });
 
-  it("says whether the agent can run on the one memory.md", async () => {
+  it("says whether the agent can run on the one memory.md and pending email drafts", async () => {
     const seen = vi.fn();
     ownerPodRequest.mockResolvedValueOnce(capabilities());
     await admitsNativeCloudChat(headers, () => true, undefined, false, false, undefined, undefined, seen);
-    ownerPodRequest.mockResolvedValueOnce(new Response(JSON.stringify({ nativeAdkChatVersion: 1, singleMemoryVersion: 1 })));
+    ownerPodRequest.mockResolvedValueOnce(new Response(JSON.stringify({
+      nativeAdkChatVersion: 1,
+      singleMemoryVersion: 1,
+      pendingEmailDraftVersion: 1,
+    })));
     await admitsNativeCloudChat(headers, () => true, undefined, false, false, undefined, undefined, seen);
-    expect(seen.mock.calls).toEqual([[{ singleMemory: false }], [{ singleMemory: true }]]);
+    expect(seen.mock.calls).toEqual([
+      [{ singleMemory: false, pendingEmailDraft: false }],
+      [{ singleMemory: true, pendingEmailDraft: true }],
+    ]);
   });
 
   it("still reports a start when no agent has answered recently", async () => {

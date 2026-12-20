@@ -3179,6 +3179,7 @@ async def open_gmail_reply_draft(
         "to": source.recipient_email,
         "recipient_display": source.recipient_display,
         "subject": source.subject,
+        "body": draft_body,
         "prefilled": True,
         "message": (
             f"An editable {mode_label} to {source.recipient_display} "
@@ -3329,6 +3330,10 @@ async def open_gmail_forward_draft(
     return {
         "status": "draft_opened",
         "envelope": {"to": recipient, "cc": envelope["cc"], "subject": fwd_subject},
+        "draft": {
+            "instruction": f"Forward: {fwd_subject}",
+            **envelope,
+        },
         "attachments_omitted": list(attachments),
         "message": (
             f"An editable forwarded draft to {recipient} ({fwd_subject}) is open. "
