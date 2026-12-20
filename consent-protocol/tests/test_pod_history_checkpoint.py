@@ -25,6 +25,7 @@ from hushh_mcp.one_adk.tasks_feed_tools import PodCommitLogTasksStore
 from hushh_mcp.services import (
     pod_agent_chat_store,
     pod_fold_checkpoint,
+    pod_gmail_doorbell,
     pod_goals_projection,
     pod_mail_private_state,
     pod_message_feedback,
@@ -100,7 +101,8 @@ class BulkCountingStore(CountingStore):
 
 
 @pytest.fixture(autouse=True)
-def _fresh_process():
+def _fresh_process(monkeypatch):
+    monkeypatch.setenv("HUSSH_ID", HUSHH_ID)
     pod_message_feedback._FEEDBACK_PROJECTIONS.clear()
     pod_goals_projection._checkpoint.cache_clear()
     yield
@@ -779,6 +781,11 @@ async def _slot_history(store: CountingStore, key: str):
         await _unrelated(log)
         await store.delete(key)
         read, expected = _mail_state, {"revision": 1, "sealed": {"ciphertext": "c0"}}
+    elif key == pod_fold_checkpoint.GMAIL_WATCH_KEY:
+        log = _open(store)
+        await _save_watch(log, 7)
+        await _unrelated(log)
+        read, expected = _watch_state, "7"
     else:
         log = _open(store)
         await _chat(log).prepare_turn(
@@ -901,6 +908,48 @@ async def test_a_restart_reads_mail_state_from_only_the_newer_records(tmp_path):
     assert store.record_reads <= 2
 
 
+async def _save_watch(log: PodCommitLog, history: int, account_id: str = "") -> None:
+    await log.append(
+        pod_gmail_doorbell.WATCH_KIND,
+        {
+            "hushh_id": HUSHH_ID,
+            "historyId": str(history),
+            **({"accountId": account_id} if account_id else {}),
+        },
+    )
+
+
+async def _watch_state(log: PodCommitLog, doorbell=None) -> str:
+    doorbell = doorbell or pod_gmail_doorbell.PodGmailDoorbell(log_resolver=lambda: log)
+    point = await doorbell.stored_point()
+    return point["historyId"] if point else ""
+
+
+async def test_each_gmail_hint_reads_only_the_newer_records(tmp_path):
+    # UAT, 2026-12-20: the receipt hint took 328 s (median of 5). One long-lived
+    # doorbell opens a new log on every call, so its own cursor never helped.
+    store = CountingStore(str(tmp_path))
+    log = _open(store)
+    await _save_watch(log, 7)
+    await _save_watch(log, 8, "second-mailbox")
+    await _unrelated(log)
+    doorbell = pod_gmail_doorbell.PodGmailDoorbell(log_resolver=lambda: _open(store))
+    store.reset()
+    assert (await doorbell.stored_point())["historyId"] == "7"
+    assert store.record_reads > 50  # no checkpoint yet: one full verified read
+
+    store.reset()
+    assert (await doorbell.stored_point())["historyId"] == "7"
+    assert (await doorbell.stored_point(account_id="second-mailbox"))["historyId"] == "8"
+    assert store.record_reads == 0
+
+    await _save_watch(log, 9)  # a newer mark wins, and the other mailbox stays
+    store.reset()
+    assert (await doorbell.stored_point())["historyId"] == "9"
+    assert (await doorbell.stored_point(account_id="second-mailbox"))["historyId"] == "8"
+    assert store.record_reads <= 4
+
+
 SLOTS = [
     pod_fold_checkpoint.TASKS_KEY,
     pod_fold_checkpoint.SPECIALIST_CHAT_KEY,
@@ -908,6 +957,7 @@ SLOTS = [
     pod_fold_checkpoint.SCHEDULES_KEY,
     pod_fold_checkpoint.GOALS_KEY,
     pod_fold_checkpoint.MAIL_STATE_KEY,
+    pod_fold_checkpoint.GMAIL_WATCH_KEY,
 ]
 
 
@@ -1097,6 +1147,7 @@ async def test_unusable_reader_checkpoint_falls_back_to_the_log(tmp_path, monkey
             pod_pkm_store,
             pod_goals_projection,
             pod_mail_private_state,
+            pod_gmail_doorbell,
         ):
             monkeypatch.setattr(module, "_CHECKPOINT_MAX_BYTES", 16)
         monkeypatch.setattr(pod_scheduled_journal, "MAX_CHECKPOINT_BYTES", 16)
