@@ -283,7 +283,7 @@ class PodGmailConnection(GmailReceiptsService):
             raise GmailMetadataError("permission_denied")
         await store.ensure_loaded()
         if self._local_selection is not None:
-            self._credential()
+            await store.read_login(self._credential)
         elif self._account_id and self._account_id != "default" and _hosted_ace_brokered_gmail():
             try:
                 async with asyncio.timeout(_BROKER_TIMEOUT_S):
@@ -303,7 +303,7 @@ class PodGmailConnection(GmailReceiptsService):
                 self._account_id if self._account_id and self._account_id != "default" else ""
             )
             if not effective_account_id:
-                held_cred = self._credential()
+                held_cred = await store.read_login(self._credential)
                 if held_cred is not None and held_cred.account_id:
                     effective_account_id = held_cred.account_id
             if effective_account_id:
@@ -321,7 +321,7 @@ class PodGmailConnection(GmailReceiptsService):
         if not self._email:
             # Google supplied this address with the selected account's OAuth grant.
             # Older grants without an address still resolve it from Gmail.
-            held = self._credential()
+            held = await store.read_login(self._credential)
             self._email = held.account_email if held else ""
         if not self._email:
             try:
@@ -330,7 +330,7 @@ class PodGmailConnection(GmailReceiptsService):
             except TimeoutError:
                 raise GmailMetadataError("retryable") from None
             self._email = _clean_text(profile.get("emailAddress")).lower()
-        row = self._fetch_connection_row(user_id=user_id)
+        row = await store.read_login(self._fetch_connection_row, user_id=user_id)
         if row is None:
             raise GmailMetadataError("connect_required")
         return token, row
@@ -364,7 +364,7 @@ class PodGmailConnection(GmailReceiptsService):
         self, *, user_id: str, expected_sender: dict[str, Any] | None = None
     ) -> str:
         """Mint a compose-capable (``manage``) Gmail token even when ``gmail.readonly`` is also held."""
-        row = self._fetch_connection_row(user_id=user_id)
+        row = await store.read_login(self._fetch_connection_row, user_id=user_id)
         if not row or self._derive_connection_state(row) != "connected":
             raise GmailApiError("Connect Gmail first", status_code=409, code="GMAIL_NOT_CONNECTED")
         if _COMPOSE not in self._granted_scopes(row):
@@ -414,8 +414,10 @@ class PodGmailConnection(GmailReceiptsService):
 
     async def get_status(self, *, user_id: str) -> dict[str, Any]:
         await store.ensure_loaded()
-        row = self._fetch_connection_row(user_id=user_id)
-        payload = self._serialize_status_payload(user_id=user_id, row=row, latest_run=None)
+        row = await store.read_login(self._fetch_connection_row, user_id=user_id)
+        payload = await store.read_login(
+            self._serialize_status_payload, user_id=user_id, row=row, latest_run=None
+        )
         payload["receipt_history_available"] = False
         payload["receipt_sync_available"] = False
         payload["private_agent_required"] = True
@@ -431,7 +433,7 @@ class PodGmailConnection(GmailReceiptsService):
         )
 
     async def get_modify_access_token(self, *, user_id: str, expected_google_sub: str) -> str:
-        row = self._fetch_connection_row(user_id=user_id)
+        row = await store.read_login(self._fetch_connection_row, user_id=user_id)
         if not row or self._derive_connection_state(row) != "connected":
             raise GmailApiError("Connect Gmail first", status_code=409, code="GMAIL_NOT_CONNECTED")
         if not expected_google_sub or row.get("google_sub") != expected_google_sub:
@@ -494,7 +496,8 @@ class PodLocalEmailReadPort(PodEmailReadPort):
         try:
             status = await self._connection.preflight_mail_read_status(user_id=user_id)
             if status == "connect_required" and not self._connection._account_id:
-                extra = [a for a in _brokered_gmail_accounts() if a.get("account_id") != "default"]
+                brokered = await store.read_login(_brokered_gmail_accounts)
+                extra = [a for a in brokered if a.get("account_id") != "default"]
                 if extra:
                     self._connection = PodGmailConnection(
                         self._owner, account_id=str(extra[0]["account_id"])
@@ -528,7 +531,7 @@ class PodLocalEmailReadPort(PodEmailReadPort):
             self.require_owner_session()
             await require_access()
             await store.ensure_loaded()
-            current = _held()
+            current = await store.read_login(_held)
             if bound_ref[0] is None and current is not None and not expect_account:
                 bound_ref[0] = current.credential_id
             if bound_ref[0] and (current is None or current.credential_id != bound_ref[0]):
@@ -573,10 +576,10 @@ class PodLocalEmailReadPort(PodEmailReadPort):
 
         query = EmailReadOptions.model_validate(options)
         try:
-            context, bound = self._context()
+            context, bound = await store.read_login(self._context)
 
             async def still_bound() -> None:
-                held = _held(self._connection._account_id)
+                held = await store.read_login(_held, self._connection._account_id)
                 if held is None or held.status != store.STATUS_CONNECTED:
                     raise GmailMetadataError("connection_changed")
                 if held.credential_id != bound:
@@ -594,7 +597,7 @@ class PodLocalEmailReadPort(PodEmailReadPort):
                 active_slot = self._connection._account_id or "default"
                 extras = [
                     a
-                    for a in _brokered_gmail_accounts()
+                    for a in await store.read_login(_brokered_gmail_accounts)
                     if str(a.get("account_id") or "") not in {"", active_slot}
                 ]
                 if extras:
@@ -609,7 +612,7 @@ class PodLocalEmailReadPort(PodEmailReadPort):
                         extra_id = str(extra_acct["account_id"])
                         extra_email = str(extra_acct.get("google_email") or "").strip()
                         extra_conn = PodGmailConnection(self._owner, account_id=extra_id)
-                        extra_cred = _held(extra_id)
+                        extra_cred = await store.read_login(_held, extra_id)
                         if extra_cred is None or extra_cred.status != store.STATUS_CONNECTED:
                             return extra_email, None
                         extra_cred_id = extra_cred.credential_id
@@ -624,7 +627,7 @@ class PodLocalEmailReadPort(PodEmailReadPort):
                         async def extra_bound(
                             cid: str = extra_cred_id, aid: str = extra_id
                         ) -> None:
-                            cur = _held(aid)
+                            cur = await store.read_login(_held, aid)
                             if (
                                 cur is None
                                 or cur.status != store.STATUS_CONNECTED
@@ -724,13 +727,19 @@ async def calendar_mail_source(
 ) -> tuple[dict[str, Any], str]:
     async def authorized() -> None:
         await require_access()
-        if not current_calendar_mail_grant(owner_id, credential_id, account):
+        if not await store.read_login(
+            current_calendar_mail_grant, owner_id, credential_id, account
+        ):
             raise GmailMetadataError("connection_changed")
 
     await authorized()
     port = PodLocalEmailReadPort(owner_id, owner_session=True)
-    reader = port.metadata_reader(
-        gmail=port, user_id=owner_id, require_access=authorized, expect_account=account
+    reader = await store.read_login(
+        port.metadata_reader,
+        gmail=port,
+        user_id=owner_id,
+        require_access=authorized,
+        expect_account=account,
     )
     message = await reader.reply_source(message_id)
     await authorized()

@@ -195,7 +195,9 @@ class PodGoogleTokenSource:
         slot = credential_key(service, account_id)
         lock = self._locks.setdefault(slot, asyncio.Lock())
         async with lock:
-            credential = self._held(service, account_id, local_only=local_only)
+            credential = await store.read_login(
+                self._held, service, account_id, local_only=local_only
+            )
             scopes = required_scopes(service, level, credential.granted_scopes)
             cached = self._cache.get((slot, scopes))
             now = self._clock()
@@ -215,7 +217,9 @@ class PodGoogleTokenSource:
         async with self._locks.setdefault(
             credential_key(service, credential.account_id), asyncio.Lock()
         ):
-            current = store.active_connector_credential(service, account_id=credential.account_id)
+            current = await store.read_login(
+                store.active_connector_credential, service, account_id=credential.account_id
+            )
             if (
                 current is None
                 or current.status != store.STATUS_CONNECTED
@@ -229,8 +233,8 @@ class PodGoogleTokenSource:
                 await self._refresh(credential, service, scopes, self._clock(), post=post)
             except ConnectorTokenError as exc:
                 if exc.code == NEEDS_REAUTH:
-                    current = store.active_connector_credential(
-                        service, account_id=credential.account_id
+                    current = await store.read_login(
+                        store.active_connector_credential, service, account_id=credential.account_id
                     )
                     if (
                         current is not None
@@ -304,7 +308,7 @@ class PodGoogleTokenSource:
                 raise ConnectorTokenError(CREDENTIALS_UNAVAILABLE)
             logger.info("pod_connector_tokens.rotated connector=%s", service)
             generation += 1
-        current = self._held(service, credential.account_id)
+        current = await store.read_login(self._held, service, credential.account_id)
         if current.credential_id != credential.credential_id or current.generation != generation:
             # The response belongs to a disconnected/replaced generation. Neither
             # its access token nor its rotation may escape into the new login.

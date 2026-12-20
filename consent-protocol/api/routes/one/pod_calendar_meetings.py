@@ -35,6 +35,7 @@ from api.routes.one.pod_todo_sources import _admit, _door, _key, _refuse
 from api.utils.private_no_store import PrivateNoStoreRoute
 from hushh_mcp.one_feature_settings import one_private_meeting_files_enabled
 from hushh_mcp.services.calendar_read_runtime import read_cache_active, read_cache_scope
+from hushh_mcp.services.pod_connector_credentials import read_login
 
 router = APIRouter(
     prefix="/api/one/pod",
@@ -119,7 +120,7 @@ async def _find(
     schedule: Any, calendar: Any, owner: str, ref: str, date: str, zone: str
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The provider event a keyed digest names, found by re-reading its civil day."""
-    held = calendar.connections.require_current()
+    held = await read_login(calendar.connections.require_current)
     result = await schedule.today(user_id=owner, date=date, time_zone=zone)
     events = result.get("events")
     if not isinstance(events, list):
@@ -185,7 +186,7 @@ async def _read_calendar_insights_now(
         from hushh_mcp.services.pod_connector_credentials import ensure_loaded
 
         await ensure_loaded()
-        held = calendar.connections.require_current()
+        held = await read_login(calendar.connections.require_current)
         binding = await schedule._read_binding(owner)
         if read.mode in {"activity", "archive"}:
             from hushh_mcp.services.calendar_insights_activity import activity_event, read_activity
@@ -219,7 +220,7 @@ async def _read_calendar_insights_now(
             raise _refuse(422, "CALENDAR_WINDOW_INVALID")
         await _admit(door)
         await calendar._check_read_binding(owner, binding)
-        calendar.connections.require_current()
+        await read_login(calendar.connections.require_current)
         return {**response, "account_id": read.account_id}
     except HTTPException:
         raise
@@ -267,7 +268,7 @@ async def run_meeting_library(read: MeetingLibraryRead, **door: Any) -> dict[str
     owner = await _admit(door)
     calendar, _, resolver, account = _artifacts(read.account_id)
     try:
-        held = calendar.connections.require_current()
+        held = await read_login(calendar.connections.require_current)
         library = await resolver.insights.library(
             user_id=owner,
             date=read.date,
@@ -277,7 +278,7 @@ async def run_meeting_library(read: MeetingLibraryRead, **door: Any) -> dict[str
             kind="all",
         )
         await _admit(door)
-        calendar.connections.require_current()
+        await read_login(calendar.connections.require_current)
         rows = []
         for row in library.get("meetings") or []:
             if not isinstance(row, dict) or not isinstance(row.get("calendar_id"), str):
@@ -334,7 +335,7 @@ async def run_meeting_files(read: MeetingFilesRead, **door: Any) -> dict[str, An
             content=False,
         )
         await _admit(door)
-        calendar.connections.require_current()
+        await read_login(calendar.connections.require_current)
         return {"event": {"id": shaped["id"]}, **_files(detail, account)}
     except HTTPException:
         raise
@@ -358,7 +359,7 @@ async def run_meeting_file_link(read: MeetingFileLink, **door: Any) -> dict[str,
             content=False,
         )
         await _admit(door)
-        calendar.connections.require_current()
+        await read_login(calendar.connections.require_current)
         file = next(
             (
                 a
@@ -410,7 +411,7 @@ async def run_meeting_workspace(read: MeetingWorkspaceRead, **door: Any) -> dict
             include_text=False,
         )
         await _admit(door)
-        calendar.connections.require_current()
+        await read_login(calendar.connections.require_current)
         workspace: dict[str, Any] = result
         return workspace
     except HTTPException:
@@ -462,7 +463,7 @@ async def run_schedule_brief(facts: Any, **door: Any) -> dict[str, Any]:
         except BriefUnavailable:
             raise _refuse(503, "CALENDAR_BRIEF_UNAVAILABLE") from None
         await _admit(door)
-        calendar.connections.require_current()
+        await read_login(calendar.connections.require_current)
         brief: dict[str, Any] = result
         return brief
     except HTTPException:
