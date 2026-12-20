@@ -811,8 +811,13 @@ async def conversations(
     # Old clients could stamp multiple rows as Main. Keep all readable,
     # without choosing one by recency or changing any sealed record.
     conflict = sum(main_chat_role(item) is True for item in response.sessions) > 1
+    focused_count = sum(
+        1 for item in response.sessions if not (not conflict and main_chat_role(item) is True)
+    )
     return {
         "user_id": owner.owner,
+        "total_count": len(response.sessions),
+        "focused_count": focused_count,
         "conversations": [
             {
                 "id": session.id,

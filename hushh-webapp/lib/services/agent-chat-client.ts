@@ -4723,18 +4723,46 @@ export async function searchAgentChatHistory(input: {
   return page;
 }
 
+export type AgentChatConversationCountMeta = {
+  totalCount: number;
+  focusedCount: number;
+};
+
+export type AgentChatConversationList = AgentChatConversation[] & {
+  _countMeta?: AgentChatConversationCountMeta;
+};
+
 export async function listAgentChatConversations(input: {
   userId: string;
   vaultOwnerToken: string;
   vaultKey: string;
   limit?: number;
-}): Promise<AgentChatConversation[]> {
+}): Promise<AgentChatConversationList> {
   const response = await sendWithChatKey(() => ApiService.listAgentChatConversations(input));
   if (!response.ok) {
     throw new Error(await readError(response));
   }
-  const payload = (await response.json()) as { conversations?: AgentChatConversation[] };
-  return Array.isArray(payload.conversations) ? payload.conversations : [];
+  const payload = (await response.json()) as {
+    conversations?: AgentChatConversation[];
+    total_count?: number;
+    focused_count?: number;
+  };
+  const rows: AgentChatConversationList = Array.isArray(payload.conversations)
+    ? payload.conversations
+    : [];
+  if (
+    typeof payload.focused_count === "number" &&
+    Number.isFinite(payload.focused_count)
+  ) {
+    rows._countMeta = {
+      totalCount:
+        typeof payload.total_count === "number" && Number.isFinite(payload.total_count)
+          ? payload.total_count
+          : Math.max(rows.length, payload.focused_count),
+      focusedCount: Math.max(0, Math.trunc(payload.focused_count)),
+    };
+  }
+  return rows;
 }
 
 export type AgentChatHistoryPageMeta = {

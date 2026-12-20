@@ -833,4 +833,43 @@ describe("Puppy chats sidebar visual parity", () => {
     expect(onClearMainChat).toHaveBeenCalledWith("conv_main");
     expect(onDelete).not.toHaveBeenCalled();
   });
+
+  it("displays totalFocusedCount beyond a capped 19-row focused page in the mobile Chats badge", () => {
+    const nineteenFocused = Array.from({ length: 19 }, (_, idx) => ({
+      id: `conv_${idx + 1}`,
+      title: `Chat ${idx + 1}`,
+      is_main_chat: false,
+      status: "active",
+      message_count: 2,
+      updated_at: new Date().toISOString(),
+    }));
+    render(
+      <AgentHistorySidebar
+        conversations={[
+          {
+            id: "conv_main",
+            title: "One",
+            is_main_chat: true,
+            status: "active",
+            message_count: 4,
+            updated_at: new Date().toISOString(),
+          },
+          ...nineteenFocused,
+        ]}
+        totalFocusedCount={20}
+        activeConversationId="conv_main"
+        pinnedOneConversationId="conv_main"
+        oneStreamActive
+        mode="mobile"
+        surface="one"
+        onSelectOneStream={vi.fn()}
+        onCreateNew={vi.fn()}
+        onSelectConversation={vi.fn()}
+        onRenameConversation={vi.fn()}
+        onDeleteConversation={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId("agent-history-chat-count")).toHaveTextContent("20");
+  });
 });
