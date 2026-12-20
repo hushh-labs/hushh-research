@@ -53,6 +53,8 @@ class SessionRows:
     data: list[dict[str, Any]]
     # References to the exact admitted ciphertext snapshot, never persisted.
     chat_snapshot: dict[tuple[str, str], dict] | None = field(default=None, repr=False)
+    # Every live conversation, when ``data`` holds only the newest of them.
+    total: int | None = None
 
 
 class PodAdkSessionProjection:
@@ -321,7 +323,7 @@ class PodAdkSessionRepository:
             if owner_app == app and not value.get("deleted")
         ]
         rows.sort(key=lambda row: row["_sequence"], reverse=True)
-        return SessionRows(rows[:100], entries)
+        return SessionRows(rows[:100], entries, total=len(rows))
 
     async def scan_page(
         self, *, app: str, user: str, chat_marker: str, after_session_id: str, limit: int
