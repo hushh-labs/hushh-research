@@ -4276,6 +4276,23 @@ export class ApiService {
     );
   }
 
+  static async clearMainAgentChatConversation(data: {
+    conversationId: string;
+    vaultOwnerToken: string;
+    vaultKey: string;
+  }): Promise<Response> {
+    return ApiService.agentChatRequest(
+      `/api/one/agent-chat/conversations/${encodeURIComponent(data.conversationId)}/clear`,
+      {
+        method: "POST",
+        headers: {
+          ...(await oneChatKeyHeaders(data.vaultKey)),
+          Authorization: `Bearer ${data.vaultOwnerToken}`,
+        },
+      },
+    );
+  }
+
   static async provisionPersonalAgent(input: {
     vaultOwnerToken: string;
     signal?: AbortSignal;

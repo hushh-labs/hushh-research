@@ -206,9 +206,9 @@ export function AnswerRequestReview({
             ) : null}
           </div>
 
-          <HelperText as="p">{runtime ? `One will use ${answerProcessorLabel(runtime)} to prepare this answer from the approved memory.` : processorFailed === processorKey ? "Could not verify the connected model. Update your agent or try again." : "Checking the connected model…"}</HelperText>
           {matched ? (
             <>
+              <HelperText as="p">{runtime ? `One will use ${answerProcessorLabel(runtime)} to prepare this answer from the approved memory.` : processorFailed === processorKey ? "Could not verify the connected model. Update your agent or try again." : "Checking the connected model…"}</HelperText>
               {!coverage ? <HelperText as="p" role="status">Checking what is recorded in your memory…</HelperText> : (
                 <div role="status" className="space-y-1">
                   {coverage.available.length > 0 && <HelperText as="p">Available for this answer: {coverage.available.map(scope => scopeLabel(scope, request.proposedScopes)).join(", ")}</HelperText>}
