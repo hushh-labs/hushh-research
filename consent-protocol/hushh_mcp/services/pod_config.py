@@ -55,6 +55,8 @@ class PodConfig:
     background_prep_contacts: bool = True
     background_prep_mcp: bool = True
     background_daily_wake_cap: int = 24
+    # The owner's text model from the served catalog. Empty follows the deployment default.
+    text_model: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -103,6 +105,14 @@ def _coerce(name: str, value: Any) -> Any:
         if isinstance(value, bool):
             return value
         raise PodConfigError(f"{name} must be true or false")
+    if name == "text_model":
+        from hushh_mcp.runtime_providers.model_catalog import (  # noqa: PLC0415
+            is_selectable_text_model,
+        )
+
+        if value == "" or (isinstance(value, str) and is_selectable_text_model(value)):
+            return value.strip()
+        raise PodConfigError("text_model is not one of the offered models")
     if isinstance(default, int):
         if isinstance(value, bool) or not isinstance(value, int):
             raise PodConfigError(f"{name} must be an integer")

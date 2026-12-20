@@ -35,7 +35,7 @@ def selection_model(provider: str, model: Optional[str], *, gemini_default: str)
 
     Every door that runs a sealed selection (turns, Browser, the live check, scheduled
     work) resolves its model here, so a retired Gemini id stored in an older selection
-    is normalized to the current default profile in this one place.
+    is normalized to the lane default in this one place.
     """
     if model:
         if provider == "gemini":

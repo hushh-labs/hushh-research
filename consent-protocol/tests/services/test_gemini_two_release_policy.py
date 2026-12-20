@@ -77,9 +77,8 @@ def test_contract_names_exactly_two_consecutive_releases_newest_first() -> None:
 
 
 def test_catalog_offers_only_supported_releases() -> None:
-    # Owner decision 2026-11-14: the catalog offers Gemini 4 Hydrogen alone (no picker);
-    # the provider layer still supports both releases for explicit pins.
-    assert model_catalog.FLEET_TEXT_MODEL_CHOICES == ("gemini-4-hydrogen",)
+    # Owner decision 2026-12-20: the catalog offers both supported releases.
+    assert model_catalog.FLEET_TEXT_MODEL_CHOICES == ("gemini-helium", "gemini-4-hydrogen")
     assert set(model_catalog.FLEET_TEXT_MODEL_CHOICES) <= set(SUPPORTED)
     for model_id in model_catalog.FLEET_TEXT_MODEL_CHOICES:
         assert model_catalog.is_selectable_text_model(model_id), model_id

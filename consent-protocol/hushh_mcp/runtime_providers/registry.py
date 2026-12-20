@@ -52,9 +52,8 @@ class ModelEntry:
 # OpenAI's realtime API base. Grok speaks the OpenAI wire format on its own host.
 OPENAI_REALTIME_PROVIDERS: tuple[ProviderId, ...] = ("gemini", "openai")
 
-# Gemini 4 Hydrogen is measured on the global Vertex endpoint. Gemini Helium
-# (owner decision 2026-12-18, replacing the 3.8 Flash slot) is admitted on global
-# only; its live measurement is pending the Dev/UAT A/B run.
+# Gemini 4 Hydrogen and Gemini Helium (owner decision 2026-12-18, replacing the 3.8
+# Flash slot) are measured on the global Vertex endpoint, Helium on hushh-pda-dev only.
 _MEASURED_VERTEX_LOCATIONS: dict[str, tuple[str, ...]] = {
     "gemini-4-hydrogen": ("global",),
     "gemini-helium": ("global",),

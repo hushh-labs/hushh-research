@@ -3,8 +3,9 @@
 Owner decision 2026-11-14 rolled support to Gemini 4 Hydrogen, with
 gemini-4-hydrogen as the fleet default across home Vertex projects on global.
 Owner decision 2026-12-18 replaces the second slot (formerly 3.8 Flash) with
-Gemini Helium on global; Hydrogen stays the default. Helium shares this adapter
-policy by owner decision; its sampling and thinking fields are not yet measured.
+Gemini Helium on global. Measured on hushh-pda-dev 2026-12-20: Helium accepts the same
+thinking levels and temperature field as Hydrogen, so both share this adapter policy.
+Each lane's default is its managed profile's text_model, not this module.
 The existing MINIMAL-to-LOW policy remains a fleet normalization rule; None
 engages the provider's dynamic auto-thinking default, and authored LOW, MEDIUM,
 and HIGH levels pass through. The adapter keeps sampling policy centralized.
@@ -19,7 +20,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-# Default first, then the second slot. Exactly two ids; the policy test enforces it.
+# Exactly two ids; the policy test enforces it. The lane profile names the default.
 SUPPORTED_GEMINI_TEXT_MODELS: tuple[str, ...] = ("gemini-4-hydrogen", "gemini-helium")
 
 _SUPPORTED_MODEL_NAMES = frozenset(
@@ -46,26 +47,21 @@ def is_supported_gemini_text_model(model: str | None) -> bool:
     return _normalize_model(model) in _SUPPORTED_MODEL_NAMES
 
 
-# Retired text ids a stored owner configuration may still name, mapped to the current
-# default profile. A retired id maps to the default, never to the newer second slot:
-# gemini-helium is unbenchmarked and must not reach people through normalization.
-RETIRED_GEMINI_TEXT_MODEL_ALIASES: dict[str, str] = {
-    "gemini-3.8-flash": "gemini-4-hydrogen",
-}
+# Retired text ids a stored owner configuration may still name. Each runs on the lane's
+# own default, so a lane still on Hydrogen never moves to Helium through an old setting.
+RETIRED_GEMINI_TEXT_MODELS: frozenset[str] = frozenset({"gemini-3.8-flash"})
 _NORMALIZATIONS_LOGGED: set[tuple[str, str]] = set()
 _NORMALIZATIONS_LOCK = threading.Lock()
 
 
 def normalize_retired_text_model(model: str) -> str:
-    """Map a retired Gemini text id (bare or ``models/``) to the default; else unchanged.
+    """Map a retired Gemini text id (bare or ``models/``) to the lane default; else unchanged.
 
     Logged once per process for each retired id, with only the old and new model ids.
     """
-    replacement = RETIRED_GEMINI_TEXT_MODEL_ALIASES.get(
-        _normalize_model(model).removeprefix("models/")
-    )
-    if replacement is None:
+    if _normalize_model(model).removeprefix("models/") not in RETIRED_GEMINI_TEXT_MODELS:
         return model
+    replacement = resolve_fleet_model_name("")
     key = (_normalize_model(model), replacement)
     with _NORMALIZATIONS_LOCK:
         first = key not in _NORMALIZATIONS_LOGGED
