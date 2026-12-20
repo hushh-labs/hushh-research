@@ -175,13 +175,24 @@ class CalendarMeetingArtifacts:
             )
         ):
             # CASA-safe reuse: when Calendar holds Calendar-only scopes, reuse the user's
-            # already-consented Google Drive connector token (same Google subject) instead of
-            # adding Drive/Meet scopes to Calendar OAuth.
+            # already-consented Google Drive connector token (same Google subject, distinct grant)
+            # instead of adding Drive/Meet scopes to Calendar OAuth.
+            required_drive_scopes = (
+                metadata_scopes
+                if approved
+                else {
+                    "https://www.googleapis.com/auth/drive.readonly",
+                    "https://www.googleapis.com/auth/drive",
+                    CALENDAR_MEET_DRIVE_READ_SCOPE,
+                }
+            )
             drive_token, drive_scopes = await self._connected_drive_connector_token(
                 user_id=user_id, grant=grant, force_refresh=force_refresh
             )
-            if drive_token and drive_scopes.intersection(
-                metadata_scopes | {CALENDAR_MEET_DRIVE_READ_SCOPE}
+            if (
+                drive_token
+                and drive_token != token
+                and drive_scopes.intersection(required_drive_scopes)
             ):
                 return (drive_token, drive_scopes) if with_scopes else drive_token
             raise ArtifactUnavailable("permission_required")
