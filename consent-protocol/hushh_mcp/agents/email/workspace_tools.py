@@ -13,13 +13,17 @@ All write operations obey two-layer safety:
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from google.adk.tools.tool_context import ToolContext
 
-from hushh_mcp.services.gmail_delivery_service import get_gmail_delivery_service
+from hushh_mcp.services.gmail_delivery_service import (
+    GmailDeliveryError,
+    get_gmail_delivery_service,
+)
 from hushh_mcp.services.gmail_labels_drafts_settings_service import (
     GMAIL_LABEL_COLORS,
     get_gmail_labels_drafts_settings_service,
@@ -31,7 +35,9 @@ logger = logging.getLogger(__name__)
 _STATE_TIMEZONE = "hussh:timezone"
 _STATE_DRAFT_OFFER = "hussh:mail_draft_offer"
 _STATE_SCHEDULED_OFFER = "hussh:mail_scheduled_offer"
+_STATE_PREPARED_DRAFT_PROPOSALS = "hussh:mail_prepared_draft_proposals"
 _STATE_PENDING_DIRECTIVE = "hussh:pending_directive:gmail_mailbox"
+_PROPOSAL_ID_RE = re.compile(r"^gmod_[A-Za-z0-9_-]{16,64}$")
 
 
 async def _owner_id(tool_context: ToolContext) -> str | None:
@@ -239,6 +245,69 @@ async def gmail_manage_labels(
         }
 
 
+async def _attach_prepared_draft_proposal(
+    *,
+    tool_context: ToolContext,
+    user_id: str,
+    draft_result: dict[str, Any],
+    to: str,
+    subject: str,
+    body: str,
+    cc: str = "",
+    bcc: str = "",
+    thread_id: str = "",
+) -> dict[str, Any]:
+    from hushh_mcp.services.pod_gmail_mailbox import pod_mailbox_actions  # noqa: PLC0415
+
+    pod_actions = pod_mailbox_actions()
+    if pod_actions is None:
+        return draft_result
+    draft_id = str(draft_result.get("draft_id") or "").strip()
+    try:
+        proposal = await pod_actions.propose_prepared_draft(
+            user_id=user_id,
+            draft_payload={
+                "to": to,
+                "cc": cc,
+                "bcc": bcc,
+                "subject": subject,
+                "body": body,
+            },
+            draft_id=draft_id,
+            thread_id=thread_id,
+        )
+    except GmailDeliveryError:
+        logger.info("one_adk.prepared_draft_proposal_skipped reason=invalid_envelope")
+        return draft_result
+    pid = str(proposal.get("proposal_id") or "").strip()
+    digest = str(proposal.get("envelope_sha256") or "").strip()
+    if not pid:
+        return draft_result
+    existing = tool_context.state.get(_STATE_PREPARED_DRAFT_PROPOSALS)
+    updated_map = (
+        {
+            k: v
+            for k, v in existing.items()
+            if not (draft_id and isinstance(v, dict) and v.get("draft_id") == draft_id)
+        }
+        if isinstance(existing, dict)
+        else {}
+    )
+    updated_map[pid] = {
+        "proposal_id": pid,
+        "draft_id": draft_id,
+        "envelope_sha256": digest,
+    }
+    tool_context.state[_STATE_PREPARED_DRAFT_PROPOSALS] = updated_map
+    return {
+        **draft_result,
+        "draft_only": True,
+        "sent": False,
+        "proposal_id": pid,
+        "envelope_sha256": digest,
+    }
+
+
 async def gmail_manage_drafts(
     tool_context: ToolContext,
     action: str = "list",
@@ -248,20 +317,24 @@ async def gmail_manage_drafts(
     body: str = "",
     cc: str = "",
     bcc: str = "",
+    thread_id: str = "",
+    proposal_id: str = "",
     limit: int = 15,
     confirmed: bool = False,
 ) -> dict[str, Any]:
-    """List, read, create, update, or delete Gmail drafts, and view/cancel scheduled sends.
+    """List, read, create, update, send_prepared, or delete Gmail drafts, and view/cancel scheduled sends.
 
     Args:
         action: One of ``"list"``, ``"get"``, ``"create"``, ``"update"``,
-            ``"delete"``, ``"list_scheduled"``, or ``"cancel_scheduled"``.
+            ``"delete"``, ``"send_prepared"``, ``"list_scheduled"``, or ``"cancel_scheduled"``.
         ordinal: 1-based position from the latest draft or scheduled-send list.
         to: Recipient email(s) for ``create`` / ``update``.
         subject: Email subject for ``create`` / ``update``.
         body: Email body for ``create`` / ``update``.
         cc: Optional Cc recipients.
         bcc: Optional Bcc recipients.
+        thread_id: Optional Gmail thread ID for threading a reply draft on ``create`` / ``update``.
+        proposal_id: Server-minted ``gmod_...`` prepared-draft proposal ID for ``send_prepared``.
         limit: Max drafts/scheduled sends to list (1 to 25).
         confirmed: Set ``True`` ONLY after the person explicitly confirms
             ``delete`` or ``cancel_scheduled``.
@@ -271,10 +344,12 @@ async def gmail_manage_drafts(
         "list",
         "get",
         "list_scheduled",
+        "create",
+        "update",
     }:
         return {
             "status": "blocked",
-            "message": "Scheduled runs can return unsent text. Open Chat to change Gmail drafts.",
+            "message": "Scheduled runs can save unsent drafts only. Open Chat to send or delete Gmail drafts.",
         }
     user_id = await _owner_id(tool_context)
     if user_id is None:
@@ -320,25 +395,165 @@ async def gmail_manage_drafts(
                 return await svc.delete_draft(user_id=user_id, draft_id=draft_id)
             # update
             existing = await svc.get_draft(user_id=user_id, draft_id=draft_id)
-            return await svc.update_draft(
+            effective_to = to or existing.get("to", "")
+            effective_subject = subject or existing.get("subject", "")
+            effective_body = body if body != "" else existing.get("body", "")
+            effective_cc = cc or existing.get("cc", "")
+            effective_bcc = bcc or existing.get("bcc", "")
+            effective_thread_id = str(thread_id or existing.get("thread_id") or "").strip()
+            res = await svc.update_draft(
                 user_id=user_id,
                 draft_id=draft_id,
-                to=to or existing.get("to", ""),
-                subject=subject or existing.get("subject", ""),
-                body=body if body != "" else existing.get("body", ""),
-                cc=cc or existing.get("cc", ""),
-                bcc=bcc or existing.get("bcc", ""),
+                to=effective_to,
+                subject=effective_subject,
+                body=effective_body,
+                cc=effective_cc,
+                bcc=effective_bcc,
+                thread_id=effective_thread_id,
             )
+            if isinstance(res, dict):
+                res.setdefault("draft_only", True)
+                res.setdefault("sent", False)
+                if str(effective_to).strip() and (
+                    str(effective_subject).strip() or str(effective_body).strip()
+                ):
+                    res = await _attach_prepared_draft_proposal(
+                        tool_context=tool_context,
+                        user_id=user_id,
+                        draft_result=res,
+                        to=str(effective_to).strip(),
+                        subject=str(effective_subject).strip(),
+                        body=str(effective_body),
+                        cc=str(effective_cc),
+                        bcc=str(effective_bcc),
+                        thread_id=str(res.get("thread_id") or effective_thread_id or "").strip(),
+                    )
+            return res
 
         if act == "create":
-            return await svc.create_draft(
+            res = await svc.create_draft(
                 user_id=user_id,
                 to=to,
                 subject=subject,
                 body=body,
                 cc=cc,
                 bcc=bcc,
+                thread_id=thread_id,
             )
+            if isinstance(res, dict):
+                res.setdefault("draft_only", True)
+                res.setdefault("sent", False)
+                effective_to = str(to or "").strip()
+                effective_subject = str(subject or "").strip()
+                effective_body = str(body or "")
+                if effective_to and (effective_subject or effective_body.strip()):
+                    res = await _attach_prepared_draft_proposal(
+                        tool_context=tool_context,
+                        user_id=user_id,
+                        draft_result=res,
+                        to=effective_to,
+                        subject=effective_subject,
+                        body=effective_body,
+                        cc=cc,
+                        bcc=bcc,
+                        thread_id=str(res.get("thread_id") or thread_id or "").strip(),
+                    )
+            return res
+
+        if act == "send_prepared":
+            from hushh_mcp.one_adk.external_read_boundary import (  # noqa: PLC0415
+                untrusted_external_read_active,
+            )
+            from hushh_mcp.services.pod_gmail_mailbox import pod_mailbox_actions  # noqa: PLC0415
+
+            if untrusted_external_read_active(tool_context):
+                return {
+                    "status": "confirmation_required",
+                    "message": (
+                        "Email content was read in this turn, so I cannot send automatically. "
+                        "Ask the owner to confirm sending in a fresh reply."
+                    ),
+                }
+            overridden = [
+                field_name
+                for field_name, field_val in (
+                    ("to", to),
+                    ("subject", subject),
+                    ("body", body),
+                    ("cc", cc),
+                    ("bcc", bcc),
+                    ("thread_id", thread_id),
+                )
+                if str(field_val or "").strip()
+            ]
+            if overridden:
+                return {
+                    "status": "invalid_argument",
+                    "message": (
+                        "Cannot override email fields during send_prepared "
+                        f"({', '.join(overridden)}). Update the draft first, then confirm and send."
+                    ),
+                }
+            raw_pid = str(proposal_id or "").strip()
+            stored_map = tool_context.state.get(_STATE_PREPARED_DRAFT_PROPOSALS)
+            prepared_entries = stored_map if isinstance(stored_map, dict) else {}
+            expected_digest: str | None = None
+            if raw_pid:
+                if not _PROPOSAL_ID_RE.fullmatch(raw_pid):
+                    return {
+                        "status": "invalid_argument",
+                        "message": "Invalid prepared email proposal reference.",
+                    }
+                entry = prepared_entries.get(raw_pid)
+                if isinstance(entry, dict) and isinstance(entry.get("envelope_sha256"), str):
+                    expected_digest = entry["envelope_sha256"]
+            else:
+                if len(prepared_entries) != 1:
+                    return {
+                        "status": "invalid_argument",
+                        "message": (
+                            "Specify which prepared draft proposal_id to send."
+                            if len(prepared_entries) > 1
+                            else "No prepared draft is ready to send. Save a draft first."
+                        ),
+                    }
+                raw_pid, only_entry = next(iter(prepared_entries.items()))
+                if not _PROPOSAL_ID_RE.fullmatch(raw_pid):
+                    return {
+                        "status": "invalid_argument",
+                        "message": "Invalid prepared email proposal reference.",
+                    }
+                if isinstance(only_entry, dict) and isinstance(
+                    only_entry.get("envelope_sha256"), str
+                ):
+                    expected_digest = only_entry["envelope_sha256"]
+            pod_actions = pod_mailbox_actions()
+            if pod_actions is None:
+                return {
+                    "status": "unavailable",
+                    "message": "Sending prepared drafts directly requires your private agent.",
+                }
+            sent = await pod_actions.confirm_prepared_draft_send(
+                user_id=user_id,
+                proposal_id=raw_pid,
+                expected_envelope_sha256=expected_digest,
+            )
+            if raw_pid in prepared_entries:
+                tool_context.state[_STATE_PREPARED_DRAFT_PROPOSALS] = {
+                    k: v for k, v in prepared_entries.items() if k != raw_pid
+                }
+            send_result: dict[str, Any] = {
+                "status": "sent",
+                "sent": True,
+                "proposal_id": raw_pid,
+                "message_id": sent.get("message_id"),
+                "sent_at": sent.get("sent_at"),
+                "to": sent.get("to", ""),
+                "subject": sent.get("subject", ""),
+            }
+            if sent.get("draft_id"):
+                send_result["draft_id"] = sent["draft_id"]
+            return send_result
 
         if act == "list_scheduled":
             from hushh_mcp.runtime_settings import pod_mode  # noqa: PLC0415
@@ -410,10 +625,12 @@ async def gmail_manage_drafts(
 
         return {
             "status": "invalid_argument",
-            "message": "action must be list, get, create, update, delete, list_scheduled, or cancel_scheduled.",
+            "message": "action must be list, get, create, update, delete, send_prepared, list_scheduled, or cancel_scheduled.",
         }
     except GmailApiError as exc:
         return _handle_gmail_error(tool_context, exc)
+    except GmailDeliveryError as exc:
+        return {"status": "failed", "code": exc.code, "message": exc.message}
     except Exception:  # noqa: BLE001
         logger.exception("one_adk.gmail_manage_drafts_failed")
         return {
