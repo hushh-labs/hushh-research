@@ -74,7 +74,7 @@ export type ShareAudienceModeReply = "connections" | "circles" | "public" | "mod
 export function parseShareAudienceModeReply(text: string): ShareAudienceModeReply | null {
   const cleaned = normalize(text).replace(/[.!?,]+$/g, "");
   if (
-    /^(?:from |with |to |in )?(?:my )?(?:connections?|contacts?|people|friends?|a person|a contact|a connection|someone)$/.test(
+    /^(?:from |with |to |in )?(?:my |mere )?(?:con+ections?|conections?|contacts?|contcts?|people|friends?|frnds?|a person|a contact|a connection|someone)(?:\s+(?:se|ke saath|ko))?$/.test(
       cleaned,
     ) ||
     cleaned === "1"
@@ -82,19 +82,23 @@ export function parseShareAudienceModeReply(text: string): ShareAudienceModeRepl
     return "connections";
   }
   if (
-    /^(?:from |with |to |in )?(?:my |a )?(?:circles?|groups?)$/.test(cleaned) ||
+    /^(?:from |with |to |in )?(?:my |a |mere )?(?:circles?|circls?|groups?)(?:\s+(?:se|ke saath|me|mein|ko))?$/.test(
+      cleaned,
+    ) ||
     cleaned === "2"
   ) {
     return "circles";
   }
   if (
-    /^(?:a |create |make |via |with )?(?:temporary |temp )?(?:public )?link$/.test(cleaned) ||
+    /^(?:a |create |make |via |with )?(?:temporary |temp )?(?:public )?link(?:\s+(?:banao|do|de do|chahiye))?$/.test(
+      cleaned,
+    ) ||
     cleaned === "public" ||
     cleaned === "3"
   ) {
     return "public";
   }
-  if (/^(?:back|go back|options|other options|show options)$/.test(cleaned)) {
+  if (/^(?:back|go back|options|other options|show options|wapas)$/.test(cleaned)) {
     return "mode";
   }
   return null;
