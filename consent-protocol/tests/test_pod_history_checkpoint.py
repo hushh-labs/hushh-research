@@ -459,9 +459,9 @@ async def test_opening_the_app_reads_history_before_the_first_message(tmp_path, 
     finally:
         request_secret.reset(token)
     await _prepared()
-    # Saved details, then the specialists' starting point: one read each, one at a
-    # time so two whole-history reads never sit in memory together.
-    assert store.record_reads == 80
+    # Saved details, then the starting points for Send and the specialists: one
+    # read each, one at a time so two whole-history reads never sit in memory together.
+    assert store.record_reads == 120
     assert seen == ["absent"]  # one run, and nothing from the request came with it
 
     store.reset()
@@ -496,7 +496,7 @@ async def test_a_refused_preparation_reads_nothing_and_can_run_again(tmp_path, m
 
     _opened_chat(log).prepare_first_reply()
     await _prepared()
-    assert store.record_reads == 80  # saved details, then the specialists' starting point
+    assert store.record_reads == 120  # saved details, then the Send and specialist starting points
 
 
 @pytest.mark.parametrize(
@@ -1082,6 +1082,25 @@ async def test_a_confirmation_reads_only_the_newer_records_and_still_runs_once(t
     assert await _claim(store, first) is None
     late = await _cancel_proposal(store, "late")
     assert await _claim(store, late, now=1_000.0 + 601) is None
+
+
+async def test_opening_the_app_saves_a_starting_point_for_the_first_send(tmp_path, monkeypatch):
+    # Dev, 2026-12-20: the first Send on a 1,090 record account spent 23 s reading
+    # the whole history, because no starting point had been saved yet.
+    from hushh_mcp.services import pod_pkm_resolver
+
+    monkeypatch.setattr(pod_pkm_resolver, "resolve_pod_pkm_store", AsyncMock())
+    store = CountingStore(str(tmp_path))
+    assert await _claim(store, await _cancel_proposal(store, "first"))
+    await _unrelated(_open(store))
+    await store.delete(pod_fold_checkpoint.ACTION_PROPOSALS_KEY)
+    second = await _cancel_proposal(store, "second")
+
+    _opened_chat(_open(store)).prepare_first_reply()
+    await _prepared()
+    store.reset()
+    assert await _claim(store, second)
+    assert store.record_reads <= 4
 
 
 async def test_the_newest_cancellation_still_wins_from_the_checkpoint(tmp_path, monkeypatch):
