@@ -360,6 +360,8 @@ class TurnTiming:
     # Set when ADK starts the root agent: the session is loaded, the bridge has
     # synced state and the person's message is appended.
     agent_started_at: float | None = None
+    # Request receipt to the start of the reply stream; part of every total below.
+    pre_stream_ms: float = 0.0
     instruction_ms: float = 0.0
     connector_discovery_ms: float = 0.0
     session_read_ms: float = 0.0
@@ -568,7 +570,8 @@ class TurnTiming:
         if session_ms is None:
             return None
         measured = round(
-            self.session_read_ms
+            self.pre_stream_ms
+            + self.session_read_ms
             + self.session_decrypt_ms
             + self.session_append_ms
             + self.session_persistence_ms
@@ -706,7 +709,7 @@ class TurnTiming:
             "output_tokens=%s thoughts_tokens=%s total_tokens=%s "
             "preroute_ms=%s preroute_route=%s preroute_score=%.3f prefetch_wait_ms=%s "
             "prefetch_hit=%s skill_load_ms=%s portfolio_bounce_ms=%s quote_fetch_ms=%s "
-            "a2ui_emit_ms=%s cost_usd_est=%.6f request_id=%s container_mem_mb=%s",
+            "a2ui_emit_ms=%s cost_usd_est=%.6f request_id=%s container_mem_mb=%s pre_stream_ms=%s",
             self.head,
             self.run,
             _ms_since(self.started_at, self.first_visible_at),
@@ -766,6 +769,7 @@ class TurnTiming:
             float(finance_snapshot["cost_usd_est"]),
             get_request_id() or "-",
             current_memory_mb(),
+            round(self.pre_stream_ms),
         )
 
 
@@ -1170,12 +1174,19 @@ def native_turn_timing(run_id: str) -> Iterator[TurnTiming]:
     """Time one private chat turn that runs on ADK directly, then log its one line.
 
     Private agents do not go through ``TimedADKAgent``, so without this their turns
-    leave no timing, prompt size or cache record at all.
+    leave no timing, prompt size or cache record at all. The clock starts when the
+    request arrived, so work done before the reply stream opens is counted.
     """
+    from api.middlewares.observability import get_request_trace_metadata
+
+    now = time.perf_counter()
+    request = get_request_trace_metadata()
+    received_at = min(request.received_at, now) if request is not None else now
     timing = TurnTiming(
         head=HEAD_ONE,
         run=str(run_id or "")[:_RUN_LABEL_LENGTH],
-        started_at=time.perf_counter(),
+        started_at=received_at,
+        pre_stream_ms=(now - received_at) * 1000,
         process_turn=next(_PROCESS_TURNS),
         path_warmed=_TURN_PATH_WARMED.is_set(),
     )

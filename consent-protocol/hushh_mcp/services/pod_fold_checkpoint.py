@@ -35,6 +35,7 @@ FEEDBACK_KEY = "projections/feedback-v1.bin"
 CORE_FILES_KEY = "projections/core-files-v1.bin"
 TASKS_KEY = "projections/tasks-v1.bin"
 SPECIALIST_CHAT_KEY = "projections/specialist-chat-v1.bin"
+PKM_KEY = "projections/pkm-v1.bin"
 
 INTERVAL = 64
 MAX_MATCHING_BYTES = 64 * 1024 * 1024
@@ -219,6 +220,7 @@ class FoldCheckpoint:
 __all__ = [
     "CORE_FILES_KEY",
     "FEEDBACK_KEY",
+    "PKM_KEY",
     "SPECIALIST_CHAT_KEY",
     "TASKS_KEY",
     "FoldCheckpoint",

@@ -9,6 +9,10 @@ and single-writer checkpoint saves intact.
 from __future__ import annotations
 
 import asyncio
+import json
+import sqlite3
+import tempfile
+from contextlib import closing
 from typing import Optional
 
 import pytest
@@ -16,7 +20,12 @@ import pytest
 from hushh_mcp.one_adk import core_files_tools, tasks_feed_tools
 from hushh_mcp.one_adk.core_files_tools import PodCommitLogCoreFilesStore
 from hushh_mcp.one_adk.tasks_feed_tools import PodCommitLogTasksStore
-from hushh_mcp.services import pod_agent_chat_store, pod_fold_checkpoint, pod_message_feedback
+from hushh_mcp.services import (
+    pod_agent_chat_store,
+    pod_fold_checkpoint,
+    pod_message_feedback,
+    pod_pkm_store,
+)
 from hushh_mcp.services.pod_agent_chat_store import PodAgentChatStore
 from hushh_mcp.services.pod_commit_log import (
     LocalObjectStore,
@@ -27,6 +36,7 @@ from hushh_mcp.services.pod_commit_log import (
     PodLogTampered,
 )
 from hushh_mcp.services.pod_memory_service import build_pod_memory_service
+from hushh_mcp.services.pod_pkm_store import PodPkmStore
 from hushh_mcp.services.pod_recovery_projection import OwnerRecoveryProjection
 from hushh_mcp.services.pod_runtime_writer import LEASE_MS, RuntimeWriter
 
@@ -663,6 +673,11 @@ async def _slot_history(store: CountingStore, key: str):
     if key == pod_fold_checkpoint.TASKS_KEY:
         await _long_task_history(store)
         read, expected = _task_state, {"open": False, "done": True}
+    elif key == pod_fold_checkpoint.PKM_KEY:
+        log = _open(store)
+        await _pkm(log, "travel")
+        await _unrelated(log)
+        read, expected = _pkm_state, ["travel"]
     else:
         log = _open(store)
         await _chat(log).prepare_turn(
@@ -675,7 +690,84 @@ async def _slot_history(store: CountingStore, key: str):
     return read, expected
 
 
-SLOTS = [pod_fold_checkpoint.TASKS_KEY, pod_fold_checkpoint.SPECIALIST_CHAT_KEY]
+async def _pkm_state(log: PodCommitLog):
+    """The owner's domain names in a freshly built index, or the rebuild's refusal."""
+    with tempfile.TemporaryDirectory() as directory:
+        path = f"{directory}/pkm.sqlite3"
+        await PodPkmStore.rebuild(log, path, owner_user_id=OWNER)
+        with closing(sqlite3.connect(path)) as index:
+            row = index.execute(
+                "SELECT available_domains FROM pkm_index WHERE user_id=?", (OWNER,)
+            ).fetchone()
+    return json.loads(row[0]) if row else []
+
+
+async def _pkm(log: PodCommitLog, domain: str, *, owner: str = OWNER) -> None:
+    await log.append(
+        "pkm_merge_summary",
+        {
+            "p_user_id": owner,
+            "p_domain": domain,
+            "p_patch": {"readable_summary": f"{domain} summary"},
+            "p_domains_list": [domain],
+        },
+    )
+
+
+SLOTS = [
+    pod_fold_checkpoint.TASKS_KEY,
+    pod_fold_checkpoint.SPECIALIST_CHAT_KEY,
+    pod_fold_checkpoint.PKM_KEY,
+]
+
+
+async def test_a_restart_builds_the_index_from_only_the_newer_records(tmp_path):
+    store = CountingStore(str(tmp_path))
+    log = _open(store)
+    await _pkm(log, "travel")
+    await _pkm(log, "theirs", owner="owner-b")
+    await _unrelated(log)
+    store.reset()
+    assert await _pkm_state(_open(store)) == ["travel"]
+    assert store.record_reads == 52  # no checkpoint yet: one full verified read
+
+    store.reset()
+    assert await _pkm_state(_open(store)) == ["travel"]
+    assert store.record_reads == 0
+
+    await _pkm(log, "food")
+    await _unrelated(log, records=1)
+    store.reset()
+    assert await _pkm_state(_open(store)) == ["travel", "food"]
+    assert store.record_reads == 2
+
+
+async def test_the_index_checkpoint_holds_only_this_owners_saved_operations(tmp_path):
+    store = CountingStore(str(tmp_path))
+    log = _open(store)
+    await _pkm(log, "travel")
+    await _pkm(log, "theirs", owner="owner-b")
+    await _unrelated(log)
+    await _pkm_state(_open(store))
+    sealed = await store.get(pod_fold_checkpoint.PKM_KEY)
+    assert b"travel" not in sealed
+    state = json.dumps(log._unseal(sealed)["state"])
+    assert "travel" in state and "theirs" not in state and "conversation" not in state
+
+
+async def test_a_changed_record_never_reaches_the_index_after_a_checkpoint(tmp_path):
+    store = CountingStore(str(tmp_path))
+    log = _open(store)
+    await _pkm(log, "travel")
+    await _pkm_state(_open(store))
+    await _pkm(log, "food")
+    await _unrelated(log, records=1)
+    victim = next((tmp_path / "records").glob("000000000002-*.bin"))
+    blob = bytearray(victim.read_bytes())
+    blob[-1] ^= 1
+    victim.write_bytes(bytes(blob))
+    with pytest.raises(PodLogTampered):
+        await _pkm_state(_open(store))
 
 
 @pytest.mark.parametrize("key", SLOTS)
@@ -689,7 +781,7 @@ async def test_unusable_reader_checkpoint_falls_back_to_the_log(tmp_path, monkey
     if damage == "corrupt":
         await store.put_if_generation(key, good[:-1] + bytes([good[-1] ^ 1]), generation)
     elif damage == "oversized":
-        for module in (tasks_feed_tools, pod_agent_chat_store):
+        for module in (tasks_feed_tools, pod_agent_chat_store, pod_pkm_store):
             monkeypatch.setattr(module, "_CHECKPOINT_MAX_BYTES", 16)
     else:
         if damage == "foreign":
