@@ -216,7 +216,7 @@ def _followed_model(
         and expected.provider == "gemini"
         and is_selectable_text_model(expected.model)
     ):
-        return expected.model
+        return str(expected.model)
     return str(owner_text_model(provider, default_model))
 
 
