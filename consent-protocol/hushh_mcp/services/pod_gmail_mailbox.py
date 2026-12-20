@@ -15,6 +15,7 @@ import asyncio
 import base64
 import json
 import logging
+import time
 from collections.abc import Sequence
 from dataclasses import asdict
 from datetime import UTC, datetime
@@ -36,12 +37,17 @@ from hushh_mcp.services.gmail_mailbox_actions import (
     _unknown_outcome,
 )
 from hushh_mcp.services.gmail_metadata_reader import GmailMetadataReader, RequireAccess
+from hushh_mcp.services.gmail_receipts_service import GmailApiError
 from hushh_mcp.services.mail_attachment_staging import (
     AttachmentRefused,
     StagedAttachment,
     attachment_staging,
 )
-from hushh_mcp.services.pod_action_proposals import PodActionProposalStore, pod_action_proposals
+from hushh_mcp.services.pod_action_proposals import (
+    STATUS_EXPIRED,
+    PodActionProposalStore,
+    pod_action_proposals,
+)
 from hushh_mcp.services.pod_gmail_local import HubTableRefused, PodGmailConnection
 from hushh_mcp.services.pod_mail_recipients import recipients_hold
 
@@ -52,6 +58,25 @@ logger = logging.getLogger(__name__)
 KIND = "gmail_mailbox"
 EMAIL_ACTIONS = frozenset({"save_draft", "send_email"})
 _BASE = "https://gmail.googleapis.com/gmail/v1/users/me"
+# The app waits 60 s for a confirmation, then tells the owner the email did not go out. Gmail
+# itself gets 20 s, so nothing is handed to Gmail later than this after the owner's tap arrived.
+SEND_WINDOW_S = 40.0
+
+
+class _SendExpired(GmailApiError):
+    """The owner's app has stopped waiting. Gmail was never asked, so a retry is safe."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "This took too long, so nothing was sent. Try again.",
+            status_code=409,
+            code="GMAIL_SEND_EXPIRED",
+        )
+
+
+def _settlement(exc: Exception) -> str:
+    """How a claimed change that raised is recorded: only an expired send surely never ran."""
+    return STATUS_EXPIRED if isinstance(exc, _SendExpired) else "failed"
 
 
 def _status(refusal: AttachmentRefused) -> int:
@@ -358,7 +383,10 @@ class PodGmailMailboxActions(GmailMailboxActions):
             raise _error(refusal.code, "Review the attachments again.", _status(refusal)) from None
 
     async def _send_scoped_reply(
-        self, proposal: dict[str, Any], require_access: RequireAccess | None
+        self,
+        proposal: dict[str, Any],
+        require_access: RequireAccess | None,
+        send_by: float,
     ) -> dict[str, Any]:
         from hushh_mcp.services.pod_mail_followups import Source
 
@@ -399,6 +427,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
             proposal["draft"],
             asdict(source.reply_context),
             files=files,
+            send_by=send_by,
         )
         if result.get("status") == "sent" and reviewed:
             # Sent: the pod lets go of the files at once. Any other outcome keeps them for a retry.
@@ -430,7 +459,10 @@ class PodGmailMailboxActions(GmailMailboxActions):
         user_id: str,
         proposal_id: str,
         require_access: RequireAccess | None = None,
+        received_at: float | None = None,
     ) -> dict[str, Any]:
+        """Run one reviewed change. ``received_at`` is the monotonic time the owner's tap arrived."""
+        send_by = (time.monotonic() if received_at is None else received_at) + SEND_WINDOW_S
         proposal = (
             await self._proposals().claim(proposal_id=proposal_id, owner_id=user_id, kind=KIND)
             if user_id == self._owner
@@ -447,12 +479,12 @@ class PodGmailMailboxActions(GmailMailboxActions):
                 if is_trash:
                     result = await self._trash_reviewed_message(proposal, require_access)
                 else:
-                    result = await self._send_scoped_reply(proposal, require_access)
+                    result = await self._send_scoped_reply(proposal, require_access, send_by)
             except httpx.TransportError:
                 await self._proposals().settle(proposal_id=proposal_id, status="failed")
                 raise _unknown_outcome() from None
-            except Exception:
-                await self._proposals().settle(proposal_id=proposal_id, status="failed")
+            except Exception as exc:
+                await self._proposals().settle(proposal_id=proposal_id, status=_settlement(exc))
                 raise
             await self._proposals().settle(
                 proposal_id=proposal_id,
@@ -472,7 +504,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
             if proposal["action"] in EMAIL_ACTIONS:
                 if require_access is not None:
                     await require_access()
-                result = await self._deliver(token, proposal)
+                result = await self._deliver(token, proposal, send_by=send_by)
             else:
                 outcome = await self._apply(
                     token, str(proposal["action"]), message_ids, proposal.get("label_id")
@@ -490,8 +522,8 @@ class PodGmailMailboxActions(GmailMailboxActions):
         except httpx.TransportError:
             await self._proposals().settle(proposal_id=proposal_id, status="failed")
             raise _unknown_outcome() from None
-        except Exception:
-            await self._proposals().settle(proposal_id=proposal_id, status="failed")
+        except Exception as exc:
+            await self._proposals().settle(proposal_id=proposal_id, status=_settlement(exc))
             raise
         if proposal["action"] in EMAIL_ACTIONS or result["status"] == "executed":
             await self._proposals().settle(proposal_id=proposal_id, status="executed")
@@ -518,12 +550,14 @@ class PodGmailMailboxActions(GmailMailboxActions):
         reply: dict[str, Any],
         *,
         files: Sequence[tuple[str, str, bytes]] = (),
+        send_by: float | None = None,
     ) -> dict[str, Any]:
         return await self._deliver(
             token,
             {"action": "send_email", "draft": draft},
             reply_context=GmailReplyContext(**reply),
             files=files,
+            send_by=send_by,
         )
 
     async def _deliver(
@@ -533,6 +567,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
         *,
         reply_context: GmailReplyContext | None = None,
         files: Sequence[tuple[str, str, bytes]] = (),
+        send_by: float | None = None,
     ) -> dict[str, Any]:
         draft = normalize_draft(proposal["draft"])
         raw = base64.urlsafe_b64encode(
@@ -549,6 +584,9 @@ class PodGmailMailboxActions(GmailMailboxActions):
             async with httpx.AsyncClient(
                 transport=self._transport, timeout=20, follow_redirects=False
             ) as client:
+                if send_by is not None and time.monotonic() > send_by:
+                    logger.warning("pod_gmail_mailbox.send_expired action=%s", proposal["action"])
+                    raise _SendExpired()
                 response = await client.post(
                     f"{_BASE}{path}", headers={"Authorization": f"Bearer {token}"}, json=payload
                 )
