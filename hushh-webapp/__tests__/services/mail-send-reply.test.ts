@@ -4,7 +4,7 @@
  * refusal and an unknown outcome are told apart, and the sent email is only ever named by a sealed id.
  */
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiService } from "@/lib/services/api-service";
 import { chosenFiles } from "@/lib/mail/mail-attachments";
@@ -25,7 +25,7 @@ const prepared = (over: Record<string, unknown> = {}) =>
   });
 const send = (extra = {}) => MailFollowupsService.sendReply(box, { source: sid("m"), draft: { ...draft, ...extra } }, new AbortController().signal);
 
-beforeEach(() => pod.mockReset());
+beforeEach(() => { pod.mockReset(); });
 
 describe("sending a reply now", () => {
   it("prepares the reviewed words, confirms, and returns the sent email's sealed pointer", async () => {
@@ -124,6 +124,74 @@ describe("settling a send whose answer was lost", () => {
     const [path, init] = pod.mock.calls[0]!;
     expect(path).toBe("gmail/followups/reconcile");
     expect(JSON.parse(String(init!.body))).toEqual({ account: box.account, connection: box.connection, source: sid("m"), body: draft.body, since: 1_800_000_000 });
+  });
+});
+
+describe("what became of a send whose answer was lost", () => {
+  const now = () => Math.floor(Date.now() / 1000);
+  const receipt = (state: string) => Response.json({ proposalId: PROPOSAL, kind: "gmail_mailbox", state });
+  const settle = (over: Record<string, unknown> = {}) => MailFollowupsService.settleSend(
+    box, { proposalId: PROPOSAL, source: sid("m"), body: draft.body, since: now(), inThread: true, ...over }, new AbortController().signal);
+  const answers = (state: string | null, copy: "sent" | "not_found") => pod.mockImplementation(async (path) =>
+    path.endsWith("/status") ? (state ? receipt(state) : new Response(null, { status: 503 }))
+      : Response.json({ state: copy, ...(copy === "sent" ? { source: sid("sent") } : {}) }));
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }); });
+  afterEach(() => { vi.useRealTimers(); });
+  const settled = async (over = {}) => { const result = settle(over); await vi.runAllTimersAsync(); return result; };
+
+  // UAT, 20 Dec 2026: Sent was empty a minute after the tap, the app said "not sent", and the pod sent it at 8 minutes.
+  it("never calls an empty Sent folder 'not sent' while the pod may still be working", async () => {
+    answers("outcome_unknown", "not_found");
+    await expect(settled()).resolves.toEqual({ state: "open" });
+    expect(pod.mock.calls.filter(([path]) => path.endsWith("/confirm"))).toEqual([]);
+  });
+
+  it("waits for a pod that is still sending, then reports the sent email", async () => {
+    let reads = 0;
+    pod.mockImplementation(async (path) => path.endsWith("/status")
+      ? receipt(++reads < 3 ? "outcome_unknown" : "sent") : Response.json({ state: "sent", source: sid("sent") }));
+    await expect(settled()).resolves.toEqual({ state: "sent", source: sid("sent") });
+    expect(reads).toBe(3);
+  });
+
+  it("offers a retry only when the pod says the review ended without sending", async () => {
+    answers("expired", "not_found");
+    await expect(settled()).resolves.toEqual({ state: "not_sent" });
+  });
+
+  it("says a review that never started can be confirmed again", async () => {
+    answers("prepared", "not_found");
+    await expect(settled()).resolves.toEqual({ state: "waiting" });
+  });
+
+  it("trusts an empty Sent folder once the review is too old to run", async () => {
+    answers("outcome_unknown", "not_found");
+    await expect(settled({ since: now() - 13 * 60 })).resolves.toEqual({ state: "not_sent" });
+    answers(null, "not_found");
+    await expect(settled({ proposalId: undefined })).resolves.toEqual({ state: "open" });
+  });
+
+  it("never looks for a message to someone else in the original conversation", async () => {
+    answers("outcome_unknown", "sent");
+    await expect(settled({ inThread: false })).resolves.toEqual({ state: "open" });
+    expect(pod.mock.calls.every(([path]) => path.endsWith("/status"))).toBe(true);
+  });
+
+  it("names the review before confirming it, and resumes that same review without preparing another", async () => {
+    const onPrepared = vi.fn();
+    pod.mockResolvedValueOnce(prepared()).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await expect(MailFollowupsService.sendReply(box, { source: sid("m"), draft, onPrepared }, new AbortController().signal)).rejects.toBeInstanceOf(SendUnconfirmed);
+    expect(onPrepared).toHaveBeenCalledWith(PROPOSAL);
+    pod.mockReset().mockResolvedValueOnce(Response.json({ proposalId: PROPOSAL, kind: "gmail_mailbox", result: { status: "sent" } }));
+    await expect(MailFollowupsService.sendReply(box, { source: sid("m"), draft, resume: PROPOSAL }, new AbortController().signal)).resolves.toEqual({ proposalId: PROPOSAL, source: null });
+    expect(pod.mock.calls.map(([path]) => path)).toEqual([`actions/${PROPOSAL}/confirm`]);
+  });
+
+  it("treats a review that is already claimed as unknown, never as not sent", async () => {
+    pod.mockResolvedValueOnce(prepared()).mockResolvedValueOnce(Response.json({ detail: { code: "GMAIL_MAILBOX_PROPOSAL_UNAVAILABLE" } }, { status: 409 }));
+    await expect(send()).rejects.toBeInstanceOf(SendUnconfirmed);
+    pod.mockReset().mockResolvedValueOnce(prepared()).mockResolvedValueOnce(Response.json({ detail: { code: "GMAIL_SEND_EXPIRED" } }, { status: 409 }));
+    await expect(send()).rejects.toThrow("it was not sent");
   });
 });
 
