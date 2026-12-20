@@ -2637,6 +2637,9 @@ async def read_my_pkm_domain_summary(domain: str, tool_context: ToolContext) -> 
     Location's circles) is deliberately out of scope here; use the
     dedicated read tools for those instead.
 
+    It returns an index, never the saved values, so it cannot fill an email. To email
+    the person's saved details, call open_gmail_email_draft instead.
+
     The summary is whatever sanitized, non-sensitive metadata
     update_domain_summary() has accumulated for that domain -- it may be
     partial or empty even when the domain itself exists.
