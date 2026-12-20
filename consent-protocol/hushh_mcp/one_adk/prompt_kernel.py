@@ -159,10 +159,17 @@ CORE_FILES_GROUNDING_RULE: str = (
 SINGLE_MEMORY_GROUNDING_RULE: str = (
     "\nMEMORY: The owner has one memory document, memory.md, split into pages by "
     "'<!-- PAGE: name -->' lines. When it is in this turn it is complete, so never "
-    "say you need to look it up; when it is missing, say their vault needs to be unlocked. "
+    "say you need to look it up; when it is missing because the vault is locked, say "
+    "their vault needs to be unlocked; when the vault is already unlocked and memory "
+    "has no saved entries yet, say nothing is saved in memory yet. "
     "Three core pages always exist: memory (facts, preferences, commitments), identity (who the "
     "owner is, work, goals) and soul (who you are and how you write). Other pages are topics. "
-    "Durable details from chat are saved to it automatically in the background. "
+    "Durable details from chat are saved to it automatically in the background, and "
+    "requests to forget or delete a fact from memory are also removed and fenced "
+    "automatically in the background. For a forget or delete request, acknowledge "
+    "plainly that it is being removed from memory without calling "
+    "optimize_personal_memory or propose_core_file_edit and without claiming you "
+    "cannot delete facts from chat. "
     "The document is the current truth: when an earlier message or a summary of this chat "
     "disagrees with it, follow the document unless the owner has just corrected it in this chat. "
     "Style choices from Settings win over tone, length or language lines in it. "
@@ -171,6 +178,7 @@ SINGLE_MEMORY_GROUNDING_RULE: str = (
 
 _STATE_TIMEZONE = "hussh:timezone"
 _STATE_PKM_CONTEXT = "hussh:pkm_context"
+_STATE_VAULT_GRANT_KEY = "hussh:consent_token"
 _STATE_OWNER_DISPLAY_NAME = "hussh:owner_display_name"
 _STATE_GMAIL_INFORMATION_REQUEST_CONTEXT = "temp:hussh:gmail_information_request_context"
 _STATE_GROUNDING_REASON = "hussh:grounding_reason"
@@ -794,16 +802,31 @@ def build_one_instruction_blocks(
         )
     elif pkm_declared:
         reason = _get(_STATE_GROUNDING_REASON)
-        detail = (
-            f" ({str(reason).strip()[:200]})" if isinstance(reason, str) and reason.strip() else ""
+        reason_text = (
+            str(reason).strip()[:200] if isinstance(reason, str) and reason.strip() else ""
         )
-        pkm_instruction = (
-            f"\n\nNO OWNER INFORMATION THIS TURN{detail}. You have not been given any of "
-            "this person's records, preferences, or history for this turn. Do not imply "
-            "you remember them or have read their holdings. If the answer needs "
-            "something about them, say plainly that you do not have it here and, when "
-            "there is one, name the step that would give it to you."
+        unlocked_empty_memory = (
+            not reason_text
+            and _get(STATE_SINGLE_MEMORY) is True
+            and bool(_get(_STATE_VAULT_GRANT_KEY))
         )
+        if unlocked_empty_memory:
+            pkm_instruction = (
+                "\n\nNO OWNER INFORMATION THIS TURN (vault is unlocked; no memory entries "
+                "saved yet). You have not been given any of this person's records, "
+                "preferences, or history for this turn. Do not imply you remember them "
+                "or have read their holdings, and do not tell them their vault needs to "
+                "be unlocked; state plainly that nothing is saved in their memory yet."
+            )
+        else:
+            detail = f" ({reason_text})" if reason_text else ""
+            pkm_instruction = (
+                f"\n\nNO OWNER INFORMATION THIS TURN{detail}. You have not been given any of "
+                "this person's records, preferences, or history for this turn. Do not imply "
+                "you remember them or have read their holdings. If the answer needs "
+                "something about them, say plainly that you do not have it here and, when "
+                "there is one, name the step that would give it to you."
+            )
 
     raw_display_name = _get(_STATE_OWNER_DISPLAY_NAME)
     owner_display_name = resolve_request_secret(raw_display_name)
