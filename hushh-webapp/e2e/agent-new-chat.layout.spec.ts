@@ -3,6 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { CONNECTION_QUIET_MS } from "../lib/agent/agent-chat-slow-notice";
+import { WAKE_LINE_FIRST } from "../lib/agent/use-rotating-wake-line";
+import { AGENT_WAKE_MESSAGES } from "../lib/boot/boot-sequence";
 import { productFontStyle, stripAppFontFaces } from "./fixtures/product-font";
 
 let script: string;
@@ -69,7 +71,18 @@ for (const width of [375, 1440]) {
       // The veil eases in over 180ms; read it once it has settled.
       await expect.poll(async () => (await dim())[0]).toBe("1");
       const [, gradient, pointerEvents] = await dim();
-      expect(gradient).toContain(`rgba(0, 0, 0, ${dark ? "0.38" : "0.16"})`);
+      // The page's own colour dissolves over a lighter neutral dim.
+      const canvas = await header.evaluate(el => {
+        const probe = document.createElement("i");
+        probe.style.color = "var(--one-chat-canvas, var(--app-layout-surface))";
+        probe.style.backgroundColor = `color-mix(in srgb, var(--one-chat-canvas, var(--app-layout-surface)) ${document.documentElement.classList.contains("dark") ? 94 : 92}%, transparent)`;
+        el.append(probe);
+        const color = getComputedStyle(probe).backgroundColor;
+        probe.remove();
+        return color;
+      });
+      expect(gradient).toContain(`linear-gradient(${canvas} 0%`);
+      expect(gradient).toContain(`rgba(0, 0, 0, ${dark ? "0.42" : "0.11"})`);
       expect(pointerEvents).toBe("none");
       const mask = await page.locator("[data-one-transcript-viewport]").evaluate(el => getComputedStyle(el).maskImage);
       expect(mask).toMatch(/^linear-gradient\(rgb\(0, 0, 0\) 0px/);
@@ -441,7 +454,7 @@ for (const [width, anonymous, entry] of [[393, false, "Create new chat"], [768, 
     const history: string[] = [];
     await page.route("http://localhost/**", async route => {
       const url = new URL(route.request().url());
-      if (url.pathname === "/new-chat-fixture") return route.fulfill({ contentType: "text/html; charset=utf-8", body: `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><div id="root"></div><script>${script.replace(/<\/script/gi, "<\\/script")}</script>` });
+      if (url.pathname === "/new-chat-fixture") return route.fulfill({ contentType: "text/html; charset=utf-8", body: `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><div id="root"></div><script>${script.replace(/<\/script/gi, "<\\/script")}</script>` });
       if (url.pathname === "/api/one/personal-agent/status" && route.request().method() === "GET")
         return route.fulfill({ contentType: "application/json", body: JSON.stringify({ hostingMode: "shared" }) });
       if (url.pathname === "/api/one/agent-chat" && route.request().method() === "POST") {
@@ -569,10 +582,10 @@ test("market gainers open Market stock details without leaving One chat", async 
   await page.route("http://localhost/**", async route => {
     const { pathname, searchParams } = new URL(route.request().url());
     if (pathname === "/new-chat-fixture") {
-      return route.fulfill({ contentType: "text/html; charset=utf-8", body: `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><div id="root"></div><script>${script.replace(/<\/script/gi, "<\\/script")}</script>` });
+      return route.fulfill({ contentType: "text/html; charset=utf-8", body: `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><div id="root"></div><script>${script.replace(/<\/script/gi, "<\\/script")}</script>` });
     }
     if (pathname === "/api/one/personal-agent/status") return route.fulfill(json({ hostingMode: "shared" }));
-    if (pathname.startsWith("/api/kai/market/insights/baseline/")) {
+    if (pathname.startsWith("/api/finance/market/insights/baseline/")) {
       marketReads += 1;
       if (marketReads === 1) return route.fulfill({ status: 503, ...json({}) });
       return route.fulfill(json({ movers: { gainers: [gainer], losers: [], active: [], stale: true } }));
@@ -580,12 +593,12 @@ test("market gainers open Market stock details without leaving One chat", async 
     if (pathname === "/api/market/quotes") {
       return route.fulfill(json({ quotes: [{ ...gainer, quoted_at: quoteTime }] }));
     }
-    if (pathname.startsWith("/api/kai/market/history/")) {
+    if (pathname.startsWith("/api/finance/market/history/")) {
       selectedReads.push(`history:${searchParams.get("symbol")}:${searchParams.get("period") ?? "1mo"}`);
       const date = Date.parse(quoteTime) / 1000;
       return route.fulfill(json({ points: [14, 3, 0].map((days, i) => ({ t: date - days * 86400, p: 16 + i })) }));
     }
-    if (pathname.startsWith("/api/kai/market/news/")) {
+    if (pathname.startsWith("/api/finance/market/news/")) {
       selectedReads.push("news:" + searchParams.get("symbols"));
       return route.fulfill(json({ items: [{
         symbol: "DEMO", title: "Sample Company reports quarterly results", url: "https://example.test/sample",
@@ -712,23 +725,23 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
     await page.goto("http://localhost/new-chat-fixture?vault=1&typing=1&feedback=1");
     const mic = page.getByTestId("one-voice-agent-chat-start");
     const status = page.getByTestId("agent-chat-voice-unavailable-inline");
-    const hosting = status.getByRole("button", { name: "Hosting" });
-    await expect(status).toContainText("Live voice unavailable");
-    await expect(mic).toBeDisabled();
-    await expect(status).toBeInViewport({ ratio: 1 });
-    await hosting.hover();
     const starters = page.getByTestId("agent-chat-suggestions").getByRole("button");
     await expect(starters.first()).toBeEnabled();
     await page.evaluate(() => document.fonts.ready);
-    const [notice, link, input, last] = await Promise.all([
-      status.boundingBox(), hosting.boundingBox(), page.getByTestId("agent-chat-composer").boundingBox(), starters.last().boundingBox(),
+    // Quiet until asked: the notice appears on a tap and leaves by itself.
+    await expect(status).toHaveCount(0);
+    await mic.click();
+    await expect(status).toContainText("You can type instead.");
+    await expect(status).toBeInViewport({ ratio: 1 });
+    const [notice, input, last] = await Promise.all([
+      status.boundingBox(), page.getByTestId("agent-chat-composer").boundingBox(), starters.last().boundingBox(),
     ]);
-    expect(link!.height).toBeGreaterThanOrEqual(44);
     expect(notice!.y + notice!.height).toBeLessThanOrEqual(input!.y);
     expect(last!.y + last!.height).toBeLessThanOrEqual(notice!.y);
     expect(await status.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
     await expect(page.locator("select")).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath("starter.png"), animations: "disabled" });
+    await expect(status).toHaveCount(0, { timeout: 8_000 });
     await starters.first().click();
     await expect(page.getByText(/Open Hosting in Profile/)).toBeVisible();
     await expect(page.getByRole("button", { name: "Open Hosting", exact: true })).toBeEnabled();
@@ -738,7 +751,7 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
   });
 }
 
-test("One distinguishes checking the connection from starting the agent", async ({ page }, testInfo) => {
+test("One shows its wake lines while it checks and starts the agent", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 375, height: 844 });
   await page.route("http://localhost/**", route =>
     new URL(route.request().url()).pathname === "/new-chat-fixture"
@@ -749,9 +762,12 @@ test("One distinguishes checking the connection from starting the agent", async 
       : route.fulfill({ json: {} }));
   await page.goto("http://localhost/new-chat-fixture?vault=1&typing=1&wake=1");
   const subtitle = page.getByTestId("agent-chat-header-status");
-  await expect(subtitle).toHaveText("Checking connection…");
+  // The line rotates, so any one of them is right at any moment.
+  const wakeLine = new RegExp(`^(?:${[WAKE_LINE_FIRST, ...AGENT_WAKE_MESSAGES.slice(1)]
+    .map(line => line.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})$`);
+  await expect(subtitle).toHaveText(wakeLine);
   await page.evaluate(() => window.dispatchEvent(new Event("fixture-waking")));
-  await expect(subtitle).toHaveText("Starting your agent…");
+  await expect(subtitle).toHaveText(wakeLine);
   await expect(subtitle.locator(":scope > span")).toHaveCSS("opacity", "1");
   await expect(page.getByRole("textbox", { name: "Message One" })).toBeEditable();
   await page.screenshot({ path: testInfo.outputPath("starting-agent.png") });
