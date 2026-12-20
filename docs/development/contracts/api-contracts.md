@@ -352,6 +352,22 @@ do not negotiate this field continue to return only bucket names and percentages
 The private answer is available live. Reopening Chat restores a receipt and
 the next question can read the current active portfolio through a fresh tool call.
 
+### Saved receipt reads in private Chat
+
+Saved Mail receipts are sealed on the owner's device, so the private agent asks
+that device. An agent that supports this advertises `nativeReceiptReadVersion: 1`
+in its Chat capabilities. The app then sends `receiptContext: true` on a fresh
+turn, and never sends it to an older agent, which would refuse the field.
+
+Each receipt function call emits a `receipt_context` SSE event with the function
+name, its closed request and a short-lived request ID. A turn can ask for at most
+four reads. The app reads its own receipts, syncing once first if none are saved,
+and posts the result to `/api/one/pod/agent-chat/receipt-context`. The return binds
+the owner, trusted app, chat key, thread, run and request. It accepts one result of
+at most 64 KiB within 60 seconds. A missing or invalid result becomes the closed
+"could not be read" answer. The values reach one model step with every tool off,
+and are never written to chat history.
+
 ### Portfolio Import Stream Terminal Diagnostics (V2)
 
 Terminal payload from `POST /api/kai/portfolio/import/stream` now includes:

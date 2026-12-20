@@ -837,6 +837,75 @@ test("native chat keeps both answers in order when the next question is already 
   await page.screenshot({ path: testInfo.outputPath("ordered.png") });
 });
 
+for (const { width, dark } of [{ width: 390, dark: false }, { width: 1280, dark: true }])
+  test(`private chat reads this device's receipts mid-answer at ${width}px`, async ({ page }, testInfo) => {
+    await page.emulateMedia({ colorScheme: dark ? "dark" : "light" });
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    const request = { from_date: "2026-12-01", to_date: "2027-01-01", timezone: "UTC", limit: 10 };
+    const requestId = "a".repeat(48);
+    // Playwright fulfils a whole body at once; this reply has to stay open until the device answers.
+    await page.addInitScript(({ requestId, request }) => {
+      const send = window.fetch.bind(window);
+      const encode = (event: string, data: unknown) =>
+        new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      const seen = { turn: null as unknown, reads: [] as unknown[], release: () => {} };
+      (window as unknown as { __receipts: typeof seen }).__receipts = seen;
+      let stream: ReadableStreamDefaultController<Uint8Array>;
+      window.fetch = async (input, init) => {
+        const path = new URL(String(input instanceof Request ? input.url : input), location.href).pathname;
+        if (path === "/fixture-pod/agent-chat/capabilities")
+          return Response.json({ nativeAdkChatVersion: 1, nativeReceiptReadVersion: 1 });
+        if (path === "/fixture-pod/agent-chat") {
+          const turn = JSON.parse(String(init?.body));
+          seen.turn = turn;
+          return new Response(new ReadableStream<Uint8Array>({ start(controller) {
+            stream = controller;
+            stream.enqueue(encode("start", { sessionId: turn.threadId }));
+            stream.enqueue(encode("receipt_context", { requestId, tool: "list_recent_receipts", request }));
+          } }), { headers: { "Content-Type": "text/event-stream" } });
+        }
+        if (path === "/fixture-pod/agent-chat/receipt-context") {
+          seen.reads.push(JSON.parse(String(init?.body)));
+          seen.release = () => {
+            stream.enqueue(encode("message", { author: "one", content: { parts: [{ text: "Your receipts have not synced here yet." }] } }));
+            stream.enqueue(encode("done", {}));
+            stream.close();
+          };
+          return new Response(null, { status: 204 });
+        }
+        return send(input, init);
+      };
+    }, { requestId, request });
+    await openNativeChat(page, () => "", width);
+    await page.evaluate(on => document.documentElement.classList.toggle("dark", on), dark);
+    const question = "Show my recent bills";
+    await page.getByRole("textbox", { name: "Message One" }).fill(question);
+    await page.getByRole("button", { name: "Send message", exact: true }).click();
+    const transcript = page.getByRole("region", { name: "Agent conversation history" });
+    await expect(transcript.getByText(question, { exact: true })).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath("first.png") });
+
+    const seen = () => page.evaluate(() => {
+      const { turn, reads } = (window as unknown as { __receipts: { turn: Record<string, unknown>; reads: Array<Record<string, unknown>> } }).__receipts;
+      return { turn, reads };
+    });
+    await expect.poll(async () => (await seen()).reads.length).toBe(1);
+    const { turn, reads: [read] } = await seen();
+    expect(turn.receiptContext).toBe(true);
+    // This device has nothing saved, so it says so in the closed shape the agent accepts.
+    expect(read).toMatchObject({ requestId, threadId: turn.threadId, runId: turn.runId,
+      result: { status: "unavailable", code: "receipts_not_synced", operation: "list_recent_receipts" } });
+    await page.screenshot({ path: testInfo.outputPath("reading.png") });
+    await page.evaluate(() => (window as unknown as { __receipts: { release: () => void } }).__receipts.release());
+    await expect(transcript.getByText("Your receipts have not synced here yet.", { exact: true })).toHaveCount(1);
+    await expect(page.getByRole("button", { name: /stop/i })).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath("settled.png"), animations: "disabled" });
+    expect((await seen()).reads).toHaveLength(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect(errors).toEqual([]);
+  });
+
 for (const scenario of ["cancel", "confirm", "expired", "unverified", "multiple", "failed"] as const) {
   test(`native action review at turn completion, ${scenario}`, async ({ page }, testInfo) => {
     const content = "Use short paragraphs.\nKeep dates explicit.";
@@ -1015,13 +1084,18 @@ for (const scenario of ["open", "wrong-thread", "draft", "preserve-input", "rena
         ] } });
       }
       const id = path.split("/").at(-1)!;
+      if (scenario === "preserve-input" && request.method() === "GET" && path.endsWith("/history/" + turns[0]))
+        return route.fulfill({ json: { conversation_id: id, messages: [
+          { id: "first", conversation_id: id, role: "assistant", status: "complete", content: "Ready to review" },
+        ] } });
       if (request.method() === "PATCH") {
         patches.push({ id, title: request.postDataJSON().title });
         return route.fulfill({ json: { id, title, is_main_chat: false } });
       }
       if (request.method() === "GET" && path.includes("/conversations/")) {
         if (proposed) verified = true;
-        return route.fulfill({ json: { conversations: proposed && scenario === "rename" ? [{ id: target, title, is_main_chat: false, status: "active" }] : [] } });
+        const listed = scenario === "rename" ? { id: target, title } : scenario === "preserve-input" ? { id: turns[0], title: "First chat" } : null;
+        return route.fulfill({ json: { conversations: proposed && listed ? [{ ...listed, is_main_chat: false, status: "active" }] : [] } });
       }
       return route.fallback();
     });
@@ -1044,8 +1118,13 @@ for (const scenario of ["open", "wrong-thread", "draft", "preserve-input", "rena
       await card.getByTestId("specialist-directive-confirm").click();
       await expect(card).toHaveCount(0);
       if (scenario === "preserve-input") {
+        // Leaving a saved chat parks its unsent draft there: the other chat opens clean, and going back restores it.
+        await expect(page.getByText("Saved thread", { exact: true })).toBeVisible();
+        await expect(composer).toHaveValue("");
+        await page.getByRole("button", { name: "Open chat history", exact: true }).click();
+        await page.getByRole("button", { name: /^First chat/ }).click();
+        await expect(page.getByText("Ready to review", { exact: true })).toBeVisible();
         await expect(composer).toHaveValue("Keep this local draft");
-        expect(reads).toEqual([]);
       } else if (scenario === "draft") {
         expect(patches).toEqual([]);
         await send("First message in budget chat");
