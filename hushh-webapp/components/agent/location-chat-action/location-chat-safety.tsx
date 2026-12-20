@@ -325,8 +325,9 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
   const rosterDetails = locationTextPage(visibleRoster, rosterPage ?? 0, name => name);
   const rosterSummary = rosterNames.length > 5 ? `You have ${rosterNames.length} emergency contacts.`
     : rosterNames.length ? `Your emergency contacts are ${rosterNames.join(", ")}.` : "You have no named emergency contacts.";
+  const contactEditLabel = contactEdit?.remove ? "Remove contact" : "Add contact";
   const contactText = !directory || !review ? "Checking your emergency contacts…" : contactEdit
-    ? `${contactEdit.remove ? "Remove" : "Add"} ${contactEdit.name} ${contactEdit.remove ? "from" : "to"} your emergency contacts? Reply yes to confirm or no to cancel.`
+    ? `${contactEdit.remove ? "Remove" : "Add"} ${contactEdit.name} ${contactEdit.remove ? "from" : "to"} your emergency contacts? Tap ${contactEditLabel} to confirm, or Cancel.`
     : contactPrompt || `${rosterSummary} Reply “add” or “remove” followed by a name.`;
   function reviewContactReply(reply: string): boolean {
     if (!directory || !review) return false;
@@ -502,6 +503,22 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
           busy={Boolean(busyKey)}
           onSend={() => { setError(undefined); void stop(); }}
           onCancel={close}
+        /> : null}
+    {!hidden && allowReview && action === "sms_contacts" && contactEdit && !closed && !status
+      ? <LocationChatSend
+          host={sendHost}
+          label={contactEditLabel}
+          busy={Boolean(busyKey)}
+          onSend={() => {
+            const edit = contactEdit;
+            setContactEdit(undefined);
+            if (edit.members) void addCircleMembers(edit.id, edit.members, true);
+            else void changeContact(edit.id, edit.remove);
+          }}
+          onCancel={() => {
+            setContactEdit(undefined);
+            close();
+          }}
         /> : null}
   </>;
   if (!allowReview || closed) return status || delivery ? <LocationChatActionCard model={{
