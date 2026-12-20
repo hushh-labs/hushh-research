@@ -84,6 +84,10 @@ from hushh_mcp.one_adk.native_portfolio_context import (
     resolve_native_portfolio,
 )
 from hushh_mcp.one_adk.nws_turn_context import STATE_NWS_REPORT, admit_nws_report
+from hushh_mcp.one_adk.pending_email_draft import (
+    STATE_PENDING_EMAIL_DRAFT,
+    admit_pending_email_draft,
+)
 from hushh_mcp.one_adk.plaid_connector_tools import (
     STATE_PLAID_AUTHORITATIVE_CONNECTED,
     STATE_PLAID_CLIENT_READY,
@@ -287,6 +291,9 @@ async def capabilities(owner: PodChatContext = Depends(context)):
         "podCommandCheckpointVersion": 1,
         # This pod accepts `singleMemory` turns and PUT /api/one/pod/memory/document.
         "singleMemoryVersion": 1,
+        # This pod accepts `pendingEmailDraft` in forwardedProps so open mail
+        # draft cards can be revised across native and AG-UI follow-up turns.
+        "pendingEmailDraftVersion": 1,
         # Legacy top-level capability pins stay within the range admitted by
         # already-shipped Production App Store / TestFlight binaries (v1) so pod
         # upgrades never break existing clients. Newer additive versions live in
@@ -309,7 +316,7 @@ def trusted_state(input: RunAgentInput, owner: PodChatContext) -> tuple[dict, Po
     if any(message.role == "system" for message in input.messages):
         raise HTTPException(400, detail={"code": "AGENT_SYSTEM_MESSAGE_REFUSED"})
     forwarded = input.forwarded_props if isinstance(input.forwarded_props, dict) else {}
-    hub_only = ("driveSearchSelection", "pendingEmailDraft", "gmailInformationRequestWorkflowId")
+    hub_only = ("driveSearchSelection", "gmailInformationRequestWorkflowId")
     if input.context or any(forwarded.get(key) for key in hub_only):
         raise HTTPException(409, detail={"code": "POD_CHAT_AUTHORITY_UNAVAILABLE"})
     try:
@@ -462,6 +469,7 @@ def _trusted_turn_state(
         STATE_CHAT_ATTACHMENTS: validate_turn_attachments(forwarded.get("chatAttachments")),
         STATE_CONNECTOR_CONTINUATION: admit_connector_continuation(forwarded),
         REQUEST_MAIN_CHAT: forwarded.get("mainChat") is True,
+        STATE_PENDING_EMAIL_DRAFT: admit_pending_email_draft(forwarded),
     }
     return state, options
 

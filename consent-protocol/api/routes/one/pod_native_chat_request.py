@@ -37,6 +37,7 @@ ForwardedKey = Literal[
     "wikiHotDigest",
     "personSelectionHandle",
     "emailDraftContract",
+    "pendingEmailDraft",
     "calendarReviewContract",
     "emailReadReceiptContract",
     "portfolioSwitchContract",

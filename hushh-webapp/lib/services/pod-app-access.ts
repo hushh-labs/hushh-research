@@ -165,6 +165,7 @@ const OWNER_POD_ROUTES = new Set([
   "calendar/invitations/decision",
   "calendar/invitations/day-view",
   "calendar/invitations/draft",
+  "gmail/draft",
   "gmail/todos",
   "gmail/followups/account",
   "gmail/followups/recent",
@@ -511,8 +512,8 @@ export async function ownerPodRequest(
       (session.role !== "app" || !session.scopes.includes(route.endsWith("/write") ? "pod.act" : "pkm.read") || method !== "POST")) {
     throw new Error("POD_MAIL_STATE_REQUEST_REFUSED");
   }
-  if (route.startsWith("gmail/followups/") || ["calendar/events", "calendar/schedule/today", "calendar/schedule/availability", "calendar/schedule/event", "calendar/schedule/brief", "calendar/insights", "calendar/meetings/library", "calendar/meetings/files", "calendar/meetings/file-link", "calendar/meetings/workspace", "calendar/sync", "calendar/invitations", "calendar/invitations/decision", "calendar/invitations/day-view", "calendar/invitations/draft", "gmail/todos", "todos/suggestions", "todos/suggestions/status"].includes(route)) {
-    const post = route.startsWith("gmail/followups/") || route.startsWith("calendar/") || route === "todos/suggestions";
+  if (route.startsWith("gmail/followups/") || ["calendar/events", "calendar/schedule/today", "calendar/schedule/availability", "calendar/schedule/event", "calendar/schedule/brief", "calendar/insights", "calendar/meetings/library", "calendar/meetings/files", "calendar/meetings/file-link", "calendar/meetings/workspace", "calendar/sync", "calendar/invitations", "calendar/invitations/decision", "calendar/invitations/day-view", "calendar/invitations/draft", "gmail/draft", "gmail/todos", "todos/suggestions", "todos/suggestions/status"].includes(route)) {
+    const post = route.startsWith("gmail/followups/") || route.startsWith("calendar/") || route === "gmail/draft" || route === "todos/suggestions";
     if (session.role !== "app" || !session.scopes.includes("pkm.read") ||
       method !== (post ? "POST" : "GET") || (!post && body != null)) {
       throw new Error("POD_TASK_SOURCE_READ_REFUSED");
