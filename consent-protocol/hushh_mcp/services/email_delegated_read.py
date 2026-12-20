@@ -26,9 +26,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from hushh_mcp.agents.email.runtime import run_email_gene
 from hushh_mcp.services.email_mail_brief import (
     AnalysisCategory,
+    MailAnalysisFinding,
     MailAnalysisWireAnswer,
     mail_analysis_outcome,
-    normalize_mail_analysis_answer,
     read_sender_summary,
 )
 from hushh_mcp.services.email_mail_brief import (
@@ -95,12 +95,16 @@ def mail_latency(stage: str, log: logging.Logger | None = None) -> Iterator[Mail
         )
 
 
-_ANALYSIS_CATEGORY_DEADLINE = 25.0
+# Per-attempt analyzer timeout and outer job deadline. Giving the outer job
+# headroom over a single attempt allows run_email_gene's one transient retry
+# (0.5 s backoff + second attempt) to finish instead of being cancelled mid-retry.
+_ANALYSIS_ATTEMPT_TIMEOUT = 25.0
+_ANALYSIS_CATEGORY_DEADLINE = 55.0
 # One delegated read's wall clock. The tail is kept for the answer stage
-# (analysis is bounded at 25 s per category): the mailbox read stops when only
+# (analysis is bounded at 55 s per job): the mailbox read stops when only
 # the reserve remains, so mail that was read is answered instead of dropped.
-_READ_DEADLINE_SECONDS = 105.0
-_ANSWER_RESERVE_SECONDS = 30.0
+_READ_DEADLINE_SECONDS = 120.0
+_ANSWER_RESERVE_SECONDS = 60.0
 _DEADLINE_NOTHING_READ = (
     "I ran out of time before I could read your mail. Please try again in a moment."
 )
@@ -400,6 +404,87 @@ def _received_at(row: dict[str, Any]) -> datetime | None:
     return received if received.tzinfo is not None else None
 
 
+def _normalize_raw_finding(entry: Any) -> Any:
+    if isinstance(entry, dict) and "update_refs_csv" in entry and "update_refs" not in entry:
+        item = dict(entry)
+        csv_val = item.pop("update_refs_csv")
+        if isinstance(csv_val, str):
+            item["update_refs"] = [part.strip() for part in csv_val.split(",") if part.strip()]
+        else:
+            item["update_refs"] = []
+        return item
+    return entry
+
+
+def _validate_extracted_findings(
+    raw: Any,
+    *,
+    requested_categories: list[AnalysisCategory],
+    rows: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Validate analyzer findings one by one so one malformed item never discards valid ones.
+
+    Security invariants stay strict: invented source_refs and cross-thread or
+    non-chronological update_refs are always dropped, and a non-empty response
+    where every finding fails validation still fails closed.
+    """
+    if isinstance(raw, (MailAnalysisAnswer, MailAnalysisWireAnswer)):
+        raw_dict: Any = raw.model_dump()
+    else:
+        raw_dict = raw
+    if not isinstance(raw_dict, dict) or not isinstance(raw_dict.get("findings"), list):
+        raise ValueError("invalid_mail_analysis_payload")
+
+    raw_findings: list[Any] = raw_dict["findings"]
+    by_ref = {row["source_ref"]: row for row in rows}
+    requested_set = set(requested_categories)
+    seen: set[tuple[str, str]] = set()
+    result: list[dict[str, Any]] = []
+    rejected = 0
+
+    for entry in raw_findings[:60]:
+        try:
+            finding = MailAnalysisFinding.model_validate(_normalize_raw_finding(entry))
+        except ValidationError:
+            rejected += 1
+            logger.warning("one_voice.mail.analysis_finding_skipped reason=schema")
+            continue
+        if finding.category not in requested_set or finding.source_ref not in by_ref:
+            rejected += 1
+            logger.warning("one_voice.mail.analysis_finding_skipped reason=invalid_source")
+            continue
+        if not _analysis_time(finding.due_at) or not _analysis_time(finding.event_at):
+            rejected += 1
+            logger.warning("one_voice.mail.analysis_finding_skipped reason=invalid_time")
+            continue
+        key = (finding.category, finding.source_ref)
+        if key in seen or len(set(finding.update_refs)) != len(finding.update_refs):
+            rejected += 1
+            logger.warning("one_voice.mail.analysis_finding_skipped reason=duplicate")
+            continue
+        origin_thread = by_ref[finding.source_ref].get("thread_ref")
+        origin_received = _received_at(by_ref[finding.source_ref])
+        if any(
+            ref not in by_ref
+            or ref == finding.source_ref
+            or not origin_thread
+            or by_ref[ref].get("thread_ref") != origin_thread
+            or origin_received is None
+            or (updated_at := _received_at(by_ref[ref])) is None
+            or updated_at <= origin_received
+            for ref in finding.update_refs
+        ):
+            rejected += 1
+            logger.warning("one_voice.mail.analysis_finding_skipped reason=invalid_update_ref")
+            continue
+        seen.add(key)
+        result.append(finding.model_dump())
+
+    if raw_findings and not result and rejected > 0:
+        raise ValueError("invalid_mail_sources")
+    return result
+
+
 async def _analyze_rows(
     *,
     rows: list[dict[str, Any]],
@@ -410,12 +495,12 @@ async def _analyze_rows(
     consent_token: str,
     gene_runner: Callable[..., Awaitable[dict[str, Any]]],
     personal_assessor: Callable[[dict[str, Any]], Awaitable[SensitiveRequestAssessment]],
-) -> tuple[list[dict[str, Any]], list[str]]:
-    """Classify one bounded page; category failures remain explicit and separate."""
+) -> tuple[list[dict[str, Any]], list[AnalysisCategory]]:
+    """Classify one bounded page in one shared analyzer pass plus optional personal classifier."""
     if not rows:
         return [], []
     findings: list[dict[str, Any]] = []
-    failed: list[str] = []
+    failed: list[AnalysisCategory] = []
 
     async def personal() -> list[dict[str, Any]]:
         semaphore = asyncio.Semaphore(4)
@@ -447,68 +532,56 @@ async def _analyze_rows(
             tasks = [group.create_task(one(row)) for row in rows]
         return [result for task in tasks if (result := task.result()) is not None]
 
-    async def extracted(category: AnalysisCategory) -> list[dict[str, Any]]:
-        parsed = normalize_mail_analysis_answer(
-            await gene_runner(
-                gene_id="agent_email_read_analyzer",
-                prompt=json.dumps(
-                    {
-                        "user_request": message,
-                        "requested_categories": [category],
-                        "retrieved_messages": rows,
-                        **time_context,
-                    },
-                    ensure_ascii=False,
-                ),
-                user_id=user_id,
-                consent_token=consent_token,
-                output_schema=MailAnalysisWireAnswer,
-                timeout_seconds=25,
-            )
+    async def extracted(target_categories: list[AnalysisCategory]) -> list[dict[str, Any]]:
+        raw = await gene_runner(
+            gene_id="agent_email_read_analyzer",
+            prompt=json.dumps(
+                {
+                    "user_request": message,
+                    "requested_categories": list(target_categories),
+                    "retrieved_messages": rows,
+                    **time_context,
+                },
+                ensure_ascii=False,
+            ),
+            user_id=user_id,
+            consent_token=consent_token,
+            output_schema=MailAnalysisWireAnswer,
+            timeout_seconds=_ANALYSIS_ATTEMPT_TIMEOUT,
         )
-        by_ref = {row["source_ref"]: row for row in rows}
-        seen: set[tuple[str, str]] = set()
-        result: list[dict[str, Any]] = []
-        for finding in parsed.findings:
-            if finding.category != category or finding.source_ref not in by_ref:
-                raise ValueError("invalid_mail_sources")
-            if not _analysis_time(finding.due_at) or not _analysis_time(finding.event_at):
-                raise ValueError("invalid_mail_analysis_time")
-            key = (finding.category, finding.source_ref)
-            if key in seen or len(set(finding.update_refs)) != len(finding.update_refs):
-                raise ValueError("duplicate_mail_analysis")
-            seen.add(key)
-            origin_thread = by_ref[finding.source_ref].get("thread_ref")
-            origin_received = _received_at(by_ref[finding.source_ref])
-            if any(
-                ref not in by_ref
-                or ref == finding.source_ref
-                or not origin_thread
-                or by_ref[ref].get("thread_ref") != origin_thread
-                or origin_received is None
-                or (updated_at := _received_at(by_ref[ref])) is None
-                or updated_at <= origin_received
-                for ref in finding.update_refs
-            ):
-                raise ValueError("invalid_mail_update_sources")
-            result.append(finding.model_dump())
-        return result
+        return _validate_extracted_findings(
+            raw,
+            requested_categories=target_categories,
+            rows=rows,
+        )
 
-    jobs: list[tuple[list[str], Awaitable[list[dict[str, Any]]]]] = []
+    jobs: list[tuple[list[AnalysisCategory], Awaitable[list[dict[str, Any]]]]] = []
     if "personal_info" in categories:
         jobs.append((["personal_info"], personal()))
-    for category in categories:
-        if category != "personal_info":
-            jobs.append(([category], extracted(category)))
-    # Bound the whole category, including time queued behind the four-message
-    # semaphore. Per-message timeouts otherwise permit three serial 25s waves.
-    # A failed category cancels its own work while preserving finished siblings.
+    non_personal: list[AnalysisCategory] = [
+        category for category in categories if category != "personal_info"
+    ]
+    if non_personal:
+        jobs.append((list(non_personal), extracted(non_personal)))
+    # Bound each job, including time queued behind the four-message personal_info
+    # semaphore or one retry inside run_email_gene. A failed job cancels its own
+    # work while preserving finished siblings.
     outcomes = await asyncio.gather(
         *(asyncio.wait_for(job, timeout=_ANALYSIS_CATEGORY_DEADLINE) for _, job in jobs),
         return_exceptions=True,
     )
     for (owned_categories, _), outcome in zip(jobs, outcomes, strict=True):
         if isinstance(outcome, BaseException):
+            leaf_exc = (
+                outcome.exceptions[0]
+                if isinstance(outcome, BaseExceptionGroup) and outcome.exceptions
+                else outcome
+            )
+            logger.warning(
+                "one_voice.mail.analysis_failed categories=%s error=%s",
+                ",".join(owned_categories),
+                type(leaf_exc).__name__,
+            )
             failed.extend(owned_categories)
         else:
             findings.extend(outcome)
@@ -767,7 +840,9 @@ async def run_delegated_mail_read(
                 # already decided. The planner is skipped rather than asked and
                 # overruled, and `plan_source` records that it was skipped -- an
                 # unrecorded skip is indistinguishable from a planned read.
-                plan = MailReadPlan(operation="read_message", mailbox=offer_mailbox)
+                plan = MailReadPlan.model_validate(
+                    {"operation": "read_message", "mailbox": offer_mailbox}
+                )
                 logger.info("one_voice.mail.latency stage=%s ms=%d status=%s", "plan", 0, "skipped")
             else:
                 with mail_latency("plan"):
@@ -800,7 +875,7 @@ async def run_delegated_mail_read(
             if plan.operation == "use_receipt_functions":
                 # There is deliberately no branch from here to the reader.
                 return _receipt_functions_result(conversation_id, plan, receipt_reads)
-            operation = plan.operation
+            operation: str = plan.operation
             if operation == "read_offered":
                 if plan.query.strip() or plan.target_origin == "newest":
                     raise GmailMetadataError("invalid_argument")
@@ -991,6 +1066,8 @@ async def run_delegated_mail_read(
                     reader_coverage=metadata.get("coverage"),
                     plan_source="offer" if read_ids else "planner",
                     checked_at=clock(),
+                    checked_query=plan.query or str(arguments.get("query") or ""),
+                    zone=zone,
                 )
                 offered_ids = reader.offered_message_ids()
                 analysis = _result(

@@ -406,7 +406,7 @@ subagents:
     telemetry_namespace: agent.email.read_analyzer
     performance:
       latency_p95_ms: 25000
-      max_output_tokens: 4096
+      max_output_tokens: 8192
     rollout:
       strategy: internal
       kill_switch: GMAIL_CHAT_READS
