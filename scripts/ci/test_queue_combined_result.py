@@ -1586,3 +1586,50 @@ def test_merge_permission_still_refuses_any_other_motion(after, queue_after):
 
     with pytest.raises(team.Refused, match="advanced during authorization"):
         authorize_real_queue(after, queue_after)
+
+
+def test_source_identity_accepts_descriptive_run_name_and_binds_workflow_path_and_event():
+    import github_team_authority as team
+
+    cases = [
+        (".github/workflows/ci.yml", "ci.yml", "pull_request", "PR #11441 · dev · descriptive title", 101),
+        (".github/workflows/queue-validation.yml", "queue-validation.yml", "merge_group", "Queue · gh-readonly-queue/dev/pr-11441", 202),
+    ]
+    for path, filename, event, run_name, workflow_id in cases:
+        run_payload = {
+            "id": 9001,
+            "run_attempt": 1,
+            "head_sha": HEAD1,
+            "path": f"{path}@refs/heads/dev",
+            "name": run_name,
+            "event": event,
+            "workflow_id": workflow_id,
+            "run_started_at": "2026-12-20T08:00:00Z",
+            "repository": {"full_name": REPO},
+        }
+        routes = {
+            f"repos/{REPO}/actions/runs/9001": run_payload,
+            f"repos/{REPO}/actions/workflows/{filename}": {"id": workflow_id, "path": path},
+            f"repos/{REPO}/actions/workflows/{filename}/runs?head_sha={HEAD1}&per_page=100": {
+                "total_count": 1,
+                "workflow_runs": [run_payload],
+            },
+        }
+        resolved = team.source_identity(routes.__getitem__, {"id": 9001, "run_attempt": 1, "head_sha": HEAD1})
+        assert resolved["id"] == 9001 and resolved["name"] == run_name
+
+    # Event/path mismatch must still refuse even with a valid repository and workflow ID.
+    mismatched = {
+        "id": 9002,
+        "run_attempt": 1,
+        "head_sha": HEAD1,
+        "path": ".github/workflows/ci.yml",
+        "name": "PR Validation",
+        "event": "merge_group",
+        "workflow_id": 101,
+        "run_started_at": "2026-12-20T08:00:00Z",
+        "repository": {"full_name": REPO},
+    }
+    with pytest.raises(team.Refused, match="Source workflow, repository, SHA or current attempt changed"):
+        team.source_identity({f"repos/{REPO}/actions/runs/9002": mismatched}.__getitem__,
+                             {"id": 9002, "run_attempt": 1, "head_sha": HEAD1})

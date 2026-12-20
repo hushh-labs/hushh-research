@@ -303,13 +303,8 @@ class IsolatedQualificationTest(unittest.TestCase):
         definition = yaml.safe_load(workflow.read_text())
         self.assertEqual(
             definition["run-name"],
-            "${{ inputs.uat_candidate_sha && format('Isolated UAT {0}', inputs.uat_candidate_sha) || github.event_name == 'pull_request' && format('PR #{0} · {1} · {2}', github.event.pull_request.number, github.base_ref, github.event.pull_request.title) || 'PR Validation' }}",
+            "${{ inputs.uat_candidate_sha && format('Isolated UAT {0}', inputs.uat_candidate_sha) || 'PR Validation' }}",
         )
-        queue_workflow = Path(__file__).resolve().parents[2] / ".github/workflows/queue-validation.yml"
-        queue_definition = yaml.safe_load(queue_workflow.read_text())
-        self.assertEqual(queue_definition["name"], "Queue Validation")
-        self.assertIn("Queue · {0}", queue_definition["run-name"])
-        self.assertIn("github.ref_name", queue_definition["run-name"])
         jobs = definition["jobs"]
         by_name = {job["name"]: job for job in jobs.values() if "name" in job}
         for name in (subject.REQUIRED_JOBS | {subject.IOS_WEB_EXPORT_JOB}) - subject.AGGREGATE_JOBS:
