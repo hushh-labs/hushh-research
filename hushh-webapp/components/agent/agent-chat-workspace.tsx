@@ -10281,7 +10281,7 @@ export function AgentChatWorkspace({
         await stopSettlement;
       };
 
-      patchTurnSessionState({ stop: stopThisTurn });
+      patchTurnSessionState({ stop: stopThisTurn, stoppableTurn: !turnStopped });
       performance.mark("hushh:agent-chat:dispatch-start");
       if (isWorkspaceMountedRef.current) slowNotice.begin();
       const streamResult = await streamAgentChat({
