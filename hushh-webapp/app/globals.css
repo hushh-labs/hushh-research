@@ -985,7 +985,9 @@ html.native-keyboard-inset.kb-open
     env(safe-area-max-inset-top, 0px),
     var(--app-safe-area-top-probe)
   );
-  --app-safe-area-top-effective: calc(var(--app-system-safe-area-top) + var(--network-status-height, 0px));
+  --app-safe-area-top-effective: calc(
+    var(--app-system-safe-area-top) + var(--environment-banner-height, 0px) + var(--network-status-height, 0px)
+  );
   --app-top-bar-height: 72px;
   --kai-route-tabs-height: 56px;
   --kai-route-tabs-content-gap: 14px;
@@ -4975,8 +4977,22 @@ body:has([data-location-page], [data-location-hub], [data-wallet-hub]) [data-app
   gap: var(--surface-stack-gap-compact);
 }
 
-.network-status-banner {
+/* Non-production builds reserve one fixed band for their environment label
+ * (components/system/environment-banner.tsx). Production never sets the
+ * attribute, so its geometry is unchanged. */
+html[data-app-environment] {
+  --environment-banner-height: 24px;
+}
+
+.environment-banner {
   top: var(--app-system-safe-area-top);
+  height: var(--environment-banner-height, 24px);
+  padding-inline: max(1rem, env(safe-area-inset-left, 0px)) max(1rem, env(safe-area-inset-right, 0px));
+  background: color-mix(in oklab, var(--background) 84%, #f59e0b);
+}
+
+.network-status-banner {
+  top: calc(var(--app-system-safe-area-top) + var(--environment-banner-height, 0px));
   padding-inline: max(1rem, env(safe-area-inset-left, 0px)) max(1rem, env(safe-area-inset-right, 0px));
 }
 
@@ -5022,7 +5038,7 @@ html.native-android {
  * Some iOS WebViews report a zero inset, so share a Dynamic-Island-safe floor
  * while allowing larger measured device insets to win. */
 html.native-ios [data-testid="one-location-onboarding"] {
-  --app-safe-area-top-effective: calc(var(--network-status-height, 0px) + max(
+  --app-safe-area-top-effective: calc(var(--environment-banner-height, 0px) + var(--network-status-height, 0px) + max(
     59px,
     var(--app-safe-area-top),
     env(safe-area-max-inset-top, 0px),
