@@ -16,7 +16,7 @@ export function puppyLinkCheckNote(link: PuppyLink, waitingForLocalBridge = fals
   const machine = link.device?.name || puppyMachineNoun(null);
   switch (link.state) {
     case "unlinked":
-      return `No linked Mac found yet. Run ${command} in Hermes on your Mac first.`;
+      return `No linked Mac found yet. Run ${command} in Hermes on your Mac first, signed in with this account.`;
     case "revoked":
       return `That Mac was unlinked. Run ${command} in Hermes on that Mac to pair again.`;
     case "quiet":

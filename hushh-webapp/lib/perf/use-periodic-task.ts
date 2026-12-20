@@ -71,7 +71,7 @@ export function syncCoarseClock(intervalMs: number, now = Date.now()): void {
 
 function subscribeClock(intervalMs: number, listener: () => void): () => void {
   const store = clockFor(intervalMs);
-  syncCoarseClock(intervalMs);
+  if (Math.abs(Date.now() - store.value) >= 1_000) syncCoarseClock(intervalMs);
   store.listeners.add(listener);
   if (!store.onVisibilityChange && typeof document !== "undefined") {
     store.onVisibilityChange = () => {

@@ -260,6 +260,19 @@ describe("Puppy remote model picker", () => {
     expect(screen.queryByText(/Checking the models/)).not.toBeInTheDocument();
   });
 
+  it("says no local model is ready once the Mac reports none, and hides its cloud model", async () => {
+    api.getPuppyDirectModels.mockResolvedValue({
+      status: "unavailable", defaultModel: "", catalogVersion: "", models: [], observedAt: 1, receivedAt: 2,
+    });
+    render(<PuppyRemoteModelPicker {...baseProps} chatModel={null} lastKnownModel="gemini-flash" machine="your Mac" />);
+    const chip = screen.getByRole("button", { name: /^Choose Puppy model/ });
+    expect(chip).toHaveTextContent("gemini-flash");
+    fireEvent.click(chip);
+    expect(await screen.findByText(/has no local model ready\. Choose one there with hermes model/)).toBeInTheDocument();
+    expect(chip).toHaveTextContent("Choose model");
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+  });
+
   it("names the agent, not the Mac, when the agent could not be reached", async () => {
     api.getPuppyDirectModels.mockRejectedValue(new Error("POD_DIRECT_UNAVAILABLE:POD_NOT_REACHED"));
     render(<PuppyRemoteModelPicker {...baseProps} machine="your Mac" />);
