@@ -210,6 +210,7 @@ const OWNER_POD_ROUTE_PATTERNS: readonly RegExp[] = [
   /^circle-rules\/rule_[a-z0-9][a-z0-9_-]{7,63}(\/toggle)?$/,
   new RegExp(`^puppy/conversations/${UUID}$`),
   /^agent-chat\/(history|conversations)\/[A-Za-z0-9_-]{1,256}$/,
+  /^agent-chat\/conversations\/[A-Za-z0-9_-]{1,256}\/clear$/,
   /^agent-chat\/history\/[A-Za-z0-9_-]{1,256}\/information-requests$/,
   new RegExp(`^agent-chat/information-requests/${UUID}/conversation$`),
   /^agent-chat\/connectors\/[A-Za-z0-9_-]{1,128}\/mcp\/review$/,
