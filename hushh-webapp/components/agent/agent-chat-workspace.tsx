@@ -684,6 +684,7 @@ import {
   latestResponseControlsReached,
   measureTranscriptReveal,
   prepareSeenTranscriptMessages,
+  resolveTranscriptRevealTopInset,
   type SeenTranscriptMessages,
   transcriptFollowsLatest,
   transcriptBottomOccluder,
@@ -2016,6 +2017,9 @@ export function AgentChatWorkspace({
   );
   const [conversations, setConversations] = useState<AgentChatConversation[]>(
     () => initialHistorySnapshot?.conversations ?? [],
+  );
+  const [totalFocusedConversationsCount, setTotalFocusedConversationsCount] = useState<number | null>(
+    () => initialHistorySnapshot?.totalFocusedCount ?? null,
   );
   const [pendingMainChatId, setPendingMainChatId] = useState<string | null>(null);
   const [isOneStreamDraft, setIsOneStreamDraft] = useState<boolean>(
@@ -3726,18 +3730,7 @@ export function AgentChatWorkspace({
     const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const measureAndGlide = (behavior: ScrollBehavior) => {
       if (transcriptUserScrollRef.current) return;
-      const computed = window.getComputedStyle(transcript);
-      const rawTopInset =
-        Number.parseFloat(computed.paddingTop) ||
-        Number.parseFloat(computed.scrollPaddingTop) ||
-        0;
-      const topBarHeight = Number.parseFloat(computed.getPropertyValue("--one-chat-top-bar-height"));
-      const safeTop = Number.parseFloat(computed.getPropertyValue("--agent-chat-header-safe-top"));
-      const compactTopInset =
-        Number.isFinite(topBarHeight) && topBarHeight > 0
-          ? topBarHeight + (Number.isFinite(safeTop) ? safeTop : 0) + 12
-          : rawTopInset;
-      const topInsetPx = Math.max(0, Math.min(rawTopInset, compactTopInset) - 8);
+      const topInsetPx = resolveTranscriptRevealTopInset(transcript);
       const overlay = transcriptOccluder;
       const top = computeSendRevealScrollTop(transcript, messagesEnd, overlay, topInsetPx);
       if (Math.abs(top - transcript.scrollTop) < 1) return;
@@ -3796,22 +3789,12 @@ export function AgentChatWorkspace({
     if (!transcript || !messagesEnd) return;
     const overlay = transcriptOccluder;
     const target = () => {
-      const computed = window.getComputedStyle(transcript);
-      const rawTopInset =
-        Number.parseFloat(computed.paddingTop) ||
-        Number.parseFloat(computed.scrollPaddingTop) ||
-        0;
-      const topBarHeight = Number.parseFloat(computed.getPropertyValue("--one-chat-top-bar-height"));
-      const safeTop = Number.parseFloat(computed.getPropertyValue("--agent-chat-header-safe-top"));
-      const compactTopInset =
-        Number.isFinite(topBarHeight) && topBarHeight > 0
-          ? topBarHeight + (Number.isFinite(safeTop) ? safeTop : 0) + 12
-          : rawTopInset;
+      const topInsetPx = resolveTranscriptRevealTopInset(transcript);
       return computeSendRevealScrollTop(
         transcript,
         messagesEnd,
         overlay,
-        Math.max(0, Math.min(rawTopInset, compactTopInset) - 8),
+        topInsetPx,
       );
     };
     const top = target();
@@ -4204,6 +4187,7 @@ export function AgentChatWorkspace({
       }
       historyListOwner.current = { auth: authOwner, epoch: vaultEpoch };
       setConversations(snap.conversations);
+      setTotalFocusedConversationsCount(snap.totalFocusedCount ?? null);
       const snapshotMainId =
         snap.conversations.find(isPinnedOneStreamConversation)?.id ?? null;
       if (snapshotMainId && pendingMainChatIdRef.current) {
@@ -4368,8 +4352,12 @@ export function AgentChatWorkspace({
         epoch: snapshotVaultSessionEpoch(),
       };
       setConversations(cachedHistoryForUnlockedOwner.conversations);
+      setTotalFocusedConversationsCount(
+        cachedHistoryForUnlockedOwner.totalFocusedCount ?? null,
+      );
     } else {
       setConversations([]);
+      setTotalFocusedConversationsCount(null);
       historyListOwner.current = null;
     }
     setCalendarSlot(null);
@@ -6355,6 +6343,7 @@ export function AgentChatWorkspace({
       if (!current()) return;
       historyListOwner.current = { auth: historyOwner!, epoch: historyVaultEpoch };
       setConversations(snapshot.conversations);
+      setTotalFocusedConversationsCount(snapshot.totalFocusedCount ?? null);
       const snapshotMainId =
         snapshot.conversations.find(isPinnedOneStreamConversation)?.id ?? null;
       if (snapshotMainId && pendingMainChatIdRef.current) {
@@ -6896,6 +6885,7 @@ export function AgentChatWorkspace({
       if (memCached && memCached.conversations.length > 0) {
         historyListOwner.current = { auth: owner, epoch };
         setConversations(memCached.conversations);
+        setTotalFocusedConversationsCount(memCached.totalFocusedCount ?? null);
         setIsLoadingHistory(false);
       } else {
         setIsLoadingHistory(true);
@@ -6910,6 +6900,7 @@ export function AgentChatWorkspace({
             if (hydrated && hydrated.conversations.length > 0 && stillCurrent()) {
               historyListOwner.current = { auth: owner, epoch };
               setConversations(hydrated.conversations);
+              setTotalFocusedConversationsCount(hydrated.totalFocusedCount ?? null);
               setIsLoadingHistory(false);
             } else if (stillCurrent()) {
               setIsLoadingHistory(true);
@@ -6927,6 +6918,7 @@ export function AgentChatWorkspace({
         if (!stillCurrent()) return [];
         historyListOwner.current = { auth: owner, epoch };
         setConversations(next.conversations);
+        setTotalFocusedConversationsCount(next.totalFocusedCount ?? null);
         return next.conversations;
       } finally {
         if (stillCurrent()) setIsLoadingHistory(false);
@@ -7433,6 +7425,9 @@ export function AgentChatWorkspace({
           });
         }
         setConversations((current) => current.filter((item) => item.id !== targetConversationId));
+        setTotalFocusedConversationsCount((current) =>
+          typeof current === "number" ? Math.max(0, current - 1) : current,
+        );
         toast.success("Chat deleted.");
         void warmAgentChatHistoryCache({
           userId: owner.userId,
@@ -10104,6 +10099,10 @@ export function AgentChatWorkspace({
             : userMessages[0]?.text?.trim().slice(0, 64) || undefined,
           vaultKey: vaultKeyRef.current ?? undefined,
         });
+        const updatedCache = peekAgentChatHistoryCache(userId);
+        if (updatedCache && typeof updatedCache.totalFocusedCount === "number") {
+          setTotalFocusedConversationsCount(updatedCache.totalFocusedCount);
+        }
       }
       if (isMainChatTurn && finalConversationId) {
         const nowIso = new Date().toISOString();
@@ -15176,6 +15175,7 @@ export function AgentChatWorkspace({
     >
     <AgentHistorySidebar
       conversations={isPuppySurface ? puppyConversations : conversations}
+      totalFocusedCount={isPuppySurface ? null : totalFocusedConversationsCount}
       search={isPuppySurface ? undefined : historySearch}
       onSelectSearchResult={(result) => { void selectHistorySearchResult(result); }}
       activeConversationId={isPuppySurface ? puppyConversationId : conversationId}
@@ -16271,7 +16271,7 @@ export function AgentChatWorkspace({
                     position="popper"
                     align="end"
                     sideOffset={6}
-                    className="min-w-[12.5rem] rounded-[16px] p-1.5"
+                    className="min-w-[12.5rem] rounded-[16px]"
                   >
                     {modelPreference.choices.map((choice) => (
                       <SelectItem
@@ -16430,7 +16430,12 @@ export function AgentChatWorkspace({
                     <SelectValue />
                   </div>
                 </SelectTrigger>
-                <SelectContent position="popper" className="rounded-[16px] p-1.5">
+                <SelectContent
+                  position="popper"
+                  align="start"
+                  sideOffset={6}
+                  className="w-[var(--radix-select-trigger-width)] rounded-[16px]"
+                >
                   {modelPreference.choices.map((choice) => (
                     <SelectItem key={choice.model_id} value={choice.model_id} className="rounded-[10px]">
                       {choice.label}
