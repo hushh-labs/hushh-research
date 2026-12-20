@@ -9507,7 +9507,37 @@ export function AgentChatWorkspace({
               resultSummary: `Sent your advisor enquiry to ${advisorName} (CRD ${advisorCrd || "verified"}).`,
             };
           } catch {
-            // Fall through to opening the verified advisor review card in-app if not yet connected.
+            // Fall through to inline advisor review submission below.
+          }
+        }
+        const reviewToken = getVaultOwnerToken();
+        if (reviewToken && (advisorRiaId || advisorCrd)) {
+          try {
+            const response = await ApiService.apiFetch("/api/one/finance/advisor-reviews", {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${reviewToken}`,
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({
+                advisor_ria_id: advisorRiaId || undefined,
+                advisor_crd: advisorCrd || undefined,
+                advisor_name: advisorName || undefined,
+                note: outboundMessage || undefined,
+              }),
+            });
+            if (response.ok) {
+              toast.success(`Submitted your advisor review request to ${advisorName}.`);
+              return {
+                status: "succeeded",
+                actionId: toolEvent.actionId,
+                label: toolEvent.label,
+                routeBefore: pathname,
+                resultSummary: `Submitted your advisor review request to ${advisorName} inline in Chat.`,
+              };
+            }
+          } catch {
+            // Fall back to opening the advisor profile route only when inline review fails.
           }
         }
         const targetHref = advisorRiaId
