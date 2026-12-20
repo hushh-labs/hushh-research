@@ -1568,7 +1568,9 @@ async def test_workspace_labels_drafts_settings_confirmation_gates_and_camel_bar
 
     # 3. CaMeL security boundary + negative control:
     # Even on the continuation step after an untrusted Mail read taints the turn,
-    # ALL workspace write tools (labels, drafts, settings) stay strictly BLOCKED!
+    # labels/settings writes AND destructive/send draft actions stay strictly BLOCKED!
+    # Only reversible unsent draft creation/updates (gmail_manage_drafts create/update)
+    # are admitted as reviewable drafts (never send_prepared, delete, or cancel_scheduled).
     tainted_ctx = SimpleNamespace(
         invocation_id="inv-tainted",
         state={
@@ -1586,15 +1588,24 @@ async def test_workspace_labels_drafts_settings_confirmation_gates_and_camel_bar
             ),
         },
     )
-    for blocked_fn in (
-        workspace_tools.gmail_manage_labels,
-        workspace_tools.gmail_manage_drafts,
-        workspace_tools.gmail_manage_settings,
+    for blocked_fn, blocked_args in (
+        (workspace_tools.gmail_manage_labels, {"action": "create"}),
+        (workspace_tools.gmail_manage_settings, {"action": "create"}),
+        (workspace_tools.gmail_manage_drafts, {"action": "delete"}),
+        (workspace_tools.gmail_manage_drafts, {"action": "send_prepared"}),
+        (workspace_tools.gmail_manage_drafts, {"action": "cancel_scheduled"}),
     ):
-        blocked = before_external_read_tool(
-            FunctionTool(blocked_fn), {"action": "create"}, tainted_ctx
-        )
+        blocked = before_external_read_tool(FunctionTool(blocked_fn), blocked_args, tainted_ctx)
         assert blocked is not None and blocked["status"] == "blocked"
+    # Reversible unsent draft prep IS admitted on continuation
+    assert (
+        before_external_read_tool(
+            FunctionTool(workspace_tools.gmail_manage_drafts),
+            {"action": "create"},
+            tainted_ctx,
+        )
+        is None
+    )
     # Positive control: open_gmail_forward_draft only opens an owner-editable draft card, so it IS admitted
     admitted = before_external_read_tool(
         FunctionTool(chat_tools.open_gmail_forward_draft),
