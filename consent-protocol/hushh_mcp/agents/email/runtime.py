@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
@@ -21,6 +22,7 @@ from hushh_mcp.hushh_adk.single_turn import FREE_JSON, build_single_turn_agent, 
 from hushh_mcp.runtime_providers.vertex_failover import is_retryable_vertex_error
 
 _MANIFEST_PATH = Path(__file__).with_name("agent.yaml")
+logger = logging.getLogger(__name__)
 
 
 def _is_retryable_email_gene_error(error: Exception) -> bool:
@@ -819,12 +821,19 @@ async def run_email_gene(
             if not retry_on_failure or attempt or not _is_retryable_email_gene_error(exc):
                 raise
             # Email genes are schema-only and have no tools or side effects, so
-            # replaying a transient provider failure is safe.
+            # replaying a transient provider failure is safe. Log only enum/class metadata.
+            logger.warning(
+                "email_gene.retry gene=%s attempt=%d error=%s",
+                gene_id,
+                attempt + 1,
+                type(exc).__name__,
+            )
             await asyncio.sleep(0.5)
     payload = result.model_dump(mode="json") if hasattr(result, "model_dump") else result
     if not isinstance(payload, dict):
         raise ValueError("Email gene returned a non-object payload")
-    return json.loads(json.dumps(payload, separators=(",", ":")))
+    normalized: dict[str, Any] = json.loads(json.dumps(payload, separators=(",", ":")))
+    return normalized
 
 
 __all__ = [

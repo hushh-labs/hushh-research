@@ -15,9 +15,10 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from datetime import timezone as datetime_timezone
 from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -72,7 +73,7 @@ class MailAnalysisWireFinding(BaseModel):
 
 class MailAnalysisWireAnswer(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    findings: list[MailAnalysisWireFinding] = Field(default_factory=list, max_length=25)
+    findings: list[MailAnalysisWireFinding] = Field(default_factory=list, max_length=60)
 
 
 class MailAnalysisFinding(BaseModel):
@@ -92,7 +93,7 @@ class MailAnalysisFinding(BaseModel):
 
 class MailAnalysisAnswer(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    findings: list[MailAnalysisFinding] = Field(default_factory=list, max_length=25)
+    findings: list[MailAnalysisFinding] = Field(default_factory=list, max_length=60)
 
 
 def normalize_mail_analysis_answer(raw: Any) -> MailAnalysisAnswer:
@@ -260,7 +261,100 @@ def _finding_line(finding: dict[str, Any], row: dict[str, Any]) -> str:
     return f"**{_ITEM_LABELS[finding['category']]}** · {source}{state_tag}: {detail}"
 
 
-def _next_step(finding: dict[str, Any], row: dict[str, Any]) -> str:
+_QUERY_DATE_TERM = re.compile(
+    r"(?<![\w:])(after|before|newer|older):(\d{4})[/-](\d{1,2})[/-](\d{1,2})(?![\w/-])",
+    re.IGNORECASE,
+)
+_QUERY_NEWER_THAN = re.compile(r"(?<![\w:])newer_than:(\d{1,3})([dwmy])(?![\w])", re.IGNORECASE)
+_COMPACT_SENDERS_IN_TEXT = 3
+
+
+def _format_calendar_date(value: date) -> str:
+    return f"{value.strftime('%b')} {value.day}, {value.year}"
+
+
+def _format_date_span(start: date, end: date) -> str:
+    if end <= start:
+        return _format_calendar_date(start)
+    if start.year == end.year:
+        return f"{start.strftime('%b')} {start.day} to {_format_calendar_date(end)}"
+    return f"{_format_calendar_date(start)} to {_format_calendar_date(end)}"
+
+
+def checked_window_label(
+    *,
+    query: str = "",
+    rows: list[dict[str, Any]] | None = None,
+    zone: ZoneInfo | None = None,
+) -> str | None:
+    """Derive a plain, bounded time-window label from the query or inspected rows."""
+    cleaned = str(query or "").strip()
+    after_date: date | None = None
+    before_date: date | None = None
+    for match in _QUERY_DATE_TERM.finditer(cleaned):
+        op, year, month, day = match.groups()
+        try:
+            parsed_date = date(int(year), int(month), int(day))
+        except ValueError:
+            continue
+        if op.lower() in {"after", "newer"}:
+            after_date = parsed_date
+        else:
+            before_date = parsed_date
+    if after_date and before_date:
+        inclusive_end = before_date - timedelta(days=1)
+        return _format_date_span(after_date, inclusive_end)
+    if after_date:
+        return f"since {_format_calendar_date(after_date)}"
+    if before_date:
+        return f"through {_format_calendar_date(before_date - timedelta(days=1))}"
+
+    rel_match = _QUERY_NEWER_THAN.search(cleaned)
+    if rel_match:
+        amount = int(rel_match.group(1))
+        unit = rel_match.group(2).lower()
+        if amount == 1 and unit == "d":
+            return "last 24 hours"
+        unit_names = {
+            "d": ("day", "days"),
+            "w": ("week", "weeks"),
+            "m": ("month", "months"),
+            "y": ("year", "years"),
+        }
+        singular, plural = unit_names[unit]
+        return f"last {amount} {singular if amount == 1 else plural}"
+
+    row_dates: list[date] = []
+    for row in rows or ():
+        raw_ts = row.get("received_at")
+        if not isinstance(raw_ts, str):
+            continue
+        try:
+            moment = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if moment.tzinfo is not None and zone is not None:
+            moment = moment.astimezone(zone)
+        row_dates.append(moment.date())
+    if row_dates:
+        return _format_date_span(min(row_dates), max(row_dates))
+    return None
+
+
+def _compact_quiet_senders(senders: list[dict[str, Any]], unnamed: int) -> str | None:
+    if not senders:
+        return None
+    names = [
+        sender["name"] + (f" ({sender['messages']})" if sender["messages"] > 1 else "")
+        for sender in senders[:_COMPACT_SENDERS_IN_TEXT]
+    ]
+    if unnamed or len(senders) > _COMPACT_SENDERS_IN_TEXT:
+        names.append("others")
+    listing = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+    return f"Checked mail was routine updates or informational messages from {listing}."
+
+
+def _next_step(finding: dict[str, Any], row: dict[str, Any], *, rank: int = 1) -> str:
     ordinal = finding["source_ref"].split(":")[1]
     label = (
         _display_name(row.get("sender")) or _without_addresses(row.get("subject"), 120) or "Email"
@@ -268,7 +362,8 @@ def _next_step(finding: dict[str, Any], row: dict[str, Any]) -> str:
     actions = [f"[Draft reply](#one-mail-reply-{ordinal})"]
     if finding["category"] in {"action_items", "payments_due"}:
         actions.append(f"[Add to tasks](#one-mail-todo-{ordinal})")
-    return f"- {_safe_link_label(label)}: {' · '.join(actions)}"
+    prefix = f"{rank}. **Start first** · " if rank == 1 else f"{rank}. "
+    return f"{prefix}{_safe_link_label(label)}: {' · '.join(actions)}"
 
 
 def _when(finding: dict[str, Any]) -> datetime:
@@ -289,28 +384,42 @@ def _answer_text(
     senders: list[dict[str, Any]],
     unnamed: int,
     by_ref: dict[str, dict[str, Any]],
+    checked_window: str | None = None,
 ) -> str:
-    """Brief order: Priorities (ranked), Next steps, the rest, then coverage."""
+    """Brief order: Window-scoped lead, Priorities (ranked), Next steps (1st-action framed), quiet compression, then coverage."""
     open_items = sorted(
         (item for item in findings if item.get("state") not in _CLOSED_STATES),
         key=lambda item: (_PRIORITY.index(item["category"]), _when(item)),
     )
     closed = [item for item in findings if item.get("state") in _CLOSED_STATES]
     assessed = int(coverage.get("assessed") or 0)
+    scope_phrase = (
+        f"across {assessed} emails ({checked_window})"
+        if checked_window
+        else f"across {assessed} recent emails"
+    )
+    checked_phrase = (
+        f"Checked {assessed} emails ({checked_window})"
+        if checked_window
+        else f"Checked {assessed} recent emails"
+    )
     if open_items:
         noun = "item needs" if len(open_items) == 1 else "items need"
-        lead = f"{len(open_items)} {noun} your attention across {assessed} recent emails."
+        lead = f"{len(open_items)} {noun} your attention {scope_phrase}."
     elif failed:
-        lead = f"Checked {assessed} recent emails; nothing open stood out in the checks that completed."
+        lead = f"{checked_phrase}; nothing open stood out in the checks that completed."
     else:
-        lead = f"Nothing urgent needs your attention across {assessed} recent emails."
+        lead = f"Nothing urgent needs your attention {scope_phrase}."
     sections: list[str] = [lead]
     if open_items:
         ranked = (
             f"{rank}. {_finding_line(item, by_ref.get(item['source_ref'], {}))}"
             for rank, item in enumerate(open_items, 1)
         )
-        steps = (_next_step(item, by_ref.get(item["source_ref"], {})) for item in open_items)
+        steps = (
+            _next_step(item, by_ref.get(item["source_ref"], {}), rank=rank)
+            for rank, item in enumerate(open_items, 1)
+        )
         sections.append("\n".join(["**Priorities**", *ranked]))
         sections.append("\n".join(["**Next steps**", *steps]))
     rest: list[str] = []
@@ -331,10 +440,21 @@ def _answer_text(
         for category in requested
         if category in failed
     )
-    if not findings:
-        sender_line = _sender_line(senders, unnamed)
-        if sender_line is not None:
-            rest.append(sender_line)
+    if findings:
+        cited_refs = {
+            ref for item in findings for ref in (item["source_ref"], *item.get("update_refs", ()))
+        }
+        quiet_count = max(0, assessed - len(cited_refs))
+        if quiet_count > 0:
+            quiet_noun = "email" if quiet_count == 1 else "emails"
+            rest.append(
+                f"The other {quiet_count} checked {quiet_noun} needed no action "
+                "(routine updates, newsletters, or automated notices)."
+            )
+    else:
+        quiet_line = _compact_quiet_senders(senders, unnamed)
+        if quiet_line is not None:
+            rest.append(quiet_line)
     sections.extend(rest)
     notes: list[str] = []
     if coverage.get("matches_beyond_page") or coverage.get("items_omitted"):
@@ -415,6 +535,8 @@ def mail_analysis_outcome(
     reader_coverage: dict[str, Any] | None,
     plan_source: str,
     checked_at: datetime,
+    checked_query: str = "",
+    zone: ZoneInfo | None = None,
 ) -> MailAnalysisOutcome:
     """Count validated findings per category; lay out the answer, rows and brief."""
     counts: dict[AnalysisCategory, int] = {
@@ -427,6 +549,7 @@ def mail_analysis_outcome(
             ref for finding in findings for ref in [finding["source_ref"], *finding["update_refs"]]
         )
     )
+    window_label = checked_window_label(query=checked_query, rows=rows, zone=zone)
     coverage = dict(reader_coverage or {})
     coverage.update(
         assessed=analyzed,
@@ -436,6 +559,8 @@ def mail_analysis_outcome(
         analysis_failed=list(failed),
         cited=len(cited),
     )
+    if window_label:
+        coverage["checked_window"] = window_label
     coverage.update({f"findings_{category}": count for category, count in counts.items()})
     by_ref: dict[str, list[dict[str, Any]]] = {}
     for finding in findings:
@@ -450,6 +575,7 @@ def mail_analysis_outcome(
         senders=senders,
         unnamed=unnamed,
         by_ref=rows_by_ref,
+        checked_window=window_label,
     )
     brief = _brief(
         rows=rows,
@@ -484,6 +610,7 @@ __all__ = [
     "MailBriefCoverage",
     "MailBriefItem",
     "MailBriefSender",
+    "checked_window_label",
     "mail_analysis_outcome",
     "normalize_mail_analysis_answer",
     "read_sender_summary",
