@@ -42,13 +42,19 @@ describe("native chat admission", () => {
     expect(onWaking).not.toHaveBeenCalled();
   });
 
-  it("says whether the agent can run on the one memory.md", async () => {
+  it("says whether the agent can run on the one memory.md and read saved receipts", async () => {
     const seen = vi.fn();
     ownerPodRequest.mockResolvedValueOnce(capabilities());
     await admitsNativeCloudChat(headers, () => true, undefined, false, false, undefined, undefined, seen);
     ownerPodRequest.mockResolvedValueOnce(new Response(JSON.stringify({ nativeAdkChatVersion: 1, singleMemoryVersion: 1 })));
     await admitsNativeCloudChat(headers, () => true, undefined, false, false, undefined, undefined, seen);
-    expect(seen.mock.calls).toEqual([[{ singleMemory: false }], [{ singleMemory: true }]]);
+    ownerPodRequest.mockResolvedValueOnce(new Response(JSON.stringify({ nativeAdkChatVersion: 1, nativeReceiptReadVersion: 1 })));
+    await admitsNativeCloudChat(headers, () => true, undefined, false, false, undefined, undefined, seen);
+    expect(seen.mock.calls).toEqual([
+      [{ singleMemory: false, receiptReads: false }],
+      [{ singleMemory: true, receiptReads: false }],
+      [{ singleMemory: false, receiptReads: true }],
+    ]);
   });
 
   it("still reports a start when no agent has answered recently", async () => {

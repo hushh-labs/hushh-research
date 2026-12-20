@@ -834,6 +834,60 @@ describe("native Cloud chat", () => {
     expect(pod).toBe("dev-pod");
     expect(JSON.parse(String(reply?.body))).toMatchObject({ requestId, runId: request.runId, threadId: input.conversationId });
   });
+
+  // QA 11466: private chat said it could not see bills that were saved on this device.
+  it("answers two receipt reads that arrive together, each from this device and once", async () => {
+    const ownerPod = vi.mocked(ApiService.ownerPodRequest);
+    const query = (year: number) => ({ from_date: `${year}-01-01`, to_date: `${year + 1}-01-01`, timezone: "UTC", limit: 10 });
+    const reads = [["a", 2025], ["b", 2026]].map(([id, year]) => ({
+      requestId: String(id).repeat(48), tool: "list_recent_receipts", request: query(Number(year)),
+    }));
+    const frames = reads.map(read => `event: receipt_context\ndata: ${JSON.stringify(read)}\n\n`).join("");
+    receiptTools.run.mockReset().mockImplementation(async (_session, operation, request) =>
+      ({ operation, from: request.from_date, merchant: "PRIVATE_MERCHANT" }));
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const encode = (text: string) => new TextEncoder().encode(text);
+    const replies: Array<Record<string, unknown>> = [];
+    ownerPod.mockReset().mockImplementation(async (route, request, _wake, admitted, pod) => {
+      if (route === "agent-chat/capabilities") return Response.json({ nativeAdkChatVersion: 1, nativeReceiptReadVersion: 1 });
+      if (route === "agent-chat") {
+        admitted?.("owner-pod");
+        return new Response(new ReadableStream<Uint8Array>({ start(value) {
+          controller = value;
+          // The same read repeated is still answered once.
+          value.enqueue(encode(`event: start\ndata: {"sessionId":"native-thread"}\n\n${frames}${frames}`));
+        } }), { headers: { "Content-Type": "text/event-stream" } });
+      }
+      expect([route, pod]).toEqual(["agent-chat/receipt-context", "owner-pod"]);
+      replies.push(JSON.parse(String(request?.body)));
+      if (replies.length === 2) {
+        controller.enqueue(encode('data: {"author":"one","content":{"parts":[{"text":"Compared."}]}}\n\nevent: done\ndata: {}\n\n'));
+        controller.close();
+      }
+      return new Response(null, { status: 204 });
+    });
+    const onReceiptPrivate = vi.fn();
+    const onNativeOutput = vi.fn();
+    await streamAgentChat({ ...input, handlers: { onReceiptPrivate, onNativeOutput } });
+
+    const sent = JSON.parse(String(ownerPod.mock.calls.find(([route]) => route === "agent-chat")![1]?.body));
+    expect(sent.receiptContext).toBe(true);
+    expect(replies.map(({ requestId, result }) => [requestId, (result as { from: string }).from]).sort())
+      .toEqual(reads.map(read => [read.requestId, read.request.from_date]));
+    expect(replies.every(reply => reply.runId === sent.runId && reply.threadId === "native-thread")).toBe(true);
+    // The turn is marked private, and neither the read nor its values reach the screen's output.
+    expect(onReceiptPrivate).toHaveBeenCalled();
+    expect(onNativeOutput.mock.calls.every(([output]) => !("receiptContexts" in output))).toBe(true);
+    expect(JSON.stringify(onNativeOutput.mock.calls)).not.toContain("PRIVATE_MERCHANT");
+  });
+
+  it("never offers receipt reads to an agent that does not know them", async () => {
+    const ownerPod = vi.mocked(ApiService.ownerPodRequest).mockReset()
+      .mockResolvedValueOnce(Response.json({ nativeAdkChatVersion: 1 }))
+      .mockResolvedValueOnce(stream(`${start}event: done\ndata: {}\n\n`));
+    await streamAgentChat(input).catch(() => undefined);
+    expect(JSON.parse(String(ownerPod.mock.calls[1]![1]?.body))).not.toHaveProperty("receiptContext");
+  });
 });
 
 describe("Legacy client Shared wiki is retired for all Private Pod placements", () => {
