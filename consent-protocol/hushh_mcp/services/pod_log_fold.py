@@ -25,6 +25,9 @@ Safety:
   from a full fold, keyed by ``PodCommitLog.read_epoch``.
 * Entries are weakly keyed by the log object, so a reopened log starts empty
   and a dropped log frees its entries.
+* With ``checkpoint`` (a ``pod_fold_checkpoint.FoldCheckpoint``), a fold with no
+  cached value starts from the sealed checkpoint and folds only newer records.
+  An unusable checkpoint means a full fold, as without one.
 
 Contract for callers: ``reducer`` must return a new value and never mutate the
 value it receives, and callers must treat the returned value as read-only. The
@@ -81,6 +84,8 @@ async def fold_kinds(
     key: Hashable,
     initial: T,
     reducer: Reducer[T],
+    checkpoint: Any = None,
+    encode: Callable[[T], Any] = lambda value: value,
 ) -> tuple[T, int]:
     """Return ``(value, head_seq)`` for records of ``kinds`` folded by ``reducer``.
 
@@ -104,6 +109,11 @@ async def fold_kinds(
         cached = None
     start_cursor = cached.cursor if cached is not None else None
     base: T = cached.value if cached is not None else initial
+    if cached is not None:
+        checkpoint = None  # Only a cold fold reads or writes the sealed slot.
+    if checkpoint is not None:
+        start_cursor, saved = await checkpoint.start()
+        base = saved if start_cursor is not None else initial
 
     newest_first: list[dict[str, Any]] = []
 
@@ -116,6 +126,8 @@ async def fold_kinds(
         cursor = await fold_since(start_cursor, _visit_reverse)
         newest_first.reverse()
         value = reducer(base, newest_first) if newest_first else base
+        if checkpoint is not None:
+            await checkpoint.save_if_due(cursor, lambda: encode(value))
     except Exception:
         # A refused or failed fold never leaves a value that later calls trust.
         if entries is not None:
