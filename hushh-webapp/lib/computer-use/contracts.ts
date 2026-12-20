@@ -225,5 +225,9 @@ export function isComputerUseActivelyStreaming(snapshot: ComputerUseSnapshot | n
   if (!snapshot || snapshot.credentialEntryActive || snapshot.capability !== "ready" || isComputerUseTerminal(snapshot.phase)) {
     return false;
   }
-  return snapshot.phase === "running" || snapshot.controlOwner === "owner";
+  return (
+    snapshot.phase === "running" ||
+    snapshot.controlOwner === "owner" ||
+    snapshot.code === "BROWSER_AGENT_STANDBY"
+  );
 }

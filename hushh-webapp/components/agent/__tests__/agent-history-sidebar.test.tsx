@@ -783,4 +783,54 @@ describe("Puppy chats sidebar visual parity", () => {
     fireEvent.click(screen.getByTestId("agent-history-pinned-puppy"));
     expect(onCreate).toHaveBeenCalledOnce();
   });
+
+  it("restores the Main chat 3-dot Clear chat menu with Clear main chat confirmation", async () => {
+    const onClearMainChat = vi.fn();
+    const onDelete = vi.fn();
+    render(
+      <AgentHistorySidebar
+        conversations={[
+          {
+            id: "conv_main",
+            title: "One",
+            is_main_chat: true,
+            status: "active",
+            message_count: 4,
+            updated_at: new Date().toISOString(),
+          },
+          {
+            id: "conv_other",
+            title: "Trip planning",
+            is_main_chat: false,
+            status: "active",
+            message_count: 2,
+            updated_at: new Date().toISOString(),
+          },
+        ]}
+        activeConversationId="conv_main"
+        pinnedOneConversationId="conv_main"
+        oneStreamActive
+        mode="mobile"
+        surface="one"
+        onSelectOneStream={vi.fn()}
+        onClearMainChat={onClearMainChat}
+        onCreateNew={vi.fn()}
+        onSelectConversation={vi.fn()}
+        onRenameConversation={vi.fn()}
+        onDeleteConversation={onDelete}
+      />,
+    );
+
+    const menuTrigger = screen.getByTestId("agent-history-pinned-one-menu");
+    fireEvent.keyDown(menuTrigger, { key: "Enter" });
+    const clearItem = await screen.findByTestId("agent-history-clear-main-chat");
+    expect(clearItem).toHaveTextContent("Clear chat");
+    fireEvent.click(clearItem);
+
+    expect(await screen.findByText("Clear main chat?")).toBeVisible();
+    expect(screen.getByText(/Your saved Memory and other chats stay untouched/i)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Clear chat" }));
+    expect(onClearMainChat).toHaveBeenCalledWith("conv_main");
+    expect(onDelete).not.toHaveBeenCalled();
+  });
 });

@@ -689,6 +689,10 @@ tests/test_one_follow_up_suggestions.py
 # Shutdown drain: a stream cut by SIGTERM still ends with a terminal RUN_ERROR.
 tests/test_agent_chat_drain.py
 tests/test_encrypted_adk_session_service.py
+# A sealed pod config naming a retired model resolves to the lane default.
+tests/test_retired_model_normalization.py
+# The owner's model choice lives in the agent's own record and decides every turn.
+tests/test_pod_text_model.py
 tests/test_chat_memory_manager.py
 tests/test_conversation_titles.py
 tests/scripts/test_eval_one_first_tool.py
@@ -848,6 +852,7 @@ tests/test_hosting_mode_resolution.py
 tests/test_pod_binding_service.py
 tests/test_pod_browser_boundary.py
 tests/test_pod_browser_startup.py
+tests/test_pod_browser_standby.py
 tests/test_pod_browser_interactive_review.py
 tests/test_pod_browser_delivery.py
 tests/test_pod_browser_downloads.py
