@@ -26,6 +26,10 @@ from .task_state import BrowserTaskState
 
 logger = logging.getLogger(__name__)
 
+# A finished browser One holds open for the next command in the conversation.
+STANDBY_CODE = "BROWSER_AGENT_STANDBY"
+_CLOSE_RETRY_MAX_SECONDS = 30
+
 # Benign model-action or turn-budget stop codes where the browser process itself
 # is healthy and no uncertain side effect occurred. Pause under owner control so
 # the live page remains open for manual takeover or follow-up instead of wiping
@@ -124,6 +128,8 @@ class BrowserTaskLifecycle:
                 task.resume_on_run = False
                 if task.control.control_owner == "owner":
                     await task.control.resume_agent()
+                elif task.control.standby:
+                    await task.control.leave_standby()
             await task.control.require_model_observation()
             task.phase, task.code = "running", None
             task.notify_observers()
@@ -155,6 +161,12 @@ class BrowserTaskLifecycle:
                     )
                 task.model_completed = True
                 task.phase, task.code = "needs_owner", "BROWSER_DOWNLOAD_READY"
+            elif task.phase == "completed" and task.control.held_by_agent:
+                # The owner gave this browser to One, so it stays with One
+                # (and the owner's pointer stays locked) until they take over.
+                await task.control.enter_standby()
+                task.model_completed = True
+                task.phase, task.code = "needs_owner", STANDBY_CODE
             elif task.phase == "completed" and task.interactive_session:
                 await task.control.take_control()
                 task.model_completed = True
@@ -230,31 +242,44 @@ class BrowserTaskLifecycle:
             await self.close(task)
 
     async def monitor(self, task: BrowserTaskState) -> None:
+        delay = 1
         try:
             while not task.closed:
-                await asyncio.sleep(1)
+                await asyncio.sleep(delay)
                 if task.closed or task.access is None:
                     return
                 # Revocation, loss of the browser, the time limit and idling
                 # each stop the task at once, with its own true reason.
-                try:
-                    await task.access.check()
-                except Exception:
-                    await self.close(task, phase="cancelled", code="BROWSER_AUTHORIZATION_ENDED")
-                    return
                 stop: tuple[Phase, str] | None = None
                 try:
+                    await task.access.check()
                     if not self._capability().available:
                         stop = ("unavailable", "BROWSER_QUALIFICATION_ENDED")
                     elif task.binding.expires_at <= self._clock():
                         stop = ("unavailable", "BROWSER_TIME_LIMIT")
-                    elif task.control and await task.control.close_if_idle():
-                        stop = ("unavailable", "BROWSER_IDLE_CLOSED")
                 except Exception:
                     stop = ("cancelled", "BROWSER_AUTHORIZATION_ENDED")
+                if stop is None and task.control is not None:
+                    try:
+                        if await task.control.close_if_idle():
+                            stop = ("unavailable", "BROWSER_IDLE_CLOSED")
+                    except Exception:
+                        # Already fenced as idle; the joined close below retries the driver.
+                        stop = ("unavailable", "BROWSER_IDLE_CLOSED")
                 if stop is not None:
-                    await self.close(task, phase=stop[0], code=stop[1])
-                    return
+                    try:
+                        await self.close(task, phase=stop[0], code=stop[1])
+                        return
+                    except BrowserRefused as exc:
+                        # One failed shutdown must not leave Chromium running with
+                        # nothing left to stop it. Keep trying, less often.
+                        delay = min(delay * 2, _CLOSE_RETRY_MAX_SECONDS)
+                        logger.warning(
+                            "pod_browser.close_retry reason=%s task_id=%s next_seconds=%s",
+                            exc.code,
+                            task.binding.task_id,
+                            delay,
+                        )
         except asyncio.CancelledError:
             raise
 

@@ -25,12 +25,15 @@ SUPPORTED = gemini_config.SUPPORTED_GEMINI_TEXT_MODELS
 _MANAGED_CONFIG = BACKEND_ROOT / "config" / "managed-ai-runtime.json"
 _UAT_MAIL_MODEL = "gemini-4-argon"
 
-# Ordered GA text release lineage, oldest to newest. A roll-forward advances the
-# two-release window by one step and retires the older release.
+# Ordered text slot lineage, oldest to newest. A roll-forward advances the
+# two-release window by one step and retires the older release. Owner decision
+# 2026-12-18 put gemini-helium into the 3.8 Flash slot beside Hydrogen (the default);
+# its position records that slot replacement, not a published release date.
 _ORDERED_RELEASES: tuple[str, ...] = (
     "gemini-3.6-flash",
     "gemini-3.7-flash",
     "gemini-3.8-flash",
+    "gemini-helium",
     "gemini-4-hydrogen",
 )
 
@@ -47,6 +50,10 @@ _ALLOWED_OTHER_IDS: tuple[tuple[str, str], ...] = (
     (
         "gemini-4-carbon",
         "drive_request_search_binding.py retains historical Carbon rollout receipt transition",
+    ),
+    (
+        "gemini-3.8-flash",
+        "drive_request_search_binding.py historical Flash receipts; gemini_config retired-alias map",
     ),
 )
 
@@ -70,9 +77,8 @@ def test_contract_names_exactly_two_consecutive_releases_newest_first() -> None:
 
 
 def test_catalog_offers_only_supported_releases() -> None:
-    # Owner decision 2026-11-14: the catalog offers Gemini 4 Hydrogen alone (no picker);
-    # the provider layer still supports both releases for explicit pins.
-    assert model_catalog.FLEET_TEXT_MODEL_CHOICES == ("gemini-4-hydrogen",)
+    # Owner decision 2026-12-20: the catalog offers both supported releases.
+    assert model_catalog.FLEET_TEXT_MODEL_CHOICES == ("gemini-helium", "gemini-4-hydrogen")
     assert set(model_catalog.FLEET_TEXT_MODEL_CHOICES) <= set(SUPPORTED)
     for model_id in model_catalog.FLEET_TEXT_MODEL_CHOICES:
         assert model_catalog.is_selectable_text_model(model_id), model_id

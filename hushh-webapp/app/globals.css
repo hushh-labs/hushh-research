@@ -1011,7 +1011,7 @@ html.native-keyboard-inset.kb-open
   --page-top-local-offset: 0px;
   --app-shell-reading: 47.5rem;
   --app-shell-agent: 55rem;
-  --app-side-pane-max-width: 560px;
+  --app-side-pane-max-width: 460px;
   --app-shell-standard: 90rem;
   --app-shell-expanded: 96rem;
   --top-systembar-row-gap: 4px;
@@ -7468,6 +7468,11 @@ html.native-android .ambient-chrome-mask--top {
     var(--app-layout-surface, var(--background)) 74%,
     rgba(34, 34, 40, 0.2)
   );
+}
+
+/* The field's backdrop filter makes it a paint layer above the glyph before it. */
+[data-top-bar-extension-content="true"] :is(svg, span):has(+ input) {
+  z-index: 1;
 }
 
 html.native-android [data-app-top-bar] [data-ui-role="agent-tab-bar"] [role="tablist"],

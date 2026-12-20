@@ -542,10 +542,9 @@ async def test_dev_extension_slot_resumes_when_observed_row_contains_datetime_ti
             Path(__file__).resolve().parents[1] / "config" / "dev-hosted-pilot-extension.json"
         ).read_text(encoding="utf-8")
     )
-    from hushh_mcp.runtime_settings import managed_ai_settings
 
     ext["expiresAt"] = "2099-01-01T00:00:00Z"
-    ext["modelBinding"]["profileHash"] = managed_ai_settings().config_hash
+    ext["modelBinding"] = ext_mod._dev_model_binding()
     ext["assignment"]["ownerHash"] = "sha256:" + hashlib.sha256(owner.encode()).hexdigest()
     ext["assignment"]["hushhId"] = hushh_id
     monkeypatch.setenv(ext_mod.OVERRIDE_ENV, json.dumps(ext))

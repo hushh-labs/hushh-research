@@ -5167,12 +5167,38 @@ export async function renameAgentChatConversation(input: {
 export class AgentChatDeleteError extends Error {
   readonly status: number;
   readonly requestId: string | null;
-  constructor(input: { message: string; status: number; requestId: string | null }) {
+  readonly code: string | null;
+  constructor(input: {
+    message: string;
+    status: number;
+    requestId: string | null;
+    code?: string | null;
+  }) {
     super(input.message);
     this.name = "AgentChatDeleteError";
     this.status = input.status;
     this.requestId = input.requestId;
+    this.code = input.code ?? null;
   }
+}
+
+async function readErrorWithCode(response: Response): Promise<{
+  message: string;
+  code: string | null;
+}> {
+  const payload = (await response.json().catch(() => null)) as unknown;
+  const record = asRecord(payload);
+  const detailRecord = record ? asRecord(record.detail) : null;
+  const code = refusalCode(detailRecord, record ? readString(record, "code") : "") || null;
+  const detail = detailRecord
+    ? readString(detailRecord, "message")
+    : record
+      ? readString(record, "detail") || readString(record, "message")
+      : "";
+  if (detail || code) {
+    return { message: formatAgentChatErrorMessage(detail, code ?? undefined), code };
+  }
+  return { message: agentChatHttpFailureCause(response.status), code: null };
 }
 
 export async function deleteAgentChatConversation(input: {
@@ -5193,6 +5219,55 @@ export async function deleteAgentChatConversation(input: {
   return { conversation_id: input.conversationId, deleted: true };
 }
 
+export type ClearMainAgentChatReceipt = {
+  conversation_id: string;
+  cleared: true;
+  is_main_chat: true;
+  title: string;
+  message_count: number;
+  updated_at: number | string | null;
+};
+
+export async function clearMainAgentChatConversation(input: {
+  conversationId: string;
+  vaultOwnerToken: string;
+  vaultKey: string;
+}): Promise<ClearMainAgentChatReceipt> {
+  const response = await sendWithChatKey(() => ApiService.clearMainAgentChatConversation(input));
+  const requestId = response.headers.get("x-request-id");
+  if (!response.ok) {
+    // Older private agent releases return 404 for /clear; never treat 404 as cleared.
+    const { message, code } = await readErrorWithCode(response);
+    throw new AgentChatDeleteError({
+      message,
+      status: response.status,
+      requestId,
+      code,
+    });
+  }
+  const body = asRecord(await response.json().catch(() => null));
+  if (!body || body.cleared !== true || body.conversation_id !== input.conversationId) {
+    throw new AgentChatDeleteError({
+      message: "CHAT_CLEAR_UNVERIFIED",
+      status: 0,
+      requestId,
+    });
+  }
+  const updatedAtRaw = body.updated_at;
+  const updated_at =
+    typeof updatedAtRaw === "number" || typeof updatedAtRaw === "string"
+      ? updatedAtRaw
+      : null;
+  return {
+    conversation_id: input.conversationId,
+    cleared: true,
+    is_main_chat: true,
+    title: typeof body.title === "string" && body.title.trim() ? body.title.trim() : "One",
+    message_count: typeof body.message_count === "number" ? body.message_count : 0,
+    updated_at,
+  };
+}
+
 /** One plain sentence for a failed chat deletion; status-driven, never raw server text. */
 export function chatDeleteFailureCause(error: unknown): string {
   if (error instanceof ChatKeyRefusalError) return "Unlock your vault, then try again.";
@@ -5202,6 +5277,30 @@ export function chatDeleteFailureCause(error: unknown): string {
   if (error.status === 401 || error.status === 403) return "Your session expired. Unlock again, then try again.";
   if (error.status === 404) return "This chat was not found. Refresh your chats and try again.";
   if (error.status === 409) return "This chat is protected and cannot be deleted.";
+  if (error.status === 0 || error.status >= 500) {
+    return "Your private agent did not answer. Try again in a moment.";
+  }
+  return "Something went wrong. Try again.";
+}
+
+/** One plain sentence for a failed Main chat clear; status/code-driven, never raw server text. */
+export function chatClearMainFailureCause(error: unknown): string {
+  if (error instanceof ChatKeyRefusalError) return "Unlock your vault, then try again.";
+  if (!(error instanceof AgentChatDeleteError)) {
+    return "Your private agent did not answer. Check your connection.";
+  }
+  if (error.status === 401 || error.status === 403) {
+    return "Your session expired. Unlock again, then try again.";
+  }
+  if (error.status === 404) {
+    return "Clear chat is not available on this agent yet. Refresh or update your private agent and try again.";
+  }
+  if (error.status === 409) {
+    if (error.code === "POD_CHAT_BUSY") {
+      return "One is still replying. Try again when it finishes.";
+    }
+    return "This chat is protected and cannot be cleared.";
+  }
   if (error.status === 0 || error.status >= 500) {
     return "Your private agent did not answer. Try again in a moment.";
   }

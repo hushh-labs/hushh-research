@@ -1557,12 +1557,19 @@ def test_stm_uses_documented_model_window_and_calibrates_whole_request():
 
     from hushh_mcp.one_adk import chat_memory as stm
 
-    assert stm.context_budget("gemini-3.8-flash").context == 1048576
+    assert stm.context_budget("gemini-4-hydrogen").context == 1048576
+    # Helium's limits (Orchestrator-supplied, Vertex model card) replace the 8,192 fallback.
+    helium = stm.context_budget("gemini-helium")
+    assert (helium.context, helium.output, helium.kind) == (
+        1048576,
+        65536,
+        "provider_documentation",
+    )
     assert stm.context_budget("gpt-5.1").context == 400000
     assert stm.context_budget("gpt-6-luna").context == 1050000
     assert stm.context_budget("unknown-local").kind == "unknown_model_fallback"
     request = LlmRequest(
-        model="gemini-3.8-flash",
+        model="gemini-4-hydrogen",
         contents=[types.Content(role="user", parts=[types.Part(text="a message")])],
     )
     state = {stm._CALIBRATION_KEY: {"model": request.model, "bytes": 10000, "tokens": 3000}}
@@ -1606,7 +1613,7 @@ async def test_legacy_secondary_needs_unique_main_in_current_owner_snapshot(tmp_
 
     await seed("legacy", {"hussh:thread_title": "One"})
     await seed("foreign", {MAIN_CHAT: True}, "puppy")
-    owner = SimpleNamespace(owner="owner", sessions=service)
+    owner = SimpleNamespace(owner="owner", sessions=service, prepare_first_reply=lambda: None)
     assert main_chat_role(await service.get_session(**scope, session_id="legacy")) is None
     with pytest.raises(HTTPException):
         await pod_agent_chat.delete("legacy", owner)

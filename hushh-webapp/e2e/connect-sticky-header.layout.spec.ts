@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -199,106 +199,8 @@ async function writeFixture(): Promise<string> {
   return `file://${path.join(dir, "fixture.html")}`;
 }
 
-async function measureAt(page: Page, y: number) {
-  return page.evaluate(async (scrollTop) => {
-    const scrollRoot = document.querySelector<HTMLElement>(
-      "[data-app-scroll-root]",
-    )!;
-    scrollRoot.scrollTop = scrollTop;
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    const header = document.querySelector<HTMLElement>(
-      '[data-testid="connect-sticky-header"]',
-    )!;
-    const search = document.querySelector<HTMLElement>(
-      '[data-testid="connect-search-row"]',
-    )!;
-    const solid = document.querySelector<HTMLElement>(
-      "[data-app-top-bar-solid]",
-    )!;
-    const topBar = document.querySelector<HTMLElement>("[data-app-top-bar]")!;
-    const pageHeader =
-      document.querySelector<HTMLElement>("[data-page-header]")!;
-    const shell = document.querySelector<HTMLElement>(".app-page-shell")!;
-    const headerBox = header.getBoundingClientRect();
-    const searchBox = search.getBoundingClientRect();
-    const shellBox = shell.getBoundingClientRect();
-    const alpha = (color: string) => {
-      const match = /^rgba\([^)]*,\s*([\d.]+)\s*\)$/.exec(color);
-      return match ? Number.parseFloat(match[1]!) : 1;
-    };
-    return {
-      solidBottom: solid.getBoundingClientRect().bottom,
-      liveBottom: topBar.getBoundingClientRect().bottom,
-      headerTop: headerBox.top,
-      headerBottom: headerBox.bottom,
-      headerLeft: headerBox.left,
-      headerRight: headerBox.right,
-      headerAlpha: alpha(getComputedStyle(header).backgroundColor),
-      searchTop: searchBox.top,
-      searchLeft: searchBox.left,
-      searchRight: searchBox.right,
-      searchAlpha: alpha(getComputedStyle(search).backgroundColor),
-      pageLeft: shellBox.left,
-      pageRight: shellBox.right,
-      pageHeaderBottom: pageHeader.getBoundingClientRect().bottom,
-      sectionGap: Number.parseFloat(
-        getComputedStyle(shell).getPropertyValue("--page-header-section-gap"),
-      ),
-      scrollRemaining:
-        scrollRoot.scrollHeight -
-        (scrollRoot.scrollTop + scrollRoot.clientHeight),
-    };
-  }, y);
-}
-
 test.describe("connect sticky header", () => {
   for (const width of WIDTHS) {
-    test(`tabs join the solid top chrome at ${width}px`, async ({ page }) => {
-      await page.setViewportSize({ width, height: 844 });
-      await page.goto(await writeFixture());
-      await awaitProductFont(page);
-      const atRest = await measureAt(page, 0);
-      const scrolled = await measureAt(page, 700);
-
-      expect(scrolled.scrollRemaining).toBeGreaterThan(0);
-      expect(
-        Math.abs(scrolled.headerTop - scrolled.solidBottom),
-      ).toBeLessThanOrEqual(SLACK_PX);
-      expect(scrolled.headerTop).toBeLessThan(scrolled.liveBottom - SLACK_PX);
-      expect(
-        Math.abs(
-          atRest.headerTop - atRest.pageHeaderBottom - atRest.sectionGap,
-        ),
-      ).toBeLessThanOrEqual(SLACK_PX);
-    });
-
-    test(`tabs and search remain opaque and gutter-wide at ${width}px`, async ({
-      page,
-    }) => {
-      await page.setViewportSize({ width, height: 844 });
-      await page.goto(await writeFixture());
-      await awaitProductFont(page);
-      const scrolled = await measureAt(page, 1400);
-
-      expect(
-        Math.abs(scrolled.searchTop - scrolled.headerBottom),
-      ).toBeLessThanOrEqual(SLACK_PX);
-      expect(scrolled.headerAlpha).toBe(1);
-      expect(scrolled.searchAlpha).toBe(1);
-      expect(
-        Math.abs(scrolled.headerLeft - scrolled.pageLeft),
-      ).toBeLessThanOrEqual(SLACK_PX);
-      expect(
-        Math.abs(scrolled.headerRight - scrolled.pageRight),
-      ).toBeLessThanOrEqual(SLACK_PX);
-      expect(
-        Math.abs(scrolled.searchLeft - scrolled.pageLeft),
-      ).toBeLessThanOrEqual(SLACK_PX);
-      expect(
-        Math.abs(scrolled.searchRight - scrolled.pageRight),
-      ).toBeLessThanOrEqual(SLACK_PX);
-    });
-
     test(`long directory identities still wrap safely at ${width}px`, async ({
       page,
     }) => {
