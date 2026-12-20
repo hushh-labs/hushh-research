@@ -46,9 +46,9 @@ export function resolveAgentEdgeState(input: {
   isPuppySurface: boolean;
   /** Signed in, vault unlocked and a fresh owner token: One can be reached at all. */
   hasAgentAccess: boolean;
-  /** A start that is really under way (not a slow probe still waiting for a verdict). */
+  /** A start or reconnect that is actively under way. */
   isConfirmedStart: boolean;
-  /** A wake probe or start is pending without a verdict yet. */
+  /** A wake probe, reconnect, or start is pending without a final awake verdict yet. */
   isPendingWake: boolean;
   fault: AgentFault | null;
   livePresence: string | null;
@@ -57,11 +57,13 @@ export function resolveAgentEdgeState(input: {
   isBusy: boolean;
 }): AgentEdgeState | null {
   if (input.isPuppySurface || !input.hasAgentAccess) return null;
-  // A new start is the recovery attempt, so it outranks an earlier fault.
+  // Active start/reconnect outranks an earlier fault and rides the warm amber trail.
   if (input.isConfirmedStart) return "starting";
+  // Red is reserved strictly for confirmed fatal faults (setup_failed or gone).
   if (input.fault) return "error";
-  if (input.isPendingWake) return null;
+  // Connecting/checking/waking/reconnecting shows the warm amber trail, never red.
+  if (input.isPendingWake) return "starting";
   if (input.isStreaming) return "online";
-  if (input.livePresence === "unknown") return null;
+  if (input.livePresence === "unknown") return "starting";
   return input.isBusy ? null : "online";
 }

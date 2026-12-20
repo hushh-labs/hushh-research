@@ -1011,7 +1011,7 @@ html.native-keyboard-inset.kb-open
   --page-top-local-offset: 0px;
   --app-shell-reading: 47.5rem;
   --app-shell-agent: 55rem;
-  --app-side-pane-max-width: 560px;
+  --app-side-pane-max-width: 460px;
   --app-shell-standard: 90rem;
   --app-shell-expanded: 96rem;
   --top-systembar-row-gap: 4px;

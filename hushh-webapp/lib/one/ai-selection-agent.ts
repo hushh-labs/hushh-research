@@ -72,12 +72,21 @@ export type AgentAiReadiness =
   | { kind: "needs_update"; update: AgentAiUpdateOffer }
   | { kind: "ready" };
 
+export type AgentTextModelChoice = {
+  model_id: string;
+  label: string;
+  is_default: boolean;
+  is_active: boolean;
+};
+
 export type AgentAiSelection = {
   configured: boolean;
   provider: string | null;
   model: string | null;
   checkedAtMs: number | null;
   lastFailure: string | null;
+  selectedTextModel?: string | null;
+  textModelChoices?: AgentTextModelChoice[];
   effectiveConnection?: {
     provider: string | null;
     model: string | null;
@@ -192,6 +201,25 @@ function textOrNull(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
+function parseTextModelChoices(raw: unknown): AgentTextModelChoice[] {
+  if (!Array.isArray(raw)) return [];
+  const out: AgentTextModelChoice[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const entry = item as Record<string, unknown>;
+    const model_id = textOrNull(entry.model_id);
+    const label = textOrNull(entry.label);
+    if (!model_id || !label) continue;
+    out.push({
+      model_id,
+      label,
+      is_default: entry.is_default === true,
+      is_active: entry.is_active === true,
+    });
+  }
+  return out;
+}
+
 export function parseAgentAiSelection(body: unknown): AgentAiSelection | null {
   if (!body || typeof body !== "object") return null;
   const value = body as Record<string, unknown>;
@@ -202,6 +230,8 @@ export function parseAgentAiSelection(body: unknown): AgentAiSelection | null {
       : textOrNull(failure);
   const effective = value.effectiveConnection && typeof value.effectiveConnection === "object"
     ? value.effectiveConnection as Record<string, unknown> : null;
+  const textModelChoices = parseTextModelChoices(value.textModelChoices);
+  const hasSelectedTextModel = "selectedTextModel" in value;
   return {
     ...(effective ? { effectiveConnection: {
       provider: textOrNull(effective.provider), model: textOrNull(effective.model),
@@ -211,6 +241,8 @@ export function parseAgentAiSelection(body: unknown): AgentAiSelection | null {
         : effective.verification === "failed" ? "failed" as const : "unverified" as const,
       checkedAtMs: finiteOrNull(effective.checkedAtMs),
     } } : {}),
+    ...(hasSelectedTextModel ? { selectedTextModel: textOrNull(value.selectedTextModel) } : {}),
+    ...(textModelChoices.length > 0 ? { textModelChoices } : {}),
     configured: value.configured === true,
     provider: textOrNull(value.provider),
     model: textOrNull(value.model),
@@ -234,6 +266,37 @@ export async function readAgentAiSelection(isCurrent = captureAiOwner()): Promis
   const body = await response.json().catch(() => null);
   if (!isCurrent()) throw new Error("OWNER_CHANGED");
   return parseAgentAiSelection(body);
+}
+
+/** Update the private agent's fleet text model choice via POST /config (`""` follows default). */
+export async function writeAgentTextModel(
+  modelId: string | null,
+  isCurrent = captureAiOwner(),
+): Promise<void> {
+  if (!isCurrent()) throw new Error("OWNER_CHANGED");
+  const response = await retryWhilePodWakes(
+    () =>
+      ApiService.ownerPodRequest(
+        "config",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ changes: { text_model: modelId ?? "" } }),
+        },
+        false,
+        undefined,
+        undefined,
+        isCurrent,
+      ),
+    isCurrent,
+  );
+  if (!isCurrent()) throw new Error("OWNER_CHANGED");
+  if (!response.ok) {
+    const detail = await response.text().catch(() => "");
+    throw new Error(
+      `Private agent model update failed (${response.status})${detail ? `: ${detail}` : ""}`,
+    );
+  }
 }
 
 /** Readiness for one provider plus the agent's current selection, when it has one. */

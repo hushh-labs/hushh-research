@@ -49,8 +49,10 @@ describe("Starting your agent", () => {
     const view = await settleWake("awake");
     expect(view.result.current.livePresence).toBe("awake");
     expect(view.result.current.isWarmingUp).toBe(false);
-    // The awake verdict expires into "unknown"; the stale poll still says asleep.
+    // The awake verdict holds through normal idle reading and expires into "unknown" after the 5-minute window; the stale poll still says asleep.
     await act(async () => { await vi.advanceTimersByTimeAsync(46_000); });
+    expect(view.result.current.livePresence).toBe("awake");
+    await act(async () => { await vi.advanceTimersByTimeAsync(255_000); });
     expect(view.result.current.livePresence).toBe("unknown");
     expect(view.result.current.isWarmingUp).toBe(false);
     view.unmount();
