@@ -93,7 +93,15 @@ export function LocationChatSharePicker({ token, ownerId, initialMode = "share_l
     let current = true;
     setFailedCircles(false);
     void OneLocationService.listCircles(token).then((rows) => {
-      if (current) setCircles(rows.filter((circle) => isShareableLocationCircle(circle)));
+      if (current) {
+        setCircles(
+          rows.filter(
+            (circle) =>
+              isShareableLocationCircle(circle) &&
+              !(typeof circle.memberCount === "number" && circle.memberCount <= 1),
+          ),
+        );
+      }
     }, () => { if (current) setFailedCircles(true); });
     return () => { current = false; };
   }, [circlesRetry, token]);

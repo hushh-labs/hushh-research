@@ -5002,7 +5002,9 @@ export function LocationImmersiveMap({
                         Hide my location
                       </span>
                       <span data-location-type-role="row-description" className="block truncate text-xs text-muted-foreground">
-                        Your live location stays hidden.
+                        {isGhostMode && privateShareCount > 0
+                          ? "Your live location stays hidden. Active private shares continue."
+                          : "Your live location stays hidden."}
                       </span>
                     </label>
                     <Switch
