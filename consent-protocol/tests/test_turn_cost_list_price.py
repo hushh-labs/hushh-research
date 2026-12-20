@@ -48,16 +48,13 @@ def test_other_admitted_models_use_their_list_price(
     assert _estimate_turn_cost_usd(model_id=model_id, **_USAGE) == round(expected, 6)
 
 
-def test_flash_3x_introductory_price_ends_on_1_january_2027() -> None:
-    intro = (4_380 * 0.75 + 8_000 * 0.075 + 1_000 * 3.75) / 1_000_000
-    standard = (4_380 * 1.50 + 8_000 * 0.15 + 1_000 * 7.50) / 1_000_000
-    for model_id in ("gemini-3.8-flash",):
-        assert _estimate_turn_cost_usd(model_id=model_id, on=date(2026, 12, 31), **_USAGE) == round(
-            intro, 6
-        )
-        assert _estimate_turn_cost_usd(model_id=model_id, on=date(2027, 1, 1), **_USAGE) == round(
-            standard, 6
-        )
+def test_second_slot_without_a_recorded_price_is_priced_as_the_fleet_default() -> None:
+    """gemini-helium has no list price recorded yet (TODO in agui_turn_timing); until one
+    is read from the Vertex pricing page it must never be priced below the fleet model.
+    The retired 3.8 Flash slot no longer carries its own price row either."""
+    hydrogen = _estimate_turn_cost_usd(model_id="gemini-4-hydrogen", on=date(2027, 1, 1), **_USAGE)
+    for model_id in ("gemini-helium", "gemini-3.8-flash"):
+        assert _estimate_turn_cost_usd(model_id=model_id, on=date(2027, 1, 1), **_USAGE) == hydrogen
 
 
 def test_unknown_model_is_priced_as_the_fleet_default_not_a_cheaper_tier() -> None:

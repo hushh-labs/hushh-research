@@ -906,7 +906,7 @@ def _resolve_owner_target(payload: Any, provider: str, model: str) -> tuple[Any,
 
 
 def _resolve_model(payload: PodTurnRequest | None = None) -> tuple[str, str]:
-    """Provider + model from the file-backed runtime manifest. No database.
+    """Provider + model from the runtime manifest and the owner's choice. No database.
 
     ``load_one_agent_runtime_manifest`` reads the checked-in agent YAML, so it works
     in a pod, where the DB-backed ``AgentChatService`` cannot be constructed at all.
@@ -932,7 +932,9 @@ def _resolve_model(payload: PodTurnRequest | None = None) -> tuple[str, str]:
     model = str(manifest.model.name or "").strip()
     if not model:
         raise HTTPException(status_code=503, detail="pod has no runtime model configured")
-    return provider, model
+    from hushh_mcp.services.pod_text_model import owner_text_model  # noqa: PLC0415
+
+    return provider, owner_text_model(provider, model)
 
 
 @router.post("/turn")
