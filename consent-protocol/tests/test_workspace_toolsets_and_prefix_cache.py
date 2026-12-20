@@ -276,25 +276,49 @@ async def test_calendar_only_pod_preserves_turn_clock_and_specialists(
         assert "Calendar date unknown: use get_current_time" in prompt
 
 
-async def test_scheduled_mail_cannot_persist_drafts_even_with_confirmation(monkeypatch):
+async def test_scheduled_mail_allows_reversible_drafts_and_blocks_send_or_delete(monkeypatch):
     from hushh_mcp.agents.email import workspace_tools
 
     service = AsyncMock()
-    service.list_drafts.return_value = {"draft_ids": []}
+    service.list_drafts.return_value = {"draft_ids": ["d-1"]}
+    service.get_draft.return_value = {"to": "", "subject": "Old", "body": "Body"}
+    service.create_draft.return_value = {
+        "status": "draft_saved",
+        "draft_only": True,
+        "sent": False,
+        "draft_id": "d-new",
+        "to": "",
+        "subject": "",
+    }
+    service.update_draft.return_value = {
+        "status": "draft_saved",
+        "draft_only": True,
+        "sent": False,
+        "draft_id": "d-1",
+        "to": "",
+        "subject": "Updated",
+    }
     monkeypatch.setattr(workspace_tools, "_owner_id", AsyncMock(return_value="owner"))
     monkeypatch.setattr(
         workspace_tools, "get_gmail_labels_drafts_settings_service", lambda: service
     )
     ctx = SimpleNamespace(state={"temp:one_execution_surface": "scheduled_task"})
-    for action in (" CREATE ", "update", "delete", "cancel_scheduled"):
+    for action in ("delete", "cancel_scheduled", "send_prepared"):
         response = await workspace_tools.gmail_manage_drafts(ctx, action=action, confirmed=True)
         assert response["status"] == "blocked"
     assert not service.mock_calls
     await workspace_tools.gmail_manage_drafts(ctx, action="list")
     service.list_drafts.assert_awaited_once()
-    ctx.state["temp:one_execution_surface"] = "typed_chat"
-    await workspace_tools.gmail_manage_drafts(ctx, action="create", body="For review")
+    created = await workspace_tools.gmail_manage_drafts(ctx, action=" CREATE ", body="For review")
+    assert created["status"] == "draft_saved"
+    assert created["draft_only"] is True
+    assert created["sent"] is False
     service.create_draft.assert_awaited_once()
+    updated = await workspace_tools.gmail_manage_drafts(
+        ctx, action="update", ordinal=1, subject="Updated"
+    )
+    assert updated["status"] == "draft_saved"
+    service.update_draft.assert_awaited_once()
 
 
 async def test_personal_sandbox_hub_bridged_credential_unlocks_toolset(monkeypatch):
