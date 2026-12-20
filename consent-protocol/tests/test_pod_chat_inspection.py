@@ -428,3 +428,107 @@ async def test_runner_discovery_only_allows_one_returned_target(inspection, disc
     store.get_session.assert_awaited_once()
     original = await sessions.get_session(app_name=APP, **identity)
     assert "lighthouse" not in durable_external_read_projection(original).model_dump_json()
+
+
+def _fence_for(owner: str, removed: str):
+    from hushh_mcp.services import pod_memory_document as memory
+
+    fence = memory._compute_next_deletion_fence(
+        hushh_id="pod",
+        owner_user_id=owner,
+        previous_record={"markdown": f"- {removed}\n- Likes hiking"},
+        next_markdown="- Likes hiking",
+    )
+    assert fence.entries, "synthetic deletion must produce a fence entry"
+    return memory._cache_deletion_fence(fence)
+
+
+async def _fenced_history(tmp_path):
+    log = PodCommitLog(LocalObjectStore(str(tmp_path / "log")), b"k" * 32, owner_id="pod")
+    projection = PodAdkSessionProjection(owner_id="owner", hushh_id="pod", log=log)
+    check = AsyncMock()
+    sessions = EncryptedAdkSessionService(
+        repository=PodAdkSessionRepository(projection=projection, require_access=check)
+    )
+    history = _target(
+        events=[
+            _message("deleted", "user", "Secret project Zephyrine launches Tuesday"),
+            _message("deleted", "one", "Noted, Zephyrine launches Tuesday"),
+            _message("kept", "user", "Weekend plans at the lighthouse"),
+            _message("kept", "one", "Visit the lighthouse"),
+        ],
+    )
+    return sessions, check, history
+
+
+async def test_discovery_never_shows_a_deleted_fact_in_titles_or_rows(tmp_path):
+    from hushh_mcp.one_adk.pod_chat_tools import list_chats, search_chats
+    from hushh_mcp.services import pod_memory_document as memory
+
+    memory.clear_deletion_fence_cache()
+    _fence_for("owner", "Secret project Zephyrine launches Tuesday")
+    try:
+        sessions, check, history = await _fenced_history(tmp_path)
+        with bound_request_chat_key("owner"):
+            assert await sessions.commit_complete_snapshot(history, create=True)
+            async with _turn(sessions, check):
+                listed = await list_chats(_context())
+                found = await search_chats("lighthouse", _context())
+                assert (await search_chats("zephyrine", _context()))["count"] == 0
+        for result in (listed, found):
+            assert "zephyrine" not in json.dumps(result).casefold()
+        chat = listed["chats"][0]
+        assert chat["message_count"] == 2
+        assert chat["title"] == "Weekend plans at the lighthouse"
+        assert found["matches"][0]["excerpt"] == "Visit the lighthouse"
+    finally:
+        memory.clear_deletion_fence_cache()
+
+
+async def test_discovery_redacts_an_authored_title_that_carries_a_deleted_fact(tmp_path):
+    from hushh_mcp.one_adk.pod_chat_tools import list_chats, search_chats
+    from hushh_mcp.services import pod_memory_document as memory
+
+    memory.clear_deletion_fence_cache()
+    _fence_for("owner", "Secret project Zephyrine launches Tuesday")
+    try:
+        sessions, check, history = await _fenced_history(tmp_path)
+        history.state["hussh:thread_title"] = "Zephyrine launch Tuesday"
+        with bound_request_chat_key("owner"):
+            assert await sessions.commit_complete_snapshot(history, create=True)
+            async with _turn(sessions, check):
+                listed = await list_chats(_context())
+                found = await search_chats("lighthouse", _context())
+        assert listed["chats"][0]["title"] == "Conversation"
+        assert found["matches"][0]["title"] == "Conversation"
+        assert "zephyrine" not in json.dumps([listed, found]).casefold()
+    finally:
+        memory.clear_deletion_fence_cache()
+
+
+@pytest.mark.parametrize("discovery", ["search_chats", "list_chats"])
+async def test_discovery_fails_closed_when_the_deletion_fence_is_unreadable(
+    tmp_path, monkeypatch, discovery
+):
+    from hushh_mcp.one_adk import pod_chat_tools
+    from hushh_mcp.services import pod_memory_document as memory
+    from hushh_mcp.services import pod_memory_service
+
+    memory.clear_deletion_fence_cache()
+    monkeypatch.setenv("HUSSH_ID", "pod")
+
+    def unreadable(*_args, **_kwargs):
+        raise RuntimeError("synthetic storage outage")
+
+    monkeypatch.setattr(pod_memory_service, "_resolve_log", unreadable)
+    sessions, check, history = await _fenced_history(tmp_path)
+    with bound_request_chat_key("owner"):
+        assert await sessions.commit_complete_snapshot(history, create=True)
+        async with _turn(sessions, check):
+            if discovery == "search_chats":
+                result = await pod_chat_tools.search_chats("zephyrine", _context())
+            else:
+                result = await pod_chat_tools.list_chats(_context())
+    assert result["status"] == "unavailable"
+    assert result["code"] == "MEMORY_DELETION_FENCE_UNAVAILABLE"
+    assert "zephyrine" not in json.dumps(result).casefold()
