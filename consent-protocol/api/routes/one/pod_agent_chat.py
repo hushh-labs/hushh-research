@@ -45,7 +45,12 @@ from hushh_mcp.one_adk.connector_continuation import (
     STATE_CONNECTOR_CONTINUATION,
     admit_connector_continuation,
 )
-from hushh_mcp.one_adk.conversation_identity import REQUEST_MAIN_CHAT, main_chat_role, recent_chats
+from hushh_mcp.one_adk.conversation_identity import (
+    REQUEST_MAIN_CHAT,
+    chat_counts,
+    main_chat_role,
+    recent_chats,
+)
 from hushh_mcp.one_adk.conversation_search import (
     ConversationSearchRequest,
     InvalidSearchCursor,
@@ -811,13 +816,9 @@ async def conversations(
     # Old clients could stamp multiple rows as Main. Keep all readable,
     # without choosing one by recency or changing any sealed record.
     conflict = sum(main_chat_role(item) is True for item in response.sessions) > 1
-    focused_count = sum(
-        1 for item in response.sessions if not (not conflict and main_chat_role(item) is True)
-    )
     return {
         "user_id": owner.owner,
-        "total_count": len(response.sessions),
-        "focused_count": focused_count,
+        **chat_counts(response),
         "conversations": [
             {
                 "id": session.id,

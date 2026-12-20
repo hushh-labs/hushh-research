@@ -1099,16 +1099,11 @@ async def list_conversations(
             owner=user_id,
             token=str(token.get("token") or ""),
         )
-    from hushh_mcp.one_adk.conversation_identity import main_chat_role
+    from hushh_mcp.one_adk.conversation_identity import chat_counts
 
-    conflict = sum(main_chat_role(item) is True for item in response.sessions) > 1
-    focused_count = sum(
-        1 for item in response.sessions if not (not conflict and main_chat_role(item) is True)
-    )
     return {
         "user_id": user_id,
-        "total_count": len(response.sessions),
-        "focused_count": focused_count,
+        **chat_counts(response),
         "conversations": [
             {
                 "id": session.id,
