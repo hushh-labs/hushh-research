@@ -449,7 +449,7 @@ function AutomaticApprovalConversation({
   const intro = trustedNote
     ? `Trusted isn’t available as a standalone auto-approve scope. Choose “all contacts” or one of your Circles below${windowHint}:`
     : `Whose location requests should I automatically approve${windowHint}? Type a Circle name or “all contacts”.`;
-  const question = review ? `${review.description} Reply yes to confirm.`
+  const question = review ? `${review.description} Tap ${review.label} to confirm, or Cancel.`
     : [intro,
       ...choices.map((choice, index) => `${index + 1}. ${choice.label}`)].join("\n");
   const text = cancelled ? "Cancelled. Your automatic approval settings are unchanged." : notice ||
