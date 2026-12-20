@@ -52,13 +52,14 @@ async def run_private_email_draft(
     owner = await _suggestion_owner(door)
     resolve_model = model_factory or private_workspace_model
     compose_fn = composer or compose_email_draft_from_instruction
-    return await compose_fn(
+    draft = await compose_fn(
         instruction=payload.instruction,
         user_id=owner,
         consent_token=door["consent_token"],
         owner_display_name="",
         model=resolve_model(),
     )
+    return dict(draft)
 
 
 @router.post("/gmail/draft")

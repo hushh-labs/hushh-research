@@ -99,17 +99,18 @@ async def compose_email_draft_from_instruction(
         raise EmailDraftComposeError(
             "DRAFT_INVALID", "Email drafting returned an invalid draft.", status_code=502
         )
-    draft = {
+    body_text = str(value.get("body") or "")
+    draft: dict[str, Any] = {
         "to": [str(item).strip() for item in value.get("to", []) if str(item).strip()],
         "cc": [str(item).strip() for item in value.get("cc", []) if str(item).strip()],
         "bcc": [str(item).strip() for item in value.get("bcc", []) if str(item).strip()],
         "subject": str(value.get("subject") or "").strip(),
-        "body": str(value.get("body") or ""),
+        "body": body_text,
         "missing_details": [
             str(item).strip() for item in value.get("missing_details", []) if str(item).strip()
         ],
     }
-    if not draft["body"].strip():
+    if not body_text.strip():
         raise EmailDraftComposeError(
             "DRAFT_INVALID",
             "Email drafting returned an incomplete draft.",
