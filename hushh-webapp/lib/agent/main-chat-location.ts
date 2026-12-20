@@ -114,7 +114,92 @@ export function inspectMainLocationPlan(token: string, planId: string) {
   return request<MainLocationPlan>(token, `${PATH}/${encodeURIComponent(planId)}`);
 }
 
-const normalize = (name: string) => name.normalize("NFKC").trim().toLocaleLowerCase().replace(/\s+/g, " ");
+const normalize = (name: string) =>
+  name
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toLocaleLowerCase()
+    .replace(/[^a-z0-9\s]+/g, " ")
+    .replace(/\s+/g, " ");
+
+function damerauLevenshtein(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  if (Math.abs(m - n) > 2) return 3;
+  const dp: number[][] = Array.from({ length: m + 1 }, () =>
+    Array<number>(n + 1).fill(0),
+  );
+  for (let i = 0; i <= m; i += 1) dp[i]![0] = i;
+  for (let j = 0; j <= n; j += 1) dp[0]![j] = j;
+  for (let i = 1; i <= m; i += 1) {
+    for (let j = 1; j <= n; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      let best = Math.min(
+        dp[i - 1]![j]! + 1,
+        dp[i]![j - 1]! + 1,
+        dp[i - 1]![j - 1]! + cost,
+      );
+      if (
+        i > 1 &&
+        j > 1 &&
+        a[i - 1] === b[j - 2] &&
+        a[i - 2] === b[j - 1]
+      ) {
+        best = Math.min(best, dp[i - 2]![j - 2]! + cost);
+      }
+      dp[i]![j] = best;
+    }
+  }
+  return dp[m]![n]!;
+}
+
+function isFuzzyTokenMatch(queryToken: string, candidateToken: string): boolean {
+  if (!queryToken || !candidateToken) return false;
+  if (queryToken === candidateToken) return true;
+  if (queryToken.length >= 3 && candidateToken.startsWith(queryToken)) return true;
+  const maxDist = queryToken.length >= 6 || candidateToken.length >= 6 ? 2 : queryToken.length >= 3 ? 1 : 0;
+  if (maxDist === 0) return false;
+  return damerauLevenshtein(queryToken, candidateToken) <= maxDist;
+}
+
+export function fuzzyMatching<T extends { label: string }>(targets: T[], query: string): T[] {
+  const term = normalize(query);
+  if (!term || term.length < 3) return [];
+  const queryTokens = term.split(" ").filter(Boolean);
+  const scored: Array<{ target: T; score: number }> = [];
+  for (const target of targets) {
+    const label = normalize(target.label);
+    if (!label) continue;
+    const labelTokens = label.split(" ").filter(Boolean);
+    const fullDist = damerauLevenshtein(term, label);
+    const maxFullDist = term.length >= 6 || label.length >= 6 ? 2 : 1;
+    if (fullDist <= maxFullDist) {
+      scored.push({ target, score: fullDist });
+      continue;
+    }
+    if (queryTokens.length === 1) {
+      const q = queryTokens[0]!;
+      let bestTokenScore = Number.POSITIVE_INFINITY;
+      for (const tok of labelTokens) {
+        if (isFuzzyTokenMatch(q, tok)) {
+          bestTokenScore = Math.min(bestTokenScore, damerauLevenshtein(q, tok));
+        }
+      }
+      if (Number.isFinite(bestTokenScore)) {
+        scored.push({ target, score: bestTokenScore + 0.5 });
+      }
+    } else if (
+      queryTokens.every((qt) => labelTokens.some((lt) => isFuzzyTokenMatch(qt, lt)))
+    ) {
+      scored.push({ target, score: 1.5 });
+    }
+  }
+  scored.sort((a, b) => a.score - b.score);
+  return scored.map((item) => item.target);
+}
 
 function matching<T extends { label: string }>(targets: T[], query: string): T[] {
   const term = normalize(query);
@@ -129,10 +214,26 @@ function audienceChoice(
   targets: MainLocationTarget[],
   complete: boolean,
 ): MainLocationChoice {
-  const matches = [
+  const exactMatches = [
     ...matching(targets.filter((target) => target.personUserId), name),
     ...matching(targets.filter((target) => target.circleId), name),
   ];
+  if (!exactMatches.length) {
+    const fuzzyMatches = [
+      ...fuzzyMatching(targets.filter((target) => target.personUserId), name),
+      ...fuzzyMatching(targets.filter((target) => target.circleId), name),
+    ];
+    if (fuzzyMatches.length) {
+      // Typo/fuzzy matches ALWAYS require explicit 1-tap owner confirmation.
+      return {
+        label: name,
+        targets: fuzzyMatches,
+        requiresSelection: true,
+        exactMatch: false,
+      };
+    }
+  }
+  const matches = exactMatches;
   const only = matches.length === 1 ? matches[0] : undefined;
   // A single given name is enough to offer the full connection name for final
   // confirmation. A surname, partial Circle name or incomplete page stays a choice.
@@ -204,7 +305,12 @@ function isPending(request: OneLocationAccessRequest) {
 function grantTargets(grants: OneLocationGrant[], incoming: boolean): MainLocationTarget[] {
   return grants.filter(active).map((grant) => {
     const windowDetail = grant.expiresAt ? `Until ${new Date(grant.expiresAt).toLocaleString()}` : "Until stopped";
-    const detail = grant.shareKind === "check_in" ? `Check-in · ${windowDetail}` : windowDetail;
+    const detail =
+      grant.shareKind === "check_in"
+        ? `Check-in · ${windowDetail}`
+        : grant.shareKind === "sos"
+          ? `Save My Soul alert · ${windowDetail}`
+          : windowDetail;
     return {
       label: (incoming ? grant.ownerDisplayName : grant.recipientDisplayName) || "Location share",
       detail,
@@ -260,19 +366,56 @@ export async function resolveMainLocationChoices(params: {
     ]);
     const circleTargets: MainLocationTarget[] = allCircles.filter((circle) => isShareableLocationCircle(circle))
       .map((circle) => ({ label: circle.name, circleId: circle.id, detail: "Circle" }));
-    const choices = pages.map((page, index) => {
-      const query = queries[index];
-      const people = page.items.filter((item) => item.userId !== ownerId).map((item) => ({
-        label: item.displayName, personUserId: item.userId,
-        detail: item.maskedPhone ? `Connection · ${item.maskedPhone}` : "Connection",
-      }));
-      const targets = [...people, ...circleTargets];
-      if (!query) return { label: "Who would you like to choose?", targets, requiresSelection: true };
-      // Bare names from Chat can name either a connection or a Circle.
-      const choice = audienceChoice(query, targets, !page.hasMore);
-      if (!choice.targets.length) choice.targets = people;
-      return choice;
-    });
+    let fallbackAllPeoplePromise: Promise<MainLocationTarget[]> | null = null;
+    const loadFallbackAllPeople = () => {
+      if (!fallbackAllPeoplePromise) {
+        fallbackAllPeoplePromise = OneLocationService.listRecipientsPage({
+          vaultOwnerToken: token,
+          page: 1,
+          limit: 50,
+        })
+          .then((fallbackPage) =>
+            fallbackPage.items
+              .filter((item) => item.userId !== ownerId)
+              .map((item) => ({
+                label: item.displayName,
+                personUserId: item.userId,
+                detail: item.maskedPhone ? `Connection · ${item.maskedPhone}` : "Connection",
+              })),
+          )
+          .catch(() => []);
+      }
+      return fallbackAllPeoplePromise;
+    };
+    const choices = await Promise.all(
+      pages.map(async (page, index) => {
+        const query = queries[index];
+        const people = page.items.filter((item) => item.userId !== ownerId).map((item) => ({
+          label: item.displayName, personUserId: item.userId,
+          detail: item.maskedPhone ? `Connection · ${item.maskedPhone}` : "Connection",
+        }));
+        const targets = [...people, ...circleTargets];
+        if (!query) return { label: "Who would you like to choose?", targets, requiresSelection: true };
+        // Bare names from Chat can name either a connection or a Circle.
+        const choice = audienceChoice(query, targets, !page.hasMore);
+        if (!choice.targets.length && !people.length) {
+          // Backend SQL ILIKE rejects typos (e.g. "Nelsh" for "Neelesh"): fall back
+          // to bounded fuzzy matching across top connections with explicit confirmation.
+          const allPeople = await loadFallbackAllPeople();
+          const fuzzyPeople = fuzzyMatching(allPeople, query);
+          if (fuzzyPeople.length) {
+            return {
+              label: query,
+              targets: fuzzyPeople,
+              requiresSelection: true,
+              exactMatch: false,
+            };
+          }
+        }
+        if (!choice.targets.length) choice.targets = people;
+        return choice;
+      }),
+    );
     for (const name of circles) {
       const qualified = name.replace(/\s+circle$/i, "");
       const exact = circleTargets.filter(target => normalize(target.label) === normalize(name) || normalize(target.label) === normalize(qualified));
@@ -342,20 +485,40 @@ export async function resolveMainLocationChoices(params: {
       targets = outgoing;
   }
   if (proposal.action === "list_shares" || proposal.action === "list_requests") {
-    return [{ label: "Location", targets: names.length ? targets.filter((target) => names.some((name) => matching([target], name).length)) : targets }];
+    return [{
+      label: "Location",
+      targets: names.length
+        ? targets.filter((target) =>
+            names.some(
+              (name) =>
+                matching([target], name).length || fuzzyMatching([target], name).length,
+            ),
+          )
+        : targets,
+    }];
   }
   if (!names.length && !circles.length) return [{ label: "Choose the Location activity", targets, requiresSelection: true }];
   const namedCircle = circles[0];
   if (namedCircle) {
-    const circleMatches = matching((state.circles ?? []).map((circle) => ({ label: circle.name, circleId: circle.id })), namedCircle);
-    const circle = circleMatches.length === 1 ? circleMatches[0] : undefined;
+    const circleList = (state.circles ?? []).map((circle) => ({ label: circle.name, circleId: circle.id }));
+    const circleMatches = matching(circleList, namedCircle);
+    const resolvedCircles = circleMatches.length ? circleMatches : fuzzyMatching(circleList, namedCircle);
+    const circle = resolvedCircles.length === 1 ? resolvedCircles[0] : undefined;
     if (circle) return [{
       label: circle.label,
       targets: targets.filter((target) => target.circleId === circle.circleId),
+      ...(circleMatches.length ? {} : { requiresSelection: true, exactMatch: false }),
     }];
     if (!names.length) return [{ label: namedCircle, targets: [] }];
   }
-  return names.map((name) => ({ label: name, targets: matching(targets, name) }));
+  return names.map((name) => {
+    const exact = matching(targets, name);
+    if (exact.length) return { label: name, targets: exact };
+    const fuzzy = fuzzyMatching(targets, name);
+    return fuzzy.length
+      ? { label: name, targets: fuzzy, requiresSelection: true, exactMatch: false }
+      : { label: name, targets: [] };
+  });
 }
 
 export async function expandMainLocationTarget(token: string, ownerId: string, target: MainLocationTarget) {
