@@ -942,7 +942,7 @@ async def test_pod_history_keeps_main_inside_limit_and_protects_unresolved_targe
     other = row("other", 3, {"hussh:is_main_chat": False, "hussh:thread_title": "  oNe "})
     sessions = AsyncMock()
     sessions.list_sessions.return_value = SimpleNamespace(sessions=[legacy, other, main])
-    owner = SimpleNamespace(owner="owner", sessions=sessions)
+    owner = SimpleNamespace(owner="owner", sessions=sessions, prepare_first_reply=lambda: None)
     result = await pod_agent_chat.conversations("owner", limit=2, owner=owner)
     assert [(item["id"], item["is_main_chat"]) for item in result["conversations"]] == [
         ("other", False),
@@ -1006,7 +1006,7 @@ async def test_clear_empties_only_the_one_verified_main_chat_in_place(tmp_path, 
 
     scope = {"app_name": "hussh_one", "user_id": "owner"}
     service = client()
-    owner = SimpleNamespace(owner="owner", sessions=service)
+    owner = SimpleNamespace(owner="owner", sessions=service, prepare_first_reply=lambda: None)
     service.request_main_chat(user_id="owner", session_id="main")
     main = await service.create_session(**scope, session_id="main", state={"hussh:old": "x"})
     await service.append_event(main, said("old main message"))
