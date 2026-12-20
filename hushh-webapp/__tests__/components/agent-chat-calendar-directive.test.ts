@@ -6,6 +6,7 @@ import {
   buildPendingEmailDraftContext,
   getCalendarDirectiveFromToolEvent,
   getGmailEmailDraftPayload,
+  mergeOpenEmailDraft,
   getGmailInformationRequestReplyPayload,
   getGmailReplyDraftPayload,
   pruneSupersededConnectorSurfaces,
@@ -527,6 +528,102 @@ describe("getGmailEmailDraftPayload", () => {
 
     expect(draft?.initialDraft).toEqual({
       to: "pat@example.com", cc: "other@example.com", bcc: "", subject: "Hello", body: "",
+    });
+  });
+
+  it("opens editable card payload for open_gmail_forward_draft", () => {
+    const draft = getGmailEmailDraftPayload(
+      makeToolEvent("open_gmail_forward_draft", {
+        status: "draft_opened",
+        envelope: { to: "ca@example.com", cc: "ops@example.com", bcc: "" },
+        draft: {
+          instruction: "Forward: Fwd: Invoice",
+          to: "ca@example.com",
+          cc: "ops@example.com",
+          bcc: "",
+          subject: "Fwd: Invoice",
+          body: "FYI\n\nOriginal invoice",
+        },
+      }, {}),
+    );
+    expect(draft).toEqual({
+      instruction: "Forward: Fwd: Invoice",
+      driveFileId: null,
+      initialDraft: {
+        to: "ca@example.com",
+        cc: "ops@example.com",
+        bcc: "",
+        subject: "Fwd: Invoice",
+        body: "FYI\n\nOriginal invoice",
+      },
+      gmailSend: null,
+    });
+  });
+});
+
+describe("mergeOpenEmailDraft", () => {
+  const openDraft = {
+    to: "pat@example.com",
+    cc: "team@example.com",
+    bcc: "",
+    subject: "Launch notes",
+    body: "User edited body text",
+    driveFileId: "drive-file-1",
+  };
+
+  it("preserves user-typed fields when a partial follow-up updates only cc", () => {
+    expect(
+      mergeOpenEmailDraft(
+        openDraft,
+        { to: "", cc: "priya@example.com", bcc: "", subject: "", body: "" },
+        null,
+      ),
+    ).toEqual({
+      to: "pat@example.com",
+      cc: "priya@example.com",
+      bcc: "",
+      subject: "Launch notes",
+      body: "User edited body text",
+      driveFileId: "drive-file-1",
+    });
+  });
+
+  it("does not bleed stale cc, bcc, subject, or driveFileId when starting a fresh email to a different recipient", () => {
+    expect(
+      mergeOpenEmailDraft(
+        openDraft,
+        {
+          to: "alex@example.com",
+          cc: "",
+          bcc: "",
+          subject: "Lunch tomorrow?",
+          body: "Want to grab lunch at noon?",
+        },
+        null,
+      ),
+    ).toEqual({
+      to: "alex@example.com",
+      cc: "",
+      bcc: "",
+      subject: "Lunch tomorrow?",
+      body: "Want to grab lunch at noon?",
+    });
+  });
+
+  it("preserves edited body when changing only the recipient", () => {
+    expect(
+      mergeOpenEmailDraft(
+        openDraft,
+        { to: "alex@example.com", cc: "", bcc: "", subject: "", body: "" },
+        null,
+      ),
+    ).toEqual({
+      to: "alex@example.com",
+      cc: "team@example.com",
+      bcc: "",
+      subject: "Launch notes",
+      body: "User edited body text",
+      driveFileId: "drive-file-1",
     });
   });
 });

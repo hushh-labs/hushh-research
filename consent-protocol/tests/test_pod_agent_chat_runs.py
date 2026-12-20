@@ -210,6 +210,7 @@ def test_universal_a2ui_and_finance_visual_capabilities_across_environments(monk
         caps = client.get(f"{path}/capabilities").json()
         assert caps["nativeAdkChatVersion"] == 1
         assert caps["singleMemoryVersion"] == 1
+        assert caps["pendingEmailDraftVersion"] == 1
         assert caps["nativeA2uiVersion"] == 1
         assert caps["nativeA2uiCatalogId"] == "hussh.ai:morphy-one/v1"
         assert caps["nativeFinanceVisualVersion"] == 2
@@ -218,6 +219,54 @@ def test_universal_a2ui_and_finance_visual_capabilities_across_environments(monk
 
     monkeypatch.setattr(morphy_a2ui_toolset, "is_morphy_a2ui_available", lambda: False)
     assert client.post(path, json=turn).status_code == 409
+
+
+def test_native_pod_turn_admits_pending_email_draft_into_ephemeral_state(monkeypatch):
+    from hushh_mcp.one_adk import morphy_a2ui_toolset
+    from hushh_mcp.one_adk.pending_email_draft import (
+        STATE_PENDING_EMAIL_DRAFT,
+        pending_email_draft_instruction,
+    )
+
+    monkeypatch.setattr(morphy_a2ui_toolset, "is_morphy_a2ui_available", lambda: True)
+    owner = _owner()
+    owner.require_access = AsyncMock()
+    captured_states: list[dict] = []
+
+    async def stream_native(_options, turn):
+        captured_states.append(dict(turn.state))
+        yield b"event: done\ndata: {}\n\n"
+
+    owner.stream_native = stream_native
+    client = _client()
+    client.app.dependency_overrides[pod_agent_chat.context] = lambda: owner
+
+    resp = client.post(
+        "/api/one/pod/agent-chat",
+        json={
+            "transport": "native-adk-v1",
+            "threadId": "thread-draft",
+            "runId": "run-draft",
+            "message": "Add priya@example.com to cc",
+            "forwardedProps": {
+                "pendingEmailDraft": {
+                    "to": "pat@example.com",
+                    "cc": "",
+                    "bcc": "",
+                    "subject": "Quarterly update",
+                    "body": "Hi Pat, sharing the draft.",
+                    "sourceBound": False,
+                }
+            },
+        },
+    )
+    assert resp.status_code == 200
+    assert len(captured_states) == 1
+    ref = captured_states[0][STATE_PENDING_EMAIL_DRAFT]
+    assert isinstance(ref, str) and ref.startswith("one_secret_ref:")
+    instruction = pending_email_draft_instruction(captured_states[0].get)
+    assert "pat@example.com" in instruction
+    assert "Quarterly update" in instruction
 
 
 def test_queue_joins_only_the_session_owners_running_turn(registry):

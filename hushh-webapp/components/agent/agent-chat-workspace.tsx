@@ -752,6 +752,7 @@ import {
   isSilentMemoryToolEvent,
   getConsentRequiredPayload,
   getGmailEmailDraftPayload,
+  mergeOpenEmailDraft,
   getGmailInformationRequestReplyPayload,
   getOneStreamEventPayload,
   getPendingConsentRequestPayload,
@@ -814,6 +815,7 @@ export {
   settleMcpReviewActivity,
   type AgentChatSurface,
   getGmailEmailDraftPayload,
+  mergeOpenEmailDraft,
   buildPendingEmailDraftContext,
   getGmailInformationRequestReplyPayload,
   getPendingConsentRequestPayload,
@@ -2330,6 +2332,7 @@ export function AgentChatWorkspace({
   // operation is requested while the vault is locked.
   const [vaultDialogOpen, setVaultDialogOpen] = useState(false);
   const [emailDraftOpen, setEmailDraftOpen] = useState(false);
+  const [emailDraftRevision, setEmailDraftRevision] = useState(0);
   const [openingOnboardingRoute, startOnboardingNavigation] = useTransition();
   const onboardingRouteLaunching = useRef(false);
   useLayoutEffect(() => {
@@ -5126,17 +5129,20 @@ export function AgentChatWorkspace({
           else router.push(ROUTES.LOGIN);
           return true;
         }
-        setEmailDraftInstruction("Replying to the selected Mail request with your private information.");
-        setEmailDraftInitialValue({
+        const kycDraft: EmailDraft = {
           to: "",
           cc: "",
           bcc: "",
           subject: "",
           body: sourceBoundReply.body,
           sourceWorkflowId: gmailKycEmailDraftWorkflowId ?? undefined,
-        });
+        };
+        setEmailDraftInstruction("Replying to the selected Mail request with your private information.");
+        setEmailDraftInitialValue(kycDraft);
+        emailDraftCardValueRef.current = kycDraft;
         setEmailDraftAutoDraft(false);
         setEmailDraftAnchorMessageId(assistantMessageId);
+        setEmailDraftRevision((current) => current + 1);
         setEmailDraftOpen(true);
         return true;
       }
@@ -5147,17 +5153,19 @@ export function AgentChatWorkspace({
           else router.push(ROUTES.LOGIN);
           return true;
         }
-        setGmailKycEmailDraftWorkflowId(null);
-        setGmailKycEmailDraftEnvelope(null);
-        setEmailDraftInstruction(`Replying in thread: ${threadReply.subject}`);
-        setEmailDraftInitialValue({
+        const replyDraft: EmailDraft = {
           to: threadReply.to,
           cc: threadReply.cc ?? "",
           bcc: "",
           subject: threadReply.subject,
           body: threadReply.body,
           sourceMailRef: threadReply.sourceMailRef,
-        });
+        };
+        setGmailKycEmailDraftWorkflowId(null);
+        setGmailKycEmailDraftEnvelope(null);
+        setEmailDraftInstruction(`Replying in thread: ${threadReply.subject}`);
+        setEmailDraftInitialValue(replyDraft);
+        emailDraftCardValueRef.current = replyDraft;
         setEmailDraftOptions({
           primaryAction: threadReply.primaryAction,
           scheduledSendAt: threadReply.scheduledSendAt,
@@ -5166,6 +5174,7 @@ export function AgentChatWorkspace({
         setEmailDraftAutoDraft(false);
         setEmailDraftGmailSend(null);
         setEmailDraftAnchorMessageId(assistantMessageId);
+        setEmailDraftRevision((current) => current + 1);
         setEmailDraftOpen(true);
         return true;
       }
@@ -5176,29 +5185,30 @@ export function AgentChatWorkspace({
         else router.push(ROUTES.LOGIN);
         return true;
       }
+      const mergedDraft = mergeOpenEmailDraft(
+        emailDraftOpen ? (emailDraftCardValueRef.current ?? emailDraftInitialValue) : null,
+        payload.initialDraft,
+        payload.driveFileId,
+      );
       setEmailDraftInstruction(payload.instruction);
       setGmailKycEmailDraftWorkflowId(null);
       setGmailKycEmailDraftEnvelope(null);
-      setEmailDraftInitialValue(
-        payload.initialDraft
-          ? { ...payload.initialDraft, ...(payload.driveFileId ? { driveFileId: payload.driveFileId } : {}) }
-          : payload.driveFileId
-            ? { to: "", cc: "", bcc: "", subject: "", body: "", driveFileId: payload.driveFileId }
-            : null,
-      );
+      setEmailDraftInitialValue(mergedDraft);
+      emailDraftCardValueRef.current = mergedDraft;
       setEmailDraftOptions({
         primaryAction: payload.primaryAction,
         scheduledSendAt: payload.scheduledSendAt,
         scheduledSendDisplay: payload.scheduledSendDisplay,
         credentialWarning: payload.credentialWarning,
       });
-      setEmailDraftAutoDraft(!payload.initialDraft?.body);
+      setEmailDraftAutoDraft(!mergedDraft?.body?.trim());
       setEmailDraftGmailSend(payload.gmailSend);
       setEmailDraftAnchorMessageId(assistantMessageId);
+      setEmailDraftRevision((current) => current + 1);
       setEmailDraftOpen(true);
       return true;
     },
-    [gmailKycEmailDraftWorkflowId, hasChatAccess, router, user],
+    [emailDraftInitialValue, emailDraftOpen, gmailKycEmailDraftWorkflowId, hasChatAccess, router, user],
   );
 
   const openPreparedGmailReview = (directive: SpecialistDirectiveEvent, assistantMessageId: string) =>
@@ -14051,7 +14061,7 @@ export function AgentChatWorkspace({
     return (
       <div className="border-t border-border/70 pt-3">
         <EmailDraftCard
-          key={`email-draft-${emailDraftAnchorMessageId ?? "standalone"}`}
+          key={`email-draft-${emailDraftAnchorMessageId ?? "standalone"}-${emailDraftRevision}`}
           initialInstruction={emailDraftInstruction}
           initialDraft={emailDraftInitialValue}
           autoDraft={emailDraftAutoDraft}
