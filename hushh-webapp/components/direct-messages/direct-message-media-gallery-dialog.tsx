@@ -1,6 +1,6 @@
 "use client";
 
-import { type KeyboardEvent, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   ExternalLink,
@@ -55,11 +55,12 @@ export function DirectMessageMediaGalleryDialog({
 
   if (open !== lastOpen) {
     setLastOpen(open);
-    if (open) {
-      setActiveTab(initialTab);
-      jumpingRef.current = false;
-    }
+    if (open) setActiveTab(initialTab);
   }
+
+  useEffect(() => {
+    if (open) jumpingRef.current = false;
+  }, [open]);
 
   const { media, links, docs } = useMemo(
     () => extractThreadMediaLinksDocs(messages),

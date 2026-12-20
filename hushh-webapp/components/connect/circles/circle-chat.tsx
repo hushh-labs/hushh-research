@@ -728,7 +728,7 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
     finally { if (active.current && generation === historyGeneration.current) setJumping(false); }
   };
   const showWindowRef = useRef(showWindow);
-  showWindowRef.current = showWindow;
+  useEffect(() => { showWindowRef.current = showWindow; });
   const jump = useCallback((target: OpenMessage) => {
     const row = Array.from(messageList.current?.querySelectorAll<HTMLElement>("[data-chat-message]") ?? []).find((item) => item.dataset.chatMessage === target.id);
     if (row) { const bubble = row.querySelector<HTMLElement>("[data-chat-bubble]") ?? row; bubble.tabIndex = -1; bubble.focus({ preventScroll: true }); row.scrollIntoView({ block: "center", behavior: "instant" }); }
