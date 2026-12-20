@@ -101,15 +101,10 @@ for (const width of [375, 1440]) {
   });
 
   test(`One keeps progress above the transcript until the first token at ${width}px`, async ({ page }, testInfo) => {
-    // Seven full page loads: WebKit needs longer than the default on a busy machine.
-    test.setTimeout(90_000);
     await page.setViewportSize({ width, height: 844 });
     await page.clock.install();
     const pageErrors: string[] = [];
-    page.on("pageerror", error => {
-      // WebKit reports a read cut off by the next page.goto as a page error.
-      if (!/due to access control checks\.$/.test(error.message)) pageErrors.push(error.message);
-    });
+    page.on("pageerror", error => pageErrors.push(error.message));
     const threadId = "00000000-0000-4000-8000-000000000001";
     const runId = "typing-proof-run";
     const answerId = "typing-proof-answer";
