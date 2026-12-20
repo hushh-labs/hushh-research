@@ -316,6 +316,8 @@ class PodChatContext:
         task.add_done_callback(_FIRST_REPLY_TASKS.discard)
 
     async def _prepare_first_reply(self) -> None:
+        from hushh_mcp.services.pod_action_proposals import PodActionProposalStore
+        from hushh_mcp.services.pod_agent_chat_store import PodAgentChatStore
         from hushh_mcp.services.pod_pkm_resolver import resolve_pod_pkm_store
 
         started = time.monotonic()
@@ -323,6 +325,18 @@ class PodChatContext:
             # One after the other: each may hold a full history read.
             await self._core_files.list_overrides(self.owner)
             await resolve_pod_pkm_store(self.owner)
+            # Without a starting point the first Send reads the whole history and
+            # can pass its deadline on a large account.
+            await PodActionProposalStore(
+                log_resolver=lambda: self.log, hushh_id=self.hushh_id
+            ).prepare()
+            await PodAgentChatStore(
+                owner_user_id=self.owner,
+                hushh_id=self.hushh_id,
+                log=self.log,
+                require_access=self.require_access,
+                agent_id="agent_one",
+            ).prepare()
         except Exception as exc:  # noqa: BLE001 - the first message reads for itself
             _FIRST_REPLY_PREPARED.discard(self.log)
             logger.warning("pod_chat.first_reply_prepare_failed kind=%s", type(exc).__name__)

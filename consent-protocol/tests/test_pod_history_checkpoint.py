@@ -12,6 +12,7 @@ import asyncio
 import json
 import sqlite3
 import tempfile
+import time
 from contextlib import closing
 from types import SimpleNamespace
 from typing import Optional
@@ -424,7 +425,7 @@ def _opened_chat(log: PodCommitLog, require_access=None):
     from hushh_mcp.one_adk.pod_agui_context import PodChatContext
 
     chat = object.__new__(PodChatContext)
-    chat.log, chat.owner = log, OWNER
+    chat.log, chat.owner, chat.hushh_id = log, OWNER, HUSHH_ID
     chat.require_access = require_access or AsyncMock()
     return chat
 
@@ -458,7 +459,9 @@ async def test_opening_the_app_reads_history_before_the_first_message(tmp_path, 
     finally:
         request_secret.reset(token)
     await _prepared()
-    assert store.record_reads == 40
+    # Saved details, then the starting points for Send and the specialists: one
+    # read each, one at a time so two whole-history reads never sit in memory together.
+    assert store.record_reads == 120
     assert seen == ["absent"]  # one run, and nothing from the request came with it
 
     store.reset()
@@ -467,9 +470,13 @@ async def test_opening_the_app_reads_history_before_the_first_message(tmp_path, 
 
 
 async def test_a_message_sent_during_the_first_read_joins_it(tmp_path, monkeypatch):
-    from hushh_mcp.services import pod_pkm_resolver
+    from hushh_mcp.services import pod_agent_chat_store, pod_pkm_resolver
 
     monkeypatch.setattr(pod_pkm_resolver, "resolve_pod_pkm_store", AsyncMock())
+    # Only the core files read is under test. The Send and specialist starting points
+    # are read after it and may or may not reuse its records, depending on timing.
+    monkeypatch.setattr(pod_action_proposals.PodActionProposalStore, "prepare", AsyncMock())
+    monkeypatch.setattr(pod_agent_chat_store.PodAgentChatStore, "prepare", AsyncMock())
     store = CountingStore(str(tmp_path), delay=0.001)
     await _core_file_history(store)
     log = _open(store)
@@ -493,7 +500,7 @@ async def test_a_refused_preparation_reads_nothing_and_can_run_again(tmp_path, m
 
     _opened_chat(log).prepare_first_reply()
     await _prepared()
-    assert store.record_reads == 40
+    assert store.record_reads == 120  # saved details, then the Send and specialist starting points
 
 
 @pytest.mark.parametrize(
@@ -735,9 +742,64 @@ async def test_specialist_chat_limit_counts_only_specialist_messages(tmp_path, m
     turn = await chat.prepare_turn(user_id=OWNER, message="one")
     await chat.prepare_turn(user_id=OWNER, message="two", conversation_id=turn.conversation_id)
     await chat.prepare_turn(user_id=OWNER, message="three", conversation_id=turn.conversation_id)
+    # Past the limit the oldest message is dropped from context; nothing is refused.
     for handle in (log, _open(store)):
-        with pytest.raises(pod_agent_chat_store.PodAgentChatStoreError, match="limit exceeded"):
-            await _chat(handle).prepare_turn(user_id=OWNER, message="four")
+        recent = await _chat(handle).get_recent_messages(turn.conversation_id, user_id=OWNER)
+        assert [m.content for m in recent] == ["two", "three"]
+
+
+async def test_a_specialist_answers_without_waiting_for_a_long_history(
+    tmp_path, monkeypatch, caplog
+):
+    """QA 11466: a first Memory question read the whole history for 261 s."""
+    monkeypatch.setattr(pod_agent_chat_store, "_CONTEXT_READ_SECONDS", 0.05)
+    store = CountingStore(str(tmp_path))
+    writer = _open(store)
+    first = await _chat(writer).prepare_turn(user_id=OWNER, message="private question")
+    await _unrelated(writer, records=40)
+    await store.delete(pod_fold_checkpoint.SPECIALIST_CHAT_KEY)
+
+    store.delay = 0.02  # a full read takes about 0.8 s
+    chat = _chat(_open(store))
+    started = time.monotonic()
+    turn = await chat.prepare_turn(
+        user_id=OWNER, message="second", conversation_id=first.conversation_id
+    )
+    reply = await chat.add_message(
+        conversation_id=turn.conversation_id,
+        user_id=OWNER,
+        role="assistant",
+        content="reply",
+        status="complete",
+    )
+    assert time.monotonic() - started < 0.6
+    assert turn.history == []  # it answers without earlier context
+    assert "context_skipped" in caplog.text and "private" not in caplog.text
+
+    # Both messages were saved, and a later read has the whole chat again.
+    store.delay = 0.0
+    recent = await _chat(_open(store)).get_recent_messages(first.conversation_id, user_id=OWNER)
+    assert [m.id for m in recent] == [first.user_message_id, turn.user_message_id, reply.id]
+
+
+async def test_opening_the_app_saves_a_starting_point_for_specialists(tmp_path, monkeypatch):
+    from hushh_mcp.services import pod_pkm_resolver
+
+    monkeypatch.setattr(pod_pkm_resolver, "resolve_pod_pkm_store", AsyncMock())
+    store = CountingStore(str(tmp_path))
+    writer = _open(store)
+    first = await _chat(writer).prepare_turn(user_id=OWNER, message="question")
+    await _unrelated(writer, records=40)
+    await store.delete(pod_fold_checkpoint.SPECIALIST_CHAT_KEY)
+
+    _opened_chat(_open(store)).prepare_first_reply()
+    await _prepared()
+    store.reset()
+    turn = await _chat(_open(store)).prepare_turn(
+        user_id=OWNER, message="second", conversation_id=first.conversation_id
+    )
+    assert [m.content for m in turn.history] == ["question"]
+    assert store.record_reads <= 3
 
 
 async def test_matching_records_stay_bounded(tmp_path, monkeypatch):
@@ -1024,6 +1086,25 @@ async def test_a_confirmation_reads_only_the_newer_records_and_still_runs_once(t
     assert await _claim(store, first) is None
     late = await _cancel_proposal(store, "late")
     assert await _claim(store, late, now=1_000.0 + 601) is None
+
+
+async def test_opening_the_app_saves_a_starting_point_for_the_first_send(tmp_path, monkeypatch):
+    # Dev, 2026-12-20: the first Send on a 1,090 record account spent 23 s reading
+    # the whole history, because no starting point had been saved yet.
+    from hushh_mcp.services import pod_pkm_resolver
+
+    monkeypatch.setattr(pod_pkm_resolver, "resolve_pod_pkm_store", AsyncMock())
+    store = CountingStore(str(tmp_path))
+    assert await _claim(store, await _cancel_proposal(store, "first"))
+    await _unrelated(_open(store))
+    await store.delete(pod_fold_checkpoint.ACTION_PROPOSALS_KEY)
+    second = await _cancel_proposal(store, "second")
+
+    _opened_chat(_open(store)).prepare_first_reply()
+    await _prepared()
+    store.reset()
+    assert await _claim(store, second)
+    assert store.record_reads <= 4
 
 
 async def test_the_newest_cancellation_still_wins_from_the_checkpoint(tmp_path, monkeypatch):
