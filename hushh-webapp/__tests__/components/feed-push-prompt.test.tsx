@@ -196,6 +196,18 @@ describe("FeedPushPrompt", () => {
       expect(state.retry).not.toHaveBeenCalled();
     },
   );
+
+  it("allows dismissing chat push prompts and persists dismissal for the user", async () => {
+    setPermission("granted");
+    const { rerender } = render(<FeedPushPrompt context="chat" dismissible />);
+    expect(await screen.findByText("Notifications need to reconnect.")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss notification prompt" }));
+    expect(screen.queryByText("Notifications need to reconnect.")).toBeNull();
+
+    rerender(<FeedPushPrompt context="chat" dismissible />);
+    expect(screen.queryByText("Notifications need to reconnect.")).toBeNull();
+  });
 });
 
 describe("OneAppNotificationBanner", () => {
