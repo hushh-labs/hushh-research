@@ -100,6 +100,7 @@ _STORE: Optional[Any] = None
 _OWNER: Optional[str] = None
 _STATS: Optional[RebuildStats] = None
 _INITIALIZATION: Optional[asyncio.Task[Optional[Any]]] = None
+_BACKGROUND: set[asyncio.Task[Optional[Any]]] = set()
 
 
 def local_pkm_enabled() -> bool:
@@ -164,6 +165,28 @@ async def resolve_pod_pkm_store(owner_user_id: str, *, log: Any = None) -> Optio
     if _INITIALIZATION is None or _INITIALIZATION.done():
         _INITIALIZATION = asyncio.create_task(_initialize_pod_pkm_store(owner, log=log))
     return await asyncio.shield(_INITIALIZATION)
+
+
+def _background_done(task: asyncio.Task[Optional[Any]]) -> None:
+    _BACKGROUND.discard(task)
+    if not task.cancelled() and task.exception() is not None:
+        # An erasure fence or another owner: the next caller that waits is refused.
+        logger.warning("pod_pkm.background_build_refused")
+
+
+async def ready_pod_pkm_store(owner_user_id: str, *, log: Any = None) -> Optional[Any]:
+    """The store if it is already built; otherwise start building it and return None.
+
+    For a chat turn about to start: the first build reads the person's saved history,
+    and a reply must not wait for it. A finance tool that needs the store still waits
+    through :func:`resolve_pod_pkm_store`, which joins this same build.
+    """
+    if _STORE is not None:
+        return await resolve_pod_pkm_store(owner_user_id, log=log)
+    task = asyncio.create_task(resolve_pod_pkm_store(owner_user_id, log=log))
+    _BACKGROUND.add(task)
+    task.add_done_callback(_background_done)
+    return None
 
 
 async def _initialize_pod_pkm_store(owner: str, *, log: Any) -> Optional[Any]:
@@ -327,6 +350,7 @@ async def local_grounding(owner_user_id: str, *, log: Any = None) -> Optional[st
 
 __all__ = [
     "PodPkmOwnerMismatch",
+    "ready_pod_pkm_store",
     "RebuildStats",
     "local_grounding",
     "local_pkm_enabled",

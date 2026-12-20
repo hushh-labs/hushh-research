@@ -517,9 +517,11 @@ async def _native_chat(input: NativePodChatRequest, owner: PodChatContext) -> Ev
     state["temp:one_authenticated_pod_owner"] = owner.owner
     if input.portfolio_context or input.plaid_context:
         try:
-            from hushh_mcp.services.pod_pkm_resolver import resolve_pod_pkm_store
+            from hushh_mcp.services.pod_pkm_resolver import ready_pod_pkm_store
 
-            pod_store = await resolve_pod_pkm_store(owner.owner)
+            # None while the first build after a start is still running: this turn
+            # reads finance from the device, exactly as when no mirror exists.
+            pod_store = await ready_pod_pkm_store(owner.owner)
             if pod_store is not None:
                 in_pod_financial_mirror = await pod_store.read_financial_mirror(
                     owner.owner, expected_owner_id=owner.owner
