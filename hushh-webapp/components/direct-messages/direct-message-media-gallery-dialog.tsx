@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   ExternalLink,
@@ -51,11 +51,16 @@ export function DirectMessageMediaGalleryDialog({
 }: Props) {
   const [activeTab, setActiveTab] = useState<DirectMessageGalleryTab>(initialTab);
   const [lastOpen, setLastOpen] = useState(open);
+  const jumpingRef = useRef(false);
 
   if (open !== lastOpen) {
     setLastOpen(open);
     if (open) setActiveTab(initialTab);
   }
+
+  useEffect(() => {
+    if (open) jumpingRef.current = false;
+  }, [open]);
 
   const { media, links, docs } = useMemo(
     () => extractThreadMediaLinksDocs(messages),
@@ -85,8 +90,26 @@ export function DirectMessageMediaGalleryDialog({
   );
 
   const jump = (messageId: string) => {
+    jumpingRef.current = true;
     onOpenChange(false);
     onJumpToMessage(messageId);
+  };
+
+  const handleTabKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const idx = TABS.findIndex((tab) => tab.id === activeTab);
+    if (idx < 0) return;
+    let next = -1;
+    if (event.key === "ArrowRight") next = (idx + 1) % TABS.length;
+    else if (event.key === "ArrowLeft") next = (idx - 1 + TABS.length) % TABS.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = TABS.length - 1;
+    if (next < 0) return;
+    event.preventDefault();
+    const nextTab = TABS[next];
+    if (!nextTab) return;
+    setActiveTab(nextTab.id);
+    const buttons = event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+    buttons[next]?.focus();
   };
 
   return (
@@ -95,6 +118,12 @@ export function DirectMessageMediaGalleryDialog({
         data-one-type-scale="16-14-12"
         data-messages-type-scale
         className="flex max-h-[82vh] max-w-lg flex-col gap-4 rounded-[18px] p-5"
+        onCloseAutoFocus={(event) => {
+          if (jumpingRef.current) {
+            event.preventDefault();
+            jumpingRef.current = false;
+          }
+        }}
       >
         <DialogHeader className="gap-1 text-left">
           <DialogTitle className="text-[17px] font-semibold tracking-tight">
@@ -109,6 +138,7 @@ export function DirectMessageMediaGalleryDialog({
         <div
           role="tablist"
           aria-label="Shared items"
+          onKeyDown={handleTabKeyDown}
           className="relative grid h-9 grid-cols-4 rounded-[10px] bg-black/[0.05] p-[3px] dark:bg-white/[0.08]"
         >
           <span

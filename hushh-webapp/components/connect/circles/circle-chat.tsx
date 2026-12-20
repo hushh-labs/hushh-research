@@ -728,11 +728,13 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
     } catch (caught) { fail(caught); }
     finally { if (active.current && generation === historyGeneration.current) setJumping(false); }
   };
-  const jump = (target: OpenMessage) => {
+  const showWindowRef = useRef(showWindow);
+  useEffect(() => { showWindowRef.current = showWindow; });
+  const jump = useCallback((target: OpenMessage) => {
     const row = Array.from(messageList.current?.querySelectorAll<HTMLElement>("[data-chat-message]") ?? []).find((item) => item.dataset.chatMessage === target.id);
     if (row) { const bubble = row.querySelector<HTMLElement>("[data-chat-bubble]") ?? row; bubble.tabIndex = -1; bubble.focus({ preventScroll: true }); row.scrollIntoView({ block: "center", behavior: "instant" }); }
-    else void showWindow(target);
-  };
+    else void showWindowRef.current(target);
+  }, []);
   const mutationResult = async (result: ChatMutationResult) => {
     if (!active.current) return;
     if (result.hiddenId) {
