@@ -83,6 +83,7 @@ export type NativeAdkTurnOutput = {
   serverMessageId?: string;
   activity?: string[];
   locationChatProposal?: MainLocationProposal;
+  locationChatProposals?: MainLocationProposal[];
   goalPlanProposal?: GoalChatProposal;
   fileScheduleProposal?: FileScheduleProposal;
   podScheduleProposal?: PodScheduleReview;
@@ -142,6 +143,7 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
   }
   let surfaces = output.surfaces;
   let locationChatProposal = output.locationChatProposal;
+  let locationChatProposals = output.locationChatProposals;
   let goalPlanProposal = output.goalPlanProposal;
   let fileScheduleProposal = output.fileScheduleProposal;
   let podScheduleProposal = output.podScheduleProposal;
@@ -221,7 +223,15 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
       continue;
     }
     if (locationChatReview && output.sessionId && response?.name === "propose_location_action") {
-      locationChatProposal = parseMainLocationProposal(response.response) ?? locationChatProposal;
+      const parsedProposal = parseMainLocationProposal(response.response);
+      if (parsedProposal) {
+        const existing = locationChatProposals ?? (locationChatProposal ? [locationChatProposal] : []);
+        const nextList = existing.some((item) => item.id === parsedProposal.id)
+          ? existing
+          : [...existing, parsedProposal];
+        locationChatProposals = nextList;
+        locationChatProposal = nextList[0];
+      }
       continue;
     }
     if (response?.name !== A2UI_TOOL) continue;
@@ -230,6 +240,7 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
     for (const message of messages) surfaces = applyA2uiMessage(surfaces, message);
   }
   if (!text && surfaces === output.surfaces && locationChatProposal === output.locationChatProposal &&
+      locationChatProposals === output.locationChatProposals &&
       goalPlanProposal === output.goalPlanProposal && fileScheduleProposal === output.fileScheduleProposal &&
       podScheduleProposal === output.podScheduleProposal &&
       structuredToolResponses === output.structuredToolResponses &&
@@ -239,6 +250,7 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
     ...output,
     surfaces,
     locationChatProposal,
+    locationChatProposals,
     goalPlanProposal,
     fileScheduleProposal,
     podScheduleProposal,

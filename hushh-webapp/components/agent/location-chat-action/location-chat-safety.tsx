@@ -32,19 +32,27 @@ function personName(person: OneLocationRecipient) {
 
 function deliveryStatus(result: ChatSosDelivery | null): SosDispatchStatus | undefined {
   if (!result) return undefined;
-  if (result.delivery.some((row) => row.alerted === true)) return "sent";
+  if (result.delivery.some((row) => row.alerted === true || (!row.failed && row.alerted === false))) {
+    return "sent";
+  }
   if (result.emailed) return "email-only";
   return result.delivery.some((row) => row.alerted === null && !row.failed) ? "unconfirmed" : "failed";
 }
 
 function deliveryFacts(result: ChatSosDelivery) {
   const confirmed = result.delivery.filter((row) => row.alerted === true).map((row) => row.displayName);
-  const failed = result.delivery.filter((row) => row.failed || row.alerted === false).map((row) => row.displayName);
+  const sharedWithoutPush = result.delivery
+    .filter((row) => !row.failed && row.alerted === false)
+    .map((row) => row.displayName);
+  const failed = result.delivery.filter((row) => row.failed).map((row) => row.displayName);
   const unknown = result.delivery.filter((row) => !row.failed && row.alerted === null).map((row) => row.displayName);
   return [
-    ...(confirmed.length ? [{ label: "SMS alerts sent", value: confirmed.join(", ") }] : []),
-    ...(failed.length ? [{ label: "SMS alerts not confirmed", value: failed.join(", ") }] : []),
-    ...(unknown.length ? [{ label: "SMS delivery unknown", value: unknown.join(", ") }] : []),
+    ...(confirmed.length ? [{ label: "Save My Soul alerts sent", value: confirmed.join(", ") }] : []),
+    ...(sharedWithoutPush.length
+      ? [{ label: "Live location shared (no push device)", value: sharedWithoutPush.join(", ") }]
+      : []),
+    ...(failed.length ? [{ label: "Could not deliver alert", value: failed.join(", ") }] : []),
+    ...(unknown.length ? [{ label: "Alert delivery pending", value: unknown.join(", ") }] : []),
     ...(result.skippedNotReady.length ? [{ label: "Contacts not ready", value: result.skippedNotReady.map(personName).join(", ") }] : []),
     ...(result.unavailableContactCount ? [{ label: "Unavailable contacts", value: String(result.unavailableContactCount) }] : []),
   ];

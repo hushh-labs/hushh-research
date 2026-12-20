@@ -192,3 +192,240 @@ def test_location_and_finance_skills_have_zero_em_dashes_and_natural_language_gu
     assert "SMS (Save My Soul)" in loc_skill
     assert "Hinglish" in loc_skill
     assert "Hinglish" in fin_skill
+
+
+@pytest.mark.asyncio
+async def test_get_my_location_live_summary_covers_all_4_buckets_with_zero_coordinates(
+    monkeypatch,
+) -> None:
+    from datetime import datetime, timedelta, timezone
+
+    from hushh_mcp.one_adk import action_tools
+
+    future = (datetime.now(timezone.utc) + timedelta(hours=2)).isoformat()
+    past = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+
+    async def fake_owner(_ctx):
+        return ("owner-live-1", None)
+
+    async def fake_pod_loc(_uid):
+        return {
+            "ownerGrants": [
+                {
+                    "id": "g-priv",
+                    "status": "active",
+                    "shareKind": "share",
+                    "recipientDisplayName": "Ankit Kumar Singh",
+                    "expiresAt": future,
+                    "createdAt": past,
+                    "latitude": 18.52,
+                    "longitude": 73.85,
+                },
+                {
+                    "id": "g-chk",
+                    "status": "active",
+                    "shareKind": "check_in",
+                    "recipientDisplayName": "Kushal Trivedi",
+                    "expiresAt": future,
+                },
+                {
+                    "id": "g-sms",
+                    "status": "active",
+                    "shareKind": "sos",
+                    "recipientDisplayName": "Roopmann",
+                    "expiresAt": future,
+                },
+                {
+                    "id": "g-expired",
+                    "status": "active",
+                    "shareKind": "share",
+                    "recipientDisplayName": "Old Share",
+                    "expiresAt": past,
+                },
+            ],
+            "recipientGrants": [
+                {
+                    "id": "g-in",
+                    "status": "active",
+                    "shareKind": "share",
+                    "ownerDisplayName": "Manish",
+                    "expiresAt": future,
+                }
+            ],
+            "requests": [
+                {
+                    "id": "req-out",
+                    "status": "pending",
+                    "ownerUserId": "other-1",
+                    "requesterUserId": "owner-live-1",
+                    "ownerDisplayName": "Jhumma",
+                    "expiresAt": future,
+                }
+            ],
+        }
+
+    async def fake_pod_summary(_uid):
+        return {
+            "publicLinks": {
+                "links": [
+                    {
+                        "id": "lnk-1",
+                        "status": "active",
+                        "label": "Airport pickup",
+                        "expiresAt": future,
+                        "publicUrl": "https://secret.example/token-must-never-leak",
+                    }
+                ]
+            },
+            "checkinHistory": {
+                "activeCheckIn": {
+                    "active": True,
+                    "place": "Pune Office",
+                    "expiresAt": future,
+                }
+            },
+        }
+
+    monkeypatch.setattr(action_tools, "_information_read_user_id", fake_owner)
+    monkeypatch.setattr(action_tools, "_pod_location_state", fake_pod_loc)
+    monkeypatch.setattr(action_tools, "_pod_location_summary_state", fake_pod_summary)
+
+    result = await action_tools.get_my_location_live_summary(SimpleNamespace(state={}))
+    assert result["status"] == "ok"
+    assert result["allClear"] is False
+    assert [g["personName"] for g in result["activePrivateShares"]] == ["Ankit Kumar Singh"]
+    assert [g["personName"] for g in result["activeCheckInShares"]] == ["Kushal Trivedi"]
+    assert [g["personName"] for g in result["activeSaveMySoulAlerts"]] == ["Roopmann"]
+    assert [g["personName"] for g in result["activeIncomingShares"]] == ["Manish"]
+    assert [r["personName"] for r in result["pendingOutgoingRequests"]] == ["Jhumma"]
+    assert result["activeNearbyCheckIn"]["place"] == "Pune Office"
+    assert result["activePublicLinks"]["activeCount"] == 1
+    serialized = str(result)
+    assert "18.52" not in serialized
+    assert "73.85" not in serialized
+    assert "token-must-never-leak" not in serialized
+
+
+def test_history_projection_preserves_multi_proposal_compound_turn() -> None:
+    from google.adk.events import Event
+    from google.genai import types as genai_types
+
+    from hushh_mcp.one_adk.history_projection import project_conversation_history
+
+    ev_text = Event(
+        id="ev-1",
+        invocation_id="inv-compound",
+        author="one",
+        content=genai_types.Content(
+            role="model",
+            parts=[
+                genai_types.Part.from_text(text="Sharing with Ankit and requesting his location.")
+            ],
+        ),
+    )
+    prop1_id = "11111111-1111-4111-8111-111111111111"
+    prop2_id = "22222222-2222-4222-8222-222222222222"
+    ev_prop1 = Event(
+        id="ev-2",
+        invocation_id="inv-compound",
+        author="one",
+        content=genai_types.Content(
+            role="user",
+            parts=[
+                genai_types.Part(
+                    function_response=genai_types.FunctionResponse(
+                        name="propose_location_action",
+                        response={
+                            "status": "proposal_ready",
+                            "type": "location.chat_action",
+                            "id": prop1_id,
+                            "action": "share_live",
+                            "people": ["Ankit"],
+                            "durationHours": 1,
+                        },
+                    )
+                )
+            ],
+        ),
+    )
+    ev_prop2 = Event(
+        id="ev-3",
+        invocation_id="inv-compound",
+        author="one",
+        content=genai_types.Content(
+            role="user",
+            parts=[
+                genai_types.Part(
+                    function_response=genai_types.FunctionResponse(
+                        name="propose_location_action",
+                        response={
+                            "status": "proposal_ready",
+                            "type": "location.chat_action",
+                            "id": prop2_id,
+                            "action": "ask",
+                            "people": ["Ankit"],
+                            "durationHours": 1,
+                        },
+                    )
+                )
+            ],
+        ),
+    )
+
+    def _project(ev):
+        text = "".join(p.text for p in (ev.content.parts or []) if getattr(p, "text", None))
+        return text, None
+
+    projected = project_conversation_history(
+        [ev_text, ev_prop1, ev_prop2],
+        conversation_id="conv-compound",
+        limit=20,
+        project_event=_project,
+    )
+    assert len(projected["messages"]) == 1
+    meta = projected["messages"][0]["metadata"]
+    assert meta["locationChatProposal"]["id"] == prop1_id
+    assert [p["id"] for p in meta["locationChatProposals"]] == [prop1_id, prop2_id]
+
+
+def test_before_one_tool_allows_follow_ups_on_receipt_private_turn_while_blocking_other_tools() -> (
+    None
+):
+    from hushh_mcp.one_adk.agent_tree import _before_one_tool
+    from hushh_mcp.one_adk.follow_up_suggestions import suggest_follow_ups
+    from hushh_mcp.one_adk.message_reactions import react_to_message
+    from hushh_mcp.one_adk.receipt_client_tools import STATE_RECEIPT_PRIVATE
+
+    ctx = SimpleNamespace(
+        invocation_id="inv-priv-1",
+        state={STATE_RECEIPT_PRIVATE: ["inv-priv-1"]},
+    )
+    assert (
+        _before_one_tool(
+            SimpleNamespace(name="suggest_follow_ups", func=suggest_follow_ups), {}, ctx
+        )
+        is None
+    )
+    assert (
+        _before_one_tool(SimpleNamespace(name="react_to_message", func=react_to_message), {}, ctx)
+        is None
+    )
+    blocked = _before_one_tool(SimpleNamespace(name="unrelated_tool", func=lambda: None), {}, ctx)
+    assert blocked == {"status": "unavailable", "code": "receipt_result_turn_is_read_only"}
+
+
+def test_prompt_kernel_multilingual_and_location_proposal_rules() -> None:
+    from hushh_mcp.one_adk.location_chat_proposal import (
+        LOCATION_CHAT_INSTRUCTION,
+        LOCATION_CHAT_TYPED_INSTRUCTION,
+    )
+    from hushh_mcp.one_adk.prompt_kernel import build_static_root_kernel
+
+    kernel = build_static_root_kernel(manifest_instruction="Base.", persona_grounding="Persona.")
+    assert "Hinglish" in kernel
+    assert "in plain English" not in kernel
+    for text in (LOCATION_CHAT_INSTRUCTION, LOCATION_CHAT_TYPED_INSTRUCTION):
+        assert "get_my_location_live_summary" in text
+        assert "inform my SMS circle" in text
+        assert "\u2014" not in text
+        assert "\u2013" not in text
