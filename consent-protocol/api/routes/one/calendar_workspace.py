@@ -215,7 +215,11 @@ async def schedule_today(
 ):
     try:
         response.headers["Cache-Control"] = "private, no-store"
-        return await _schedule().today(user_id=firebase_uid, **payload.model_dump())
+        return await _schedule().today(
+            user_id=firebase_uid,
+            include_hidden_invitations=True,
+            **payload.model_dump(),
+        )
     except Exception as exc:
         raise _http(exc) from exc
 

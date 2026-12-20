@@ -103,7 +103,9 @@ class CalendarCreateProposal(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     action: Literal["create", "reschedule", "cancel"] | None = None
-    account_id: str = Field(default="default", pattern=r"^(default|[a-f0-9]{32})$")
+    account_id: str = Field(
+        default="default", pattern=r"^(default|[a-f0-9]{32}|[A-Za-z0-9_-]{24})$"
+    )
     title: str | None = Field(default=None, min_length=1, max_length=512)
     start_at: str | None = Field(default=None, min_length=20, max_length=40)
     end_at: str | None = Field(default=None, min_length=20, max_length=40)
@@ -227,7 +229,7 @@ class CalendarOutcomeWrite(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     action: Literal["outcome"]
-    account_id: str = Field(pattern=r"^(default|[a-f0-9]{32})$")
+    account_id: str = Field(pattern=r"^(default|[a-f0-9]{32}|[A-Za-z0-9_-]{24})$")
     event_ref: str = Field(pattern=r"^[a-f0-9]{64}$")
     date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
     time_zone: str = Field(min_length=1, max_length=128)

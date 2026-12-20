@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
@@ -17,6 +18,11 @@ from hushh_mcp.services.calendar_insights_memory import (
 )
 from hushh_mcp.services.calendar_insights_service import CalendarInsightsService
 from hushh_mcp.services.calendar_schedule_service import day_window
+from hushh_mcp.services.google_connection_contract import GoogleConnectionError
+
+logger = logging.getLogger(__name__)
+_MEMORY_READ_ATTEMPTS = 2
+_MEMORY_RETRY_DELAY_S = 0.15
 
 Mode = Literal["activity", "archive"]
 
@@ -107,11 +113,54 @@ async def read_activity(
     binding = await service.schedule._read_binding(owner)
 
     async def read_memory() -> tuple[CalendarInsightsMemory | None, list[dict[str, Any]], bool]:
-        try:
-            memory = await insights_memory(service.calendar, owner, service.account_id, binding)
-            return memory, await memory.read(), True
-        except Exception:  # Calendar access and archive storage can fail independently.
-            return None, [], False
+        current_binding = binding
+        for attempt in range(_MEMORY_READ_ATTEMPTS):
+            try:
+                memory = await insights_memory(
+                    service.calendar, owner, service.account_id, current_binding
+                )
+                return memory, await memory.read(), True
+            except GoogleConnectionError as exc:
+                # A private pod without optional commit-log persistence configured has no
+                # stored change receipts; that is not a degraded Google Calendar read.
+                if exc.status_code == 503 and "storage is unavailable" in str(exc):
+                    return None, [], True
+                if attempt + 1 < _MEMORY_READ_ATTEMPTS:
+                    logger.warning(
+                        "calendar.insights.memory_read_retry account=%s status=%s attempt=%d",
+                        service.account_id,
+                        exc.status_code,
+                        attempt + 1,
+                    )
+                    await asyncio.sleep(_MEMORY_RETRY_DELAY_S)
+                    try:
+                        current_binding = await service.schedule._read_binding(owner)
+                    except Exception:  # noqa: BLE001
+                        pass
+                    continue
+                logger.warning(
+                    "calendar.insights.memory_read_failed account=%s status=%s",
+                    service.account_id,
+                    exc.status_code,
+                )
+                return None, [], False
+            except Exception as exc:  # Calendar access and archive storage can fail independently.
+                if attempt + 1 < _MEMORY_READ_ATTEMPTS:
+                    logger.warning(
+                        "calendar.insights.memory_read_retry account=%s err=%s attempt=%d",
+                        service.account_id,
+                        type(exc).__name__,
+                        attempt + 1,
+                    )
+                    await asyncio.sleep(_MEMORY_RETRY_DELAY_S)
+                    continue
+                logger.warning(
+                    "calendar.insights.memory_read_failed account=%s err=%s",
+                    service.account_id,
+                    type(exc).__name__,
+                )
+                return None, [], False
+        return None, [], False
 
     if mode == "archive":
         saved: dict[str, Any] = {"records": [], "memory_complete": True, "outcomes": {}}
