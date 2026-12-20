@@ -46,8 +46,8 @@ type Sheet =
   | { kind: "meeting"; key: string; focus: "notes" | "recording" | null; from: "notes" | "recordings" | null };
 
 const emptyState: State = {};
-/** How long a partial first read waits before its one quiet second try. */
-const QUIET_RETRY_MS = 400;
+/** How long a partial first read waits before its quiet retries. */
+const QUIET_RETRY_DELAYS_MS = [350, 900] as const;
 /** One page of activity as the slice the Insights page keeps for an account and mode. */
 const sliceOf = (value: ActivityPage): ReadSlice => ({
   events: value.events, complete: value.complete, memoryComplete: value.memory_complete !== false,
@@ -124,7 +124,7 @@ export function CalendarInsightsActivity({
     const isCurrent = () => !controller.signal.aborted && current.current === identity &&
       isVaultSessionEpochCurrent(epoch) && (!owner || isValidatedAuthSessionOwnerCurrent(owner));
     const inFlight = new Set<string>();
-    async function load(account: Account, mode: ReadMode, quietRetry = true) {
+    async function load(account: Account, mode: ReadMode, retriesLeft: number = QUIET_RETRY_DELAYS_MS.length) {
       const accountId = account.account_id;
       const key = JSON.stringify([accountId, mode]);
       if (!isCurrent() || inFlight.has(key)) return;
@@ -144,11 +144,13 @@ export function CalendarInsightsActivity({
         inFlight.delete(key);
       }
       if (!isCurrent()) return;
-      // A first read that came back partial is usually a momentary Google hiccup. Try once more, quietly, before
-      // the page says anything: the warning is for a read that failed twice, not for one that took a second go.
-      if (quietRetry && needsRetry(slice) && !slice.updateRequired) {
-        await new Promise(resolve => setTimeout(resolve, QUIET_RETRY_MS));
-        return load(account, mode, false);
+      // A first read that came back partial is usually a momentary upstream or storage hiccup.
+      // Retry quietly with bounded backoff before surfacing any warning banner.
+      if (retriesLeft > 0 && needsRetry(slice) && !slice.updateRequired) {
+        const attempt = QUIET_RETRY_DELAYS_MS.length - retriesLeft;
+        const delay = QUIET_RETRY_DELAYS_MS[Math.min(attempt, QUIET_RETRY_DELAYS_MS.length - 1)]!;
+        await new Promise(resolve => setTimeout(resolve, delay));
+        return load(account, mode, retriesLeft - 1);
       }
       setResult(previous => {
         const old = previous.key === identity ? previous.data : rememberedRef.current;
@@ -157,7 +159,7 @@ export function CalendarInsightsActivity({
     }
     // The Retry button is the owner asking again: it reads once, and says so if that fails too.
     retryRead.current = (account, modes, deliberate = false) => {
-      if (account.connected) modes.forEach(mode => { void load(account, mode, !deliberate); });
+      if (account.connected) modes.forEach(mode => { void load(account, mode, deliberate ? 0 : QUIET_RETRY_DELAYS_MS.length); });
     };
     for (const account of inputs.current.accountList) retryRead.current(account, readModes);
     return () => { retryRead.current = null; controller.abort(); };
@@ -172,7 +174,14 @@ export function CalendarInsightsActivity({
   const historyLoading = selected.some(account => account.connected && !data[account.account_id]?.history);
   const failed = selected.flatMap(account => {
     const slices = data[account.account_id];
-    const modes = readModes.filter(mode => needsRetry(slices?.[mode]));
+    // Only warn when an account is disconnected, or its Google Calendar events/history read failed.
+    // An optional recent-changes metadata sub-read should never flash an amber warning while Google Calendar succeeded.
+    const modes = readModes.filter(mode => {
+      const slice = slices?.[mode];
+      if (!slice) return false;
+      if (mode === "activity") return !slice.complete;
+      return !slice.complete || !slice.memoryComplete;
+    });
     return !account.connected || modes.length ? [{ account, slices, modes }] : [];
   });
   const activityEvents = useMemo(() => selected.flatMap(account => data[account.account_id]?.activity?.events ?? []), [selected, data]);

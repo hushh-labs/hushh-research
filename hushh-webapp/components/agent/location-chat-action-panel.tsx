@@ -501,6 +501,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
   const [intent, setIntent] = useState(proposal);
   const [state, setState] = useState<OneLocationState | null>(null);
   const [choices, setChoices] = useState<MainLocationChoice[] | null>(null);
+  const [unmatchedRecipients, setUnmatchedRecipients] = useState<string[]>([]);
   const [selected, setSelected] = useState<MainLocationTarget[]>([]);
   const [listPage, setListPage] = useState(0);
   const [membersPage, setMembersPage] = useState<number | null>(null);
@@ -804,11 +805,17 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
         }
         const available = await resolveMainLocationChoices({ token, ownerId, proposal: direct ? literalShareProposal(draft, direct) : draft, loadState });
         if (!alive.current || version !== revision.current) return;
-        setChoices(available);
+        const canPartialContinue = ["share_live", "share_pin", "ask"].includes(draft.action) && available.length > 1;
+        const matchedChoices = canPartialContinue ? available.filter((choice) => choice.targets.length > 0) : available;
+        const missingChoices = canPartialContinue ? available.filter((choice) => choice.targets.length === 0) : [];
+        const partialContinuation = canPartialContinue && matchedChoices.length > 0 && missingChoices.length > 0;
+        const effectiveChoices = partialContinuation ? matchedChoices : available;
+        setUnmatchedRecipients(partialContinuation ? missingChoices.map((choice) => choice.label) : []);
+        setChoices(effectiveChoices);
         setSelected([]);
         setIntent(draft);
         if (draft.action === "stop" && draft.direction === "all" && !draft.people?.length && !draft.circles?.length) {
-          const outgoing = available.flatMap(choice => choice.targets);
+          const outgoing = effectiveChoices.flatMap(choice => choice.targets);
           if (!outgoing.length) {
             setStandaloneStatus("You have no active outgoing location shares.");
             setStage("settled");
@@ -820,7 +827,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
           return;
         }
         if (direct && direct.current()) {
-          const exact = exactDirectShareTargets(direct, available);
+          const exact = exactDirectShareTargets(direct, effectiveChoices);
           if (exact) {
             setSelected(exact);
             await withPending(requestVersion => prepare(draft, exact, requestVersion, false, direct));
@@ -1608,7 +1615,12 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
       ? `Which ${currentChoice.label} did you mean? Reply with the number.\n${choicePage.text}`
       : viewCanOfferAsk
         ? `${currentChoice.label} isn’t sharing their location with you right now. Would you like me to ask ${currentChoice.label} to share their location? Reply yes to ask or no to cancel.`
-        : currentChoice.unavailableReason ?? `I couldn’t find an eligible match for ${currentChoice.label}. What name should I look for?`;
+        : currentChoice.unavailableReason ??
+          (intent.action === "share_live" || intent.action === "share_pin"
+            ? `${currentChoice.label} isn’t in your connections yet. You can send a temporary public link, pick from your connections below, or invite them in Connections.`
+            : intent.action === "ask"
+              ? `${currentChoice.label} isn’t in your connections yet. Pick from your connections below, or connect with them first to request their location.`
+              : `I couldn’t find an eligible match for ${currentChoice.label}. What name should I look for?`);
     if (stage === "terms") question = intent.action === "ask" ? `How long would you like ${subject} to share their location?`
       : intent.action === "extend" || intent.action === "ask_extension" ? `How much extra time would you like for the location share with ${subject}?`
       : `How long would you like to share your location with ${subject}?`;
@@ -1653,6 +1665,27 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
     }
     if (showMemberDetails && question) question = membersPage === null ? `${question} Type “names” for the recipients.`
       : stage === "settled" ? `Recipients\n${memberPage.text}` : `${question}\n${memberPage.text}`;
+    if (
+      unmatchedRecipients.length > 0 &&
+      question &&
+      (stage === "choose" || stage === "terms" || stage === "review" || stage === "settled")
+    ) {
+      const missingList = unmatchedRecipients.join(", ");
+      const verb = unmatchedRecipients.length === 1 ? "isn’t" : "aren’t";
+      question = `${question} Note: ${missingList} ${verb} in your connections yet, so we’re continuing with your connected recipient${selected.length === 1 ? "" : "s"}. You can send ${missingList} a temporary public link or invite them from Connections afterward.`;
+    }
+    if (
+      stage === "settled" &&
+      !error &&
+      !standaloneStatus &&
+      (intent.action === "share_live" || intent.action === "share_pin") &&
+      delivered.length >= 2 &&
+      selected.length >= 2 &&
+      selected.every((target) => Boolean(target.personUserId) && !target.circleId) &&
+      question
+    ) {
+      question = `${question} Share with these connections often? Ask me to create a Circle for them so you can share in one tap next time.`;
+    }
   }
   useEffect(() => {
     if (question && !busy && ownerId && token) onConversationText?.(proposal.id, question);

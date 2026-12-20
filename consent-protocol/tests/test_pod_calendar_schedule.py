@@ -368,3 +368,23 @@ def test_schedule_never_falls_back_to_the_primary_for_an_unheld_or_malformed_acc
     response = _post(two_accounts, path, body)
     assert response.status_code in {409, 422}, response.text
     assert two_accounts.tokens.asks == [] and two_accounts.google.requests == []
+
+
+def test_hub_brokered_24char_account_id_is_validated_by_schedule_models():
+    from api.routes.one.pod_calendar_schedule import FreeTime, ScheduleDay
+
+    brokered_id = "AbCdEfGhIjKlMnOpQrStUv-_"
+    assert ScheduleDay(date=DAY, time_zone="UTC", account_id=brokered_id).account_id == brokered_id
+    assert FreeTime(date=DAY, time_zone="UTC", account_id=brokered_id).account_id == brokered_id
+
+
+def test_pod_schedule_today_requests_hidden_invitations(owner_app):
+    owner_app.google.on(
+        "GET", f"{h.CALENDAR}/calendars/primary/events", {"items": [_event()], "timeZone": "UTC"}
+    )
+    response = _post(owner_app, TODAY, {"date": DAY, "time_zone": "UTC"})
+    assert response.status_code == 200, response.text
+    event_calls = [req for req in owner_app.google.requests if "/events" in str(req.url)]
+    assert event_calls and any(
+        req.url.params.get("showHiddenInvitations") == "true" for req in event_calls
+    )

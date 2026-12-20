@@ -61,8 +61,9 @@ _EVENT_KEYS = (
 
 _MAX_RANGE_DAYS = 41
 _MAX_ATTENDEES = 100
-# One of the owner's own Calendar accounts: the primary, or the public id the pod's account list shows.
-_ACCOUNT = r"^(default|[a-f0-9]{32})$"
+# One of the owner's own Calendar accounts: the primary, a 32-hex local pod id,
+# or a 24-char URL-safe token id brokered from the hub.
+_ACCOUNT = r"^(default|[a-f0-9]{32}|[A-Za-z0-9_-]{24})$"
 _RESPONSES = {"accepted", "declined", "tentative", "needsAction"}
 
 
@@ -219,6 +220,7 @@ async def run_schedule_today(day: ScheduleDay, **door: Any) -> dict[str, Any]:
             user_id=owner,
             date=day.date,
             time_zone=day.time_zone,
+            include_hidden_invitations=True,
             **({"through": day.through} if day.through else {}),
         )
         await _admit(door)
@@ -295,7 +297,12 @@ async def run_schedule_event(ref: ScheduleEvent, **door: Any) -> dict[str, Any]:
     calendar, schedule = _schedule(ref.account_id)
     try:
         held = await read_login(calendar.connections.require_current)
-        result = await schedule.today(user_id=owner, date=ref.date, time_zone=ref.time_zone)
+        result = await schedule.today(
+            user_id=owner,
+            date=ref.date,
+            time_zone=ref.time_zone,
+            include_hidden_invitations=True,
+        )
         await _admit(door)
         await read_login(calendar.connections.require_current)
         events = result.get("events")

@@ -73,7 +73,11 @@ def chat(pod, monkeypatch):  # noqa: F811
         response = client.get("/api/one/pod/agent-chat/conversations/uid-1", headers=headers())
         return {row["id"]: row["is_main_chat"] for row in response.json()["conversations"]}
 
+    def history(thread):
+        return client.get(f"/api/one/pod/agent-chat/history/{thread}", headers=headers()).text
+
     send.roles = roles
+    send.history = history
     return send
 
 

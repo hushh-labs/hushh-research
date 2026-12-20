@@ -89,3 +89,54 @@ async def test_no_cached_note_is_returned_after_the_erasure_fence(pod):
     await log.fence_for_erasure(owner_id=OWNER, attempt_id="synthetic-attempt")
     with pytest.raises(PodLogFenced):
         await memory.read()
+
+
+async def test_read_activity_retries_transient_memory_failure_and_succeeds(monkeypatch):
+    from types import SimpleNamespace
+
+    from hushh_mcp.services import calendar_insights_activity as mod
+
+    attempts = {"count": 0}
+
+    class _FlakyMemory:
+        private = True
+
+        async def read(self):
+            attempts["count"] += 1
+            if attempts["count"] == 1:
+                raise RuntimeError("transient pool hiccup")
+            return []
+
+    async def fake_insights_memory(_calendar, _owner, _account, _binding):
+        return _FlakyMemory()
+
+    monkeypatch.setattr(mod, "insights_memory", fake_insights_memory)
+    monkeypatch.setattr(mod, "_MEMORY_RETRY_DELAY_S", 0.0)
+
+    async def read_binding(_owner):
+        return ("binding-1",)
+
+    async def check_binding(_owner, _binding):
+        return None
+
+    async def fake_events(**_kwargs):
+        return [], True
+
+    service = SimpleNamespace(
+        account_id="acct-1",
+        schedule=SimpleNamespace(_read_binding=read_binding),
+        calendar=SimpleNamespace(_check_read_binding=check_binding),
+        events=fake_events,
+    )
+    result = await mod.read_activity(
+        service,
+        owner=OWNER,
+        day="2026-12-20",
+        zone="Asia/Kolkata",
+        mode="activity",
+        offset=0,
+        present=lambda event: event,
+    )
+    assert attempts["count"] == 2
+    assert result["memory_complete"] is True
+    assert result["complete"] is True

@@ -509,6 +509,8 @@ class PodChatContext:
                         FunctionTool(turn.plaid_read.sync_plaid_connector),
                     ]
                 )
+            if turn.receipt_read is not None:
+                head.tools.extend(turn.receipt_read.tools())
             app = build_native_visual_chat_app(
                 head,
                 app_name=ONE_APP_NAME,

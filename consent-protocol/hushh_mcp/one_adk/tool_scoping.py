@@ -597,14 +597,19 @@ def _record_families(state: Any, families: list[str]) -> None:
         state[STATE_ACTIVE_TOOL_FAMILIES] = list(families)
 
 
+def join_tool_families(state: Any, families: Iterable[str]) -> None:
+    """Declare these families from the next model step, as if One had loaded them."""
+    added = _clean_families(list(families))
+    _record_families(state, list(dict.fromkeys([*active_tool_families(state), *added])))
+
+
 def load_tools(families: list[str], tool_context: Any = None) -> dict[str, Any]:
     """Placeholder docstring; replaced below from TOOL_FAMILIES (one source)."""
     state = getattr(tool_context, "state", None)
     requested = [str(item or "").strip().lower() for item in families or []]
     loaded = _clean_families(requested)
     unknown = [item for item in dict.fromkeys(requested) if item and item not in TOOL_FAMILIES]
-    current = active_tool_families(state)
-    _record_families(state, list(dict.fromkeys([*current, *loaded])))
+    join_tool_families(state, loaded)
     tools = {family: sorted(TOOL_FAMILIES[family][1]) for family in loaded}
     return {
         "status": "ok" if loaded else "unknown_family",

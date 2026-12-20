@@ -12,6 +12,7 @@ import {
 
 
 import { driveEtaText } from "@/app/one/location/drive-eta";
+import { LiveMap } from "@/components/one-location/live-map";
 import {
   AgentTitle,
   BodyText,
@@ -246,10 +247,6 @@ function coordinateQuery(point: PlainLocationPoint): string {
   return `${formatCoordinate(point.latitude)},${formatCoordinate(point.longitude)}`;
 }
 
-function googleMapsEmbedUrl(point: PlainLocationPoint): string {
-  return `https://www.google.com/maps?q=${encodeURIComponent(coordinateQuery(point))}&z=16&output=embed`;
-}
-
 function googleMapsDirectionsUrl(point: PlainLocationPoint): string {
   return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
     coordinateQuery(point),
@@ -258,12 +255,13 @@ function googleMapsDirectionsUrl(point: PlainLocationPoint): string {
 
 function PublicLocationMap({
   point,
+  ownerName,
 }: {
   point: PlainLocationPoint;
+  ownerName?: string;
 }) {
   const [viewportResetKey, setViewportResetKey] = useState(0);
-  // The point the iframe is currently aimed at, which lags the reported point
-  // until the reported one has actually gone somewhere.
+  // Keep recenter stability so stationary GPS jitter does not needlessly re-center.
   const [mapPoint, setMapPoint] = useState(point);
   useEffect(() => {
     setMapPoint((current) =>
@@ -280,15 +278,19 @@ function PublicLocationMap({
   return (
     <div className="overflow-hidden rounded-[20px] border border-[color:var(--app-separator)] bg-[color:var(--app-card-surface-default-solid)] shadow-[var(--app-card-shadow-standard)]">
       <div className="relative h-[clamp(232px,48vw,320px)] overflow-hidden bg-[color:var(--app-card-surface-compact)]">
-        <iframe
+        <div
           key={`live-location-map:${viewportResetKey}`}
           title="Live location map"
-          src={googleMapsEmbedUrl(mapPoint)}
-          loading="lazy"
-          referrerPolicy="no-referrer-when-downgrade"
-          allowFullScreen
-          className="h-full w-full border-0"
-        />
+          data-map-query={coordinateQuery(mapPoint)}
+          className="h-full w-full"
+        >
+          <LiveMap
+            point={mapPoint}
+            viewportResetKey={viewportResetKey}
+            displayName={ownerName || "Live"}
+            className="h-full w-full"
+          />
+        </div>
         <div
           // No backdrop blur: the fill is opaque, so there is nothing behind it
           // to blur, and a solid pill is what stays legible over map imagery
@@ -531,6 +533,7 @@ export default function PublicLocationViewPageClient() {
                 {showLocation && publicLocation ? (
                   <PublicLocationMap
                     point={publicLocation}
+                    ownerName={ownerName}
                   />
                 ) : (
                   <div

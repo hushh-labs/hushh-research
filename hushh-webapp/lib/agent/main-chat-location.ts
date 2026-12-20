@@ -350,13 +350,57 @@ function publicLinkTargets(invites: OneLocationPublicInvite[], ownerId: string):
     }));
 }
 
+function formatRequestStatusLabel(status: string): string {
+  switch (status.trim().toLowerCase()) {
+    case "pending":
+      return "Pending";
+    case "approved":
+      return "Approved";
+    case "denied":
+      return "Declined";
+    case "cancelled":
+    case "withdrawn":
+      return "Withdrawn";
+    case "expired":
+      return "Expired";
+    default:
+      return status.trim()
+        ? `${status.trim()[0]!.toUpperCase()}${status.trim().slice(1)}`
+        : "Pending";
+  }
+}
+
 function requestTargets(requests: OneLocationAccessRequest[], ownerId: string, filterPending: boolean) {
-  return requests.filter((row) => !filterPending || isPending(row)).map((row) => {
+  const sorted = [...requests]
+    .filter((row) => !filterPending || isPending(row))
+    .sort((a, b) => {
+      const aPending = isPending(a) ? 0 : 1;
+      const bPending = isPending(b) ? 0 : 1;
+      if (aPending !== bPending) return aPending - bPending;
+      const aTime = a.requestedAt ? Date.parse(a.requestedAt) : 0;
+      const bTime = b.requestedAt ? Date.parse(b.requestedAt) : 0;
+      return (Number.isFinite(bTime) ? bTime : 0) - (Number.isFinite(aTime) ? aTime : 0);
+    });
+  return sorted.map((row) => {
     const incoming = row.ownerUserId === ownerId;
+    const baseDetail = row.isExtension ? "Extra time requested" : "Location requested";
+    const sentStamp =
+      row.requestedAt && Number.isFinite(Date.parse(row.requestedAt))
+        ? `Sent ${new Date(row.requestedAt).toLocaleString()}`
+        : null;
+    const expiryStamp =
+      isPending(row) && row.expiresAt && Number.isFinite(Date.parse(row.expiresAt))
+        ? `Expires ${new Date(row.expiresAt).toLocaleString()}`
+        : null;
+    const detail = filterPending
+      ? [baseDetail, expiryStamp ?? sentStamp].filter(Boolean).join(" · ")
+      : [formatRequestStatusLabel(row.status), baseDetail, expiryStamp ?? sentStamp]
+          .filter(Boolean)
+          .join(" · ");
     return {
       label: (incoming ? row.requesterDisplayName : row.ownerDisplayName) || "Location request",
       personUserId: incoming ? row.requesterUserId : row.ownerUserId,
-      detail: row.isExtension ? "Extra time requested" : "Location requested",
+      detail,
       requestId: row.id, request: row,
     } satisfies MainLocationTarget;
   });
