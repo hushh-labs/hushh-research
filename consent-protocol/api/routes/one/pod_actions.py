@@ -23,6 +23,7 @@ import base64
 import binascii
 import logging
 import re
+import time
 from typing import Any, Awaitable, Callable, Literal, Optional, Protocol
 
 from fastapi import APIRouter, Header, HTTPException, Request
@@ -684,6 +685,7 @@ async def _run(
     client_review_contract: int | None = None,
     require_access: Callable[[], Awaitable[None]] | None = None,
     account_id: str | None = None,
+    received_at: float | None = None,
 ) -> Any:
     if kind == "calendar":
         from hushh_mcp.services.pod_google_connections import pod_calendar_service
@@ -712,6 +714,7 @@ async def _run(
             user_id=owner,
             proposal_id=proposal_id,
             require_access=require_access,
+            received_at=received_at,
         )
     from hushh_mcp.services.pod_drive import execute_drive_review
 
@@ -767,6 +770,7 @@ async def run_action_confirm(
     ports: Optional[dict[str, Any]] = None,
     client_review_contract: int | None = None,
     account_id: str | None = None,
+    received_at: float | None = None,
 ) -> dict:
     """Admit the owner's own session, then claim and run the one prepared change."""
     from hushh_mcp.services.pod_action_proposals import kind_of
@@ -809,6 +813,7 @@ async def run_action_confirm(
             client_review_contract,
             require_access,
             account_id,
+            received_at,
         )
     except HTTPException:
         raise
@@ -916,6 +921,7 @@ async def pod_action_confirm_route(
     x_consent_token: Optional[str] = Header(default=None, alias="X-Consent-Token"),
     authorization: Optional[str] = Header(default=None),
 ) -> dict:
+    received_at = time.monotonic()  # the owner's app is waiting from here
     from hushh_mcp.services.pod_owner_cloud import personal_sandbox_workspace_runtime
 
     if (
@@ -942,6 +948,7 @@ async def pod_action_confirm_route(
         proposal_id,
         client_review_contract=payload.review_contract,
         account_id=payload.account_id,
+        received_at=received_at,
         **door,
     )
 
