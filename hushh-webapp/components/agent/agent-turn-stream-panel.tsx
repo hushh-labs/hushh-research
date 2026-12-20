@@ -640,7 +640,16 @@ export function AgentTurnStreamPanel({
       const prov = typeof experience.surface.dataModel?.provider === "string"
         ? experience.surface.dataModel.provider
         : "";
-      if (kind) experienceSurfaceSignatures.add(`${kind}:${prov}`);
+      const ticker = typeof experience.surface.dataModel?.ticker === "string"
+        ? experience.surface.dataModel.ticker.trim().toUpperCase()
+        : "";
+      const section = typeof experience.surface.dataModel?.section === "string"
+        ? experience.surface.dataModel.section.trim().toLowerCase()
+        : "";
+      const mode = typeof experience.surface.dataModel?.mode === "string"
+        ? experience.surface.dataModel.mode.trim().toLowerCase()
+        : "";
+      if (kind) experienceSurfaceSignatures.add(`${kind}:${prov}:${ticker}:${section}:${mode}`);
     }
   }
   const decisionTickers = new Set<string>();
@@ -668,8 +677,21 @@ export function AgentTurnStreamPanel({
         const prov = typeof surface.dataModel?.provider === "string"
           ? surface.dataModel.provider
           : "";
+        const ticker = typeof surface.dataModel?.ticker === "string"
+          ? surface.dataModel.ticker.trim().toUpperCase()
+          : "";
+        const section = typeof surface.dataModel?.section === "string"
+          ? surface.dataModel.section.trim().toLowerCase()
+          : "";
+        const mode = typeof surface.dataModel?.mode === "string"
+          ? surface.dataModel.mode.trim().toLowerCase()
+          : "";
         const rootComp = surface.components.get("root")?.component ?? "";
-        const sig = kind ? `${kind}:${prov}` : rootComp !== "SurfaceCard" ? `root:${rootComp}` : "";
+        const sig = kind
+          ? `${kind}:${prov}:${ticker}:${section}:${mode}`
+          : rootComp !== "SurfaceCard"
+            ? `root:${rootComp}:${ticker}`
+            : "";
         if (sig) {
           if (experienceSurfaceSignatures.has(sig) || seenNativeSignatures.has(sig)) {
             return false;

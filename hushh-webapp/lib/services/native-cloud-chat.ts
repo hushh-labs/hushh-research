@@ -7,6 +7,7 @@ import { parsePortfolioContextRequest, readPortfolioContext } from "@/lib/financ
 import { executePlaidConnectorClientTool, normalizePlaidToolRequest } from "@/lib/finance/plaid-vault/plaid-chat-client-tools";
 import { parseSSEBlocks } from "@/lib/streaming/sse-parser";
 import { parseAgentToolResultExperience } from "@/lib/agent/agui-structured-experiences";
+import { combineAbortSignals } from "@/lib/utils/abort-signal";
 import { ApiService } from "./api-service";
 import { boundedAgentEvents } from "./agent-event-boundary";
 import { createAgentStreamLiveness } from "./agent-chat-liveness";
@@ -82,7 +83,10 @@ export async function streamNativeCloudChat(input: {
 }) {
   const { request, conversationId, ownerId, isCurrent, handlers } = input;
   const watchdog = new AbortController();
-  const signal = request.signal ? AbortSignal.any([request.signal, watchdog.signal]) : watchdog.signal;
+  const { signal, cleanup: cleanupCombinedSignal } = combineAbortSignals([
+    request.signal,
+    watchdog.signal,
+  ]);
   const active = () => isCurrent() && !signal.aborted;
   let admittedPod: string | undefined;
   const liveness = createAgentStreamLiveness(
@@ -412,5 +416,6 @@ export async function streamNativeCloudChat(input: {
     throw error;
   } finally {
     liveness.stop();
+    cleanupCombinedSignal();
   }
 }

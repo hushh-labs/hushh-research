@@ -72,6 +72,7 @@ class PodAdkSessionProjection:
         self._cursor: PodLogCursor | None = None
         self._entries: dict[tuple[str, str], dict] = {}
         self._lock = asyncio.Lock()
+        self._write_lock = asyncio.Lock()
         self._loaded = False
         self._checkpoint_generation = ABSENT
         self._checkpoint_seq = 0
@@ -221,59 +222,61 @@ class PodAdkSessionRepository:
         if type(revision) is not int or revision < 0:
             raise PodAdkSessionUnavailable("Pod conversation revision invalid.")
         self._validate_payload(payload)
-        for _ in range(3):
-            seq, entries = await self._snapshot(user)
-            previous = entries.get((app, session))
-            live_count, _ = _count_live_and_tombstone(entries)
-            if previous is None and live_count >= _MAX_SESSIONS:
-                raise PodAdkSessionCapacityReached("Pod conversation capacity reached.")
-            if (previous and previous.get("deleted")) or (
-                previous["revision"] if previous else 0
-            ) != revision:
-                return SessionRows([])
-            # Evaluate against the exact log head used for the create CAS. A
-            # concurrent first turn on another device must recheck on retry.
-            if main_exists and any(
-                main_exists(value)
-                for (name, _), value in entries.items()
-                if name == app and not value.get("deleted")
-            ):
-                raise PodAdkMainChatExists("Main chat already exists.")
-            row = {
-                "session_id": session,
-                "revision": revision + 1,
-                **{"payload_" + key: value for key, value in payload.items()},
-            }
-            if preserve_order:
-                # A generated title is metadata for the existing turn, not a
-                # new conversation activity that moves it to the top of history.
-                if previous is None or type(previous.get("_sequence")) is not int:
-                    raise PodAdkSessionUnavailable("Pod conversation order invalid.")
-                row["_sequence"] = previous["_sequence"]
-            proposed = {
-                **entries,
-                (app, session): {**row, "_sequence": row.get("_sequence", seq + 1)},
-            }
-            if len(json.dumps(list(proposed.values())).encode()) > _MAX_PROJECTION_BYTES:
-                raise PodAdkSessionCapacityReached("Pod conversation capacity reached.")
-            record = {
-                "format": 1,
-                "owner": user,
-                "hushhId": self._hushh_id,
-                "app": app,
-                "session": session,
-                "previous": revision,
-                "operation": "write",
-                "record": row,
-            }
-            await self._admit(user)
-            try:
-                await self._log.append(_KIND, record, expected_seq=seq)
-            except PodLogConflict:
-                continue
-            await self._admit(user)
-            return SessionRows([{"revision": revision + 1}])
-        raise PodAdkSessionUnavailable("Pod conversation changed concurrently.")
+        async with self._projection._write_lock:
+            for attempt in range(8):
+                seq, entries = await self._snapshot(user)
+                previous = entries.get((app, session))
+                live_count, _ = _count_live_and_tombstone(entries)
+                if previous is None and live_count >= _MAX_SESSIONS:
+                    raise PodAdkSessionCapacityReached("Pod conversation capacity reached.")
+                if (previous and previous.get("deleted")) or (
+                    previous["revision"] if previous else 0
+                ) != revision:
+                    return SessionRows([])
+                # Evaluate against the exact log head used for the create CAS. A
+                # concurrent first turn on another device must recheck on retry.
+                if main_exists and any(
+                    main_exists(value)
+                    for (name, _), value in entries.items()
+                    if name == app and not value.get("deleted")
+                ):
+                    raise PodAdkMainChatExists("Main chat already exists.")
+                row = {
+                    "session_id": session,
+                    "revision": revision + 1,
+                    **{"payload_" + key: value for key, value in payload.items()},
+                }
+                if preserve_order:
+                    # A generated title is metadata for the existing turn, not a
+                    # new conversation activity that moves it to the top of history.
+                    if previous is None or type(previous.get("_sequence")) is not int:
+                        raise PodAdkSessionUnavailable("Pod conversation order invalid.")
+                    row["_sequence"] = previous["_sequence"]
+                proposed = {
+                    **entries,
+                    (app, session): {**row, "_sequence": row.get("_sequence", seq + 1)},
+                }
+                if len(json.dumps(list(proposed.values())).encode()) > _MAX_PROJECTION_BYTES:
+                    raise PodAdkSessionCapacityReached("Pod conversation capacity reached.")
+                record = {
+                    "format": 1,
+                    "owner": user,
+                    "hushhId": self._hushh_id,
+                    "app": app,
+                    "session": session,
+                    "previous": revision,
+                    "operation": "write",
+                    "record": row,
+                }
+                await self._admit(user)
+                try:
+                    await self._log.append(_KIND, record, expected_seq=seq)
+                except PodLogConflict:
+                    await asyncio.sleep(min(0.12, 0.015 * (attempt + 1)))
+                    continue
+                await self._admit(user)
+                return SessionRows([{"revision": revision + 1}])
+            raise PodAdkSessionUnavailable("Pod conversation changed concurrently.")
 
     async def create(
         self,

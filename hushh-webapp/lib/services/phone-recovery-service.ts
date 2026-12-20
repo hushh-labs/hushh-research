@@ -1,5 +1,6 @@
 import type { User } from "firebase/auth";
 import { apiJson } from "./api-client";
+import { combineAbortSignals, createTimeoutSignal } from "@/lib/utils/abort-signal";
 import { withDeadline } from "@/lib/utils/with-deadline";
 import { phoneRecoveryId } from "@/lib/auth/phone-recovery-route";
 
@@ -37,10 +38,17 @@ async function request<T>(user: User, current: () => boolean, path: string, body
   if (!current()) throw new Error("Your account changed. Sign in again.");
   const token = await withDeadline(user.getIdToken(), Date.now() + 8_000);
   if (!current()) throw new Error("Your account changed. Sign in again.");
-  return apiJson<T>(path, { method: body === undefined ? "GET" : "POST", cache: "no-store", authRefreshRetry,
-    headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000), isEffectCurrent: current });
+  const timeout = createTimeoutSignal(30_000);
+  const combined = combineAbortSignals([signal, timeout.signal]);
+  try {
+    return await apiJson<T>(path, { method: body === undefined ? "GET" : "POST", cache: "no-store", authRefreshRetry,
+      headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      signal: combined.signal, isEffectCurrent: current });
+  } finally {
+    combined.cleanup();
+    timeout.cleanup();
+  }
 }
 
 const ROOT = "/api/account/phone/recovery/continuations";

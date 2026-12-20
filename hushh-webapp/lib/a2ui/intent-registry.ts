@@ -682,6 +682,10 @@ export async function dispatchA2uiSurfaceIntent(
     const action = head.slice("finance.".length);
     const ticker = target.toUpperCase();
     if (action === "upload_statement") {
+      if (ctx.onFollowUpPrompt) {
+        emitFollowUp(ctx, "Upload my brokerage statement here in chat.");
+        return { handled: true, domain: "finance", action };
+      }
       navigate(buildKaiImportRoute(href));
       return { handled: true, domain: "finance", action };
     }
