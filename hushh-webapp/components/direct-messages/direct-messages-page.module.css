@@ -1990,6 +1990,7 @@ article[data-message-role] .messageActions .messageActionButton[aria-haspopup="m
   article[data-message-role="peer"] .messageCluster {
     max-width: var(--messages-bubble-max-width);
   }
+  .threadProfileAction { display: none; }
 }
 /* A proportional tablet sidebar keeps its title and actions on separate
    rows, retaining all 44px targets and matching the conversation header. */
@@ -2016,6 +2017,7 @@ article[data-message-role] .messageActions .messageActionButton[aria-haspopup="m
   .inbox { border-right: 0; }
   .threadHeaderContent { min-width: 0; }
   .backButton { display: inline-grid; }
+  .threadProfileAction { display: contents; }
   .messageList { padding-inline: 16px; }
 }
 @media (max-width: 374px) { .voiceSpeedButton { display: none; } }
