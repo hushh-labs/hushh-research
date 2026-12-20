@@ -72,6 +72,18 @@ export function puppyThoughtLabel(milliseconds: number | null): string {
   return seconds < 1 ? "Thought for a moment" : `Thought for ${seconds}s`;
 }
 
+/** The Hermes command that picks the model Puppy answers with. */
+export const PUPPY_MODEL_COMMAND = "hermes model";
+
+/** Asleep, disconnected and "no local model, so Puppy never started" look the same from here, so name all of them. */
+function offlineMessage(machine: string): string {
+  return `Puppy isn't answering on ${machine}. Check that it's awake and has a local model selected, then try again.`;
+}
+
+function noModelMessage(machine: string): string {
+  return `${capitalized(machine)} is connected but has no local model ready. Choose one there with ${PUPPY_MODEL_COMMAND}, then try again.`;
+}
+
 /** Refusals from your Mac or the model on it. */
 function machineRefusals(machine: string): Record<string, string> {
   const Machine = capitalized(machine);
@@ -81,7 +93,7 @@ function machineRefusals(machine: string): Record<string, string> {
   const slow = timeoutMessage("dispatched", machine);
   return {
     PUPPY_CANCEL_UNCONFIRMED: `Couldn't confirm the stop. ${Machine} may still be finishing this one.`,
-    PUPPY_OFFLINE: `${Machine} isn't reachable. Open Puppy on it and try again.`,
+    PUPPY_OFFLINE: offlineMessage(machine),
     PUPPY_BUSY: busy,
     LOCAL_MODEL_OVERLOADED: busy,
     PUPPY_CATALOG_STALE: stale,
@@ -129,8 +141,11 @@ function hubRefusals(machine: string): Record<string, string> {
     PUPPY_ACTIVATION_UNAVAILABLE: `Hussh couldn't ask ${machine} to wake up. Try again in a moment.`,
     PUPPY_OWNER_APPROVAL_REQUIRED: approvalMessage(machine),
     PUPPY_ACTIVATION_REQUIRES_UNLOCK: "Unlock Agent One to chat with Puppy.",
+    PUPPY_LINK_UNAVAILABLE: "Couldn't check your Puppy link right now. Try again in a moment.",
   };
 }
+
+const MODEL_MISSING = new Set(["PUPPY_MODEL_UNAVAILABLE", "MODEL_UNAVAILABLE"]);
 
 const NEUTRAL = "Puppy couldn't finish this answer. Nothing was sent anywhere else.";
 
@@ -147,7 +162,7 @@ function timeoutMessage(phase: PuppyTurnPhase, machine: string): string {
 /** Plain words for a failed turn, naming the side that failed. Never claims a fallback: none happens. */
 export function puppyFailureMessage(
   reason: string,
-  outcome: { timedOut: boolean; cancelled: boolean; phase?: PuppyTurnPhase },
+  outcome: { timedOut: boolean; cancelled: boolean; phase?: PuppyTurnPhase; modelChosen?: boolean },
   machine = "your computer",
 ): string {
   if (outcome.cancelled) return "Stopped.";
@@ -156,6 +171,8 @@ export function puppyFailureMessage(
   const split = reason.indexOf(":");
   const head = split > 0 ? reason.slice(0, split) : reason;
   const inner = split > 0 ? reason.slice(split + 1) : "";
+  // Nobody picked a model, so "pick another one" would make no sense.
+  if (outcome.modelChosen === false && (MODEL_MISSING.has(reason) || MODEL_MISSING.has(inner))) return noModelMessage(machine);
   const machineSide = machineRefusals(machine);
   return (
     machineSide[reason] ??
@@ -172,9 +189,9 @@ export function puppyFailureMessage(
 }
 
 /** Why the model list could not be read fresh. */
-export type PuppyCatalogProblem = "approval" | "waking" | "not-shared" | "machine" | "hub" | "agent";
+export type PuppyCatalogProblem = "approval" | "waking" | "not-shared" | "no-model" | "offline" | "machine" | "hub" | "agent";
 
-const MACHINE_CATALOG_CODES = new Set(["PUPPY_OFFLINE", "LOCAL_MODEL_OVERLOADED", "PUPPY_REVOKED"]);
+const MACHINE_CATALOG_CODES = new Set(["LOCAL_MODEL_OVERLOADED", "PUPPY_REVOKED"]);
 
 /** Place a failed model-list read on the side that failed. */
 export function puppyCatalogProblem(cause: unknown, timedOut: boolean, agentAnswered = false): PuppyCatalogProblem {
@@ -183,6 +200,7 @@ export function puppyCatalogProblem(cause: unknown, timedOut: boolean, agentAnsw
   if (timedOut) return agentAnswered ? "not-shared" : "waking";
   const reason = cause instanceof Error ? cause.message : "";
   if (reason === "PUPPY_OWNER_APPROVAL_REQUIRED") return "approval";
+  if (reason === "PUPPY_OFFLINE") return "offline";
   if (MACHINE_CATALOG_CODES.has(reason)) return "machine";
   if (reason.startsWith("PUPPY_ACTIVATION_")) return "hub";
   return "agent";
@@ -195,13 +213,15 @@ export function puppyCatalogMessage(problem: PuppyCatalogProblem, machine: strin
     approval: approvalMessage(machine),
     waking: remembered ? "Your agent is still waking up." : "Waking your agent… This can take a minute after a break.",
     "not-shared": remembered ? `${Machine} hasn't shared a fresh list yet.` : `${Machine} hasn't shared its models yet. Send a message to wake it.`,
+    "no-model": noModelMessage(machine),
+    offline: offlineMessage(machine),
     machine: `${Machine} isn't answering right now.`,
     hub: `Hussh couldn't ask ${machine} for its list.`,
     agent: "Couldn't reach Agent One for the list.",
   };
-  if (problem === "approval") return lead.approval;
+  if (problem === "approval" || problem === "no-model") return lead[problem];
   if (remembered) return `${lead[problem]} These are the models ${machine} had last time.`;
-  return problem === "waking" || problem === "not-shared" ? lead[problem] : `${lead[problem]} Try again in a moment.`;
+  return problem === "waking" || problem === "not-shared" || problem === "offline" ? lead[problem] : `${lead[problem]} Try again in a moment.`;
 }
 
 /** Whether "Try again" makes sense: not after the owner chose to stop. */
