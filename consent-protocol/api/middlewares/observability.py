@@ -67,6 +67,8 @@ class RequestTraceMetadata:
     trace_id: str
     method: str
     route_template: str
+    # time.perf_counter() when this process received the request.
+    received_at: float
 
 
 _request_trace_ctx: ContextVar[RequestTraceMetadata | None] = ContextVar(
@@ -312,6 +314,7 @@ async def _observability_middleware(request: Request, call_next):
         trace_id=trace_id,
         method=request.method.upper(),
         route_template=sanitize_log_value(_route_template(request)),
+        received_at=start,
     )
     request.state.trace_metadata = metadata
     token = _request_trace_ctx.set(metadata)
