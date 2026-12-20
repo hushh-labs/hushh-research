@@ -329,7 +329,7 @@ describe("native Cloud chat", () => {
       const turn = streamAgentChat({ ...input, handlers: { onNativeOutput: vi.fn() } });
       const result = expect(turn).rejects.toThrow(/your message was not sent/);
       await started;
-      await vi.advanceTimersByTimeAsync(30_000);
+      await vi.advanceTimersByTimeAsync(125_000);
       await result;
       expect(pod).toHaveBeenCalledTimes(1);
       expect(mockTransport.runAgent).not.toHaveBeenCalled();
