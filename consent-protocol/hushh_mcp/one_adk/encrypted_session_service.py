@@ -187,6 +187,12 @@ _TITLE = "hussh:thread_title"
 _RENAME = "hussh:rename_receipt"
 
 
+class ConversationList(ListSessionsResponse):
+    """The newest conversations, with how many the owner has in all."""
+
+    total_count: int
+
+
 class ConversationTitleConflict(RuntimeError):
     """The current title or secondary chat identity could not be verified."""
 
@@ -1098,7 +1104,11 @@ class EncryptedAdkSessionService(BaseSessionService):
         if unreadable:
             logger.warning("one_adk_session.unreadable_records count=%s", unreadable)
         self._resolve_chat_roles(result, sessions, app_name, user_id, include_main=True)
-        return ListSessionsResponse(sessions=sessions)
+        total = getattr(result, "total", None)
+        return ConversationList(
+            sessions=sessions,
+            total_count=len(sessions) if total is None else total - unreadable,
+        )
 
     async def delete_session(self, *, app_name: str, user_id: str, session_id: str) -> None:
         await self.delete_owned_session(app_name=app_name, user_id=user_id, session_id=session_id)
