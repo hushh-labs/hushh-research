@@ -397,6 +397,13 @@ _ACTIVITY_TOOLS = frozenset(
         "get_my_request_pricing",
         "list_my_payout_history",
         "propose_request_pricing_update",
+        "record_savings_entry",
+        "get_savings_ledger",
+        "upsert_bill_rule",
+        "list_bill_rules",
+        "record_order_preference",
+        "lookup_order_preferences",
+        "prepare_bill_payment",
     }
 )
 _MCP_ACTIVITY_TOOL = re.compile(r"^mcp_[0-9a-f]{40}$")

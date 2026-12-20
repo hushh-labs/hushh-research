@@ -1201,6 +1201,12 @@ _CONNECTOR_METADATA: dict[str, tuple[str, str, str, bool]] = {
         "Manage payouts and settlement details for approved requests.",
         False,
     ),
+    "stripe_paying": (
+        "Stripe Paying",
+        "wallet",
+        "Connect a payment method to prepare bill and subscription payments. Nothing is charged before you tap confirm.",
+        False,
+    ),
     "location": (
         "Location",
         "location",
@@ -1425,6 +1431,8 @@ def build_connector_status_surface(
             if key == "custom"
             else "Set up payouts"
             if key == "stripe"
+            else "Connect payment method"
+            if key == "stripe_paying"
             else f"Connect {label}"
         )
         actions = [
@@ -1456,6 +1464,150 @@ def build_connector_status_surface(
             "surfaceKind": "connector_status",
             "provider": key,
             "status": norm_status,
+            **({"purpose": "paying"} if key == "stripe_paying" else {}),
+        },
+    )
+
+
+def build_payment_preparation_surface(
+    *,
+    merchant: str,
+    amount: float,
+    currency: str = "USD",
+    due_date: str = "",
+    billing_cycle: str = "one_time",
+    paying_method: Mapping[str, Any] | None = None,
+    bill_url: str | None = None,
+    proposal_id: str | None = None,
+    surface_id: str | None = None,
+) -> dict[str, Any]:
+    """Compose a confirmation-gated bill payment preparation surface (never charges before tap)."""
+    clean_merchant = str(merchant or "Bill payment").strip()[:120] or "Bill payment"
+    clean_currency = str(currency or "USD").strip().upper()[:3] or "USD"
+    rounded_amount = round(float(amount), 2)
+    amount_display = (
+        f"${rounded_amount:,.2f}"
+        if clean_currency == "USD"
+        else f"{clean_currency} {rounded_amount:,.2f}"
+    )
+    clean_due = str(due_date or "").strip()[:40]
+    clean_cycle = str(billing_cycle or "one_time").strip().lower()
+    cycle_labels = {
+        "one_time": "One-time",
+        "monthly": "Monthly",
+        "quarterly": "Quarterly",
+        "annual": "Annual",
+    }
+    cycle_display = cycle_labels.get(clean_cycle, clean_cycle.replace("_", " ").title())
+    pm = dict(paying_method) if isinstance(paying_method, Mapping) else {}
+    pm_connected = bool(pm.get("connected") is True)
+    pm_brand = str(pm.get("brand") or "").strip()
+    pm_last4 = str(pm.get("last4") or "").strip()[-4:]
+    if pm_connected:
+        pm_label = (
+            f"{pm_brand.title()} ending in {pm_last4}"
+            if pm_brand and pm_last4
+            else (pm_brand.title() if pm_brand else "Connected Stripe payment method")
+        )
+    else:
+        pm_label = "Not connected yet"
+
+    pid = str(proposal_id or f"billpay_{uuid4().hex[:12]}").strip()
+    sid = surface_id or f"payment_prep_{uuid4().hex[:12]}"
+    rows: list[dict[str, str]] = [
+        {"label": "Merchant", "value": clean_merchant},
+        {"label": "Amount", "value": amount_display},
+        {"label": "Billing cycle", "value": cycle_display},
+    ]
+    if clean_due:
+        rows.append({"label": "Due date", "value": clean_due})
+    rows.append({"label": "Payment method", "value": pm_label})
+    rows.append({"label": "Charge status", "value": "Not charged (waiting for confirmation)"})
+
+    body_ids: list[str] = ["payment_status_badge", "payment_details"]
+    components: list[dict[str, Any]] = [
+        {
+            "id": "payment_status_badge",
+            "component": "StatusBadge",
+            "label": "Confirmation required" if pm_connected else "Payment method needed",
+            "semanticRole": "action" if pm_connected else "warning",
+        },
+        {
+            "id": "payment_details",
+            "component": "KeyValueList",
+            "rows": rows,
+        },
+    ]
+
+    footer_actions: list[dict[str, Any]]
+    if not pm_connected:
+        body_ids.append("payment_setup_banner")
+        components.append(
+            {
+                "id": "payment_setup_banner",
+                "component": "AlertBanner",
+                "title": "Connect a payment method to pay directly",
+                "description": (
+                    "Connect a card or Link through Stripe Paying setup (zero charge during setup), "
+                    "or continue in Private Browser paused before the final payment button."
+                ),
+                "semanticRole": "warning",
+            }
+        )
+        footer_actions = [
+            {
+                "label": "Not now",
+                "intent": f"payment.cancel:{pid}",
+                "variant": "outline",
+                "density": "default",
+            },
+            {
+                "label": "Connect payment method",
+                "intent": "connector.connect:stripe_paying",
+                "variant": "primary",
+                "semanticRole": "action",
+                "density": "default",
+            },
+        ]
+    else:
+        footer_actions = [
+            {
+                "label": "Cancel",
+                "intent": f"payment.cancel:{pid}",
+                "variant": "outline",
+                "density": "default",
+            },
+            {
+                "label": "Confirm payment",
+                "intent": f"payment.confirm:{pid}",
+                "variant": "primary",
+                "semanticRole": "action",
+                "density": "default",
+                "requiresConfirmation": True,
+            },
+        ]
+
+    safe_bill_url = _safe_open_mail_url(bill_url) if bill_url else None
+    return _compose_card_surface(
+        surface_id=sid,
+        title=f"Review payment to {clean_merchant}",
+        subtitle="Nothing is charged before you tap confirm.",
+        capability_accent="wallet",
+        semantic_role="warning" if not pm_connected else None,
+        body_ids=body_ids,
+        components=components,
+        footer_actions=footer_actions,
+        data_model={
+            "surfaceKind": "payment_preparation",
+            "proposalId": pid,
+            "merchant": clean_merchant,
+            "amount": rounded_amount,
+            "currency": clean_currency,
+            "dueDate": clean_due,
+            "billingCycle": clean_cycle,
+            "charged": False,
+            "payingMethodConnected": pm_connected,
+            **({"billUrl": safe_bill_url} if safe_bill_url else {}),
         },
     )
 

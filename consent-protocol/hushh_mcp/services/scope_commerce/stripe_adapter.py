@@ -65,6 +65,10 @@ class ScopeCommerceProvider(Protocol):
 
     async def balance_transactions(self, *, source_id: str) -> list[dict[str, Any]]: ...
 
+    async def list_payment_methods(
+        self, customer_id: str, *, limit: int = 10
+    ) -> list[dict[str, Any]]: ...
+
 
 async def _stripe_call(secret_key: str, callback: Any, *args: Any, **kwargs: Any) -> dict[str, Any]:
     try:
@@ -110,6 +114,7 @@ class StripeScopeCommerceAdapter:
         resources = {
             "customer": self.stripe_api.Customer,
             "funding": self.stripe_api.checkout.Session,
+            "payment_method_setup": self.stripe_api.checkout.Session,
             "seller_account": self.stripe_api.Account,
             "onboarding": self.stripe_api.AccountLink,
             "refund": self.stripe_api.Refund,
@@ -127,6 +132,7 @@ class StripeScopeCommerceAdapter:
         resources = {
             "customer": self.stripe_api.Customer,
             "funding": self.stripe_api.checkout.Session,
+            "payment_method_setup": self.stripe_api.checkout.Session,
             "seller_account": self.stripe_api.Account,
             "refund": self.stripe_api.Refund,
             "transfer": self.stripe_api.Transfer,
@@ -151,6 +157,7 @@ class StripeScopeCommerceAdapter:
         resources = {
             "customer": self.stripe_api.Customer,
             "funding": self.stripe_api.checkout.Session,
+            "payment_method_setup": self.stripe_api.checkout.Session,
             "seller_account": self.stripe_api.Account,
             "refund": self.stripe_api.Refund,
             "transfer": self.stripe_api.Transfer,
@@ -162,7 +169,7 @@ class StripeScopeCommerceAdapter:
         options: dict[str, Any] = {"limit": 100, "api_key": self.secret_key}
         if kind != "seller_account":
             options["created"] = {"gte": created - 60}
-        if kind == "funding":
+        if kind in {"funding", "payment_method_setup"}:
             options["customer"] = request["customer"]
         if kind == "refund":
             options.pop("created", None)
@@ -327,3 +334,54 @@ class StripeScopeCommerceAdapter:
                 raise CommerceProviderError("provider_capital_reconciliation_incomplete")
             options["starting_after"] = transactions[-1]["id"]
         raise CommerceProviderError("provider_capital_reconciliation_incomplete")
+
+    async def list_payment_methods(
+        self, customer_id: str, *, limit: int = 10
+    ) -> list[dict[str, Any]]:
+        """List non-secret saved Stripe payment method summaries for a customer."""
+        safe_limit = max(1, min(20, int(limit)))
+        customer_resource = getattr(self.stripe_api, "Customer", None)
+        list_customer_pms = getattr(customer_resource, "list_payment_methods", None)
+        if callable(list_customer_pms):
+            listed = await self._call(list_customer_pms, customer_id, limit=safe_limit)
+        else:
+            listed = await self._call(
+                self.stripe_api.PaymentMethod.list,
+                customer=customer_id,
+                limit=safe_limit,
+            )
+        raw_items = listed.get("data")
+        if not isinstance(raw_items, list):
+            raise CommerceProviderError("provider_invalid_response")
+        summaries: list[dict[str, Any]] = []
+        for raw in raw_items:
+            pm = provider_dict(raw)
+            pm_id = pm.get("id")
+            if not isinstance(pm_id, str) or not pm_id.strip():
+                continue
+            pm_type = str(pm.get("type") or "").strip().lower()
+            raw_card = pm.get("card")
+            card: dict[str, Any] = raw_card if isinstance(raw_card, dict) else {}
+            brand_raw = card.get("brand") or (pm_type if pm_type else None)
+            last4_raw = card.get("last4")
+            exp_month_raw = card.get("exp_month")
+            exp_year_raw = card.get("exp_year")
+            summaries.append(
+                {
+                    "connected": True,
+                    "brand": str(brand_raw).strip().lower()
+                    if isinstance(brand_raw, str) and brand_raw.strip()
+                    else None,
+                    "last4": str(last4_raw).strip()[-4:]
+                    if isinstance(last4_raw, str) and last4_raw.strip()
+                    else None,
+                    "exp_month": int(exp_month_raw)
+                    if isinstance(exp_month_raw, int) and not isinstance(exp_month_raw, bool)
+                    else None,
+                    "exp_year": int(exp_year_raw)
+                    if isinstance(exp_year_raw, int) and not isinstance(exp_year_raw, bool)
+                    else None,
+                    "payment_method_id": pm_id.strip(),
+                }
+            )
+        return summaries

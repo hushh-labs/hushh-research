@@ -41,6 +41,7 @@ GOALS_KEY = "projections/goals-v1.bin"
 MAIL_STATE_KEY = "projections/mail-state-v1.bin"
 GMAIL_WATCH_KEY = "projections/gmail-watch-v1.bin"
 ACTION_PROPOSALS_KEY = "projections/action-proposals-v1.bin"
+PERSONAL_LEDGER_KEY = "projections/personal-ledger-v1.bin"
 
 INTERVAL = 64
 MAX_MATCHING_BYTES = 64 * 1024 * 1024
@@ -229,6 +230,7 @@ __all__ = [
     "GMAIL_WATCH_KEY",
     "GOALS_KEY",
     "MAIL_STATE_KEY",
+    "PERSONAL_LEDGER_KEY",
     "PKM_KEY",
     "SCHEDULES_KEY",
     "SPECIALIST_CHAT_KEY",

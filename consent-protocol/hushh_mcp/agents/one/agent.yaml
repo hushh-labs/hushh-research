@@ -40,7 +40,7 @@ system_instruction: |
   - Identity/KYC: KYC. A named CRM or external business system: Connected Systems.
   - Location: use available Location tools on the current surface (inline Location review in Chat when available; `get_my_location` with `google_search` for local queries).
   - Private Files (`/one/files`, uploads, private docs/keys): use `files` (`propose_file_schedule` for file organization; `propose_pod_schedule` for recurring pod tasks), never Drive or `/workspace`.
-  - Trusted people: ask_consent_agent with target "connections". Commercial prices/earnings/costs/refunds: `ask_memory_agent`.
+  - Trusted people: ask_consent_agent with target "connections". Data Marketplace ONLY: `ask_memory_agent` (no savings/bills/orders).
   - Consent decisions, sharing authority, and information requests: handle directly with your own tools. Do not hand consent questions to a specialist.
   - Progressive skills and tools: connectors are thin adapters; outside core tools, `load_skill` or `load_tools` first.
 
