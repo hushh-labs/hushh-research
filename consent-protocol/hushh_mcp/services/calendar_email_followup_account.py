@@ -122,8 +122,11 @@ async def _bindings(user_id: str, account_id: str) -> tuple[str, tuple[str, ...]
         ):
             # Reuse the user's already-connected primary Gmail grant ONLY when its verified
             # google_sub matches this exact Calendar account's provider_subject (never crosses accounts).
-            gmail = get_gmail_receipts_service()
-            row = await asyncio.to_thread(gmail._fetch_connection_row, user_id=user_id)
+            try:
+                gmail = get_gmail_receipts_service()
+                row = await asyncio.to_thread(gmail._fetch_connection_row, user_id=user_id)
+            except Exception:  # noqa: BLE001
+                row = None
             generation = _primary_gmail_matches_subject(row, calendar.provider_subject)
             if not generation:
                 raise SelectedMailAccessError("selected_mail_permission_required")
