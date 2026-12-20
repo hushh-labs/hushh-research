@@ -38,6 +38,7 @@ from hushh_mcp.services.fmp_call_budget import is_budget_critical, record_fmp_ca
 from hushh_mcp.services.market_refresh_policy import (
     US_MARKET_OPEN_CACHE_TTL_SECONDS,
     ensure_market_price_request_allowed,
+    infer_symbol_exchange,
     provider_negative_quote_ttl_seconds,
     provider_quote_cache_ttl_seconds,
     us_market_session_opened_at,
@@ -408,6 +409,11 @@ def _normalize_hub_public_quote_row(row: Any) -> Dict[str, Any] | None:
         "symbol": symbol,
         "price": float(raw_price),
         "change_percent": change_percent,
+        **(
+            {"currency": str(row["currency"]).strip().upper()[:12]}
+            if isinstance(row.get("currency"), str) and row["currency"].strip()
+            else {}
+        ),
         "volume": None,
         "market_cap": absent_fundamental,
         "pe_ratio": absent_fundamental,
@@ -2290,10 +2296,12 @@ async def fetch_market_data(
     from hushh_mcp.market_data.ports import MarketDataRequest
 
     _validate_market_invocation(user_id, consent_token)
+    clean_symbol = ticker.upper().strip()
     return await _fetch_through_market_port(
         MarketDataRequest(
             "quote",
-            (ticker.upper().strip(),),
+            (clean_symbol,),
+            exchange=infer_symbol_exchange(clean_symbol),
             allow_slow_fallbacks=allow_slow_fallbacks,
         ),
         cached=bool(consent_token),
@@ -2309,8 +2317,13 @@ async def fetch_market_data_batch(
 
     _validate_market_invocation(user_id, consent_token)
     symbols = tuple(dict.fromkeys(str(s).strip().upper() for s in tickers if str(s).strip()))
+    exchanges = {infer_symbol_exchange(sym) for sym in symbols}
+    batch_exchange = (
+        next(iter(exchanges)) if len(exchanges) == 1 else ("US" if not exchanges else "GLOBAL")
+    )
     return await _fetch_through_market_port(
-        MarketDataRequest("quotes", symbols), cached=bool(consent_token)
+        MarketDataRequest("quotes", symbols, exchange=batch_exchange),
+        cached=bool(consent_token),
     )
 
 

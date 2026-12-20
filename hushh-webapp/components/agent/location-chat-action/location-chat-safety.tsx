@@ -46,10 +46,14 @@ function deliveryFacts(result: ChatSosDelivery) {
     .map((row) => row.displayName);
   const failed = result.delivery.filter((row) => row.failed).map((row) => row.displayName);
   const unknown = result.delivery.filter((row) => !row.failed && row.alerted === null).map((row) => row.displayName);
+  const sentClock = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   return [
     ...(confirmed.length ? [{ label: "SMS alerts sent", value: confirmed.join(", ") }] : []),
     ...(sharedWithoutPush.length
       ? [{ label: "Live location shared (no push device)", value: sharedWithoutPush.join(", ") }]
+      : []),
+    ...(confirmed.length || sharedWithoutPush.length
+      ? [{ label: "Sent", value: sentClock }]
       : []),
     ...(failed.length ? [{ label: "SMS alerts not confirmed", value: failed.join(", ") }] : []),
     ...(unknown.length ? [{ label: "SMS delivery unknown", value: unknown.join(", ") }] : []),
