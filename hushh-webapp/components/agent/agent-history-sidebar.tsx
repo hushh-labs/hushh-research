@@ -50,6 +50,8 @@ import { cn } from "@/lib/utils";
 
 type AgentHistorySidebarProps = {
   conversations: AgentChatConversation[];
+  /** Server-reported total focused chat count when the visible page is capped. */
+  totalFocusedCount?: number | null;
   search?: ChatHistorySearch;
   onSelectSearchResult?: (result: AgentChatSearchResult) => void;
   activeConversationId: string | null;
@@ -253,6 +255,7 @@ export function conversationGroupKey(
 
 export function AgentHistorySidebar({
   conversations,
+  totalFocusedCount = null,
   search,
   onSelectSearchResult,
   activeConversationId,
@@ -792,11 +795,22 @@ export function AgentHistorySidebar({
                 <h2 data-agent-history-title className="truncate text-[20px] font-semibold leading-[23px] tracking-[-0.025em] text-foreground">
                   {listTitle}
                 </h2>
-                {!searchingMessages && chatConversations.length > 0 ? (
-                  <span className="rounded-full bg-[color:var(--one-chat-field)] px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums text-[color:var(--one-chat-meta)]">
-                    {chatConversations.length}
-                  </span>
-                ) : null}
+                {(() => {
+                  const visibleChatCount = Math.max(
+                    chatConversations.length,
+                    typeof totalFocusedCount === "number" && Number.isFinite(totalFocusedCount)
+                      ? Math.max(0, Math.trunc(totalFocusedCount))
+                      : chatConversations.length,
+                  );
+                  return !searchingMessages && visibleChatCount > 0 ? (
+                    <span
+                      data-testid="agent-history-chat-count"
+                      className="rounded-full bg-[color:var(--one-chat-field)] px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums text-[color:var(--one-chat-meta)]"
+                    >
+                      {visibleChatCount}
+                    </span>
+                  ) : null;
+                })()}
               </div>
           </div>
         ) : null}
