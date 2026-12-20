@@ -25,6 +25,8 @@ from hushh_mcp.one_adk.tasks_feed_tools import PodCommitLogTasksStore
 from hushh_mcp.services import (
     pod_agent_chat_store,
     pod_fold_checkpoint,
+    pod_goals_projection,
+    pod_mail_private_state,
     pod_message_feedback,
     pod_pkm_store,
     pod_scheduled_journal,
@@ -100,6 +102,7 @@ class BulkCountingStore(CountingStore):
 @pytest.fixture(autouse=True)
 def _fresh_process():
     pod_message_feedback._FEEDBACK_PROJECTIONS.clear()
+    pod_goals_projection._checkpoint.cache_clear()
     yield
     pod_message_feedback._FEEDBACK_PROJECTIONS.clear()
 
@@ -764,6 +767,18 @@ async def _slot_history(store: CountingStore, key: str):
         await _unrelated(log)
         await store.delete(key)
         read, expected = _schedule_state, ["renewal"]
+    elif key == pod_fold_checkpoint.GOALS_KEY:
+        log = _open(store)
+        await _save_goal(log, "Run a race")
+        await _unrelated(log)
+        await store.delete(key)
+        read, expected = _goal_state, ["Run a race"]
+    elif key == pod_fold_checkpoint.MAIL_STATE_KEY:
+        log = _open(store)
+        await _save_mail(log, 0)
+        await _unrelated(log)
+        await store.delete(key)
+        read, expected = _mail_state, {"revision": 1, "sealed": {"ciphertext": "c0"}}
     else:
         log = _open(store)
         await _chat(log).prepare_turn(
@@ -800,11 +815,99 @@ async def _pkm(log: PodCommitLog, domain: str, *, owner: str = OWNER) -> None:
     )
 
 
+async def _save_goal(log: PodCommitLog, title: str) -> None:
+    await pod_goals_projection.save_goals_snapshot(
+        log,
+        hushh_id=HUSHH_ID,
+        owner_user_id=OWNER,
+        payload={"goals": [{"id": "g1", "title": title}], "tasks": []},
+    )
+
+
+async def _goal_state(log: PodCommitLog) -> list[str]:
+    """The goals a new process reads: no in-memory summary survives a restart."""
+    pod_goals_projection._checkpoint.cache_clear()
+    state = await pod_goals_projection.read_goals_snapshot(
+        log, hushh_id=HUSHH_ID, owner_user_id=OWNER
+    )
+    return [goal.title for goal in state.plan.goals] if state.plan else []
+
+
+MAIL_SCOPE = [OWNER, "account-1", "credential-1", "tracking"]
+
+
+async def _save_mail(log: PodCommitLog, revision: int) -> None:
+    await pod_mail_private_state.save_mail_state(
+        log, MAIL_SCOPE, revision, {"ciphertext": f"c{revision}"}, AsyncMock()
+    )
+
+
+async def _mail_state(log: PodCommitLog):
+    return (await pod_mail_private_state.latest_mail_state(log, MAIL_SCOPE))[0]
+
+
+async def test_a_restart_reads_goals_from_only_the_newer_records(tmp_path):
+    from hushh_mcp.services.pod_config import POD_CONFIG_RECORD_KIND
+
+    # UAT, 2026-12-20: the goals screen took 198 s after a fresh start (6,317 records).
+    store = CountingStore(str(tmp_path))
+    log = _open(store)
+    await _save_goal(log, "Run a race")
+    await _unrelated(log)
+    await store.delete(pod_fold_checkpoint.GOALS_KEY)
+    store.reset()
+    assert await _goal_state(_open(store)) == ["Run a race"]
+    assert store.record_reads > 50  # no checkpoint yet: one full verified read
+
+    store.reset()
+    assert await _goal_state(_open(store)) == ["Run a race"]
+    assert store.record_reads == 0
+    assert b"Run a race" not in await store.get(pod_fold_checkpoint.GOALS_KEY)
+
+    # A newer edit and a newer lockdown both win over the saved summary.
+    await _save_goal(_open(store), "Learn to swim")
+    await log.append(
+        POD_CONFIG_RECORD_KIND,
+        {"hushh_id": HUSHH_ID, "config": {"session_only_lockdown": True}},
+    )
+    store.reset()
+    assert await _goal_state(_open(store)) == ["Learn to swim"]
+    assert store.record_reads <= 3
+    pod_goals_projection._checkpoint.cache_clear()
+    assert await pod_goals_projection.read_pod_goals_projection(
+        _open(store), hushh_id=HUSHH_ID, owner_user_id=OWNER, background=True
+    ) == (None, 0)
+
+
+async def test_a_restart_reads_mail_state_from_only_the_newer_records(tmp_path):
+    store = CountingStore(str(tmp_path))
+    log = _open(store)
+    await _save_mail(log, 0)
+    await _unrelated(log)
+    await store.delete(pod_fold_checkpoint.MAIL_STATE_KEY)
+    store.reset()
+    assert (await _mail_state(_open(store)))["revision"] == 1
+    assert store.record_reads > 50  # no checkpoint yet: one full verified read
+
+    store.reset()
+    assert (await _mail_state(_open(store)))["revision"] == 1
+    assert store.record_reads == 0
+
+    await _save_mail(_open(store), 1)
+    with pytest.raises(PodLogConflict):  # a stale device still cannot overwrite
+        await _save_mail(_open(store), 1)
+    store.reset()
+    assert await _mail_state(_open(store)) == {"revision": 2, "sealed": {"ciphertext": "c1"}}
+    assert store.record_reads <= 2
+
+
 SLOTS = [
     pod_fold_checkpoint.TASKS_KEY,
     pod_fold_checkpoint.SPECIALIST_CHAT_KEY,
     pod_fold_checkpoint.PKM_KEY,
     pod_fold_checkpoint.SCHEDULES_KEY,
+    pod_fold_checkpoint.GOALS_KEY,
+    pod_fold_checkpoint.MAIL_STATE_KEY,
 ]
 
 
@@ -988,7 +1091,13 @@ async def test_unusable_reader_checkpoint_falls_back_to_the_log(tmp_path, monkey
     if damage == "corrupt":
         await store.put_if_generation(key, good[:-1] + bytes([good[-1] ^ 1]), generation)
     elif damage == "oversized":
-        for module in (tasks_feed_tools, pod_agent_chat_store, pod_pkm_store):
+        for module in (
+            tasks_feed_tools,
+            pod_agent_chat_store,
+            pod_pkm_store,
+            pod_goals_projection,
+            pod_mail_private_state,
+        ):
             monkeypatch.setattr(module, "_CHECKPOINT_MAX_BYTES", 16)
         monkeypatch.setattr(pod_scheduled_journal, "MAX_CHECKPOINT_BYTES", 16)
     else:
