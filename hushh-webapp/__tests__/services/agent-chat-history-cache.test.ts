@@ -528,4 +528,49 @@ describe("agent chat history memory cache", () => {
     expect(reloaded?.conversations).toEqual([conversation]);
     expect(reloaded?.latestMessages).toEqual(messages);
   });
+
+  it("propagates server focused_count beyond the 20-row cap and increments optimistically on new separate chats", async () => {
+    await deleteEncryptedOwnerUiRecords();
+    const realVaultKey = "c3".repeat(32);
+    const userId = "user-focused-count";
+    const rows = [conversation] as (typeof conversation)[] & {
+      _countMeta?: { totalCount: number; focusedCount: number };
+    };
+    rows._countMeta = { totalCount: 25, focusedCount: 24 };
+    mocks.list.mockResolvedValueOnce(rows);
+
+    const warmed = await warmAgentChatHistoryCache({
+      userId,
+      vaultOwnerToken: "token",
+      vaultKey: realVaultKey,
+    });
+    expect(warmed.totalFocusedCount).toBe(24);
+
+    upsertAgentChatHistoryConversation({
+      userId,
+      conversationId: "conv-brand-new",
+      messages: [],
+      title: "Brand new chat",
+      vaultKey: realVaultKey,
+    });
+    expect(peekAgentChatHistoryCache(userId)?.totalFocusedCount).toBe(25);
+
+    // Updating an existing chat must not double-increment the count.
+    upsertAgentChatHistoryConversation({
+      userId,
+      conversationId: "conv-brand-new",
+      messages: [],
+      title: "Brand new chat updated",
+      vaultKey: realVaultKey,
+    });
+    expect(peekAgentChatHistoryCache(userId)?.totalFocusedCount).toBe(25);
+
+    await flushEncryptedOwnerUiWritesForTests();
+    evictInMemoryAgentChatHistoryForTests(userId);
+    const reloaded = await hydrateAgentChatHistoryFromEncryptedCache({
+      userId,
+      vaultKey: realVaultKey,
+    });
+    expect(reloaded?.totalFocusedCount).toBe(25);
+  });
 });
