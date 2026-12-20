@@ -145,11 +145,13 @@ function NearbyCheckout({ ownerId, token, sendHost, onBack, onChanged, onFinishe
     setError(undefined);
     void (async () => {
       try {
-        const [nearbyRes, stateRes] = await Promise.all([
-          OneLocationService.getNearbyPresence({ vaultOwnerToken: token }).catch(() => null),
-          OneLocationService.getState(token).catch(() => null),
+        const [nearbySettled, stateSettled] = await Promise.allSettled([
+          OneLocationService.getNearbyPresence({ vaultOwnerToken: token }),
+          OneLocationService.getState(token),
         ]);
         if (!active) return;
+        const nearbyRes = nearbySettled.status === "fulfilled" ? nearbySettled.value : null;
+        const stateRes = stateSettled.status === "fulfilled" ? stateSettled.value : null;
         const presence = nearbyRes?.presence;
         const nowMs = Date.now();
         const isNearbyLive = Boolean(
@@ -164,6 +166,9 @@ function NearbyCheckout({ ownerId, token, sendHost, onBack, onChanged, onFinishe
             grant.shareKind === "check_in" &&
             (!grant.expiresAt || Date.parse(grant.expiresAt) > nowMs),
         );
+        if (!isNearbyLive && livePrivateCheckIns.length === 0 && nearbySettled.status === "rejected") {
+          throw nearbySettled.reason;
+        }
         setHasNearbyLive(isNearbyLive);
         setActivePrivateCheckInGrantIds(livePrivateCheckIns.map((g) => g.id));
         const privateNames = Array.from(

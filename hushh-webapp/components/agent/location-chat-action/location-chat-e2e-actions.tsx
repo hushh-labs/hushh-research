@@ -1072,7 +1072,7 @@ export function LocationChatE2eActions({
               includeSos: true,
               includePublicLinks: true,
             });
-            clearSosIncident(ownerId);
+            clearSosIncident();
             announce();
             const total = result.revokedCount + result.revokedLinkIds.length;
             const msg =

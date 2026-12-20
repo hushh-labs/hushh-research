@@ -188,6 +188,7 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, initialHours
       {url ? (
         <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl border border-border/60 bg-muted/40 px-3 py-2 text-xs">
           <a
+            aria-label="Open your location link"
             className="min-w-0 flex-1 truncate font-mono text-primary underline"
             href={url}
             target="_blank"

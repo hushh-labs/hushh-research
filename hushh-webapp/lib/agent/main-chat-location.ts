@@ -219,6 +219,17 @@ function audienceChoice(
     ...matching(targets.filter((target) => target.circleId), name),
   ];
   if (!exactMatches.length) {
+    const normalizedQuery = normalize(name).replace(/\s+circle$/i, "");
+    if (normalizedQuery === "trusted") {
+      return {
+        label: name,
+        targets: [],
+        requiresSelection: true,
+        exactMatch: false,
+        unavailableReason:
+          "Your Trusted circle is reserved for Drive and document sharing. Pick one of your Location circles or someone from your Connections instead.",
+      };
+    }
     const fuzzyMatches = [
       ...fuzzyMatching(targets.filter((target) => target.personUserId), name),
       ...fuzzyMatching(targets.filter((target) => target.circleId), name),

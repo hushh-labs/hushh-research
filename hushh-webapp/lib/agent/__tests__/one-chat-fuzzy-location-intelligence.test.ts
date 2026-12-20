@@ -1,6 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fuzzyMatching, resolveMainLocationChoices } from "../main-chat-location";
 import { parseShareAudienceModeReply } from "../main-chat-location-conversation";
+import {
+  discardLocationChatDirectory,
+  markLocationProposalSettled,
+  readLocationProposalSettlement,
+} from "../location-chat-cache-store";
+import {
+  consumeNativeAdkFrames,
+  createNativeAdkTurnOutput,
+} from "@/lib/a2ui/native-adk-visual-stream";
 
 const directory = vi.hoisted(() => ({
   listRecipientsPage: vi.fn(),
@@ -121,5 +130,83 @@ describe("Wave 1-3: fuzzy Location entity matching, Hinglish replies & unified S
     expect(parseShareAudienceModeReply("circl")).toBe("circles");
     expect(parseShareAudienceModeReply("public link banao")).toBe("public");
     expect(parseShareAudienceModeReply("wapas")).toBe("mode");
+  });
+
+  it("explains the Trusted circle boundary clearly instead of hitting a dead end", async () => {
+    const [choice] = await resolveMainLocationChoices({
+      ownerId: "me",
+      token: "token",
+      loadState: vi.fn(),
+      proposal: { id: "p-trusted", action: "share_live", circles: ["Trusted"] },
+    });
+    expect(choice?.targets).toEqual([]);
+    expect(choice?.unavailableReason).toContain("Drive");
+    expect(choice?.unavailableReason).toContain("Location circles");
+  });
+
+  it("persists settled Location proposals across remounts and clears on discard", () => {
+    discardLocationChatDirectory("owner-settle");
+    expect(readLocationProposalSettlement("owner-settle", "prop-1")).toBeNull();
+    markLocationProposalSettled("owner-settle", "prop-1", {
+      title: "Circle created",
+      status: "Created Family Trip.",
+    });
+    expect(readLocationProposalSettlement("owner-settle", "prop-1")).toMatchObject({
+      title: "Circle created",
+      status: "Created Family Trip.",
+    });
+    discardLocationChatDirectory("owner-settle");
+    expect(readLocationProposalSettlement("owner-settle", "prop-1")).toBeNull();
+  });
+
+  it("consumeNativeAdkFrames preserves both Location proposals in a compound turn", () => {
+    const p1 = "11111111-1111-4111-8111-111111111111";
+    const p2 = "22222222-2222-4222-8222-222222222222";
+    const frames = [
+      `event: start\ndata: ${JSON.stringify({ sessionId: "conv-1" })}\n\n`,
+      `event: message\ndata: ${JSON.stringify({
+        author: "one",
+        id: "ev-1",
+        content: {
+          parts: [
+            {
+              functionResponse: {
+                name: "propose_location_action",
+                response: {
+                  status: "proposal_ready",
+                  type: "location.chat_action",
+                  id: p1,
+                  action: "share_live",
+                  people: ["Ankit"],
+                  durationHours: 1,
+                },
+              },
+            },
+            {
+              functionResponse: {
+                name: "propose_location_action",
+                response: {
+                  status: "proposal_ready",
+                  type: "location.chat_action",
+                  id: p2,
+                  action: "ask",
+                  people: ["Ankit"],
+                  durationHours: 1,
+                },
+              },
+            },
+          ],
+        },
+      })}\n\n`,
+    ].join("");
+    const { output } = consumeNativeAdkFrames(
+      createNativeAdkTurnOutput(),
+      frames,
+      "",
+      undefined,
+      true,
+    );
+    expect(output.locationChatProposal?.id).toBe(p1);
+    expect(output.locationChatProposals?.map((p) => p.id)).toEqual([p1, p2]);
   });
 });
