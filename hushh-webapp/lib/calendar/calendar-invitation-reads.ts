@@ -36,13 +36,24 @@ export const PRIVATE_CALENDAR_ID = "";
 
 export const invitationAccountField = (accountId?: string) => accountId && accountId !== "default" ? { account_id: accountId } : {};
 
-export async function readInvitations(params: ReadAuth & InvitationWindow & { timeZone: string; accountId?: string; accountEmail?: string | null }): Promise<CalendarInvitationsResponse & { custody: "private" | "shared" }> {
+export async function readInvitations(
+  params: ReadAuth & Partial<InvitationWindow> & {
+    timeZone: string;
+    accountId?: string;
+    accountEmail?: string | null;
+    selectedCalendarId?: string;
+    selectedEventId?: string;
+  },
+): Promise<CalendarInvitationsResponse & { custody: "private" | "shared" }> {
   if (!(await sessionUsesPrivateConnectorCustody())) {
-    const result = await GoogleCalendarService.invitations({ ...params, startAt: params.startAt, endAt: params.endAt });
+    const result = await GoogleCalendarService.invitations(params);
     return { ...result, custody: "shared" };
   }
+  const hasWindow = Boolean(params.startAt && params.endAt);
   const result = await privateScheduleRead<PrivateInvitationsResponse>("calendar/invitations", {
-    time_zone: params.timeZone, start_at: params.startAt, end_at: params.endAt, ...invitationAccountField(params.accountId),
+    time_zone: params.timeZone,
+    ...(hasWindow ? { start_at: params.startAt, end_at: params.endAt } : {}),
+    ...invitationAccountField(params.accountId),
   }, params).catch((error: unknown) => {
     if (params.accountId && params.accountId !== "default" &&
         error instanceof GoogleCalendarError && error.status === 422 && error.reasonCode === "calendar_window_invalid") {
