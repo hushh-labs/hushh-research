@@ -4,7 +4,7 @@ import { useState } from "react";
 
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import { SwipeKeepRemoveRow } from "@/components/app-ui/swipe-keep-remove-row";
-import { ChevronRight, MoreVertical, Plus } from "@/components/icons";
+import { Check, ChevronRight, MoreVertical, Plus, X } from "@/components/icons";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 import {
   mailboxTasks,
@@ -84,7 +84,11 @@ export function MailFollowupsBoard({
   onEvidence,
   onAction,
   onDraft,
+  onMarkDone,
+  onDismiss,
   onRemoveDone,
+  overviewAttentionCount = 0,
+  onOpenOverview,
   sends,
 }: {
   tasks: readonly TodoItem[];
@@ -95,17 +99,27 @@ export function MailFollowupsBoard({
   onEvidence: (item: MailFollowup, explain?: boolean) => void;
   onAction: (task: TodoItem) => void;
   onDraft?: (task: TodoItem) => void;
+  /** Marks an open follow-up as done immediately, moving it into Done. */
+  onMarkDone?: (task: TodoItem) => void | Promise<void>;
+  /** Dismisses an open follow-up from the board. */
+  onDismiss?: (task: TodoItem) => void | Promise<void>;
   /**
    * Takes a finished conversation out of Done. Given, the Done list can be swiped like the Feed: remove
    * takes the row out, keep leaves it exactly as it was.
    */
   onRemoveDone?: (task: TodoItem) => void | Promise<void>;
+  /** Open attention items currently waiting in Overview, shown only when Follow-ups has 0 tracked items. */
+  overviewAttentionCount?: number;
+  /** Opens the Overview tab to review or track open attention items. */
+  onOpenOverview?: () => void;
 }) {
   const cards = mailboxTasks(tasks, mailboxes, sends);
   // The two lists the column buttons open: every conversation in a column, or all of them; and the
   // open conversations a follow-up can still be planned for.
   const [list, setList] = useState<Column | "all" | null>(null);
   const [planning, setPlanning] = useState(false);
+  const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
+  const [dragOverDone, setDragOverDone] = useState(false);
   const conversations = new Set(
     cards.map(({ item }) => JSON.stringify([item.connection, item.thread])),
   ).size;
@@ -170,9 +184,64 @@ export function MailFollowupsBoard({
           Track a conversation
         </button>
       </header>
+      {conversations === 0 && overviewAttentionCount > 0 ? (
+        <div className={styles.overviewEmpty} data-testid="followups-overview-bridge" role="status">
+          <p>
+            No tracked conversations yet. {overviewAttentionCount}{" "}
+            {overviewAttentionCount === 1 ? "email needs" : "emails need"} your attention in Overview.
+          </p>
+          <div className={styles.overviewEmptyActions}>
+            {onOpenOverview ? (
+              <button type="button" className={styles.action} onClick={onOpenOverview}>
+                Review in Overview
+              </button>
+            ) : null}
+            <button type="button" className={styles.quiet} onClick={onTrack}>
+              Track now
+            </button>
+          </div>
+        </div>
+      ) : null}
       <div className={styles.columns}>
-        {columns.map((column) => (
-          <section key={column} aria-label={column} className={styles[columnClass[column]]}>
+        {columns.map((column) => {
+          const isDoneDropZone = column === "Done" && Boolean(onMarkDone);
+          return (
+          <section
+            key={column}
+            aria-label={column}
+            className={styles[columnClass[column]]}
+            data-drop-target={isDoneDropZone && dragOverDone ? "true" : undefined}
+            onDragOver={
+              isDoneDropZone
+                ? (event) => {
+                    event.preventDefault();
+                    if (!dragOverDone) setDragOverDone(true);
+                  }
+                : undefined
+            }
+            onDragLeave={
+              isDoneDropZone
+                ? (event) => {
+                    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                      setDragOverDone(false);
+                    }
+                  }
+                : undefined
+            }
+            onDrop={
+              isDoneDropZone
+                ? (event) => {
+                    event.preventDefault();
+                    setDragOverDone(false);
+                    const id = event.dataTransfer?.getData("text/plain") || draggingTaskId;
+                    setDraggingTaskId(null);
+                    if (!id) return;
+                    const dropped = cards.find((card) => card.task.id === id && card.column !== "Done");
+                    if (dropped && onMarkDone) void onMarkDone(dropped.task);
+                  }
+                : undefined
+            }
+          >
             <header className={styles.columnHeader}>
               <h3 className={styles.columnHead}>
                 {column} <span className={styles.count}>{count(column)}</span>
@@ -199,8 +268,31 @@ export function MailFollowupsBoard({
                 .map(({ task, item, send }) => {
                   const action = nextAction(task, item, send);
                   const when = meta(task, item, send);
+                  const canDragToDone = column !== "Done" && Boolean(onMarkDone);
                   return (
-                    <article key={task.id} className={styles.card}>
+                    <article
+                      key={task.id}
+                      className={styles.card}
+                      draggable={canDragToDone || undefined}
+                      data-dragging={draggingTaskId === task.id ? "true" : undefined}
+                      onDragStart={
+                        canDragToDone
+                          ? (event) => {
+                              event.dataTransfer?.setData("text/plain", task.id);
+                              if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+                              setDraggingTaskId(task.id);
+                            }
+                          : undefined
+                      }
+                      onDragEnd={
+                        canDragToDone
+                          ? () => {
+                              setDraggingTaskId(null);
+                              setDragOverDone(false);
+                            }
+                          : undefined
+                      }
+                    >
                       <small className={styles.eyebrow}>
                         {column === "In Progress" ? `Waiting on ${item.participant}` : item.participant}
                       </small>
@@ -229,13 +321,38 @@ export function MailFollowupsBoard({
                           Why this?
                         </button>
                       </footer>
+                      {column !== "Done" && (onMarkDone || onDismiss) ? (
+                        <div className={styles.secondaryActions}>
+                          {onMarkDone ? (
+                            <button
+                              type="button"
+                              className={styles.doneAction}
+                              onClick={() => void onMarkDone(task)}
+                            >
+                              <Check aria-hidden="true" className="size-3.5" />
+                              Mark done
+                            </button>
+                          ) : null}
+                          {onDismiss ? (
+                            <button
+                              type="button"
+                              className={styles.dismissAction}
+                              onClick={() => void onDismiss(task)}
+                            >
+                              <X aria-hidden="true" className="size-3.5" />
+                              Dismiss
+                            </button>
+                          ) : null}
+                        </div>
+                      ) : null}
                     </article>
                   );
                 })}
               {!count(column) && <p className={styles.empty}>{emptyCopy[column]}</p>}
             </div>
           </section>
-        ))}
+          );
+        })}
       </div>
       <AdaptiveDetailSurface
         open={list !== null}

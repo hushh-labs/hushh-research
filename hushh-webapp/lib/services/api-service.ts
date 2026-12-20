@@ -467,19 +467,34 @@ function isLongDriveSharingPath(path: string): boolean {
   return LONG_DRIVE_SHARING_PATH.test(path.split("?", 1)[0] ?? "");
 }
 
+const LIVE_GMAIL_RECEIPT_POD_PATH =
+  /^(?:\/u\/[^/]+)?\/api\/one\/pod\/connectors\/gmail\/accounts\/[^/]+\/receipts\/(?:scan|detail|resolve)$/;
+
+const RECEIPT_NOTICE_POD_PATH =
+  /^(?:\/u\/[^/]+)?\/api\/one\/pod\/connectors\/gmail\/accounts\/[^/]+\/receipts\/notice(?:-source)?$/;
+
+function normalizeFetchPathname(path: string): string {
+  return /^https?:\/\//i.test(path)
+    ? new URL(path).pathname
+    : path.split("?", 1)[0] ?? "";
+}
+
 function isLiveGmailReceiptPath(path: string): boolean {
-  const pathname = path.split("?", 1)[0] ?? "";
+  const pathname = normalizeFetchPathname(path);
   return (
     pathname === "/api/kai/gmail/receipts/scan" ||
-    pathname === "/api/kai/gmail/receipts/detail"
+    pathname === "/api/kai/gmail/receipts/detail" ||
+    pathname === "/api/kai/gmail/receipts/resolve" ||
+    LIVE_GMAIL_RECEIPT_POD_PATH.test(pathname)
   );
 }
 
 function isReceiptNoticePath(path: string): boolean {
-  const pathname = path.split("?", 1)[0] ?? "";
+  const pathname = normalizeFetchPathname(path);
   return (
     pathname === "/api/kai/gmail/receipts/notice" ||
-    pathname === "/api/kai/gmail/receipts/notice/source"
+    pathname === "/api/kai/gmail/receipts/notice/source" ||
+    RECEIPT_NOTICE_POD_PATH.test(pathname)
   );
 }
 

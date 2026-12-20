@@ -41,7 +41,7 @@ describe("OneHomePage", () => {
     vi.clearAllMocks();
   });
 
-  it("keeps home capability state coarse and renders the dashboard", async () => {
+  it("enriches RIA and OAuth capability state and renders the dashboard", async () => {
     const { getByText } = render(<OneHomePage />);
 
     await waitFor(() => {
@@ -49,6 +49,7 @@ describe("OneHomePage", () => {
     });
     expect(mocks.useCapabilitySetupStates).toHaveBeenCalledWith({
       enrichRia: true,
+      enrichOauth: true,
     });
   });
 });
