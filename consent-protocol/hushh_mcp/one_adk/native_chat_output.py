@@ -1389,6 +1389,8 @@ def _finance_tool_a2ui_surfaces(
                         query=str(payload.get("query") or ""),
                     )
                 )
+            elif int(payload.get("count") or 0) > 0 or bool(payload.get("share_ready")):
+                surfaces.append(build_finance_share_surface(audience="verified_advisor"))
         elif tool_name == "prepare_advisor_brief" or bool(payload.get("share_ready")):
             surfaces.append(build_finance_share_surface(audience="verified_advisor"))
 
