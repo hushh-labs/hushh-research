@@ -148,7 +148,7 @@ export function PuppyRemoteModelPicker({
   const setOpen = (next: boolean) => { setOpenState(next); onOpenChange?.(next); };
   const [choice, setChoice] = useState<string | null>(null);
   const choiceAfterClose = useRef<string | null>(null);
-  const { catalog, loading, error, connectionMessage, pending, load, applyGlobal } = usePuppyCatalog({ hushhId, deviceId, vaultOwnerToken, machine, enabled: active,
+  const { catalog, loading, error, noLocalModel, connectionMessage, pending, load, applyGlobal } = usePuppyCatalog({ hushhId, deviceId, vaultOwnerToken, machine, enabled: active,
     prefetch: active && (machineState === "live" || machineState === "quiet") });
 
   useEffect(() => {
@@ -167,7 +167,8 @@ export function PuppyRemoteModelPicker({
     else void applyGlobal(model, onGlobalModel);
   }
 
-  const selected = chatModel ?? catalog?.defaultModel ?? lastKnownModel;
+  // The heartbeat model can be a cloud one; never show it once the machine says it has no local model.
+  const selected = chatModel ?? catalog?.defaultModel ?? (noLocalModel ? null : lastKnownModel);
   const Machine = machine.charAt(0).toUpperCase() + machine.slice(1);
   const trigger = {
     type: "button" as const,
