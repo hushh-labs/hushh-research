@@ -470,9 +470,13 @@ async def test_opening_the_app_reads_history_before_the_first_message(tmp_path, 
 
 
 async def test_a_message_sent_during_the_first_read_joins_it(tmp_path, monkeypatch):
-    from hushh_mcp.services import pod_pkm_resolver
+    from hushh_mcp.services import pod_agent_chat_store, pod_pkm_resolver
 
     monkeypatch.setattr(pod_pkm_resolver, "resolve_pod_pkm_store", AsyncMock())
+    # Only the core files read is under test. The Send and specialist starting points
+    # are read after it and may or may not reuse its records, depending on timing.
+    monkeypatch.setattr(pod_action_proposals.PodActionProposalStore, "prepare", AsyncMock())
+    monkeypatch.setattr(pod_agent_chat_store.PodAgentChatStore, "prepare", AsyncMock())
     store = CountingStore(str(tmp_path), delay=0.001)
     await _core_file_history(store)
     log = _open(store)
