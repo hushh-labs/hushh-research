@@ -70,9 +70,10 @@ describe("TrustedDevicesPage Puppy pairing guidance", () => {
     expect(screen.getByRole("link", { name: "Get Puppy One on GitHub" })).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Puppy answers with the model running on your Mac.",
+        /Puppy answers with a local model on your Mac, never a cloud one/,
       ),
     ).toBeInTheDocument();
+    expect(screen.getByText("hermes model")).toBeInTheDocument();
     expect(window.sessionStorage.length).toBe(0);
 
     fireEvent.click(screen.getByRole("button", { name: "Check connection" }));

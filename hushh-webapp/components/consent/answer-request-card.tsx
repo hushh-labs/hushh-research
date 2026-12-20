@@ -633,6 +633,8 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
         </div>
       );
     }
+    const isMemoryMatched =
+      pending.resolutionMode === "agent" && pending.proposedScopes.length > 0;
     return (
       <div className="space-y-3">
         <AnswerRequestReview
@@ -653,7 +655,9 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
           data-testid="switch-to-vault-blob-fulfillment-btn"
           onClick={() => setVaultFileMode(true)}
         >
-          Share a file from Private Files instead
+          {isMemoryMatched
+            ? "Share a file from Private Files instead"
+            : "Ask One or share a file instead"}
         </Button>
         {messagesLane ? refreshControl : null}
       </div>

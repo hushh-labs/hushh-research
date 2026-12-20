@@ -22,8 +22,9 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
+from hushh_mcp.services import pod_fold_checkpoint
 from hushh_mcp.services.pkm_sqlite_engine import SqlitePkmWriteEngine
-from hushh_mcp.services.pod_commit_log import PodCommitLog
+from hushh_mcp.services.pod_commit_log import PodCommitLog, PodLogCursor
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +42,21 @@ _KIND_BY_OP = {
     "delete_domain": "pkm_delete",
     "delete_domain_legacy": "pkm_delete_legacy",
 }
+_OP_BY_KIND = {kind: op for op, kind in _KIND_BY_OP.items()}
+_CHECKPOINT_MAX_BYTES = 8 * 1024 * 1024
+
+
+def _decode_checkpoint(state: Any, _cursor: PodLogCursor) -> list[tuple[str, dict[str, Any]]]:
+    """The owner's saved operations, oldest first. Any other shape is refused."""
+    if not isinstance(state, list):
+        raise ValueError("operations")
+    operations = []
+    for row in state:
+        kind, payload = row
+        if kind not in _OP_BY_KIND or not isinstance(payload, dict):
+            raise ValueError("operation")
+        operations.append((kind, payload))
+    return operations
 
 
 def _plain_params(params: dict[str, Any]) -> dict[str, Any]:
@@ -211,7 +227,7 @@ class PodPkmStore:
 
     @property
     def replayed_record_count(self) -> int:
-        """Verified records at rebuild, or -1 for a store constructed without replay."""
+        """Records read and verified at rebuild; -1 for a store built without one."""
         return self._replayed_record_count
 
     async def require_open(self) -> None:
@@ -288,8 +304,11 @@ class PodPkmStore:
     ) -> "PodPkmStore":
         """Reconstruct the SQLite index from the log, for ONE owner. The log IS the record.
 
-        Chain verification happens inside ``replay`` -- a tampered log refuses to
+        Chain verification happens inside the fold -- a tampered log refuses to
         rebuild rather than materializing altered history.
+
+        Only PKM records are held, and a sealed checkpoint of this owner's
+        operations lets the next start read just the records added since.
 
         ``owner_user_id`` is REQUIRED, and required is the point. This replayed every
         record and dispatched on ``kind`` alone, with no check that the payload
@@ -309,24 +328,34 @@ class PodPkmStore:
         that does not know whose index it is building is not a rebuild anyone should
         be able to ask for by accident.
         """
-        records = await log.replay()
-        engine = SqlitePkmWriteEngine(sqlite_path)
-        op_by_kind = {kind: op for op, kind in _KIND_BY_OP.items()}
+        checkpoint = pod_fold_checkpoint.FoldCheckpoint(
+            log,
+            key=pod_fold_checkpoint.PKM_KEY,
+            owner=owner_user_id,
+            hushh_id=log._owner_id,
+            max_bytes=_CHECKPOINT_MAX_BYTES,
+            decode=_decode_checkpoint,
+        )
+        anchor, saved = await checkpoint.start()
+        records, cursor = await pod_fold_checkpoint.fold_matching(log, anchor, _OP_BY_KIND)
+        operations = list(saved or ())
         skipped_foreign = 0
         for record in records:
-            op = op_by_kind.get(record["kind"])
-            if op is None:
-                continue  # other subsystems' records (memory, storage pointers)
             payload = record["payload"]
             if str(payload.get("p_user_id") or "") != owner_user_id:
                 # Counted, not silently dropped: a foreign record in this log means
                 # either a shared store or a recycled pod, and both are worth seeing.
                 skipped_foreign += 1
                 continue
-            await getattr(engine, op)(payload)
+            operations.append((record["kind"], payload))
+        engine = SqlitePkmWriteEngine(sqlite_path)
+        for kind, payload in operations:
+            await getattr(engine, _OP_BY_KIND[kind])(payload)
         if skipped_foreign:
             logger.warning(
                 "pod_pkm_store.rebuild_skipped_foreign_records count=%d", skipped_foreign
             )
+        await checkpoint.save_if_due(cursor, lambda: [list(row) for row in operations])
         await log.require_open()
-        return cls(engine, log, replayed_record_count=len(records))
+        verified = (cursor.seq if cursor else 0) - (anchor.seq if anchor else 0)
+        return cls(engine, log, replayed_record_count=verified)

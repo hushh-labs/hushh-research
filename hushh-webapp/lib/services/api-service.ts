@@ -4276,6 +4276,23 @@ export class ApiService {
     );
   }
 
+  static async clearMainAgentChatConversation(data: {
+    conversationId: string;
+    vaultOwnerToken: string;
+    vaultKey: string;
+  }): Promise<Response> {
+    return ApiService.agentChatRequest(
+      `/api/one/agent-chat/conversations/${encodeURIComponent(data.conversationId)}/clear`,
+      {
+        method: "POST",
+        headers: {
+          ...(await oneChatKeyHeaders(data.vaultKey)),
+          Authorization: `Bearer ${data.vaultOwnerToken}`,
+        },
+      },
+    );
+  }
+
   static async provisionPersonalAgent(input: {
     vaultOwnerToken: string;
     signal?: AbortSignal;
@@ -4960,6 +4977,7 @@ export class ApiService {
     }
     const catalog = await this.getPuppyDirectModels(status.hushhId, deviceId, vaultOwnerToken, signal);
     if (!current() || signal.aborted) throw new Error("POD_OWNER_CHANGED");
+    if (catalog.status === "unavailable" && typeof catalog.receivedAt === "number") return "no-model";
     if (catalog.status !== "available") return "offline";
     const response = await this.ownerPodRequest(
       `puppy/probe?deviceId=${encodeURIComponent(deviceId)}`,

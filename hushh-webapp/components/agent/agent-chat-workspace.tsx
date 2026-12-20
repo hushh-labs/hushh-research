@@ -505,7 +505,9 @@ import {
 } from "@/lib/navigation/finance-bottom-chrome-visibility";
 import {
   AgentChatDeleteError,
+  chatClearMainFailureCause,
   chatDeleteFailureCause,
+  clearMainAgentChatConversation,
   createQueuedInputPorts,
   deleteAgentChatConversation,
   getAgentChatConsentOutcomes,
@@ -3518,15 +3520,20 @@ export function AgentChatWorkspace({
       chatWake.isWaking ||
       chatWake.isWarmingUp ||
       chatWake.livePresence === "waking");
-  const isConfirmedStart = isAgentWaking && !(chatWake.isChecking && !isTurnWaking && !chatWake.isWaking);
+  const isConfirmedStart =
+    !isPuppySurface &&
+    !authLoading &&
+    Boolean(applicationOwnerId) &&
+    isVaultUnlocked &&
+    Boolean(vaultOwnerToken) &&
+    tokenIsFresh &&
+    (isAgentWaking || chatWake.isChecking || slowNoticeState === "waking" || appOpening);
   const wakeLine = useRotatingWakeLine(isConfirmedStart);
   const agentFault = resolveAgentFault({
     livePresence: chatWake.livePresence,
     deploymentState: chatWake.state,
   });
-  const wakeStatus = chatWake.isChecking && !isTurnWaking && !chatWake.isWaking
-    ? "Checking connection…"
-    : wakeLine;
+  const wakeStatus = wakeLine;
 
   const liveReply = isStreaming
     ? messages.findLast(message => message.role === "assistant" && message.status === "streaming")
@@ -3600,7 +3607,7 @@ export function AgentChatWorkspace({
     if (agentFault) return AGENT_FAULT_TEXT[agentFault];
     if (milestoneMoment || replyJustFinished) return "Done";
     if (appOpening) return "Connecting";
-    if (chatWake.livePresence === "unknown") return "Connection not verified";
+    if (chatWake.livePresence === "unknown") return wakeLine;
     return "Ready";
   }, [
     authLoading,
@@ -3627,6 +3634,7 @@ export function AgentChatWorkspace({
     isVoiceConnecting,
     isVaultUnlocked,
     queuedPrompts.length,
+    wakeLine,
     wakeStatus,
     slowNoticeState,
     tokenIsFresh,
@@ -4320,8 +4328,26 @@ export function AgentChatWorkspace({
     const restoredSession = nextIdentity.unlocked
       ? peekActiveAgentTurnSession<AgentMessage>(nextIdentity.ownerId, snapshotVaultSessionEpoch())
       : null;
+    const cachedHistoryForUnlockedOwner =
+      nextIdentity.unlocked &&
+      nextIdentity.ownerId &&
+      typeof peekAgentChatHistoryCache === "function"
+        ? peekAgentChatHistoryCache(nextIdentity.ownerId)
+        : null;
+    const unlockedAuthOwner =
+      nextIdentity.unlocked && nextIdentity.ownerId
+        ? snapshotValidatedAuthSessionOwner()
+        : null;
+    const canSeedCachedHistory = Boolean(
+      cachedHistoryForUnlockedOwner &&
+        unlockedAuthOwner &&
+        unlockedAuthOwner.userId === nextIdentity.ownerId &&
+        isValidatedAuthSessionOwnerCurrent(unlockedAuthOwner),
+    );
     setIsChatLoading(Boolean(restoredSession?.isChatLoading));
-    setIsLoadingHistory(false);
+    // Hold loading shimmer while encrypted chat cache hydrates for an unlocked
+    // owner so the sidebar never flashes "No chats yet" before chats appear.
+    setIsLoadingHistory(Boolean(nextIdentity.unlocked && nextIdentity.ownerId && !canSeedCachedHistory));
     setIsVoiceConnecting(false);
     setIsStreaming(Boolean(restoredSession?.isStreaming));
     setStoppableTurn(Boolean(restoredSession?.stoppableTurn));
@@ -4336,8 +4362,16 @@ export function AgentChatWorkspace({
     const nextIsOneStreamDraft = !restoredSession?.conversationId;
     setIsOneStreamDraft(nextIsOneStreamDraft);
     isOneStreamDraftRef.current = nextIsOneStreamDraft;
-    setConversations([]);
-    historyListOwner.current = null;
+    if (canSeedCachedHistory && cachedHistoryForUnlockedOwner && unlockedAuthOwner) {
+      historyListOwner.current = {
+        auth: unlockedAuthOwner,
+        epoch: snapshotVaultSessionEpoch(),
+      };
+      setConversations(cachedHistoryForUnlockedOwner.conversations);
+    } else {
+      setConversations([]);
+      historyListOwner.current = null;
+    }
     setCalendarSlot(null);
     setHistoryActionPendingId(null);
     const restoredHasHistory = Boolean(
@@ -4392,7 +4426,7 @@ export function AgentChatWorkspace({
     applicationOwnerId,
   ]);
 
-  const handleCreateNewChat = useCallback((options?: { triggerMemory?: boolean; oneStreamDraft?: boolean } | unknown) => {
+  const handleCreateNewChat = useCallback((options?: { triggerMemory?: boolean; oneStreamDraft?: boolean; preserveConversationId?: string | null } | unknown) => {
     const shouldTriggerMemory = !(
       options &&
       typeof options === "object" &&
@@ -4405,6 +4439,13 @@ export function AgentChatWorkspace({
       "oneStreamDraft" in options &&
       (options as { oneStreamDraft?: boolean }).oneStreamDraft === true,
     );
+    const preservedConversationId =
+      options &&
+      typeof options === "object" &&
+      "preserveConversationId" in options &&
+      typeof (options as { preserveConversationId?: string | null }).preserveConversationId === "string"
+        ? (options as { preserveConversationId: string }).preserveConversationId
+        : null;
     if (shouldTriggerMemory) {
       void chatMemory.trigger("new_chat").catch(() => undefined);
     }
@@ -4438,7 +4479,7 @@ export function AgentChatWorkspace({
     inlineConsentRequestIdsRef.current.clear();
     isOneStreamDraftRef.current = keepOneStreamDraft;
     setIsOneStreamDraft(keepOneStreamDraft);
-    updateConversationId(null);
+    updateConversationId(preservedConversationId);
     setMessages([createGreetingMessage()]);
     setIsChatLoading(false);
     setIsStreaming(false);
@@ -6852,19 +6893,21 @@ export function AgentChatWorkspace({
         typeof peekAgentChatHistoryCache === "function"
           ? peekAgentChatHistoryCache(applicationOwnerId)
           : null;
-      if (memCached) {
+      if (memCached && memCached.conversations.length > 0) {
         historyListOwner.current = { auth: owner, epoch };
         setConversations(memCached.conversations);
         setIsLoadingHistory(false);
+      } else {
+        setIsLoadingHistory(true);
       }
       try {
-        if (!memCached) {
+        if (!memCached || memCached.conversations.length === 0) {
           if (typeof hydrateAgentChatHistoryFromEncryptedCache === "function") {
             const hydrated = await hydrateAgentChatHistoryFromEncryptedCache({
               userId: applicationOwnerId,
               vaultKey: vaultKeyRef.current ?? "",
             });
-            if (hydrated && stillCurrent()) {
+            if (hydrated && hydrated.conversations.length > 0 && stillCurrent()) {
               historyListOwner.current = { auth: owner, epoch };
               setConversations(hydrated.conversations);
               setIsLoadingHistory(false);
@@ -7419,6 +7462,117 @@ export function AgentChatWorkspace({
       historyInteractionDisabled,
     ],
   );
+
+  const handleClearMainChat = useCallback(
+    async (targetConversationId: string) => {
+      if (historyInteractionDisabled) throw new Error("CHAT_ACTION_UNAVAILABLE");
+      const token = getVaultOwnerToken();
+      const owner = snapshotValidatedAuthSessionOwner();
+      const epoch = snapshotVaultSessionEpoch();
+      if (!token || !owner || workspaceOwnerIdRef.current !== owner.userId) {
+        toast.error("Vault access expired. Unlock again to continue.");
+        throw new Error("VAULT_ACCESS_EXPIRED");
+      }
+      const stillCurrent = () =>
+        workspaceOwnerIdRef.current === owner.userId &&
+        isValidatedAuthSessionOwnerCurrent(owner) &&
+        isVaultSessionEpochCurrent(epoch) &&
+        getVaultOwnerToken() === token;
+      // Only clear a verified Main chat row; never touch another conversation.
+      const verifiedMainRow = conversations.find(
+        (row) => row.id === targetConversationId && row.is_main_chat === true,
+      );
+      if (
+        !verifiedMainRow ||
+        (pinnedOneConversationIdRef.current &&
+          targetConversationId !== pinnedOneConversationIdRef.current)
+      ) {
+        throw new Error("CHAT_IDENTITY_PROTECTED");
+      }
+      setHistoryActionPendingId(targetConversationId);
+      try {
+        const receipt = await clearMainAgentChatConversation({
+          vaultKey: vaultKeyRef.current ?? "",
+          conversationId: targetConversationId,
+          vaultOwnerToken: token,
+        });
+        if (!stillCurrent()) return;
+        // Preserve saved Memory, separate chats, and the same Main chat id; only clear Main chat messages.
+        useOneConversationSession
+          .getState()
+          .forgetComposerDraft(owner.userId, targetConversationId);
+        clearAgentChatHistoryCache(owner.userId, { includeDevice: true });
+        if (
+          conversationIdRef.current === targetConversationId ||
+          isOneStreamDraftRef.current
+        ) {
+          handleHistoryDrawerOpenChange(false);
+          handleCreateNewChat({
+            triggerMemory: false,
+            oneStreamDraft: true,
+            preserveConversationId: targetConversationId,
+          });
+        }
+        setConversations((current) =>
+          current.map((item) =>
+            item.id === targetConversationId
+              ? {
+                  ...item,
+                  is_main_chat: true,
+                  title: receipt.title || item.title,
+                  message_count: receipt.message_count,
+                  updated_at: receipt.updated_at ?? item.updated_at,
+                }
+              : item,
+          ),
+        );
+        toast.success("Main chat cleared.");
+        void warmAgentChatHistoryCache({
+          userId: owner.userId,
+          vaultOwnerToken: token,
+          vaultKey: vaultKeyRef.current ?? "",
+          force: true,
+        }).catch(() => undefined);
+      } catch (error) {
+        console.warn("[one-chat] main chat clear failed", {
+          status: error instanceof AgentChatDeleteError ? error.status : null,
+          code: error instanceof AgentChatDeleteError ? error.code : null,
+          requestId: error instanceof AgentChatDeleteError ? error.requestId : null,
+        });
+        if (stillCurrent()) {
+          toast.error(`Could not clear main chat. ${chatClearMainFailureCause(error)}`);
+        }
+        throw new Error("CHAT_CLEAR_MAIN_FAILED");
+      } finally {
+        if (stillCurrent()) {
+          setHistoryActionPendingId((current) =>
+            current === targetConversationId ? null : current,
+          );
+        }
+      }
+    },
+    [
+      conversations,
+      getVaultOwnerToken,
+      handleCreateNewChat,
+      handleHistoryDrawerOpenChange,
+      historyInteractionDisabled,
+    ],
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const focusComposer = () => {
+      if (isPuppySurface) return;
+      requestAnimationFrame(() => {
+        composerTextareaRef.current?.focus();
+      });
+    };
+    window.addEventListener("hussh:focus-chat-composer", focusComposer);
+    return () => {
+      window.removeEventListener("hussh:focus-chat-composer", focusComposer);
+    };
+  }, [isPuppySurface]);
 
   const captureWalletChat = useCallback((owner: string, key: string, token: string) => {
     const session = chatSessionRef.current.value;
@@ -10281,7 +10435,7 @@ export function AgentChatWorkspace({
         await stopSettlement;
       };
 
-      patchTurnSessionState({ stop: stopThisTurn });
+      patchTurnSessionState({ stop: stopThisTurn, stoppableTurn: !turnStopped });
       performance.mark("hushh:agent-chat:dispatch-start");
       if (isWorkspaceMountedRef.current) slowNotice.begin();
       const streamResult = await streamAgentChat({
@@ -15051,6 +15205,7 @@ export function AgentChatWorkspace({
       oneStreamActive={!isPuppySurface && isOneStreamActive}
       pendingOneActionCount={!isPuppySurface ? pendingOneActionCount : 0}
       onSelectOneStream={!isPuppySurface ? handleSidebarSelectOneStream : undefined}
+      onClearMainChat={!isPuppySurface ? handleClearMainChat : undefined}
       onCreateNew={handleSidebarCreateNewChat}
       onSelectConversation={handleSidebarSelectConversation}
       onRenameConversation={isPuppySurface ? handleRenamePuppyConversation : handleRenameConversation}
@@ -16057,7 +16212,7 @@ export function AgentChatWorkspace({
                   write must not stay reachable from the on-device surface. */}
               {isPuppySurface && puppyLiveOnBuild && hasInlineModelPicker ?
                 <div ref={setPuppyPickerHost} data-puppy-inline-picker className="flex min-w-0 items-center" /> : null}
-              {modelPreference?.source === "owner_pod" && !isPuppySurface && hasInlineModelPicker
+              {!canPickOneModel && modelPreference?.source === "owner_pod" && !isPuppySurface && hasInlineModelPicker
                 ? <OneModelConnection connection={modelPreference} /> : null}
               {canPickOneModel && modelPreference && !isPuppySurface && hasInlineModelPicker ? (
                 <Select
@@ -16075,7 +16230,7 @@ export function AgentChatWorkspace({
                     className={CHAT_MODEL_PICKER_CLASSNAME}
                   >
                     <MaterialRipple variant="none" effect="fade" disableHover disabled={modelPreferenceSaving} />
-                    {/* The verified catalog owns labels; Hydrogen preserves full brand denotation with a crisp compact narrow label. */}
+                    {/* The verified catalog owns labels; Helium and Hydrogen preserve full brand denotation with crisp compact narrow labels. */}
                     <OneModelProviderIcon
                       providerKey={modelPreference.effective_provider}
                       modelId={modelPreference.effective_model}
@@ -16086,14 +16241,16 @@ export function AgentChatWorkspace({
                         modelPreference.choices.find(
                           (choice) => choice.model_id === modelPreference.effective_model,
                         )?.label ?? modelPreference.effective_model;
-                      const isHydrogen = /hydrogen/i.test(modelPreference.effective_model) || /hydrogen/i.test(rawChoiceLabel);
-                      if (isHydrogen) {
+                      const isNamedGeminiTier =
+                        /helium|hydrogen/i.test(modelPreference.effective_model) ||
+                        /helium|hydrogen/i.test(rawChoiceLabel);
+                      if (isNamedGeminiTier) {
                         const fullLabel = formatOwnerModelDisplayLabel(
-                          modelPreference.effective_provider,
+                          modelPreference.effective_provider ?? "gemini",
                           modelPreference.effective_model,
                         );
                         const compactLabel = formatOwnerModelCompactLabel(
-                          modelPreference.effective_provider,
+                          modelPreference.effective_provider ?? "gemini",
                           modelPreference.effective_model,
                         );
                         return (
@@ -16114,10 +16271,14 @@ export function AgentChatWorkspace({
                     position="popper"
                     align="end"
                     sideOffset={6}
-                    className="min-w-[12rem]"
+                    className="min-w-[12.5rem] rounded-[16px] p-1.5"
                   >
                     {modelPreference.choices.map((choice) => (
-                      <SelectItem key={choice.model_id} value={choice.model_id}>
+                      <SelectItem
+                        key={choice.model_id}
+                        value={choice.model_id}
+                        className="rounded-[10px]"
+                      >
                         {choice.label}
                       </SelectItem>
                     ))}
@@ -16256,15 +16417,25 @@ export function AgentChatWorkspace({
             ) : null}
             modelControl={isPuppySurface && puppyLiveOnBuild && !hasInlineModelPicker
               ? <div ref={setPuppyPickerHost} className="w-full min-w-0" />
-              : modelPreference?.source === "owner_pod" && !isPuppySurface && !hasInlineModelPicker
+              : !canPickOneModel && modelPreference?.source === "owner_pod" && !isPuppySurface && !hasInlineModelPicker
               ? <OneModelConnection connection={modelPreference} fullWidth />
               : canPickOneModel && modelPreference && !isPuppySurface && !hasInlineModelPicker ? (
-              <Select value={modelPreference.effective_model} onValueChange={handleOneModelChange}>
-                <SelectTrigger aria-label="One's model" aria-busy={modelPreferenceSaving || undefined} className="h-9 min-h-9 w-full">
-                  <SelectValue />
+              <Select value={modelPreference.effective_model} disabled={modelPreferenceSaving} onValueChange={handleOneModelChange}>
+                <SelectTrigger aria-label="One's model" aria-busy={modelPreferenceSaving || undefined} className="h-11 min-h-11 w-full rounded-full px-3">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <OneModelProviderIcon
+                      providerKey={modelPreference.effective_provider}
+                      modelId={modelPreference.effective_model}
+                    />
+                    <SelectValue />
+                  </div>
                 </SelectTrigger>
-                <SelectContent position="popper">
-                  {modelPreference.choices.map((choice) => <SelectItem key={choice.model_id} value={choice.model_id}>{choice.label}</SelectItem>)}
+                <SelectContent position="popper" className="rounded-[16px] p-1.5">
+                  {modelPreference.choices.map((choice) => (
+                    <SelectItem key={choice.model_id} value={choice.model_id} className="rounded-[10px]">
+                      {choice.label}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             ) : null} />

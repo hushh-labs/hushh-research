@@ -41,6 +41,10 @@ from hushh_mcp.services.pod_commit_log import (
     object_key_segments,
 )
 from hushh_mcp.services.pod_pkm_store import PodPkmStore
+from hushh_mcp.services.pod_s3_object_store import (
+    PodMultiCloudStorageError,
+    PodMultiCloudStorageForbidden,
+)
 from hushh_mcp.services.pod_storage import (
     BACKEND_COMMIT_LOG,
     CommitLogPodStorage,
@@ -1607,10 +1611,58 @@ async def test_large_records_left_out_of_a_bulk_read_are_read_side_by_side():
     records = await PodCommitLog(store, KEY).replay()
 
     assert [record["payload"]["index"] for record in records] == list(range(400))
-    # Each left-out record is read once, many at a time, and bulk reads stop.
+    # Each left-out record is read once, many at a time.
     assert len(store.single_reads) == len(set(store.single_reads))
     assert store.most_at_once >= 8
-    assert len(store.batches) <= 3
+
+
+async def test_one_large_record_does_not_end_bulk_reads_for_the_rest():
+    """Dev, 2026-12-20: 6,913 single reads of a history that mostly fits bulk replies."""
+    store = await _capped_history(1_000, cap_records=1_000)
+    large = sorted(key for key in store.objects if key.startswith("records/"))[-50]
+    store.cap = 120 * len(store.objects[large])
+    get_many = store.get_many
+
+    async def leave_out_large(keys, *, prefix: str = "records"):
+        result = await get_many(keys, prefix=prefix)
+        result.pop(large, None)
+        return result
+
+    store.get_many = leave_out_large  # type: ignore[method-assign]
+
+    assert len(await PodCommitLog(store, KEY).replay()) == 1_000
+    assert store.single_reads == [large]
+
+
+async def test_a_read_that_fails_once_does_not_discard_the_whole_history():
+    store = await _capped_history(200, cap_records=13)
+    read, failed = store.get, []
+
+    async def fail_once(key: str) -> Optional[bytes]:
+        if not failed:
+            failed.append(key)
+            raise PodMultiCloudStorageError("prefix object store unreachable")
+        return await read(key)
+
+    store.get = fail_once  # type: ignore[method-assign]
+
+    assert len(await PodCommitLog(store, KEY).replay()) == 200
+    assert failed
+
+
+async def test_a_refused_read_is_not_retried():
+    store = await _capped_history(200, cap_records=13)
+    refused: list[str] = []
+
+    async def refuse(key: str) -> Optional[bytes]:
+        refused.append(key)
+        raise PodMultiCloudStorageForbidden("refused")
+
+    store.get = refuse  # type: ignore[method-assign]
+
+    with pytest.raises(PodMultiCloudStorageForbidden):
+        await PodCommitLog(store, KEY).replay()
+    assert len(refused) == len(set(refused))
 
 
 async def test_records_that_fit_still_use_only_bulk_reads():

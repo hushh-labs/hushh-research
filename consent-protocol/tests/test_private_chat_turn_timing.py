@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 
 import pytest
+from fastapi import FastAPI
+from fastapi.responses import StreamingResponse
+from fastapi.testclient import TestClient
 
 from hushh_mcp.one_adk import agui_turn_timing
 from hushh_mcp.one_adk.agui_turn_timing import native_turn_timing
+from hushh_mcp.services import pod_pkm_resolver
 
 # The private chat fixture; pytest finds these by name in this module.
 from tests.test_private_chat_always_starts import (  # noqa: F401
@@ -67,3 +72,62 @@ def test_leaving_early_is_recorded_as_leaving(caplog):
             raise GeneratorExit
     (line,) = _lines(caplog)
     assert _value(line, "outcome") == "client_disconnect"
+
+
+def test_the_clock_starts_when_the_request_arrives(caplog):
+    """A slow start before the reply stream opens is part of every reported total."""
+    from api.middlewares.observability import observability_middleware
+
+    app = FastAPI()
+    app.middleware("http")(observability_middleware)
+
+    @app.get("/turn")
+    async def turn():
+        await asyncio.sleep(0.2)
+
+        async def reply():
+            with native_turn_timing("run-1") as timing:
+                timing.begin_agent()
+                yield b"data: hi\n\n"
+
+        return StreamingResponse(reply(), media_type="text/event-stream")
+
+    with caplog.at_level(logging.INFO):
+        assert TestClient(app).get("/turn").status_code == 200
+    (line,) = _lines(caplog)
+    for measured in ("pre_stream_ms", "session_ms", "elapsed_ms"):
+        assert int(_value(line, measured)) >= 200
+    assert int(_value(line, "session_other_ms")) < 200  # the wait is named once
+
+
+def test_a_turn_without_a_request_starts_its_own_clock(caplog):
+    with caplog.at_level(logging.INFO), native_turn_timing("run-1"):
+        pass
+    (line,) = _lines(caplog)
+    assert _value(line, "pre_stream_ms") == "0"
+
+
+def test_a_reply_never_waits_for_the_first_index_build(chat, pod, monkeypatch):  # noqa: F811
+    """After a start, the saved-history read runs beside the chat, not in front of it."""
+    started, finished = [], []
+
+    async def build(owner, *, log):
+        started.append(owner)
+        await asyncio.sleep(3)
+        finished.append(owner)
+
+    pod_pkm_resolver.reset_for_tests()
+    monkeypatch.setenv("POD_LOCAL_PKM_ENABLED", "1")
+    monkeypatch.setattr(pod_pkm_resolver, "_initialize_pod_pkm_store", build)
+    post = pod["client"].post
+
+    def with_finance(url, **request):
+        request["json"] = {**request["json"], "portfolioContext": True, "plaidContext": True}
+        return post(url, **request)
+
+    monkeypatch.setattr(pod["client"], "post", with_finance)
+    try:
+        assert "event: done" in chat("chat-cold")
+        assert started and not finished
+    finally:
+        pod_pkm_resolver.reset_for_tests()

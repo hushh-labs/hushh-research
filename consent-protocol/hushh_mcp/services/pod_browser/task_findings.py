@@ -53,6 +53,7 @@ _REASONS: dict[str, str] = {
     "BROWSER_CREDENTIAL_VAULT_REQUIRED": "Unlock your vault to let the task use a saved login.",
     "BROWSER_DOWNLOAD_READY": "A download is ready for you to save.",
     "BROWSER_AGENT_HALTED": "The browser is open and waiting for you.",
+    "BROWSER_AGENT_STANDBY": "Finished. The browser is open and ready for the next request.",
     "BROWSER_DESTINATION_REFUSED": "That site is outside what the browser is allowed to open.",
     "BROWSER_OUTCOME_UNCERTAIN": "The browser stopped mid-step, so the result is uncertain.",
     "BROWSER_TASK_RECOVERED_NO_REPLAY": "The agent restarted, so this task's result is uncertain.",

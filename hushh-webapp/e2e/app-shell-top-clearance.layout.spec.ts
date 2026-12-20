@@ -364,7 +364,7 @@ async function writeLocationScrollFixture(params: {
       <div data-app-shell-top-spacer="true" aria-hidden></div>
       <main data-location-page class="app-page-shell" data-app-shell-width="reading">
         <div data-eyebrow-probe style="height:12px;width:100%;background:#ff00aa;"></div>
-        <div data-heavy-heading-probe style="margin-top:8px;height:260px;width:100%;background:#ff00aa;"></div>
+        <div data-heavy-heading-probe style="margin-top:8px;height:360px;width:100%;background:#ff00aa;"></div>
         <div style="height:1600px;"></div>
       </main>
     </div>
@@ -407,7 +407,7 @@ async function sampleScreenshotPixel(
   );
 }
 
-/** One screenshot, then the red channel of every CSS pixel row in [y0, y1] at x. */
+/** One screenshot, then the probe hue (red minus green) of every CSS pixel row in [y0, y1] at x. */
 async function sampleScreenshotColumn(
   page: import("@playwright/test").Page,
   x: number,
@@ -430,45 +430,49 @@ async function sampleScreenshotColumn(
       ctx.drawImage(img, 0, 0);
       const scaleX = img.width / window.innerWidth;
       const scaleY = img.height / window.innerHeight;
-      const reds: number[] = [];
+      const hues: number[] = [];
       for (let y = from; y <= to; y += 1) {
-        reds.push(ctx.getImageData(Math.round(px * scaleX), Math.round(y * scaleY), 1, 1).data[0]);
+        const [red, green] = ctx.getImageData(Math.round(px * scaleX), Math.round(y * scaleY), 1, 1).data;
+        hues.push(red! - green!);
       }
-      return reds;
+      return hues;
     },
     { base64: pngBase64, px: x, from: Math.round(y0), to: Math.round(y1) },
   );
 }
 
 /**
- * The top dim's tail must read as a gradient, not a line. Sampled on the
- * #ff00aa probe from just above the chrome bottom to just past the dim end:
- *   - brightness only rises (never a darker band),
- *   - the 10% to 90% rise is spread over at least 16px (the old flat-then-
- *     cliff tail did it in about 12px),
+ * The top dissolve must read as a gradient, not a line. Sampled on the #ff00aa
+ * probe from the screen edge to just past the dissolve's end:
+ *   - the content only gets clearer (never a darker or paler band),
+ *   - the 10% to 90% rise is spread over at least 48px, so no plateau and cliff,
  *   - it lands softly: the last 4px before fully clear carry at most 12% of
- *     the change (the old tail dropped its final 40% over 7px).
+ *     the change.
  */
-function expectSmoothTail(reds: number[], label: string) {
-  const detail = `${label} (${reds.join(",")})`;
-  const steps = reds.slice(1).map((red, i) => red - reds[i]);
-  expect(Math.min(...steps), `${detail}: tail darkens again`).toBeGreaterThanOrEqual(-2);
-  const low = Math.min(...reds);
-  const high = Math.max(...reds);
+function expectSmoothTail(hues: number[], label: string) {
+  const detail = `${label} (${hues.join(",")})`;
+  const steps = hues.slice(1).map((value, i) => value - hues[i]!);
+  expect(Math.min(...steps), `${detail}: fades back again`).toBeGreaterThanOrEqual(-4);
+  const low = Math.min(...hues);
+  const high = Math.max(...hues);
   const total = high - low;
-  expect(total, `${detail}: no dim to fade`).toBeGreaterThan(20);
-  const at10 = reds.findIndex((red) => red >= low + total * 0.1);
-  const at90 = reds.findIndex((red) => red >= low + total * 0.9);
-  expect(at90 - at10, `${detail}: 10-90% rise is a hard edge`).toBeGreaterThanOrEqual(16);
-  const clear = reds.findIndex((red) => red >= high - 1);
+  expect(total, `${detail}: no dissolve`).toBeGreaterThan(150);
+  const at10 = hues.findIndex((value) => value >= low + total * 0.1);
+  const at90 = hues.findIndex((value) => value >= low + total * 0.9);
+  expect(at90 - at10, `${detail}: 10-90% rise is a hard edge`).toBeGreaterThanOrEqual(48);
+  const clear = hues.findIndex((value) => value >= high - 1);
   expect(clear, `${detail}: never reaches clear content`).toBeGreaterThanOrEqual(4);
-  // +2 absorbs 8-bit rounding on the faint light-theme dim.
-  expect(reds[clear] - reds[clear - 4], `${detail}: lands on a line`).toBeLessThanOrEqual(total * 0.12 + 2);
+  expect(hues[clear]! - hues[clear - 4]!, `${detail}: lands on a line`).toBeLessThanOrEqual(total * 0.12);
 }
 
-/** Feather of the shared top dim: 35% of the chrome height, 32 to 40px. */
+/** How much of the #ff00aa probe still shows: 255 is clear, 0 is the neutral page color. */
+function hue(rgb: readonly number[]): number {
+  return rgb[0]! - rgb[1]!;
+}
+
+/** Feather of the shared top dissolve: 85% of the chrome height, 52 to 72px. */
 function topVeilFeather(chromeBottom: number): number {
-  return Math.min(40, Math.max(32, chromeBottom * 0.35));
+  return Math.min(72, Math.max(52, chromeBottom * 0.85));
 }
 
 test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
@@ -569,46 +573,32 @@ test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
           )
           .toBe("1");
 
-        // 1. Edge-to-edge continuity through the status bar and upper header (`y = 6`):
-        //    scrolled content remains visibly present (never blocked by an opaque canvas
-        //    curtain) while muted by the matte veil (16% / 38% dim over a 50% / 40% page-color wash),
-        //    with zero white emission (`G` channel stays <= 3 on #ff00aa).
-        const topEdgeRgb = await sampleScreenshotPixel(
-          page,
-          profile.width / 2,
-          6,
-        );
-        expect(
-          topEdgeRgb[0],
-          `${shellLabel} ${profile.name} blocked edge-to-edge content with an opaque curtain at y=6 (got ${topEdgeRgb.join(",")})`,
-        ).toBeGreaterThan(profile.htmlClass.includes("dark") ? 70 : 165);
-        expect(
-          topEdgeRgb[0],
-          `${shellLabel} ${profile.name} failed to dim top-edge content at y=6 (got ${topEdgeRgb.join(",")})`,
-        ).toBeLessThan(238);
-        // Matte: the page-color wash lifts the green channel a little, but the
-        // content's hue still reads through (never an opaque canvas).
-        expect(
-          topEdgeRgb[1],
-          `${shellLabel} ${profile.name} washed edge-to-edge content out to the canvas at y=6 (got ${topEdgeRgb.join(",")})`,
-        ).toBeLessThan(topEdgeRgb[0] - 60);
+        // 1. At the screen edge the content has melted almost into the page color,
+        //    yet a trace of its hue remains: a dissolve, never an opaque curtain.
+        const topEdgeRgb = await sampleScreenshotPixel(page, profile.width / 2, 6);
+        const label = `${shellLabel} ${profile.name}`;
+        expect(hue(topEdgeRgb), `${label}: opaque curtain at y=6 (${topEdgeRgb})`).toBeGreaterThan(6);
+        expect(hue(topEdgeRgb), `${label}: content not dissolved at y=6 (${topEdgeRgb})`).toBeLessThan(48);
 
-        // 2. Progressive monotonic dimming through the midpoint of the top veil:
-        //    no darker than `y = 6`, dimmer than raw #ff00aa, and zero white bleed.
+        // 2. There is no flat plateau: content is already clearer halfway down the
+        //    chrome, and clearer again at its bottom.
         const midDissolveRgb = await sampleScreenshotPixel(
           page,
           profile.width / 2,
           Math.round(geometry.solidHeight * 0.5),
         );
-        // The dim holds evenly under the controls (Muse style), then fades out below them.
-        expect(midDissolveRgb[0]).toBeGreaterThanOrEqual(topEdgeRgb[0] - 2);
-        expect(midDissolveRgb[0]).toBeLessThan(250);
-        expect(midDissolveRgb[1]).toBeLessThan(midDissolveRgb[0] - 60);
+        const chromeBottomRgb = await sampleScreenshotPixel(
+          page,
+          profile.width / 2,
+          Math.round(geometry.solidHeight - 2),
+        );
+        expect(hue(midDissolveRgb), `${label}: flat plateau`).toBeGreaterThan(hue(topEdgeRgb) + 10);
+        expect(hue(chromeBottomRgb), `${label}: flat plateau`).toBeGreaterThan(hue(midDissolveRgb) + 10);
 
-        // 3. From the chrome bottom to the dim end the content brightens
+        // 3. From the screen edge to the dissolve's end the content clears
         //    smoothly: no visible line at any row.
         expectSmoothTail(
-          await sampleScreenshotColumn(page, profile.width / 2, geometry.solidHeight - 2, dimEnd + 2),
+          await sampleScreenshotColumn(page, profile.width / 2, 6, dimEnd + 2),
           `${shellLabel} ${profile.name}`,
         );
 
@@ -723,17 +713,14 @@ test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
       // Sample beside the centered pill, over the scrolled probe.
       const sampleX = Math.round(profile.width * 0.12);
       const topEdgeRgb = await sampleScreenshotPixel(page, sampleX, 6);
-      // Dark matte (38% dim over a 40% canvas wash) keeps the hue but sits lower.
-      expect(topEdgeRgb[0]).toBeGreaterThan(profile.htmlClass.includes("dark") ? 70 : 165);
-      expect(topEdgeRgb[0]).toBeLessThan(238);
-      expect(topEdgeRgb[1]).toBeLessThan(topEdgeRgb[0] - 60);
+      expect(hue(topEdgeRgb)).toBeGreaterThan(6);
+      expect(hue(topEdgeRgb)).toBeLessThan(48);
 
-      // Full strength holds to the pill's bottom, then eases out with no line.
+      // No plateau: content beside the pill's bottom is clearer, then eases out with no line.
       const underPillRgb = await sampleScreenshotPixel(page, sampleX, Math.round(chromeBottom - 4));
-      expect(underPillRgb[0]).toBeGreaterThanOrEqual(topEdgeRgb[0] - 2);
-      expect(underPillRgb[0]).toBeLessThan(250);
+      expect(hue(underPillRgb)).toBeGreaterThan(hue(topEdgeRgb) + 20);
       expectSmoothTail(
-        await sampleScreenshotColumn(page, sampleX, chromeBottom - 2, geometry.dimEnd + 2),
+        await sampleScreenshotColumn(page, sampleX, 6, geometry.dimEnd + 2),
         `chat ${profile.name}`,
       );
 

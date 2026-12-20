@@ -66,7 +66,7 @@ const NOT_CONFIGURED: PuppyStatus = {
     "Set HERMES_API_SERVER_KEY to talk to the Hermes agent on this machine.",
 };
 
-const GITHUB = "https://github.com/hushh-labs/hussh-one-hermes";
+const GITHUB = "https://github.com/hushh-labs/hussh-one-hermes#hussh-one-fork";
 const DEVICES =
   "/?profile_pane=1&profile_panel=security&profile_detail=trusted-devices";
 
@@ -395,7 +395,7 @@ describe("HermesChatPanel when the bridge is not connected", () => {
     expect(screen.queryByRole("list")).not.toBeInTheDocument();
     expect(
       screen.getByText(
-        "Puppy answers with the model running on your Mac.",
+        /Puppy answers with a local model on your Mac, never a cloud one/,
       ),
     ).toBeInTheDocument();
     expect(setupStarted()).toBe(true);
@@ -410,7 +410,7 @@ describe("HermesChatPanel when the bridge is not connected", () => {
     await waitFor(() => expect(mocks.refreshPuppyLink).toHaveBeenCalledTimes(1));
     expect(
       await screen.findByText(
-        "No linked Mac found yet. Run /hussh-one connect dev in Hermes on your Mac first.",
+        "No linked Mac found yet. Run /hussh-one connect dev in Hermes on your Mac first, signed in with this account.",
       ),
     ).toBeInTheDocument();
 

@@ -16,6 +16,7 @@ import { ownerCloudProvider } from "@/lib/one/owner-cloud";
 import { useVault } from "@/lib/vault/vault-context";
 import { useAgentDeploymentFollow } from "@/lib/feed/use-agent-deployment-follow";
 import { useProactiveAgentWake } from "@/lib/feed/use-proactive-agent-wake";
+import { useRotatingWakeLine } from "@/lib/agent/use-rotating-wake-line";
 import { hasRecentAgentAnswer } from "@/lib/services/pod-chat-turn-transport";
 
 /**
@@ -151,8 +152,14 @@ function OwnerAgentPresence({
     enabled: !alreadyServingDirectly,
   });
   const isWaking = alreadyServingDirectly ? false : wake.isWaking;
+  const isChecking = alreadyServingDirectly ? false : wake.isChecking;
   const livePresence = alreadyServingDirectly ? ("awake" as const) : wake.livePresence;
   const router = useRouter();
+  const isConnectingOrWaking =
+    state === "active" &&
+    !updateBlocked &&
+    (isWaking || isChecking || livePresence === "waking");
+  const rotatingWakeLine = useRotatingWakeLine(isConnectingOrWaking);
 
   // Nothing known yet, so nothing claimed. Rendering the chip with a fabricated
   // state was the previous behavior and it is what made "Reserved" appear for
@@ -161,7 +168,7 @@ function OwnerAgentPresence({
 
   // An inconclusive wake supersedes the deployment snapshot, including cached healthy status.
   const copy = state === "active" && livePresence === "unknown"
-    ? { badge: wake.isChecking ? "Checking connection…" : "Connection unverified" }
+    ? { badge: isChecking ? rotatingWakeLine : "Reconnecting…" }
     : COPY[state];
   // Shown ONLY when the backend sent a real verdict. It omits health rather than
   // defaulting to "healthy" (see `personal_agent.py`), and a client that invented one
@@ -183,7 +190,7 @@ function OwnerAgentPresence({
     state === "active" &&
     (livePresence === null || livePresence === "waking") &&
     isAgentAsleep(health);
-  const waking = state === "active" && (isWaking || livePresence === "waking");
+  const waking = state === "active" && (isWaking || isChecking || livePresence === "waking");
   // A software update in flight. The previous build keeps serving throughout, so
   // this is "still yours, being refreshed", not a warning.
   const updating = state === "active" && update.inProgress && !update.failed;
@@ -195,7 +202,7 @@ function OwnerAgentPresence({
     : updating
       ? "Updating"
       : waking
-        ? "Waking"
+        ? rotatingWakeLine
         : working && state === "active"
           ? "Working"
           : asleep
@@ -204,15 +211,15 @@ function OwnerAgentPresence({
               ? "Online"
               : copy.badge;
   // Presence rides the chip's edge, exactly as on the One pill in chat
-  // (`[data-agent-edge]` in globals.css): a warm trail while it wakes, a still
-  // green edge once it answers, a still error edge for a real fault. Every
-  // other state has no edge; the label says it in words. No status dot.
+  // (`[data-agent-edge]` in globals.css): a warm amber trail while waking or
+  // reconnecting, a still green edge once it answers, and a still red edge ONLY
+  // for a confirmed fatal fault. Every other state has no edge. No status dot.
   const edgeState: "starting" | "online" | "error" | null =
     notAnswering || state === "failed"
       ? "error"
       : updateBlocked || updating
         ? null
-        : waking
+        : waking || (state === "active" && livePresence === "unknown")
           ? "starting"
           : (working && state === "active") || (!asleep && online)
             ? "online"

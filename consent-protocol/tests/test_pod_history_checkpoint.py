@@ -9,14 +9,26 @@ and single-writer checkpoint saves intact.
 from __future__ import annotations
 
 import asyncio
+import json
+import sqlite3
+import tempfile
+from contextlib import closing
+from types import SimpleNamespace
 from typing import Optional
+from unittest.mock import AsyncMock
 
 import pytest
 
 from hushh_mcp.one_adk import core_files_tools, tasks_feed_tools
 from hushh_mcp.one_adk.core_files_tools import PodCommitLogCoreFilesStore
 from hushh_mcp.one_adk.tasks_feed_tools import PodCommitLogTasksStore
-from hushh_mcp.services import pod_agent_chat_store, pod_fold_checkpoint, pod_message_feedback
+from hushh_mcp.services import (
+    pod_agent_chat_store,
+    pod_fold_checkpoint,
+    pod_message_feedback,
+    pod_pkm_store,
+    pod_scheduled_journal,
+)
 from hushh_mcp.services.pod_agent_chat_store import PodAgentChatStore
 from hushh_mcp.services.pod_commit_log import (
     LocalObjectStore,
@@ -27,6 +39,7 @@ from hushh_mcp.services.pod_commit_log import (
     PodLogTampered,
 )
 from hushh_mcp.services.pod_memory_service import build_pod_memory_service
+from hushh_mcp.services.pod_pkm_store import PodPkmStore
 from hushh_mcp.services.pod_recovery_projection import OwnerRecoveryProjection
 from hushh_mcp.services.pod_runtime_writer import LEASE_MS, RuntimeWriter
 
@@ -400,6 +413,83 @@ async def test_core_file_edit_after_the_checkpoint_wins(tmp_path):
     }
 
 
+def _opened_chat(log: PodCommitLog, require_access=None):
+    """The real preparation code on a chat context without its HTTP session."""
+    from hushh_mcp.one_adk.pod_agui_context import PodChatContext
+
+    chat = object.__new__(PodChatContext)
+    chat.log, chat.owner = log, OWNER
+    chat.require_access = require_access or AsyncMock()
+    return chat
+
+
+async def _prepared() -> None:
+    from hushh_mcp.one_adk import pod_agui_context
+
+    await asyncio.gather(*pod_agui_context._FIRST_REPLY_TASKS)
+
+
+async def test_opening_the_app_reads_history_before_the_first_message(tmp_path, monkeypatch):
+    from contextvars import ContextVar
+
+    from hushh_mcp.services import pod_pkm_resolver
+
+    request_secret: ContextVar[str] = ContextVar("request_secret", default="absent")
+    seen: list[str] = []
+
+    async def details(owner: str) -> None:
+        assert owner == OWNER
+        seen.append(request_secret.get())
+
+    monkeypatch.setattr(pod_pkm_resolver, "resolve_pod_pkm_store", details)
+    store = CountingStore(str(tmp_path))
+    await _core_file_history(store)
+    log = _open(store)
+    token = request_secret.set("chat key")
+    try:
+        for _ in range(3):  # the app asks for its chats more than once
+            _opened_chat(log).prepare_first_reply()
+    finally:
+        request_secret.reset(token)
+    await _prepared()
+    assert store.record_reads == 40
+    assert seen == ["absent"]  # one run, and nothing from the request came with it
+
+    store.reset()
+    assert await _opened_chat(log)._core_files.list_overrides(OWNER) == CORE_FILES
+    assert store.record_reads == 0
+
+
+async def test_a_message_sent_during_the_first_read_joins_it(tmp_path, monkeypatch):
+    from hushh_mcp.services import pod_pkm_resolver
+
+    monkeypatch.setattr(pod_pkm_resolver, "resolve_pod_pkm_store", AsyncMock())
+    store = CountingStore(str(tmp_path), delay=0.001)
+    await _core_file_history(store)
+    log = _open(store)
+    _opened_chat(log).prepare_first_reply()
+    await asyncio.sleep(0.005)
+    assert await _opened_chat(log)._core_files.list_overrides(OWNER) == CORE_FILES
+    await _prepared()
+    assert store.record_reads == 40
+
+
+async def test_a_refused_preparation_reads_nothing_and_can_run_again(tmp_path, monkeypatch):
+    from hushh_mcp.services import pod_pkm_resolver
+
+    monkeypatch.setattr(pod_pkm_resolver, "resolve_pod_pkm_store", AsyncMock())
+    store = CountingStore(str(tmp_path))
+    await _core_file_history(store)
+    log = _open(store)
+    _opened_chat(log, AsyncMock(side_effect=PermissionError)).prepare_first_reply()
+    await _prepared()
+    assert store.record_reads == 0
+
+    _opened_chat(log).prepare_first_reply()
+    await _prepared()
+    assert store.record_reads == 40
+
+
 @pytest.mark.parametrize(
     "damage", ["missing", "corrupt", "oversized", "oversized_value_error", "foreign", "bad_state"]
 )
@@ -663,6 +753,17 @@ async def _slot_history(store: CountingStore, key: str):
     if key == pod_fold_checkpoint.TASKS_KEY:
         await _long_task_history(store)
         read, expected = _task_state, {"open": False, "done": True}
+    elif key == pod_fold_checkpoint.PKM_KEY:
+        log = _open(store)
+        await _pkm(log, "travel")
+        await _unrelated(log)
+        read, expected = _pkm_state, ["travel"]
+    elif key == pod_fold_checkpoint.SCHEDULES_KEY:
+        log = _open(store)
+        await _schedule(log, "renewal")
+        await _unrelated(log)
+        await store.delete(key)
+        read, expected = _schedule_state, ["renewal"]
     else:
         log = _open(store)
         await _chat(log).prepare_turn(
@@ -675,7 +776,205 @@ async def _slot_history(store: CountingStore, key: str):
     return read, expected
 
 
-SLOTS = [pod_fold_checkpoint.TASKS_KEY, pod_fold_checkpoint.SPECIALIST_CHAT_KEY]
+async def _pkm_state(log: PodCommitLog):
+    """The owner's domain names in a freshly built index, or the rebuild's refusal."""
+    with tempfile.TemporaryDirectory() as directory:
+        path = f"{directory}/pkm.sqlite3"
+        await PodPkmStore.rebuild(log, path, owner_user_id=OWNER)
+        with closing(sqlite3.connect(path)) as index:
+            row = index.execute(
+                "SELECT available_domains FROM pkm_index WHERE user_id=?", (OWNER,)
+            ).fetchone()
+    return json.loads(row[0]) if row else []
+
+
+async def _pkm(log: PodCommitLog, domain: str, *, owner: str = OWNER) -> None:
+    await log.append(
+        "pkm_merge_summary",
+        {
+            "p_user_id": owner,
+            "p_domain": domain,
+            "p_patch": {"readable_summary": f"{domain} summary"},
+            "p_domains_list": [domain],
+        },
+    )
+
+
+SLOTS = [
+    pod_fold_checkpoint.TASKS_KEY,
+    pod_fold_checkpoint.SPECIALIST_CHAT_KEY,
+    pod_fold_checkpoint.PKM_KEY,
+    pod_fold_checkpoint.SCHEDULES_KEY,
+]
+
+
+def _schedules(log: PodCommitLog):
+    """The scheduled-task runtime as a new process would build it."""
+    from hushh_mcp.services.pod_scheduled_tasks import ScheduleAccess, ScheduledTasks
+
+    return ScheduledTasks(
+        access=ScheduleAccess(OWNER, HUSHH_ID, "epoch", AsyncMock()),
+        log=log,
+        capabilities={
+            "agent_files.organize_file.v1": SimpleNamespace(
+                max_active_seconds=180,
+                required_scopes=("pod.act", "files.manage"),
+                prepare=AsyncMock(return_value={"file_revision": 1}),
+            )
+        },
+        delivery=SimpleNamespace(require_ready=lambda: None, offer=AsyncMock()),
+        admission=SimpleNamespace(),
+        check_grant=AsyncMock(return_value=10_000_000),
+        clock=lambda: 1000,
+    )
+
+
+async def _schedule(log: PodCommitLog, title: str) -> None:
+    from hushh_mcp.services.pod_scheduled_tasks import ScheduleRequest
+
+    await _schedules(log).create(
+        ScheduleRequest(
+            request_id=f"request-{title}",
+            title=title,
+            capability="agent_files.organize_file.v1",
+            parameters={"file_id": "a" * 32},
+            first_run_at=1100,
+            timezone="America/Los_Angeles",
+            authorization_expires_at=2000,
+            confirmed=True,
+        ),
+        grant={"subject_id": "browser", "version": 1},
+    )
+
+
+async def _schedule_state(log: PodCommitLog) -> list[str]:
+    return [row["title"] for row in await _schedules(log).journal.list()]
+
+
+async def test_a_restart_lists_scheduled_tasks_from_only_the_newer_records(tmp_path):
+    store = CountingStore(str(tmp_path))
+    log = _open(store)
+    await _schedule(log, "renewal")
+    await _unrelated(log)
+    await store.delete(pod_fold_checkpoint.SCHEDULES_KEY)
+    store.reset()
+    assert await _schedule_state(_open(store)) == ["renewal"]
+    assert store.record_reads > 50  # no checkpoint yet: one full verified read
+
+    store.reset()
+    assert await _schedule_state(_open(store)) == ["renewal"]
+    assert store.record_reads == 0
+
+    await _schedule(_open(store), "review")
+    await _unrelated(_open(store), records=1)
+    store.reset()
+    assert await _schedule_state(_open(store)) == ["renewal", "review"]
+    assert store.record_reads <= 3
+    sealed = await store.get(pod_fold_checkpoint.SCHEDULES_KEY)
+    assert b"renewal" not in sealed
+    assert "conversation_fixture" not in json.dumps(log._unseal(sealed)["state"])
+
+
+async def test_a_lockdown_newer_than_the_schedule_checkpoint_still_refuses(tmp_path):
+    from hushh_mcp.services.pod_config import POD_CONFIG_RECORD_KIND
+
+    store = CountingStore(str(tmp_path))
+    log = _open(store)
+    await _schedule(log, "renewal")
+    await _schedule_state(_open(store))
+    await _schedules(_open(store)).journal.check_background()  # allowed before the change
+
+    await log.append(
+        POD_CONFIG_RECORD_KIND,
+        {"hushh_id": HUSHH_ID, "config": {"session_only_lockdown": True}},
+    )
+    for _ in range(2):
+        with pytest.raises(pod_scheduled_journal.ScheduleRefused, match="LOCKDOWN"):
+            await _schedules(_open(store)).journal.check_background()
+
+
+async def test_a_claimed_proposal_stays_claimed_after_a_restart(tmp_path, monkeypatch):
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+    store = CountingStore(str(tmp_path))
+    proposals = _schedules(_open(store)).journal.proposals
+    made = [
+        (await proposals.issue(kind="calendar", owner_id=OWNER, payload={"n": n}))["proposal_id"]
+        for n in range(2)
+    ]
+    claimed, waiting = ({"proposal_id": i, "owner_id": OWNER, "kind": "calendar"} for i in made)
+    assert await proposals.claim(**claimed) == {"n": 0}
+    await _unrelated(_open(store))
+    await store.delete(pod_fold_checkpoint.SCHEDULES_KEY)
+    await _schedule_state(_open(store))  # saves the checkpoint at the head
+
+    store.reset()
+    restarted = _schedules(_open(store)).journal.proposals
+    assert await restarted.claim(**claimed) is None
+    assert await restarted.claim(**waiting) == {"n": 1}
+    assert store.record_reads <= 1
+    assert await _schedules(_open(store)).journal.proposals.claim(**waiting) is None
+
+
+async def test_a_checkpoint_without_proposals_never_hides_them(tmp_path, monkeypatch):
+    store = CountingStore(str(tmp_path))
+    proposals = _schedules(_open(store)).journal.proposals
+    made = await proposals.issue(kind="calendar", owner_id=OWNER, payload={"n": 1})
+    await _schedule_state(_open(store))  # saved where proposals are read elsewhere
+
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+    held = await _schedules(_open(store)).journal.proposals.peek(
+        proposal_id=made["proposal_id"], owner_id=OWNER, kind="calendar"
+    )
+    assert held == {"n": 1}
+
+
+async def test_a_restart_builds_the_index_from_only_the_newer_records(tmp_path):
+    store = CountingStore(str(tmp_path))
+    log = _open(store)
+    await _pkm(log, "travel")
+    await _pkm(log, "theirs", owner="owner-b")
+    await _unrelated(log)
+    store.reset()
+    assert await _pkm_state(_open(store)) == ["travel"]
+    assert store.record_reads == 52  # no checkpoint yet: one full verified read
+
+    store.reset()
+    assert await _pkm_state(_open(store)) == ["travel"]
+    assert store.record_reads == 0
+
+    await _pkm(log, "food")
+    await _unrelated(log, records=1)
+    store.reset()
+    assert await _pkm_state(_open(store)) == ["travel", "food"]
+    assert store.record_reads == 2
+
+
+async def test_the_index_checkpoint_holds_only_this_owners_saved_operations(tmp_path):
+    store = CountingStore(str(tmp_path))
+    log = _open(store)
+    await _pkm(log, "travel")
+    await _pkm(log, "theirs", owner="owner-b")
+    await _unrelated(log)
+    await _pkm_state(_open(store))
+    sealed = await store.get(pod_fold_checkpoint.PKM_KEY)
+    assert b"travel" not in sealed
+    state = json.dumps(log._unseal(sealed)["state"])
+    assert "travel" in state and "theirs" not in state and "conversation" not in state
+
+
+async def test_a_changed_record_never_reaches_the_index_after_a_checkpoint(tmp_path):
+    store = CountingStore(str(tmp_path))
+    log = _open(store)
+    await _pkm(log, "travel")
+    await _pkm_state(_open(store))
+    await _pkm(log, "food")
+    await _unrelated(log, records=1)
+    victim = next((tmp_path / "records").glob("000000000002-*.bin"))
+    blob = bytearray(victim.read_bytes())
+    blob[-1] ^= 1
+    victim.write_bytes(bytes(blob))
+    with pytest.raises(PodLogTampered):
+        await _pkm_state(_open(store))
 
 
 @pytest.mark.parametrize("key", SLOTS)
@@ -689,8 +988,9 @@ async def test_unusable_reader_checkpoint_falls_back_to_the_log(tmp_path, monkey
     if damage == "corrupt":
         await store.put_if_generation(key, good[:-1] + bytes([good[-1] ^ 1]), generation)
     elif damage == "oversized":
-        for module in (tasks_feed_tools, pod_agent_chat_store):
+        for module in (tasks_feed_tools, pod_agent_chat_store, pod_pkm_store):
             monkeypatch.setattr(module, "_CHECKPOINT_MAX_BYTES", 16)
+        monkeypatch.setattr(pod_scheduled_journal, "MAX_CHECKPOINT_BYTES", 16)
     else:
         if damage == "foreign":
             value["hushhId"] = "another-pod"

@@ -942,7 +942,7 @@ async def test_pod_history_keeps_main_inside_limit_and_protects_unresolved_targe
     other = row("other", 3, {"hussh:is_main_chat": False, "hussh:thread_title": "  oNe "})
     sessions = AsyncMock()
     sessions.list_sessions.return_value = SimpleNamespace(sessions=[legacy, other, main])
-    owner = SimpleNamespace(owner="owner", sessions=sessions)
+    owner = SimpleNamespace(owner="owner", sessions=sessions, prepare_first_reply=lambda: None)
     result = await pod_agent_chat.conversations("owner", limit=2, owner=owner)
     assert [(item["id"], item["is_main_chat"]) for item in result["conversations"]] == [
         ("other", False),
@@ -975,6 +975,103 @@ async def test_pod_history_keeps_main_inside_limit_and_protects_unresolved_targe
     sessions.delete_owned_session.assert_awaited_once_with(
         app_name="hussh_one", user_id="owner", session_id="other"
     )
+
+
+async def test_clear_empties_only_the_one_verified_main_chat_in_place(tmp_path, monkeypatch):
+    from google.adk.events import Event
+    from google.genai import types
+
+    from hushh_mcp.one_adk import encrypted_session_service as module
+    from hushh_mcp.one_adk.conversation_identity import MAIN_CHAT
+    from hushh_mcp.one_adk.pod_adk_session_repository import (
+        PodAdkSessionProjection,
+        PodAdkSessionRepository,
+    )
+    from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
+    from tests.helpers.chat_keys import static_chat_cipher
+
+    log = PodCommitLog(LocalObjectStore(str(tmp_path)), b"x" * 32, owner_id="HA1clear")
+    projection = PodAdkSessionProjection(owner_id="owner", hushh_id="HA1clear", log=log)
+
+    def client():
+        return module.EncryptedAdkSessionService(
+            static_chat_cipher(),
+            repository=PodAdkSessionRepository(projection=projection, require_access=AsyncMock()),
+        )
+
+    def said(text):
+        return Event(
+            author="user", content=types.Content(role="user", parts=[types.Part(text=text)])
+        )
+
+    scope = {"app_name": "hussh_one", "user_id": "owner"}
+    service = client()
+    owner = SimpleNamespace(owner="owner", sessions=service, prepare_first_reply=lambda: None)
+    service.request_main_chat(user_id="owner", session_id="main")
+    main = await service.create_session(**scope, session_id="main", state={"hussh:old": "x"})
+    await service.append_event(main, said("old main message"))
+    other = await service.create_session(**scope, session_id="other")
+    await service.append_event(other, said("separate chat message"))
+    # An older in-memory turn still holds the messages that are about to be cleared.
+    stale_client = client()
+    stale = await stale_client.get_session(**scope, session_id="main")
+
+    for target, status in (("other", 409), ("missing", 404)):
+        with pytest.raises(HTTPException) as refused:
+            await pod_agent_chat.clear_main_chat(target, owner)
+        assert refused.value.status_code == status
+
+    monkeypatch.setattr(pod_agent_chat, "_ACTIVE_THREADS", {"main"})
+    with pytest.raises(HTTPException) as refused:
+        await pod_agent_chat.clear_main_chat("main", owner)
+    assert (refused.value.status_code, refused.value.detail) == (409, {"code": "POD_CHAT_BUSY"})
+    assert len((await service.get_session(**scope, session_id="main")).events) == 1
+
+    monkeypatch.setattr(pod_agent_chat, "_ACTIVE_THREADS", set())
+    result = await pod_agent_chat.clear_main_chat("main", owner)
+    assert result.pop("updated_at") > 0
+    assert result == {
+        "conversation_id": "main",
+        "cleared": True,
+        "is_main_chat": True,
+        "title": "One",
+        "message_count": 0,
+    }
+    cleared = await client().get_session(**scope, session_id="main")
+    assert cleared.events == []
+    assert cleared.state == {MAIN_CHAT: True, "hussh:thread_title": "One"}
+    assert len((await service.get_session(**scope, session_id="other")).events) == 1
+    listed = await pod_agent_chat.conversations("owner", limit=5, owner=owner)
+    assert {row["id"]: row["is_main_chat"] for row in listed["conversations"]} == {
+        "main": True,
+        "other": False,
+    }
+
+    # A late write keeps its own message and never brings the cleared ones back.
+    await stale_client.append_event(stale, said("late message"))
+    after = await client().get_session(**scope, session_id="main")
+    assert [event.content.parts[0].text for event in after.events] == ["late message"]
+
+    # Two claims to Main are ambiguous: nothing is cleared.
+    duplicate = module.Session(
+        id="second", app_name="hussh_one", user_id="owner", state={MAIN_CHAT: True}
+    )
+    await service._repository.create(
+        app="hussh_one", user="owner", session="second", **service._encode(duplicate)
+    )
+    with pytest.raises(HTTPException) as refused:
+        await pod_agent_chat.clear_main_chat("main", owner)
+    assert refused.value.detail == {"code": "CHAT_IDENTITY_PROTECTED"}
+    assert len((await client().get_session(**scope, session_id="main")).events) == 1
+
+
+def test_clear_is_reachable_through_the_agents_front_door():
+    from api.middlewares.pod_ingress import is_app_surface
+
+    base = "/api/one/pod/agent-chat/conversations/conv-1"
+    assert is_app_surface(f"{base}/clear")
+    assert not is_app_surface(f"{base}/clear/all")
+    assert not is_app_surface(f"{base}/export")
 
 
 @pytest.mark.parametrize(
