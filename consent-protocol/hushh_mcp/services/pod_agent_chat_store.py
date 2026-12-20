@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 from collections import Counter
 from collections.abc import Awaitable, Callable
@@ -31,8 +32,13 @@ _EVENT_KIND = "pod_agent_chat.message.v1"
 # Only the newest messages are held for reading; the owner's log keeps them all.
 _MAX_RECORDS = 10000
 _MAX_PER_CONVERSATION = 100  # the most any reader asks for at once
+# Without a saved starting point a read covers the owner's whole history. A question
+# waits this long for earlier context, then goes on without it.
+_CONTEXT_READ_SECONDS = 8.0
 _MAX_PAYLOAD_BYTES = 262144
 _CHECKPOINT_MAX_BYTES = 8 * 1024 * 1024
+
+logger = logging.getLogger(__name__)
 
 
 class PodAgentChatStoreError(RuntimeError):
@@ -258,6 +264,11 @@ class PodAgentChatStore:
         await self._admit(user_id)
         return self._ordered_cached_messages()
 
+    async def prepare(self) -> None:
+        """Read the history once in the background and save the starting point."""
+        async with self._lock:
+            await self._replay(self._owner_user_id)
+
     async def _append(
         self,
         *,
@@ -312,7 +323,12 @@ class PodAgentChatStore:
         conversation_id: str | None = None,
     ) -> PreparedAgentChatTurn:
         async with self._lock:
-            committed = await self._replay(user_id)
+            committed: list[tuple[int, str, AgentChatMessage]] | None = None
+            try:
+                async with asyncio.timeout(_CONTEXT_READ_SECONDS):
+                    committed = await self._replay(user_id)
+            except TimeoutError:
+                logger.warning("pod_agent_chat.context_skipped reason=slow_history")
             prev_head_seq = self._cached_head_seq
             # The hub/browser keeps its root conversation id across pod turns.
             # A specialist-local generated id is not couriered back as that root
@@ -331,7 +347,10 @@ class PodAgentChatStore:
             # verified projection directly (1x replay per turn instead of 3x).
             # If another writer interleaved (seq > prev_head_seq + 1), replay
             # incrementally from the watermark to fold those committed records.
-            if seq == prev_head_seq + 1:
+            if committed is None:
+                self._record_local_message(seq, self._agent_id, current)
+                committed = []
+            elif seq == prev_head_seq + 1:
                 self._record_local_message(seq, self._agent_id, current)
                 committed = self._ordered_cached_messages()
             else:
@@ -357,7 +376,7 @@ class PodAgentChatStore:
     ) -> AgentChatMessage:
         async with self._lock:
             await self._admit(user_id)
-            if not (self._synced and self._has_cached_conversation(conversation_id)):
+            if not self._has_cached_conversation(conversation_id):
                 records = await self._replay(user_id)
                 matching = [
                     entry
