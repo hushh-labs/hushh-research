@@ -278,6 +278,7 @@ _ACTIVITY_TOOLS = frozenset(
         "get_last_sos_summary",
         "list_my_public_location_links",
         "get_location_setup_status",
+        "get_my_location_live_summary",
         "list_information_shared_with_me",
         "list_active_grants",
         "list_my_outgoing_information_requests",
@@ -523,7 +524,17 @@ def _index_turns(events: list[Any], project_event: Callable) -> tuple:
             if event.author != "user" and response and response.name == LOCATION_CHAT_TOOL_NAME:
                 proposal = location_chat_proposal_from_result(_status_result(response.response))
                 if proposal:
-                    metadata = {**(metadata or {}), "locationChatProposal": proposal}
+                    existing_list = list((metadata or {}).get("locationChatProposals") or [])
+                    if not any(
+                        isinstance(p, dict) and p.get("id") == proposal.get("id")
+                        for p in existing_list
+                    ):
+                        existing_list.append(proposal)
+                    metadata = {
+                        **(metadata or {}),
+                        "locationChatProposal": existing_list[0],
+                        "locationChatProposals": existing_list,
+                    }
             if response and response.name in READ_TOOLS:
                 receipt = redacted_read_receipt(response.response)
                 if isinstance(receipt.get("structured"), dict):
@@ -539,7 +550,7 @@ def _index_turns(events: list[Any], project_event: Callable) -> tuple:
     # card event occurred before OR after the answer event, e.g. skip_summarization=True
     # turns where text + tool call precede the tool's function_response).
     folded_cards: dict[str, list[dict[str, Any]]] = {}
-    folded_location_proposals: dict[str, dict[str, Any]] = {}
+    folded_location_proposals: dict[str, list[dict[str, Any]]] = {}
     folded_indices: set[int] = set()
     for index, event in enumerate(events):
         text, metadata = projected[index]
@@ -550,12 +561,21 @@ def _index_turns(events: list[Any], project_event: Callable) -> tuple:
         if answer_index is None or answer_index == index:
             continue
         cards = metadata.get("structuredExperiences")
-        proposal = metadata.get("locationChatProposal")
+        proposals_in_meta = metadata.get("locationChatProposals")
+        if not isinstance(proposals_in_meta, list):
+            single_prop = metadata.get("locationChatProposal")
+            proposals_in_meta = [single_prop] if isinstance(single_prop, dict) else []
         if cards:
             folded_cards.setdefault(turn, []).extend(cards)
-        if proposal:
-            folded_location_proposals[turn] = proposal
-        if cards or proposal:
+        if proposals_in_meta:
+            bucket = folded_location_proposals.setdefault(turn, [])
+            for prop in proposals_in_meta:
+                if isinstance(prop, dict) and not any(
+                    isinstance(existing, dict) and existing.get("id") == prop.get("id")
+                    for existing in bucket
+                ):
+                    bucket.append(prop)
+        if cards or proposals_in_meta:
             folded_indices.add(index)
     return (
         projected,
@@ -652,10 +672,25 @@ def project_conversation_history(
             if activity:
                 metadata = {**(metadata or {}), "turnActivity": activity}
             if turn in held_location_proposals:
-                metadata = {
-                    "locationChatProposal": held_location_proposals.pop(turn),
-                    **(metadata or {}),
-                }
+                folded_list = held_location_proposals.pop(turn)
+                existing_props = list((metadata or {}).get("locationChatProposals") or [])
+                if not existing_props and isinstance(
+                    (metadata or {}).get("locationChatProposal"), dict
+                ):
+                    existing_props = [(metadata or {})["locationChatProposal"]]
+                combined_props = list(folded_list)
+                for prop in existing_props:
+                    if isinstance(prop, dict) and not any(
+                        isinstance(existing, dict) and existing.get("id") == prop.get("id")
+                        for existing in combined_props
+                    ):
+                        combined_props.append(prop)
+                if combined_props:
+                    metadata = {
+                        **(metadata or {}),
+                        "locationChatProposal": combined_props[0],
+                        "locationChatProposals": combined_props,
+                    }
             if is_model_text and turn in receipts and answer_index == index:
                 metadata = {**(metadata or {}), "specialist_read": receipts[turn]}
         if event.author == "user" and text in outcome_labels:
