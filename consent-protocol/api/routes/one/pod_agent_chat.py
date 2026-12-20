@@ -265,6 +265,8 @@ async def capabilities(owner: PodChatContext = Depends(context)):
             "nativeA2uiVersion": 1,
             "nativeA2uiCatalogId": ONE_A2UI_CATALOG_ID,
             "nativeFinanceVisualVersion": 2,
+            # This agent accepts `receiptContext` turns and POST agent-chat/receipt-context.
+            "nativeReceiptReadVersion": 1,
             "nativeLocationChatReview": location_enabled,
             "nativeLocationChatConversation": location_enabled,
         }
@@ -591,8 +593,15 @@ async def _native_chat(input: NativePodChatRequest, owner: PodChatContext) -> Ev
             prefetched_mirror=plaid_mirror,
             fast_unconnected=is_plaid_fast_unconnected(state),
         )
+    receipts = None
+    if input.receipt_context and not finance_only:
+        from hushh_mcp.one_adk.native_receipt_context import NativeReceiptContext
+
+        receipts = NativeReceiptContext(
+            owner.owner, input.thread_id, input.run_id, _portfolio_binding(owner)
+        )
     turn = AdmittedNativePodTurn(
-        input.thread_id, input.run_id, state, input.message, decision, portfolio, plaid
+        input.thread_id, input.run_id, state, input.message, decision, portfolio, plaid, receipts
     )
     return _stream_response(owner.stream_native(options, turn), transport=NATIVE_CHAT_TRANSPORT)
 
@@ -684,6 +693,47 @@ async def finish_native_plaid_read(
         raise HTTPException(400, detail={"code": "POD_CHAT_PLAID_RESULT_INVALID"}) from None
     if not accepted:
         raise HTTPException(409, detail={"code": "POD_CHAT_PLAID_REQUEST_EXPIRED"})
+    return Response(status_code=204)
+
+
+@router.post("/receipt-context", status_code=204)
+async def finish_native_receipt_read(
+    request: Request, owner: PodChatContext = Depends(context)
+) -> Response:
+    from json import loads
+
+    from hushh_mcp.one_adk.native_receipt_context import resolve_native_receipt
+
+    await owner.require_access()
+    raw = bytearray()
+    try:
+        async with asyncio.timeout(15):
+            async for chunk in request.stream():
+                # The closed result is at most 64 KiB; the rest is the three identifiers.
+                if len(raw) + len(chunk) > 66_560:
+                    raise HTTPException(413, detail={"code": "POD_CHAT_RECEIPT_RESULT_TOO_LARGE"})
+                raw.extend(chunk)
+    except TimeoutError:
+        raise HTTPException(408, detail={"code": "POD_CHAT_RECEIPT_REQUEST_EXPIRED"}) from None
+    try:
+        body = loads(raw)
+        if not isinstance(body, dict) or set(body) != {"threadId", "runId", "requestId", "result"}:
+            raise ValueError
+        if any(not isinstance(body[key], str) for key in ("threadId", "runId", "requestId")):
+            raise ValueError
+        await owner.require_access()
+        accepted = resolve_native_receipt(
+            owner=owner.owner,
+            thread=body["threadId"],
+            run=body["runId"],
+            request_id=body["requestId"],
+            binding=_portfolio_binding(owner),
+            result=body["result"],
+        )
+    except (ValueError, RecursionError):
+        raise HTTPException(400, detail={"code": "POD_CHAT_RECEIPT_RESULT_INVALID"}) from None
+    if not accepted:
+        raise HTTPException(409, detail={"code": "POD_CHAT_RECEIPT_REQUEST_EXPIRED"})
     return Response(status_code=204)
 
 

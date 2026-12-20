@@ -234,6 +234,8 @@ tests/test_one_email_draft_recipients.py
 tests/test_one_email_draft_readiness.py
 # Receipt functions use the native client continuation, owner binding and ephemeral history projection.
 tests/test_receipt_client_tools.py
+tests/test_native_receipt_context.py
+tests/test_private_chat_reads_receipts.py
 tests/test_receipt_continuation_replay.py
 tests/test_receipt_result_contract.py
 # Queued messages join a live turn only at a step boundary, exactly once, owner-bound.

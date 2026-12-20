@@ -5,6 +5,7 @@ import { readFileScheduleProposal, type FileScheduleProposal } from "../agent/fi
 import { readPodScheduleControl, readPodScheduleProposal, type PodScheduleReview } from "../agent/pod-schedule-proposal";
 import { FOLLOW_UP_TOOL_NAME, parseFollowUpSuggestions } from "../agent/follow-up-suggestions";
 import { readGoalChatProposal, type GoalChatProposal } from "../goals/goal-plan-proposal";
+import { RECEIPT_FUNCTIONS, type ReceiptFunction } from "../mail/receipt-analysis";
 import { applyA2uiMessage, type A2uiSurfaces } from "./surface-store";
 
 const ONE_ROOT = "one";
@@ -30,6 +31,7 @@ const NATIVE_EVENTS = new Set([
   "activity",
   "portfolio_context",
   "plaid_context",
+  "receipt_context",
   "settling",
   "review",
   "done",
@@ -77,6 +79,8 @@ export type NativeAdkTurnOutput = {
   followUps?: string[];
   portfolioContext?: { requestId: string; request: unknown; allocationValues?: true };
   plaidContext?: { requestId: string; tool: "read_plaid_mirror" | "sync_plaid_connector"; request: unknown };
+  /** Every read this turn asked for: reads asked for together can share one update. */
+  receiptContexts?: Array<{ requestId: string; tool: ReceiptFunction; request: unknown }>;
 };
 
 export function createNativeAdkTurnOutput(): NativeAdkTurnOutput {
@@ -290,6 +294,15 @@ export function consumeNativeAdkFrames(
         tool: payload.tool,
         request: payload.request,
       } };
+    } else if (event === "receipt_context" && next.sessionId &&
+        typeof payload.requestId === "string" && /^[a-f0-9]{48}$/.test(payload.requestId) &&
+        RECEIPT_FUNCTIONS.includes(payload.tool as ReceiptFunction) &&
+        (next.receiptContexts?.length ?? 0) < 4) {
+      next = { ...next, receiptContexts: [...(next.receiptContexts ?? []), {
+        requestId: payload.requestId,
+        tool: payload.tool as ReceiptFunction,
+        request: payload.request,
+      }] };
     } else if (event === "settling" && next.sessionId && next.serverMessageId &&
         payload.messageId === next.serverMessageId && Object.keys(payload).length === 1 &&
         next.settledText.trim() && !next.partialText) {

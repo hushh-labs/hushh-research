@@ -223,10 +223,12 @@ const OWNER_POD_ROUTE_PATTERNS: readonly RegExp[] = [
   new RegExp(`^agent-chat/proposals/${UUID}(/(settle|dispatch))?$`),
 ];
 const PLAID_CHAT_RESULT = "agent-chat/plaid-context";
+const RECEIPT_CHAT_RESULT = "agent-chat/receipt-context";
 const OWNER_POD_AGENT_ROUTES = new Set([
   "agent-chat",
   "agent-chat/capabilities",
   "agent-chat/portfolio-context",
+  RECEIPT_CHAT_RESULT,
   "agent-chat/feedback",
   "agent-chat/proposals",
   "agent-chat/proposals/typed",
@@ -558,7 +560,7 @@ export async function ownerPodRequest(
       !session.scopes.includes("pod.act") || !session.scopes.includes("pkm.read"))) {
       throw new Error("POD_CHAT_REQUEST_INVALID");
     }
-    if (route === PLAID_CHAT_RESULT) {
+    if (route === PLAID_CHAT_RESULT || route === RECEIPT_CHAT_RESULT) {
       if (!expectedHushhId || path !== route || method !== "POST" ||
           session.role !== "app" || !session.scopes.includes("pkm.read")) {
         throw new Error("POD_CHAT_REQUEST_INVALID");
