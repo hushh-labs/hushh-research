@@ -22,6 +22,7 @@ import httpx
 from opentelemetry.instrumentation.utils import suppress_instrumentation
 
 from hushh_mcp.services import pod_connector_credentials as credentials
+from hushh_mcp.services import pod_fold_checkpoint
 from hushh_mcp.services import pod_gmail_history as history
 from hushh_mcp.services import pod_gmail_work as work_queue
 from hushh_mcp.services.pod_connector_tokens import ConnectorTokenError, google_token_source
@@ -35,6 +36,7 @@ logger = logging.getLogger(__name__)
 
 WATCH_KIND = "pod_gmail_watch_v1"
 RENEW_WATCH = "renew-watch"
+_CHECKPOINT_MAX_BYTES = 4 * 1024 * 1024
 _BASE = "https://gmail.googleapis.com/gmail/v1/users/me"
 Listener = Callable[[list[str]], Awaitable[None]]
 _LISTENERS: list[Listener] = []
@@ -48,6 +50,19 @@ def on_new_mail(listener: Listener) -> None:
     """
     if listener not in _LISTENERS:
         _LISTENERS.append(listener)
+
+
+def _decode_points(state: Any, hushh_id: str) -> dict[str, dict[str, Any]]:
+    if not isinstance(state, dict):
+        raise ValueError("state")
+    for slot, point in state.items():
+        if (
+            not isinstance(point, dict)
+            or point.get("hushh_id") != hushh_id
+            or str(point.get("accountId") or "") != slot
+        ):
+            raise ValueError("state")
+    return state
 
 
 def mail_topic() -> str:
@@ -151,9 +166,21 @@ class PodGmailDoorbell:
         log = self._log()
         if log is None:
             raise GmailDoorbellUnavailable("NO_STORE")
-        if self._projection_log is not log:
-            self._cursor, self._point, self._points, self._projection_log = None, None, {}, log
         hushh_id = (os.environ.get("HUSSH_ID") or "").strip()
+        cursor, points, checkpoint = self._cursor, self._points, None
+        if self._projection_log is not log:
+            # Each call opens its own log, so in production this is every call. Start
+            # from the sealed slot, never from the whole history (UAT: 328 s a call).
+            checkpoint = pod_fold_checkpoint.FoldCheckpoint(
+                log,
+                key=pod_fold_checkpoint.GMAIL_WATCH_KEY,
+                owner=getattr(log, "_owner_id", "") or "",
+                hushh_id=hushh_id,
+                max_bytes=_CHECKPOINT_MAX_BYTES,
+                decode=lambda state, _cursor: _decode_points(state, hushh_id),
+            )
+            cursor, saved = await checkpoint.start()
+            points = saved or {}
         latest_by_slot: dict[str, dict[str, Any]] = {}
 
         def visit(record: dict[str, Any]) -> None:
@@ -163,18 +190,18 @@ class PodGmailDoorbell:
                 if slot not in latest_by_slot:
                     latest_by_slot[slot] = dict(payload)
 
-        # One streaming cold replay, then only new verified records per invocation.
-        cursor = await log.fold_since(self._cursor, visit)
-        if latest_by_slot:
-            self._points.update(latest_by_slot)
-            if "" in latest_by_slot:
-                self._point = latest_by_slot[""]
-        self._cursor = cursor
+        # Only new verified records per invocation. State changes after the fold verifies.
+        cursor = await log.fold_since(cursor, visit)
+        points = {**points, **latest_by_slot}
+        if checkpoint is not None:
+            await checkpoint.save_if_due(cursor, lambda: points)
+        self._cursor, self._points, self._projection_log = cursor, points, log
+        self._point = points.get("")
         if account_id:
-            if account_id in self._points:
-                return dict(self._points[account_id])
+            if account_id in points:
+                return dict(points[account_id])
             held = credentials.active_mail_account(account_id)
-            default_point = self._points.get("")
+            default_point = points.get("")
             if (
                 held is not None
                 and default_point is not None
@@ -182,7 +209,7 @@ class PodGmailDoorbell:
             ):
                 return dict(default_point)
             return None
-        return dict(self._point) if self._point else None
+        return dict(points[""]) if points.get("") else None
 
     async def _store(
         self,
