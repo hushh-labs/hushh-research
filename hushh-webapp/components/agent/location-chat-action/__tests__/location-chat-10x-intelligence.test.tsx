@@ -370,7 +370,7 @@ describe("Location Chat 10x Intelligence, Checkout & Dual-Mode Regression Suite"
     // In conversational mode, publishes text cleanly once via onConversationText with ZERO duplicate card below.
     await waitFor(() =>
       expect(transcript).toHaveBeenCalledWith(
-        "You’re not actively sharing your location or any public links right now.",
+        "You’re not actively sharing your location, any Save My Soul alerts, or any public links right now.",
       ),
     );
     expect(screen.queryByRole("button", { name: "Stop all shares" })).toBeNull();
@@ -395,7 +395,7 @@ describe("Location Chat 10x Intelligence, Checkout & Dual-Mode Regression Suite"
       />,
     );
     expect(
-      await screen.findByText(/You’re not actively sharing your location or any public links right now/i),
+      await screen.findByText(/You’re not actively sharing your location, any Save My Soul alerts, or any public links right now/i),
     ).toBeVisible();
     expect(screen.queryByRole("button", { name: "Stop all shares" })).toBeNull();
   });

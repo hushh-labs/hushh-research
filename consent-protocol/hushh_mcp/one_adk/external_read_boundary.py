@@ -223,6 +223,7 @@ _SAFE_ACTION_READ_TOOL_NAMES = frozenset(
         "get_last_sos_summary",
         "list_my_public_location_links",
         "get_location_setup_status",
+        "get_my_location_live_summary",
         "list_my_location_shares",
         "list_location_shared_with_me",
         "list_pending_location_requests",
