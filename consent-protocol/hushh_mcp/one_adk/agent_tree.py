@@ -3082,6 +3082,7 @@ def build_one_text_agent(
         scope_live_tools_before_model,
         scope_tools_on_use_before_model,
     )
+    from hushh_mcp.one_adk.unfinished_turn import close_unfinished_turns_before_model
     from hushh_mcp.one_adk.wiki_recall_tools import wiki_after_model, wiki_before_model
 
     track_current_consent, finance_before_model, finance_after_model = finance_model_callbacks(
@@ -3141,6 +3142,7 @@ def build_one_text_agent(
             deduplicate_llm_request_tools,
             compact_horizon_before_model,
             heal_unanswered_function_calls_before_model,
+            close_unfinished_turns_before_model,
             timed_one_before_model,
             inject_dynamic_turn_context_before_model,
             club_queued_input,
