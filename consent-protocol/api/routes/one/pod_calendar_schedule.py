@@ -26,6 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, 
 from api.routes.one._connector_guards import require_one_calendar_enabled
 from api.routes.one.pod_todo_sources import _HEADERS, _admit, _calendar_event, _door, _key, _refuse
 from api.utils.private_no_store import PrivateNoStoreRoute
+from hushh_mcp.services.pod_connector_credentials import read_login
 
 router = APIRouter(
     prefix="/api/one/pod",
@@ -213,7 +214,7 @@ async def run_schedule_today(day: ScheduleDay, **door: Any) -> dict[str, Any]:
     owner = await _admit(door)
     calendar, schedule = _schedule(day.account_id)
     try:
-        held = calendar.connections.require_current()
+        held = await read_login(calendar.connections.require_current)
         result = await schedule.today(
             user_id=owner,
             date=day.date,
@@ -221,7 +222,7 @@ async def run_schedule_today(day: ScheduleDay, **door: Any) -> dict[str, Any]:
             **({"through": day.through} if day.through else {}),
         )
         await _admit(door)
-        calendar.connections.require_current()
+        await read_login(calendar.connections.require_current)
         events = result.get("events")
         if not isinstance(events, list):
             raise _refuse(502, "CALENDAR_INVALID_RESPONSE")
@@ -246,7 +247,7 @@ async def run_free_time(window: FreeTime, **door: Any) -> dict[str, Any]:
     owner = await _admit(door)
     calendar, schedule = _schedule(window.account_id)
     try:
-        calendar.connections.require_current()
+        await read_login(calendar.connections.require_current)
         result = await schedule.free_windows(
             user_id=owner,
             date=window.date,
@@ -260,7 +261,7 @@ async def run_free_time(window: FreeTime, **door: Any) -> dict[str, Any]:
             ),
         )
         await _admit(door)
-        calendar.connections.require_current()
+        await read_login(calendar.connections.require_current)
         windows = result.get("windows")
         if not isinstance(windows, list):
             raise _refuse(502, "CALENDAR_INVALID_RESPONSE")
@@ -293,10 +294,10 @@ async def run_schedule_event(ref: ScheduleEvent, **door: Any) -> dict[str, Any]:
     owner = await _admit(door)
     calendar, schedule = _schedule(ref.account_id)
     try:
-        held = calendar.connections.require_current()
+        held = await read_login(calendar.connections.require_current)
         result = await schedule.today(user_id=owner, date=ref.date, time_zone=ref.time_zone)
         await _admit(door)
-        calendar.connections.require_current()
+        await read_login(calendar.connections.require_current)
         events = result.get("events")
         if not isinstance(events, list):
             raise _refuse(502, "CALENDAR_INVALID_RESPONSE")
