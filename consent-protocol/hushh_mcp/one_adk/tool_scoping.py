@@ -332,6 +332,20 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
             }
         ),
     ),
+    "personal_ledger": (
+        "Bills, savings ledger, and repeat orders: savings totals, recurring bill rules, payment prep, and order preferences",
+        frozenset(
+            {
+                "record_savings_entry",
+                "get_savings_ledger",
+                "upsert_bill_rule",
+                "list_bill_rules",
+                "record_order_preference",
+                "lookup_order_preferences",
+                "prepare_bill_payment",
+            }
+        ),
+    ),
     "messages": (
         "Messages: read and send messages to connections and circles",
         frozenset(
@@ -475,6 +489,7 @@ CONNECTOR_PROVIDER_FAMILIES: dict[str, str] = {
 # Write families join only by use or ``load_tools``.
 SKILL_TOOL_FAMILIES: dict[str, tuple[str, ...]] = {
     "app-control": ("tasks", "settings"),
+    "bills-savings-and-orders": ("personal_ledger", "receipts"),
     "browser-and-blind-broker": ("computer",),
     "calendar-scheduling": ("calendar_read",),
     "chat-management": ("chats", "messages"),
