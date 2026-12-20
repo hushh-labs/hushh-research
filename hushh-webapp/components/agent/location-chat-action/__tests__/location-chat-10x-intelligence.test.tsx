@@ -61,7 +61,10 @@ vi.mock("@/lib/one-location/service", () => ({
   OneLocationService: {
     getState: vi.fn(),
     listCircles: vi.fn(),
+    listRecipients: vi.fn(),
     listRecipientsPage: vi.fn(),
+    addSmsContact: vi.fn(),
+    removeSmsContact: vi.fn(),
     getNearbyPresence: vi.fn(),
     checkoutNearby: vi.fn(),
     nearbyPlaces: vi.fn(),
@@ -945,5 +948,57 @@ describe("Location Chat 10x Intelligence, Checkout & Dual-Mode Regression Suite"
       ),
     );
     expect(stopTranscript.mock.lastCall?.[1]).not.toMatch(/reply yes/i);
+  });
+
+  it("sms_contacts confirmation aligns copy 1-to-1 with clickable Add contact button", async () => {
+    const neelesh = {
+      userId: "u-neelesh",
+      displayName: "Neelesh Meena",
+      canReceiveLocation: true,
+      keyId: "k-nm",
+      publicKeyJwk: { kty: "EC" },
+    };
+    vi.mocked(OneLocationService.listRecipients).mockResolvedValueOnce([neelesh] as never);
+    vi.mocked(OneLocationService.listCircles).mockResolvedValueOnce([] as never);
+    vi.mocked(loadChatSosReview).mockResolvedValueOnce({
+      ownerId,
+      generation: 0,
+      contactUserIds: [],
+      activeGrants: [],
+      incident: null,
+      recipients: [neelesh],
+    } as never);
+
+    let replyHandler: LocationConversationReply | null = null;
+    const contactTranscript = vi.fn();
+    render(
+      <LocationChatSafety
+        action="sms_contacts"
+        ownerId={ownerId}
+        token="tok-1"
+        allowReview
+        onConversationReply={(handler) => {
+          replyHandler = handler;
+        }}
+        onConversationText={(text) => contactTranscript("sms-contact", text)}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(contactTranscript.mock.lastCall?.[1]).toContain("You have no named emergency contacts."),
+    );
+
+    const displayedQuestion = String(contactTranscript.mock.lastCall?.[1] ?? "");
+    await act(async () => {
+      expect(replyHandler?.("add Neelesh Meena", displayedQuestion)).toBe(true);
+    });
+
+    expect(await screen.findByRole("button", { name: "Add contact" })).toBeVisible();
+    await waitFor(() =>
+      expect(contactTranscript.mock.lastCall?.[1]).toContain(
+        "Add Neelesh Meena to your emergency contacts? Tap Add contact to confirm, or Cancel.",
+      ),
+    );
+    expect(contactTranscript.mock.lastCall?.[1]).not.toMatch(/reply yes/i);
   });
 });

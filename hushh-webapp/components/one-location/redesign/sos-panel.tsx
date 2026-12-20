@@ -452,8 +452,8 @@ export function SosPanel({
             <div className="min-w-0 flex-1 space-y-0.5">
               <RowDescription data-testid="sos-recipient-summary" className="text-[color:var(--app-label)]">
                 {formattedRecipientNames
-                  ? `${formattedRecipientNames} will get a text message with your message.`
-                  : `${recipientCountLabel} will get a text message with your message.`}
+                  ? `${formattedRecipientNames} will get a Save My Soul (SMS) alert with your message.`
+                  : `${recipientCountLabel} will get a Save My Soul (SMS) alert with your message.`}
               </RowDescription>
               {!locationBlocked ? (
                 <HelperText as="p" className="text-[color:var(--sos-label)]">
