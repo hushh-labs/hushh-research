@@ -65,6 +65,16 @@ _SAFE_DATA_MODEL_SCALARS = frozenset(
         "origin",
         "phase",
         "requestId",
+        "overallScore",
+        "riskProfile",
+        "currency",
+        "observationDate",
+        "decision",
+        "conviction",
+        "companyName",
+        "priceLabel",
+        "changeLabel",
+        "asOfLabel",
     }
 )
 _SAFE_NESTED_PLACEHOLDER_PARENTS = frozenset({"portfolio", "plaid", "market", "stock"})
@@ -77,6 +87,10 @@ _PARTH_FINANCE_CATALOG_COMPONENTS = frozenset(
         "FinancePortfolioPicker",
         "FinancePlaidConnection",
         "FinanceShareProposal",
+        "PortfolioOptimizerSurface",
+        "FinanceStockDecision",
+        "PlaidCashFlow",
+        "ConnectorStatus",
     }
 )
 _VISUAL_UPDATE_OPS = ("updateComponents", "updateDataModel", "deleteSurface")
@@ -530,7 +544,7 @@ def _scrub_surface_for_encrypted_history(message: Any) -> dict[str, Any] | None:
                 # Re-emit only deterministic non-private loading placeholders for @path bindings.
                 if key == "portfolio":
                     clean_data_model["portfolio"] = {
-                        "asOfLabel": "Hydrated locally from your unlocked vault",
+                        "asOfLabel": "Loaded from your vault",
                         "totalValue": "Loading...",
                         "totalDelta": "Encrypted vault",
                         "investedValue": "--",
@@ -547,12 +561,12 @@ def _scrub_surface_for_encrypted_history(message: Any) -> dict[str, Any] | None:
                             {"label": "Current", "value": 100},
                         ],
                         "sourceLabel": "Private vault record",
-                        "coverageLabel": "Zero-knowledge client hydration",
+                        "coverageLabel": "Private to your device",
                         "savedCountLabel": "Checked locally in your unlocked vault",
                     }
                 elif key == "plaid":
                     clean_data_model["plaid"] = {
-                        "statusSubtitle": "Hydrated locally from your unlocked vault",
+                        "statusSubtitle": "Loaded from your vault",
                         "availableCash": "Loading...",
                         "inflows30d": "--",
                         "outflows30d": "--",

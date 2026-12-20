@@ -19,6 +19,7 @@ import { createAgentStreamLiveness } from "./agent-chat-liveness";
 import { AGENT_RESPONSE_REFUSAL_MESSAGE } from "./agent-event-boundary";
 import { publicAgentOutput } from "./agent-output-privacy";
 import { ApiService, type ApiFetchOptions } from "@/lib/services/api-service";
+import { combineAbortSignals } from "@/lib/utils/abort-signal";
 import { captureProductAttempt, type ProductAttempt } from "@/lib/observability/product-activity-client";
 import { assertNoUnguardedSecrets } from "@/lib/pkm/secret-span-guard";
 import { serverNow } from "@/lib/agent/server-clock";
@@ -2604,8 +2605,11 @@ async function streamAgentChatAttempt(input: {
     // Capability discovery is read-only and happens before the stream watchdog.
     // A timed-out read is not evidence that a legacy turn can be sent safely.
     const deadline = new AbortController();
-    const admissionSignal = input.signal ? AbortSignal.any([input.signal, deadline.signal]) : deadline.signal;
-    const admissionTimer = setTimeout(() => deadline.abort(), 30_000);
+    const { signal: admissionSignal, cleanup: cleanupAdmissionSignal } = combineAbortSignals([
+      input.signal,
+      deadline.signal,
+    ]);
+    const admissionTimer = setTimeout(() => deadline.abort(), 125_000);
     let admitted: boolean;
     let agentSupportsSingleMemory = false;
     let agentSupportsPendingEmailDraft = false;
@@ -2630,6 +2634,7 @@ async function streamAgentChatAttempt(input: {
       admitted = false;
     } finally {
       clearTimeout(admissionTimer);
+      cleanupAdmissionSignal();
     }
     // This transport refuses unknown fields, so an older agent is not sent the flag.
     const sendSingleMemory = admitted && agentSupportsSingleMemory && await singleMemoryOwner;
@@ -4875,6 +4880,10 @@ export async function getAgentChatHistory(input: {
         kind?: string;
         display?: string;
         locationChatProposal?: unknown;
+        locationConversationText?: boolean;
+        locationReplyFor?: string;
+        queuedInput?: "joined";
+        hiddenContinuation?: boolean;
         compactActivityReceipts?: unknown;
         structuredExperience?: {
           activityType?: string;
@@ -4956,6 +4965,14 @@ export async function getAgentChatHistory(input: {
               kind: message.metadata.kind,
               display: message.metadata.display,
               ...(locationChatProposal ? { locationChatProposal } : {}),
+              ...(message.metadata.locationConversationText === true
+                ? { locationConversationText: true } : {}),
+              ...(typeof message.metadata.locationReplyFor === "string" && message.metadata.locationReplyFor
+                ? { locationReplyFor: message.metadata.locationReplyFor } : {}),
+              ...(message.metadata.queuedInput === "joined"
+                ? { queuedInput: "joined" as const } : {}),
+              ...(message.metadata.hiddenContinuation === true
+                ? { hiddenContinuation: true } : {}),
               structuredExperience: message.metadata.structuredExperience,
               structuredExperienceId: message.metadata.structuredExperienceId,
               structuredExperiences: message.metadata.structuredExperiences,

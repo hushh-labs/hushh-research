@@ -33,19 +33,46 @@ def _has_tool_result(content: Any) -> bool:
     )
 
 
+_SKIP_SUMMARIZATION_COMPLETED_TOOLS = frozenset(
+    {"propose_location_action", "suggest_follow_ups", "react_to_message"}
+)
+
+
+def _is_completed_skip_summarization_event(event: Any) -> bool:
+    actions = getattr(event, "actions", None)
+    if getattr(actions, "skip_summarization", False):
+        return True
+    content = getattr(event, "content", None)
+    for part in getattr(content, "parts", None) or []:
+        response = getattr(part, "function_response", None)
+        if (
+            response is not None
+            and getattr(response, "name", None) in _SKIP_SUMMARIZATION_COMPLETED_TOOLS
+        ):
+            return True
+    return False
+
+
 def _messages_after_unfinished_turns(events: list[Any]) -> set[str]:
     """Return the owner messages that follow a turn with no saved answer.
 
     Messages queued into one running turn share its invocation, so they are never
-    treated as a new turn.
+    treated as a new turn. Completed ``skip_summarization`` turns (such as an
+    inline Location proposal card) intentionally omit a trailing text event and
+    must never be flagged as aborted/unfinished turns.
     """
     found: set[str] = set()
     current: str | None = None
     answered = True
     for event in events:
+        if getattr(event, "partial", None):
+            continue
+        if _is_completed_skip_summarization_event(event):
+            answered = True
+            continue
         content = getattr(event, "content", None)
         texts = _texts(content)
-        if not texts or getattr(event, "partial", None):
+        if not texts:
             continue
         if getattr(event, "author", None) != "user":
             answered = True

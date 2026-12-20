@@ -500,6 +500,16 @@ def _safe_turn_activity(events: list[Any]) -> dict[str, Any] | None:
     }
 
 
+def _is_model_text_event(event: Any) -> bool:
+    author = getattr(event, "author", None)
+    if author == "one":
+        return True
+    if author == "user":
+        return False
+    content = getattr(event, "content", None)
+    return getattr(content, "role", None) == "model"
+
+
 def _index_turns(events: list[Any], project_event: Callable) -> tuple:
     receipts: dict[str, dict[str, Any]] = {}
     last_answer: dict[str, int] = {}
@@ -521,11 +531,42 @@ def _index_turns(events: list[Any], project_event: Callable) -> tuple:
         projected.append((text, metadata))
         if event.invocation_id:
             turn_events.setdefault(event.invocation_id, []).append(event)
-            if event.author == "one" and text:
+            if _is_model_text_event(event) and text:
                 last_answer[event.invocation_id] = index
             if metadata and not text:
                 last_card[event.invocation_id] = index
-    return projected, turn_events, last_answer, last_card, receipts
+    # Pre-collect card-only events for turns that also have an answer (whether the
+    # card event occurred before OR after the answer event, e.g. skip_summarization=True
+    # turns where text + tool call precede the tool's function_response).
+    folded_cards: dict[str, list[dict[str, Any]]] = {}
+    folded_location_proposals: dict[str, dict[str, Any]] = {}
+    folded_indices: set[int] = set()
+    for index, event in enumerate(events):
+        text, metadata = projected[index]
+        turn = event.invocation_id
+        if not turn or not metadata or text or event.author == "user":
+            continue
+        answer_index = last_answer.get(turn)
+        if answer_index is None or answer_index == index:
+            continue
+        cards = metadata.get("structuredExperiences")
+        proposal = metadata.get("locationChatProposal")
+        if cards:
+            folded_cards.setdefault(turn, []).extend(cards)
+        if proposal:
+            folded_location_proposals[turn] = proposal
+        if cards or proposal:
+            folded_indices.add(index)
+    return (
+        projected,
+        turn_events,
+        last_answer,
+        last_card,
+        receipts,
+        folded_cards,
+        folded_location_proposals,
+        folded_indices,
+    )
 
 
 def project_conversation_history(
@@ -549,16 +590,25 @@ def project_conversation_history(
         outcome_labels.add(FEED_ATTENTION_LABEL)
     by_invocation = consent_by_invocation or {}
     ended = consent_ended or {}
-    projected, turn_events, last_answer, last_card, receipts = _index_turns(events, project_event)
+    (
+        projected,
+        turn_events,
+        last_answer,
+        last_card,
+        receipts,
+        held_cards,
+        held_location_proposals,
+        folded_indices,
+    ) = _index_turns(events, project_event)
     browser_receipts, browser_anchors = restored_browser_activity(
         events, browser_activity_snapshots
     )
     # A turn's cards and Activity belong with its answer, as they were shown
-    # live. Card-only tool events fold into the answer; a turn without an
-    # answer keeps its last card message as the anchor.
-    held_cards: dict[str, list[dict[str, Any]]] = {}
-    held_location_proposals: dict[str, dict[str, Any]] = {}
+    # live. Card-only tool events fold into the answer (whether before or after
+    # it); a turn without an answer keeps its last card message as the anchor.
     for index, event in enumerate(events):
+        if index in folded_indices:
+            continue
         text, metadata = projected[index]
         turn = event.invocation_id
         browser_anchor = last_answer.get(turn, last_card.get(turn, browser_anchors.get(turn)))
@@ -569,20 +619,14 @@ def project_conversation_history(
             metadata = {**(metadata or {}), "attachments": attachments}
         if event.author == "user" and turn and turn in hidden_turns:
             continue
-        if (event.author not in {"user", "one"} and not metadata) or (not text and not metadata):
+        is_model_text = _is_model_text_event(event)
+        if (event.author != "user" and not is_model_text and not metadata) or (
+            not text and not metadata
+        ):
             continue
-        if event.author not in {"user", "one"}:
+        if event.author != "user" and not is_model_text:
             text = ""  # Tool events restore only allowlisted safe descriptors.
         answer_index = last_answer.get(turn) if turn else None
-        if metadata and not text and answer_index is not None and answer_index > index:
-            cards = metadata.get("structuredExperiences")
-            proposal = metadata.get("locationChatProposal")
-            if cards:
-                held_cards.setdefault(turn, []).extend(cards)
-            if proposal:
-                held_location_proposals[turn] = proposal
-            if cards or proposal:
-                continue
         is_anchor = (
             bool(turn)
             and event.author != "user"
@@ -612,7 +656,7 @@ def project_conversation_history(
                     "locationChatProposal": held_location_proposals.pop(turn),
                     **(metadata or {}),
                 }
-            if event.author == "one" and turn in receipts and answer_index == index:
+            if is_model_text and turn in receipts and answer_index == index:
                 metadata = {**(metadata or {}), "specialist_read": receipts[turn]}
         if event.author == "user" and text in outcome_labels:
             metadata = {**(metadata or {}), "kind": "selection", "display": text}

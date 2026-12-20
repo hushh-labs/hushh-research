@@ -38,7 +38,11 @@ import React, {
 } from "react";
 import { useAuth } from "@/lib/firebase/auth-context";
 import { clearAgentPkmContext } from "@/lib/agent/agent-pkm-memory";
-import { clearActiveAgentTurnSession } from "@/lib/agent/active-agent-turn-session";
+import {
+  beginVaultTokenRenewalForActiveTurn,
+  clearActiveAgentTurnSession,
+  renewActiveAgentTurnSession,
+} from "@/lib/agent/active-agent-turn-session";
 import { clearCoreAgentMarkdownCache } from "@/lib/pkm/agent-core-markdown-files";
 import { clearFilesCache } from "@/lib/files/files-cache";
 import { useOneConversationSession } from "@/lib/agent/one-conversation-session";
@@ -491,8 +495,19 @@ export function VaultProvider({ children }: VaultProviderProps) {
         }
         // A response for the replaced credential must not invalidate its
         // successor. Identical-token reuse keeps revocation responses current.
+        // Routine background token renewal for the same unlocked owner must
+        // carry active chat turns forward rather than aborting them mid-stream.
         const priorVaultEpoch = snapshotVaultSessionEpoch();
-        if (issued.token !== priorToken) advanceVaultSessionEpoch();
+        const endTurnRenewal =
+          issued.token !== priorToken
+            ? beginVaultTokenRenewalForActiveTurn(ownerId, priorVaultEpoch)
+            : null;
+        try {
+          if (issued.token !== priorToken) advanceVaultSessionEpoch();
+          renewActiveAgentTurnSession({ userId: ownerId, previousEpoch: priorVaultEpoch });
+        } finally {
+          endTurnRenewal?.();
+        }
         storedVaultOwnerTokenRef.current = issued.token;
         tokenExpiresAtRef.current = issued.expiresAt;
         renewLiveActivitySession({ userId: ownerId, previousEpoch: priorVaultEpoch, vaultKey: key });

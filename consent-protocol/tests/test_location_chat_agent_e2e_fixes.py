@@ -444,7 +444,8 @@ def test_sms_chat_instructions_prioritize_add_before_alert_and_ban_save_my_soul(
     assert compound["smsContactOp"] == "add"
     assert compound["checkInMessage"] == "I am not safe"
 
-    assert "never SOS and never Save My Soul" in LOCATION_CHAT_TYPED_INSTRUCTION
+    assert "SMS (Save My Soul)" in LOCATION_CHAT_TYPED_INSTRUCTION
+    assert "never SOS" in LOCATION_CHAT_TYPED_INSTRUCTION
     assert "FIRST propose sms_contacts(sms_contact_op='add'" in LOCATION_CHAT_TYPED_INSTRUCTION
     assert "FIRST propose sms_contacts(sms_contact_op='add'" in LOCATION_CHAT_INSTRUCTION
     assert "cannot see the review card" in LOCATION_CHAT_TYPED_INSTRUCTION

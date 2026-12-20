@@ -3183,7 +3183,7 @@ def build_one_text_agent(
             genai_types.GenerateContentConfig(thinking_config=chat_thinking)
             if (
                 chat_thinking := _one_chat_thinking_config(
-                    model, include_summaries=include_thought_summaries
+                    root_model, include_summaries=include_thought_summaries
                 )
             )
             is not None
