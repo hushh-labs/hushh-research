@@ -1067,18 +1067,23 @@ export function LocationChatE2eActions({
           setBusy(true);
           setError(undefined);
           try {
+            const shouldStopSos = activeSmsCountOnStopAll > 0;
             const result = await OneLocationService.revokeAllOwnerGrants({
               vaultOwnerToken: token,
-              includeSos: true,
+              includeSos: shouldStopSos,
               includePublicLinks: true,
             });
-            clearSosIncident();
+            if (shouldStopSos) {
+              clearSosIncident();
+            }
             announce();
             const total = result.revokedCount + result.revokedLinkIds.length;
             const msg =
               total === 0
                 ? "No active location shares, Save My Soul alerts, or public links were running."
-                : `Stopped ${result.revokedCount} active ${result.revokedCount === 1 ? "share" : "shares"}${result.revokedLinkIds.length ? ` and ${result.revokedLinkIds.length} public ${result.revokedLinkIds.length === 1 ? "link" : "links"}` : ""}. Nothing is sharing your location now.`;
+                : shouldStopSos
+                  ? `Stopped ${result.revokedCount} active ${result.revokedCount === 1 ? "share" : "shares"} (including Save My Soul)${result.revokedLinkIds.length ? ` and ${result.revokedLinkIds.length} public ${result.revokedLinkIds.length === 1 ? "link" : "links"}` : ""}. Nothing is sharing your location now.`
+                  : `Stopped ${result.revokedCount} live ${result.revokedCount === 1 ? "share" : "shares"}${result.revokedLinkIds.length ? ` and ${result.revokedLinkIds.length} public ${result.revokedLinkIds.length === 1 ? "link" : "links"}` : ""}. Nothing is sharing your location now.`;
             setStatus(msg);
             setSettled(true);
             onConversationText?.(msg);
