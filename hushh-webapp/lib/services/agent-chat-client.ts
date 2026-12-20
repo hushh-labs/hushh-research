@@ -2654,6 +2654,7 @@ async function streamAgentChatAttempt(input: {
     let admitted: boolean;
     let agentSupportsSingleMemory = false;
     let agentSupportsPendingEmailDraft = false;
+    let agentReadsReceipts = false;
     try {
       admitted = await admitsNativeCloudChat(headers, turnSessionCurrent, admissionSignal,
         !nativeResume && input.locationChatReview, !nativeResume && Boolean(input.locationChatReview && input.locationChatConversation),
@@ -2661,6 +2662,7 @@ async function streamAgentChatAttempt(input: {
         (capabilities) => {
           agentSupportsSingleMemory = capabilities.singleMemory;
           agentSupportsPendingEmailDraft = capabilities.pendingEmailDraft;
+          agentReadsReceipts = capabilities.receiptReads;
         },
       );
       admissionSignal.throwIfAborted();
@@ -2704,6 +2706,8 @@ async function streamAgentChatAttempt(input: {
       const plaid = !recovered && input.vaultKey && input.vaultOwnerToken
         ? { userId: input.userId, vaultKey: input.vaultKey, vaultOwnerToken: input.vaultOwnerToken, runId }
         : undefined;
+      // An older agent refuses the field, so it is sent only to one that reads receipts.
+      const receipts = agentReadsReceipts && !visualMode ? plaid : undefined;
       const wireMediaAttachments = input.mediaAttachments?.length
         ? stripAttachmentPreviewUrls(input.mediaAttachments)
         : [];
@@ -2728,6 +2732,7 @@ async function streamAgentChatAttempt(input: {
         ...(visualMode ? { visualMode } : {}),
         ...(portfolio ? { portfolioContext: true } : {}),
         ...(plaid ? { plaidContext: true } : {}),
+        ...(receipts ? { receiptContext: true } : {}),
         threadId,
         runId,
         ...(recovered ? { decision: { interruptId: recovered.interruptId, confirmed: Boolean(approval) } }
@@ -2783,7 +2788,7 @@ async function streamAgentChatAttempt(input: {
         const output = await streamNativeCloudChat({
           markTiming,
           request: { method: "POST", headers, body, signal: transportAbort.signal },
-          conversationId: threadId, ownerId: input.userId, isCurrent: current, portfolio, plaid,
+          conversationId: threadId, ownerId: input.userId, isCurrent: current, portfolio, plaid, receipts,
           handlers: {
             ...handlers,
             onStart(start) {

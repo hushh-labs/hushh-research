@@ -1173,6 +1173,9 @@ async def run_stock_debate(
             return dict(peer_quotes)
         return {}
 
+    # Optional test seam for scripted ADK specialist sub-agents in offline unit suites.
+    override_agents = getter("temp:kai_committee_subagents") if callable(getter) else None
+
     dossier = await prepare_ticker_dossier(
         symbol,
         peers=list(peer_quotes.keys()),
@@ -1181,15 +1184,13 @@ async def run_stock_debate(
         news_fetcher=_news_fetcher,
         screening_fetcher=_screening_fetcher,
         peers_fetcher=_peers_fetcher,
-        use_dossier_cache=False,
+        use_dossier_cache=not bool(override_agents),
     )
 
     artifact_service = _resolve_artifact_service(tool_context, owner_id=user_id)
     session_id = _resolve_session_id(tool_context, owner_id=user_id)
     committee_model = resolve_committee_adk_model(tool_context=tool_context)
 
-    # Optional test seam for scripted ADK specialist sub-agents in offline unit suites.
-    override_agents = getter("temp:kai_committee_subagents") if callable(getter) else None
     stage1_override = override_agents.get("stage1") if isinstance(override_agents, dict) else None
     round2_override = override_agents.get("round2") if isinstance(override_agents, dict) else None
     synth_override = override_agents.get("synthesis") if isinstance(override_agents, dict) else None

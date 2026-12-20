@@ -753,7 +753,9 @@ def _receipt_handback_tool(tool: Any, context: Any) -> bool:
     # the host clock a relative period needs without a declared zone. The proxies
     # work over the device's receipt copy built from Gmail, but their values return
     # only in a later turn, after a closed-schema check, where every tool is refused
-    # (receipt_result_turn_is_read_only) and tool calling is NONE. The clock writes
+    # (receipt_result_turn_is_read_only) and tool calling is NONE. Private chat's
+    # NativeReceiptTool gets the same closed values back inside this turn, under the
+    # same refusal and tool mode for the step that sees them. The clock writes
     # only this invocation's host clock receipt. before_receipt_tool still checks each
     # receipt call against its closed request contract.
     invocation = getattr(context, "invocation_id", None)
@@ -767,9 +769,10 @@ def _receipt_handback_tool(tool: Any, context: Any) -> bool:
         return type(tool) is FunctionTool and tool.func is get_current_time
     from ag_ui_adk.client_proxy_tool import ClientProxyTool
 
+    from hushh_mcp.one_adk.native_receipt_context import NativeReceiptTool
     from hushh_mcp.one_adk.receipt_client_tools import RECEIPT_TOOL_NAMES
 
-    return type(tool) is ClientProxyTool and tool.name in RECEIPT_TOOL_NAMES
+    return type(tool) in {ClientProxyTool, NativeReceiptTool} and tool.name in RECEIPT_TOOL_NAMES
 
 
 def pod_mode_admits_read(context: Any) -> bool:
@@ -1040,6 +1043,10 @@ def after_external_read_tool(tool: Any, args: dict, tool_context: Any, tool_resp
         # The Email specialist read no mail and handed receipts back to One. Never
         # clear the barrier: a reviewed MCP read in this batch writes the same marker.
         tool_context.state[STATE_RECEIPT_HANDBACK] = tool_context.invocation_id
+        # One is told to use its receipt functions next, so show them on that step.
+        from hushh_mcp.one_adk.tool_scoping import join_tool_families
+
+        join_tool_families(tool_context.state, ["receipts"])
         return
     invocation = getattr(tool_context, "invocation_id", None)
     if (

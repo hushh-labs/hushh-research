@@ -29,7 +29,8 @@ function blockFacts({ event, events, account, now, zone, nextKey, multiAccount, 
   const status = event.status === "cancelled" ? "Cancelled" : declineLabel(event, email, response) ?? (event.transparency === "transparent" ? "Shown as free time"
     : !sourceIncluded ? "This calendar is not used for your free time" : response === "tentative" ? "You said maybe" : "");
   const venue = meetingProvider(event) || event.location || event.calendar_name || "Calendar";
-  const label = [event.title, phase === "ended" ? "Ended" : timing, rangeLabel(interval.start, interval.end, zone), venue, clashText, status, multiAccount ? event.account_email : ""].filter(Boolean).join(", ");
+  const title = event.title?.trim() || "Untitled meeting";
+  const label = [title, phase === "ended" ? "Ended" : timing, rangeLabel(interval.start, interval.end, zone), venue, clashText, status, multiAccount ? event.account_email : ""].filter(Boolean).join(", ");
   return { label, status };
 }
 
@@ -58,7 +59,7 @@ function Block({ block, startHour, hours, events, accounts, accountIds, now, zon
     } as React.CSSProperties}>
     <button type="button" className={styles.block} aria-haspopup="dialog" aria-pressed={selected} title={[multiAccount ? event.account_email : "", block.minutes < TALL_BLOCK_MINUTES ? status : ""].filter(Boolean).join(" · ") || undefined}
       aria-label={label} onClick={click => onOpen(event, click.currentTarget)}>
-      <strong className={styles.title}>{event.title}</strong>
+      <strong className={styles.title}>{event.title?.trim() || "Untitled meeting"}</strong>
       {block.minutes >= TALL_BLOCK_MINUTES ? <span className={styles.meta}>{provider ? <CalendarMeetingIcon provider={provider} /> : null}<span className={styles.range}>{range}</span>{status ? <span className={styles.status}>{status}</span> : null}</span> : null}
     </button>
     <i className={styles.dot} aria-hidden="true" />
@@ -97,8 +98,10 @@ export function CalendarDayTimeline({ layout, accounts, accountIds, now, zone, d
   const events = useMemo(() => blocks.map(block => block.event), [blocks]);
   const scroller = useRef<HTMLElement>(null);
   const opened = useRef("");
-  // Scroll once per day and again when its meetings first arrive. A clock tick or a pick never moves the card under the owner's hand.
-  const focusKey = `${date}|${zone}|${blocks.length ? "meetings" : "none"}`;
+  // Scroll once per day, account selection, and when its meetings first arrive. A clock tick or a pick never moves the card under the owner's hand.
+  const firstMinute = blocks.length ? Math.min(...blocks.map(block => block.startMinute)) : "none";
+  const scopeSig = accounts.map(account => account.account_id).join(",");
+  const focusKey = `${date}|${zone}|${scopeSig}|${blocks.length}|${firstMinute}`;
   useEffect(() => {
     const node = scroller.current;
     if (!node || opened.current === focusKey) return;

@@ -1080,6 +1080,10 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   useLayoutEffect(() => {
     const input = composerRef.current;
     if (!input) return;
+    if (!draft) {
+      input.style.height = "";
+      return;
+    }
     input.style.height = "auto"; input.style.height = `${input.scrollHeight}px`;
   }, [draft, thread.canSend]);
 

@@ -1132,10 +1132,13 @@ async def gmail_search_mail(
                         extra_reauth_email = acct_email
         if primary_error_code and not any_extra_succeeded:
             chosen = _preferred_failure_code([primary_error_code, *extra_error_codes])
-            chosen_email = (
-                primary_email_hint or extra_reauth_email if chosen == "reconnect_required" else None
+            # Name the mailbox that lost access, not a main one with another fault.
+            lost_email = primary_email_hint if primary_error_code == chosen else extra_reauth_email
+            return _error_payload(
+                chosen,
+                tool_context,
+                account_email=lost_email if chosen == "reconnect_required" else None,
             )
-            return _error_payload(chosen, tool_context, account_email=chosen_email)
         if not include_primary and not any_extra_succeeded:
             chosen = _preferred_failure_code(extra_error_codes)
             return _error_payload(
@@ -1783,10 +1786,13 @@ async def gmail_scan_receipts(
                         extra_reauth_email = acct_email
         if primary_error_code and not any_extra_succeeded:
             chosen = _preferred_failure_code([primary_error_code, *extra_error_codes])
-            chosen_email = (
-                primary_email_hint or extra_reauth_email if chosen == "reconnect_required" else None
+            # Name the mailbox that lost access, not a main one with another fault.
+            lost_email = primary_email_hint if primary_error_code == chosen else extra_reauth_email
+            return _error_payload(
+                chosen,
+                tool_context,
+                account_email=lost_email if chosen == "reconnect_required" else None,
             )
-            return _error_payload(chosen, tool_context, account_email=chosen_email)
         if not include_primary and not any_extra_succeeded:
             chosen = _preferred_failure_code(extra_error_codes)
             return _error_payload(
@@ -2960,10 +2966,13 @@ async def gmail_list_needs_reply(
 
         if primary_error_code and not any_extra_succeeded:
             chosen = _preferred_failure_code([primary_error_code, *extra_error_codes])
-            chosen_email = (
-                primary_email_hint or extra_reauth_email if chosen == "reconnect_required" else None
+            # Name the mailbox that lost access, not a main one with another fault.
+            lost_email = primary_email_hint if primary_error_code == chosen else extra_reauth_email
+            return _error_payload(
+                chosen,
+                tool_context,
+                account_email=lost_email if chosen == "reconnect_required" else None,
             )
-            return _error_payload(chosen, tool_context, account_email=chosen_email)
         if len(merged_entries) > bounded_limit or (primary_succeeded and any_extra_succeeded):
             merged_entries.sort(
                 key=lambda entry: str(entry[0].get("received_at") or ""), reverse=True

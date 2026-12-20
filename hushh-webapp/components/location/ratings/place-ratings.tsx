@@ -136,6 +136,7 @@ export function PlaceRatings({ embeddedInChat = false }: { embeddedInChat?: bool
   const [visits, setVisits] = useState<OneLocationRateableVisit[]>([]);
   const [draft, setDraft] = useState<Record<string, StarRatingValue>>({});
   const [busyPlaceId, setBusyPlaceId] = useState<string | null>(null);
+  const [confirmDeletePlaceId, setConfirmDeletePlaceId] = useState<string | null>(null);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -423,15 +424,39 @@ export function PlaceRatings({ embeddedInChat = false }: { embeddedInChat?: bool
                     </span>
                   </div>
                 </div>
-                <Button
-                  size="icon-lg"
-                  variant="ghost"
-                  aria-label={`Remove your rating for ${rating.placeLabel}`}
-                  disabled={busyPlaceId === rating.placeId}
-                  onClick={() => void remove(rating)}
-                >
-                  <Trash2 className="h-4 w-4" aria-hidden />
-                </Button>
+                {confirmDeletePlaceId === rating.placeId ? (
+                  <div className="flex shrink-0 items-center gap-1.5" role="group" aria-label={`Confirm removing rating for ${rating.placeLabel}`}>
+                    <Button
+                      size="sm"
+                      variant="destructive"
+                      disabled={busyPlaceId === rating.placeId}
+                      onClick={() => {
+                        setConfirmDeletePlaceId(null);
+                        void remove(rating);
+                      }}
+                    >
+                      Remove
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busyPlaceId === rating.placeId}
+                      onClick={() => setConfirmDeletePlaceId(null)}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                ) : (
+                  <Button
+                    size="icon-lg"
+                    variant="ghost"
+                    aria-label={`Remove your rating for ${rating.placeLabel}`}
+                    disabled={busyPlaceId === rating.placeId}
+                    onClick={() => setConfirmDeletePlaceId(rating.placeId)}
+                  >
+                    <Trash2 className="h-4 w-4" aria-hidden />
+                  </Button>
+                )}
               </li>
             );
           })}

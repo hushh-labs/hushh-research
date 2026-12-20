@@ -5,6 +5,7 @@ vi.mock("next/font/google", () => ({
   Geist: () => ({ variable: "geist-sans" }),
   Geist_Mono: () => ({ variable: "geist-mono" }),
   Inter: () => ({ variable: "inter" }),
+  Pacifico: () => ({ variable: "pacifico" }),
 }));
 
 import { metadata } from "@/app/layout";

@@ -1033,6 +1033,9 @@ def _creator_email(event: dict[str, Any]) -> str | None:
     return email.strip().casefold() if isinstance(email, str) and "@" in email else None
 
 
+_ACCOUNT_READ_TIMEOUT_SECONDS = 15.0
+
+
 async def _events_across_accounts(
     tool_context: ToolContext,
     user_id: str,
@@ -1050,24 +1053,39 @@ async def _events_across_accounts(
         if account.get("status") != "connected":
             return {"account_id": account_id, "status": "unavailable", "events": []}
         try:
-            calendar = (
-                service
-                if account_id == "default"
-                else _calendar_service(account_id, expected_email=account.get("account_email"))
-            )
-            binding = await _read_binding(calendar, user_id)
-            page = await calendar.list_events(
-                user_id=user_id,
-                start_at=start_at,
-                end_at=end_at,
-                query=query,
-                max_results=limit,
-                expected_binding=binding,
-                include_hidden_invitations=True,
-            )
-            await _check_stable_binding(calendar, user_id, binding)
-        except GoogleConnectionError:
-            return {"account_id": account_id, "status": "unavailable", "events": []}
+            async with asyncio.timeout(_ACCOUNT_READ_TIMEOUT_SECONDS):
+                calendar = (
+                    service
+                    if account_id == "default"
+                    else _calendar_service(account_id, expected_email=account.get("account_email"))
+                )
+                binding = await _read_binding(calendar, user_id)
+                page = await calendar.list_events(
+                    user_id=user_id,
+                    start_at=start_at,
+                    end_at=end_at,
+                    query=query,
+                    max_results=limit,
+                    expected_binding=binding,
+                    include_hidden_invitations=True,
+                )
+                await _check_stable_binding(calendar, user_id, binding)
+        except TimeoutError:
+            return {
+                "account_id": account_id,
+                "status": "unavailable",
+                "reason_code": "account_read_timeout",
+                "events": [],
+            }
+        except GoogleConnectionError as exc:
+            entry: dict[str, Any] = {
+                "account_id": account_id,
+                "status": "unavailable",
+                "events": [],
+            }
+            if exc.reason_code:
+                entry["reason_code"] = exc.reason_code
+            return entry
         return {
             "account_id": account_id,
             "status": "partial" if page.get("truncated") else "checked",
@@ -1083,7 +1101,24 @@ async def _events_across_accounts(
         raise GoogleConnectionError(
             "Connect Calendar before checking your accounts.", status_code=403
         )
-    results = await asyncio.gather(*(read(account) for account in accounts))
+    raw_results = await asyncio.gather(
+        *(read(account) for account in accounts), return_exceptions=True
+    )
+    results: list[dict[str, Any]] = []
+    for account, raw in zip(accounts, raw_results, strict=True):
+        if isinstance(raw, asyncio.CancelledError):
+            raise raw
+        if isinstance(raw, BaseException):
+            results.append(
+                {
+                    "account_id": account["account_id"],
+                    "status": "unavailable",
+                    "reason_code": "account_read_failed",
+                    "events": [],
+                }
+            )
+            continue
+        results.append(raw)
     return {
         "status": "ok",
         "range_start": start_at,
@@ -1093,6 +1128,7 @@ async def _events_across_accounts(
                 "account_id": result["account_id"],
                 "account_email": account.get("account_email"),
                 "status": result["status"],
+                **({"reason_code": result["reason_code"]} if result.get("reason_code") else {}),
             }
             for account, result in zip(accounts, results, strict=True)
         ],

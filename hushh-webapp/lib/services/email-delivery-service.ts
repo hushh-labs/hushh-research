@@ -496,6 +496,13 @@ export class EmailDeliveryService {
   static async revealEphemeralCode(
     input: EmailDeliveryAuth & { revealRef: string },
   ): Promise<RevealedEphemeralCode> {
+    if (await ownerUsesPrivateConnectorCustody()) {
+      throw new EmailDeliveryError(
+        "One-time code reveal is not available on your private agent yet. Open the email in Gmail to view your code.",
+        422,
+        "EPHEMERAL_CODE_UNAVAILABLE_ON_PRIVATE_AGENT",
+      );
+    }
     const payload = await postJson<unknown>("/api/one/email/reveal-ephemeral", input, {
       reveal_ref: input.revealRef,
     });
@@ -529,6 +536,13 @@ export class EmailDeliveryService {
       recipientDisplay?: string;
     },
   ): Promise<ScheduledEmailSummary> {
+    if (await ownerUsesPrivateConnectorCustody()) {
+      throw new EmailDeliveryError(
+        "Scheduled send is not available on your private agent yet. Send now or save a draft instead.",
+        422,
+        "SCHEDULE_SEND_UNAVAILABLE_ON_PRIVATE_AGENT",
+      );
+    }
     const payload = await postJson<unknown>("/api/one/email/schedule", input, {
       to: input.draft.to,
       cc: input.draft.cc,
@@ -588,6 +602,13 @@ export class EmailDeliveryService {
   static async cancelScheduledSend(
     input: EmailDeliveryAuth & { actionId: string },
   ): Promise<CancelledScheduledEmail> {
+    if (await ownerUsesPrivateConnectorCustody()) {
+      throw new EmailDeliveryError(
+        "Scheduled send is not available on your private agent yet.",
+        422,
+        "SCHEDULE_SEND_UNAVAILABLE_ON_PRIVATE_AGENT",
+      );
+    }
     if (!/^[A-Za-z0-9-]{1,128}$/.test(input.actionId)) {
       throw new EmailDeliveryError("That scheduled email is unavailable.", 404, "ACTION_NOT_FOUND");
     }

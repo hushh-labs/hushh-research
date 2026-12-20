@@ -27,6 +27,12 @@ import {
 import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { roleClasses } from "@hushh/morphy/tokens/semantic-roles";
 import type { EmailDraftPrimaryAction, GmailSendReadiness } from "@/lib/agent/email-draft-tool-result";
+import {
+  snapshotValidatedAuthSessionOwner,
+  snapshotValidatedAuthSessionPrincipal,
+} from "@/lib/auth/session-owner";
+import { knownConnectorCustody, ownerUsesPrivateConnectorCustody } from "@/lib/one/connector-custody";
+import { PrivateGoogleUnsupportedError } from "@/lib/services/private-google-connections";
 import { deliveryFailure, recipientProblem } from "@/components/agent/email-draft-delivery";
 import { EmailDraftGmailNotice, useGmailSendGap, type GmailSendGap } from "@/components/agent/email-draft-gmail-readiness";
 
@@ -217,6 +223,34 @@ function EmailDraftCardView({
   }, [busy, onDraftingChange]);
   const [savedToGmail, setSavedToGmail] = useState(false);
   const saveStartedRef = useRef(false);
+  const [privateConnectorCustody, setPrivateConnectorCustody] = useState<boolean>(() => {
+    const ownerId =
+      snapshotValidatedAuthSessionPrincipal()?.ownerId ??
+      snapshotValidatedAuthSessionOwner()?.userId;
+    return ownerId ? knownConnectorCustody(ownerId) === true : false;
+  });
+  useEffect(() => {
+    const ownerId =
+      snapshotValidatedAuthSessionPrincipal()?.ownerId ??
+      snapshotValidatedAuthSessionOwner()?.userId;
+    const known = ownerId ? knownConnectorCustody(ownerId) : undefined;
+    if (known !== undefined) {
+      setPrivateConnectorCustody(known);
+      return;
+    }
+    if (!ownerId) return;
+    let active = true;
+    void ownerUsesPrivateConnectorCustody(ownerId)
+      .then((isPrivate) => {
+        if (active) setPrivateConnectorCustody(isPrivate);
+      })
+      .catch(() => {
+        // Custody check failure leaves schedule state unchanged until click-time validation.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
   const [showSchedulePicker, setShowSchedulePicker] = useState(
     () => primaryAction === "schedule" || Boolean(initialScheduledSendAt),
   );
@@ -601,7 +635,11 @@ function EmailDraftCardView({
   };
 
   const canSaveToGmailDrafts = !draft.driveFileId && (!sourceBoundReply || Boolean(draft.sourceMailRef));
-  const canScheduleSend = !draft.driveFileId && !reviewedSend && (!sourceBoundReply || Boolean(draft.sourceMailRef));
+  const canScheduleSend =
+    !privateConnectorCustody &&
+    !draft.driveFileId &&
+    !reviewedSend &&
+    (!sourceBoundReply || Boolean(draft.sourceMailRef));
   const hasCredentialWarning = Boolean(
     credentialWarning || OUTBOUND_CREDENTIAL_PATTERN.test(`${draft.subject}\n${draft.body}`),
   );
@@ -672,11 +710,23 @@ function EmailDraftCardView({
       setScheduledSummary(result);
       setScheduledStatus("scheduled");
     } catch (cause) {
-      setError(
-        cause instanceof EmailDeliveryError
-          ? cause
-          : new EmailDeliveryError("Could not schedule this email. Please try again.", 500),
-      );
+      if (cause instanceof PrivateGoogleUnsupportedError) {
+        setPrivateConnectorCustody(true);
+        setShowSchedulePicker(false);
+        setError(
+          new EmailDeliveryError(
+            "Scheduled send is not available on your private agent yet. Send now or save a draft instead.",
+            422,
+            "SCHEDULE_SEND_UNAVAILABLE_ON_PRIVATE_AGENT",
+          ),
+        );
+      } else {
+        setError(
+          cause instanceof EmailDeliveryError
+            ? cause
+            : new EmailDeliveryError("Could not schedule this email. Please try again.", 500),
+        );
+      }
     } finally {
       setBusy(null);
     }
@@ -699,11 +749,22 @@ function EmailDraftCardView({
         setScheduledStatus("sent");
       }
     } catch (cause) {
-      setError(
-        cause instanceof EmailDeliveryError
-          ? cause
-          : new EmailDeliveryError("Could not cancel this scheduled email right now.", 500),
-      );
+      if (cause instanceof PrivateGoogleUnsupportedError) {
+        setPrivateConnectorCustody(true);
+        setError(
+          new EmailDeliveryError(
+            "Scheduled send is not available on your private agent yet.",
+            422,
+            "SCHEDULE_SEND_UNAVAILABLE_ON_PRIVATE_AGENT",
+          ),
+        );
+      } else {
+        setError(
+          cause instanceof EmailDeliveryError
+            ? cause
+            : new EmailDeliveryError("Could not cancel this scheduled email right now.", 500),
+        );
+      }
     } finally {
       setBusy(null);
     }
@@ -1190,7 +1251,7 @@ function EmailDraftCardView({
           {!scheduledSummary ? (
           <Button
           type="button"
-          variant={primaryAction === "send" ? "default" : "outline"}
+          variant={primaryAction === "send" || (primaryAction === "schedule" && !canScheduleSend) ? "default" : "outline"}
           size="standard"
           className="sm:min-w-32"
           onClick={() => void send()}
