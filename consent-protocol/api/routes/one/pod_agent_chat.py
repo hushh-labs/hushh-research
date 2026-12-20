@@ -1044,6 +1044,52 @@ async def delete(conversation_id: str, owner: PodChatContext = Depends(context))
     return {"conversation_id": conversation_id, "deleted": True}
 
 
+def _turn_running(owner: PodChatContext, conversation_id: str) -> bool:
+    return conversation_id in _ACTIVE_THREADS or turn_is_preparing(owner.owner, conversation_id)
+
+
+async def _require_only_main(owner: PodChatContext, conversation_id: str) -> None:
+    """Admit only the one verified Main chat; two claims stay readable and untouched."""
+    listed = await owner.sessions.list_sessions(app_name=ONE_APP_NAME, user_id=owner.owner)
+    mains = [item.id for item in listed.sessions if main_chat_role(item) is True]
+    if mains == [conversation_id]:
+        return
+    if conversation_id not in {item.id for item in listed.sessions}:
+        raise HTTPException(404, detail="Conversation not found.")
+    raise HTTPException(409, detail={"code": "CHAT_IDENTITY_PROTECTED"})
+
+
+@router.post("/conversations/{conversation_id}/clear")
+async def clear_main_chat(conversation_id: str, owner: PodChatContext = Depends(context)):
+    """Empty Main's messages. Main itself, saved Memory and other chats stay."""
+    from hushh_mcp.services.pod_upgrade_admission import ADMISSION, pod_incarnation
+
+    permit = await ADMISSION.acquire_turn(incarnation=pod_incarnation())
+    try:
+        for _attempt in range(3):
+            await _require_only_main(owner, conversation_id)
+            # A turn that starts after this check is settled by the compare-and-swap.
+            if _turn_running(owner, conversation_id):
+                raise HTTPException(409, detail={"code": "POD_CHAT_BUSY"})
+            session = await owner.sessions.clear_main_session(
+                app_name=ONE_APP_NAME, user_id=owner.owner, session_id=conversation_id
+            )
+            if session is not None:
+                break
+        else:
+            raise HTTPException(409, detail={"code": "POD_CHAT_BUSY"})
+    finally:
+        await permit.release()
+    return {
+        "conversation_id": conversation_id,
+        "cleared": True,
+        "is_main_chat": True,
+        "title": _session_title(session),
+        "message_count": 0,
+        "updated_at": session.last_update_time,
+    }
+
+
 @router.post("/connectors/{connector_id}/mcp/review")
 async def review_mcp(
     connector_id: str, body: "McpReviewRequest", owner: PodChatContext = Depends(context)
