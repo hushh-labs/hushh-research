@@ -2341,6 +2341,38 @@ export function AgentChatWorkspace({
   }, [openingOnboardingRoute]);
   const [settledLocationReview, setSettledLocationReview] = useState<string | null>(null);
   const markLocationReviewFinished = useCallback((proposalId: string, finished: boolean) => {
+    if (finished) {
+      const hostMessage = messagesRef.current.find(
+        (message) =>
+          message.locationChatProposal?.id === proposalId &&
+          Array.isArray(message.locationChatProposals) &&
+          message.locationChatProposals.length > 1,
+      );
+      if (hostMessage?.locationChatProposals) {
+        const currentIndex = hostMessage.locationChatProposals.findIndex(
+          (item) => item.id === proposalId,
+        );
+        const nextProposal =
+          currentIndex >= 0 ? hostMessage.locationChatProposals[currentIndex + 1] : undefined;
+        if (nextProposal) {
+          if (liveLocationOrigin.current?.id === proposalId) {
+            liveLocationOrigin.current = {
+              id: nextProposal.id,
+              current: liveLocationOrigin.current.current,
+            };
+          }
+          setMessages((current) =>
+            current.map((item) =>
+              item.id === hostMessage.id
+                ? { ...item, locationChatProposal: nextProposal }
+                : item,
+            ),
+          );
+          setSettledLocationReview((current) => (current === nextProposal.id ? null : current));
+          return;
+        }
+      }
+    }
     setSettledLocationReview((current) => finished ? proposalId : current === proposalId ? null : current);
   }, []);
   const [isEmailDrafting, setIsEmailDrafting] = useState(false);
@@ -10083,8 +10115,22 @@ export function AgentChatWorkspace({
         liveLocationEnable.current = { proposalId: proposal.id, current };
       }
       warmLocationChatCache(userId, getVaultOwnerToken());
-      updateMessage(assistantMessageId, message => ({ ...message, locationChatProposal: proposal,
-        locationComposerProposal: Boolean(options.directLocationComposer) }));
+      updateMessage(assistantMessageId, (message) => {
+        const existingQueue = message.locationChatProposals?.length
+          ? message.locationChatProposals
+          : message.locationChatProposal
+            ? [message.locationChatProposal]
+            : [];
+        const nextQueue = existingQueue.some((item) => item.id === proposal.id)
+          ? existingQueue
+          : [...existingQueue, proposal];
+        return {
+          ...message,
+          locationChatProposal: message.locationChatProposal ?? proposal,
+          locationChatProposals: nextQueue,
+          locationComposerProposal: Boolean(options.directLocationComposer),
+        };
+      });
     };
     const updateTurnConversationId = (nextId: string) => {
       if (activeSessionBinding) {
