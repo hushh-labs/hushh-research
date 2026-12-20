@@ -1367,6 +1367,7 @@ class EncryptedAdkSessionService(BaseSessionService):
             # A conversation this turn read as absent is created by its first
             # owner message (``create_session``); the create is the CAS here.
             creating = getattr(session, "_hushh_unsaved", False) is True
+            result: SessionRecordResult | None = None
             try:
                 if creating:
                     result = await self._create_record(session)
@@ -1381,8 +1382,8 @@ class EncryptedAdkSessionService(BaseSessionService):
             except PodAdkSessionUnavailable as exc:
                 if "changed concurrently" not in str(exc).lower() or _attempt == 4:
                     raise
-                result = SessionRecordResult(data=[])
-            if result.data:
+                result = None
+            if result is not None and result.data:
                 object.__setattr__(session, "_hushh_unsaved", False)
                 self._set_revision(session, int(result.data[0]["revision"]))
                 return persisted_event
