@@ -39,6 +39,7 @@ import { ReceiptsActivitySheet } from "@/components/gmail/receipts/receipts-acti
 import { RecurringView } from "@/components/gmail/receipts/recurring-view";
 import { GmailReceiptMemorySave } from "@/components/gmail/gmail-receipt-memory-save";
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
+import { CacheService } from "@/lib/services/cache-service";
 import { MailReceiptResourceService } from "@/lib/services/mail-receipt-resource-service";
 import { receiptSnapshotRows, type ReceiptSnapshot } from "@/lib/mail/receipt-snapshot";
 import { resolveSavedReceiptMerchantBrand } from "@/lib/mail/receipt-merchant-registry";
@@ -890,6 +891,14 @@ function MailPageContent({
     connected: Boolean(isConnected && journeyVariant === "workspace"),
     active: !privateMail && !mailSession?.resolving && journeyVariant === "workspace" && Boolean(isConnected) && (workspace === "overview" || workspace === "followups"),
   });
+  useEffect(() => {
+    if (!userId || privateMail || !mailBrief.brief.data) return;
+    CacheService.getInstance().set(
+      `mail_attention_count_${userId}`,
+      mailBrief.brief.data.attention.length,
+      10 * 60_000,
+    );
+  }, [userId, privateMail, mailBrief.brief.data]);
   const mailboxPortrait = useMailboxPortrait({
     userId,
     account: briefExpectedAccount,
@@ -2694,6 +2703,8 @@ function MailPageContent({
                 ),
                 followups: privateMail ? (privateMailbox && userId && vaultKey && vaultOwnerToken ?
                   <MailFollowupsScreen key={privateMailbox.credentialId} savedTasks={mailSession?.savedTasks} account={privateMailbox.accountId} connection={privateMailbox.credentialId} verifiedAddress={privateMailbox.email ?? undefined} ownerName={ownerSignatureName(user, privateMailbox.email)}
+                    overviewAttentionCount={mailSession?.attentionCounts[privateMailbox.accountId] ?? 0}
+                    onOpenOverview={() => setWorkspace("overview")}
                     session={{ userId, vaultKey, vaultOwnerToken }} /> :
                   privateMailbox ? <PrivateMailState cause="checking" onReconnect={() => {}} onAdd={addPrivateMailbox} onRetry={() => mailSession?.refresh()} /> : privateMailState) : (
                   <>

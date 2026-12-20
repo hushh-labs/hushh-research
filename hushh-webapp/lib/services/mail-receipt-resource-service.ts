@@ -45,7 +45,8 @@ type ResolveFlight = {
   sourceId: string;
   budgetMs: number;
   activeCallers: number;
-  extendBudget: (ms: number) => void;
+  manualCallers: number;
+  extendBudget: (ms: number, fromNow?: boolean) => void;
 };
 const resources = new Map<string, Resource>();
 const restores = new Map<string, RestoreEntry>();
@@ -275,17 +276,20 @@ function attachCallerSignalToResolveFlight(
   signal: AbortSignal | undefined,
   desiredBudgetMs: number,
   isExisting: boolean,
+  isManual: boolean,
 ): Promise<ResolveReceiptResult> {
   if (desiredBudgetMs > flight.budgetMs) {
-    flight.extendBudget(desiredBudgetMs);
+    flight.extendBudget(desiredBudgetMs, isManual);
   }
   if (isExisting) {
     flight.activeCallers += 1;
+    if (isManual) flight.manualCallers += 1;
   }
   if (!signal) {
     if (isExisting) {
       void flight.promise.finally(() => {
         flight.activeCallers = Math.max(0, flight.activeCallers - 1);
+        if (isManual) flight.manualCallers = Math.max(0, flight.manualCallers - 1);
       });
     }
     return flight.promise;
@@ -297,7 +301,8 @@ function attachCallerSignalToResolveFlight(
       detached = true;
       signal.removeEventListener("abort", onAbort);
       flight.activeCallers = Math.max(0, flight.activeCallers - 1);
-      if (abortedByCaller && flight.activeCallers <= 0) {
+      if (isManual) flight.manualCallers = Math.max(0, flight.manualCallers - 1);
+      if (abortedByCaller && flight.activeCallers <= 0 && flight.manualCallers <= 0) {
         flight.controller.abort(new DOMException("Receipt resolution cancelled.", "AbortError"));
       }
     };
@@ -642,7 +647,12 @@ export class MailReceiptResourceService {
     const key = identity(session.userId, account);
     const resolveKey = resolveIdentity(session.userId, account, trimmed);
     let existing = resolveFlights.get(resolveKey);
-    if (existing && (!isVaultSessionEpochCurrent(existing.epoch) || !existing.isCurrent())) {
+    if (
+      existing &&
+      (existing.controller.signal.aborted ||
+        !isVaultSessionEpochCurrent(existing.epoch) ||
+        !existing.isCurrent())
+    ) {
       existing.controller.abort();
       resolveFlights.delete(resolveKey);
       publishResolving(key, trimmed, false);
@@ -652,16 +662,17 @@ export class MailReceiptResourceService {
       return Promise.reject(new DOMException("Receipt resolution cancelled.", "AbortError"));
     }
     const desiredBudgetMs = options.timeoutMs ?? RESOLVE_OPERATION_MS;
+    const isManual = options.timeoutMs === undefined || desiredBudgetMs >= RESOLVE_OPERATION_MS;
     if (existing) {
-      return attachCallerSignalToResolveFlight(existing, options.signal, desiredBudgetMs, true);
+      return attachCallerSignalToResolveFlight(existing, options.signal, desiredBudgetMs, true, isManual);
     }
     const epoch = snapshotVaultSessionEpoch();
     const controller = new AbortController();
     const startedAt = Date.now();
     let timer: ReturnType<typeof setTimeout> | null = null;
-    const armBudgetTimer = (ms: number) => {
+    const armBudgetTimer = (ms: number, fromNow = false) => {
       if (timer) clearTimeout(timer);
-      const remaining = Math.max(0, startedAt + ms - Date.now());
+      const remaining = fromNow ? Math.max(0, ms) : Math.max(0, startedAt + ms - Date.now());
       timer = setTimeout(() => {
         controller.abort(new DOMException("Receipt resolution timed out.", "TimeoutError"));
       }, remaining);
@@ -675,10 +686,11 @@ export class MailReceiptResourceService {
       sourceId: trimmed,
       budgetMs: desiredBudgetMs,
       activeCallers: 1,
-      extendBudget: (ms: number) => {
+      manualCallers: isManual ? 1 : 0,
+      extendBudget: (ms: number, fromNow = false) => {
         if (ms <= flight.budgetMs || controller.signal.aborted) return;
         flight.budgetMs = ms;
-        armBudgetTimer(ms);
+        armBudgetTimer(ms, fromNow);
       },
     };
     armBudgetTimer(desiredBudgetMs);
@@ -729,6 +741,6 @@ export class MailReceiptResourceService {
       }
     });
     resolveFlights.set(resolveKey, flight);
-    return attachCallerSignalToResolveFlight(flight, options.signal, desiredBudgetMs, false);
+    return attachCallerSignalToResolveFlight(flight, options.signal, desiredBudgetMs, false, isManual);
   }
 }

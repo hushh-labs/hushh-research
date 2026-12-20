@@ -938,10 +938,12 @@ describe("receipt merchant logo", () => {
       expect(screen.queryByTestId("receipt-category-picker")).toBeNull();
     });
     expect(within(screen.getByTestId("receipt-detail")).getByText("AI Tools")).toBeVisible();
-    const persisted = await loadReceiptPreferences(prefsSession, "google-account-phase3");
-    expect(persisted?.merchant_overrides.letsaimit).toMatchObject({
-      category: "AI Tools",
-      icon_hint: "cloud",
+    await waitFor(async () => {
+      const persisted = await loadReceiptPreferences(prefsSession, "google-account-phase3");
+      expect(persisted?.merchant_overrides.letsaimit).toMatchObject({
+        category: "AI Tools",
+        icon_hint: "cloud",
+      });
     });
   });
 
@@ -1561,6 +1563,11 @@ describe("receipt merchant logo", () => {
     // List row subtitle (secondaryDetail) must update immediately alongside the detail drawer.
     expect(screen.getByTestId("receipt-row")).toHaveTextContent("AI Tools");
     expect(screen.getByTestId("receipt-row")).not.toHaveTextContent("Software & Subscriptions");
+    // Wait for background optimistic persistence to commit before simulating vault lock on the next edit.
+    await waitFor(async () => {
+      const committed = await loadReceiptPreferences(prefsSession, "prefs-race-account");
+      expect(committed?.merchant_overrides.cursor?.category).toBe("AI Tools");
+    });
 
     // Now the stale initial load finishes with null -> MUST NOT clobber "AI Tools"!
     act(() => {
@@ -1572,7 +1579,7 @@ describe("receipt merchant logo", () => {
     expect(within(screen.getByTestId("receipt-detail")).getByText("AI Tools")).toBeVisible();
     expect(screen.getByTestId("receipt-row")).toHaveTextContent("AI Tools");
 
-    // Vault locks mid-save -> saveReceiptPreferencesWithRevision rejects with authority_changed!
+    // Vault locks mid-save -> background save rejects with authority_changed, rolls back, and reopens picker with alert!
     const origEncrypt = crypto.subtle.encrypt.bind(crypto.subtle);
     vi.spyOn(crypto.subtle, "encrypt").mockImplementationOnce(async (...args) => {
       advanceVaultSessionEpoch();
@@ -1586,6 +1593,7 @@ describe("receipt merchant logo", () => {
     await waitFor(() => {
       expect(within(screen.getByTestId("receipt-category-picker")).getByRole("alert")).toBeVisible();
     });
+    expect(within(screen.getByTestId("receipt-detail")).getByText("AI Tools")).toBeVisible();
     const persisted = await loadReceiptPreferences(prefsSession, "prefs-race-account");
     expect(persisted?.merchant_overrides.cursor?.category).toBe("AI Tools");
   });

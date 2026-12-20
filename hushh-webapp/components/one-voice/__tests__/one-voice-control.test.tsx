@@ -16,6 +16,7 @@ import { AgentDockPortal, AgentDockProvider, AgentDockVoiceBoundary, useAgentDoc
 import { AgentBarSurface } from "@/components/agent/agent-bar-surface";
 import { AgentBar } from "@/components/agent/agent-bar";
 import { useAgentVoiceState } from "@/lib/agent/agent-voice-state";
+import { useOneConversationSession } from "@/lib/agent/one-conversation-session";
 import { navigateToAgentChat } from "@/lib/navigation/agent-navigation";
 import type { ServerFrame } from "@/lib/one-voice/protocol";
 import {
@@ -117,6 +118,7 @@ beforeEach(() => {
   act(() => {
     useVoiceSessionStore.getState().reset();
     useAgentVoiceState.getState().reset();
+    useOneConversationSession.getState().clearSession();
   });
 });
 
@@ -444,6 +446,44 @@ describe("OneVoiceControl", () => {
       await Promise.resolve();
     });
     expect(harness.session!.sendText).toHaveBeenCalledWith("who can see me");
+  });
+
+  it("hands typed Ask One directly to Agent One chat instead of showing a voice 401 error", async () => {
+    vi.mocked(harness.session!.start).mockRejectedValueOnce(new Error("typed_voice_unavailable"));
+    render(<OneVoiceControl layout="slot" />);
+    fireEvent.click(screen.getByTestId("one-voice-type-instead"));
+    fireEvent.change(screen.getByTestId("one-voice-type-input"), {
+      target: { value: "summarize my latest receipts" },
+    });
+    fireEvent.submit(screen.getByTestId("one-voice-type-form"));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.queryByTestId("one-voice-error-card")).toBeNull();
+    expect(useVoiceSessionStore.getState().state.error).toBeNull();
+    expect(useOneConversationSession.getState().pendingHandoff).toMatchObject({
+      reason: "user_requested",
+      transcript: "summarize my latest receipts",
+    });
+    expect(navigateToAgentChat).toHaveBeenCalledTimes(1);
+    expect(harness.session!.sendText).not.toHaveBeenCalled();
+  });
+
+  it("hands typed Ask One directly to Agent One chat when live voice is disabled", () => {
+    harness.session!.enabled = false;
+    render(<OneVoiceControl layout="slot" />);
+    fireEvent.click(screen.getByTestId("one-voice-type-instead"));
+    fireEvent.change(screen.getByTestId("one-voice-type-input"), {
+      target: { value: "check my mail follow-ups" },
+    });
+    fireEvent.submit(screen.getByTestId("one-voice-type-form"));
+    expect(harness.session!.start).not.toHaveBeenCalled();
+    expect(useOneConversationSession.getState().pendingHandoff).toMatchObject({
+      reason: "user_requested",
+      transcript: "check my mail follow-ups",
+    });
+    expect(navigateToAgentChat).toHaveBeenCalledTimes(1);
   });
 
   it("keeps explicit close and minimize controls available in Type mode after sending", () => {

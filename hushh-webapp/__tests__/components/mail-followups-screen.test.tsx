@@ -12,7 +12,7 @@ import { checkMailFollowup } from "@/components/gmail/mail-followups-session-wat
 import type { MailFollowup } from "@/lib/mail/mail-followup-model";
 import { SendRefused, SendUnconfirmed } from "@/lib/services/mail-followups-service";
 
-const todos = vi.hoisted(() => ({ load: vi.fn(), trackMail: vi.fn(), updateMail: vi.fn(), remove: vi.fn() }));
+const todos = vi.hoisted(() => ({ load: vi.fn(), trackMail: vi.fn(), updateMail: vi.fn(), setStatus: vi.fn(), remove: vi.fn() }));
 vi.mock("@/lib/services/todo-list-pkm-service", () => ({ TodoListPkmService: todos }));
 // Whether the pod can send later, and what it was asked to send.
 const pod = vi.hoisted(() => {
@@ -81,6 +81,7 @@ beforeEach(() => {
   todos.load.mockReset().mockResolvedValue({ tasks: [] });
   todos.trackMail.mockReset().mockResolvedValue({ success: true });
   todos.updateMail.mockReset().mockResolvedValue({ success: true });
+  todos.setStatus.mockReset().mockResolvedValue({ success: true });
   todos.remove.mockReset().mockResolvedValue({ success: true });
 });
 afterEach(cleanup);
@@ -1019,5 +1020,52 @@ describe("the mailbox check and the draft for a task run together", () => {
     await waitFor(() => expect(mail.draft).toHaveBeenCalledTimes(1));
     expect(await screen.findByText("Mailbox temporarily unavailable.")).toBeVisible();
     expect((mail.draft.mock.calls[0]![3] as unknown as AbortSignal).aborted).toBe(true);
+  });
+
+  it("marks an open follow-up done and dismisses from both board cards and the detail view", async () => {
+    const waiting = {
+      id: "task-wait",
+      title: "Waiting on lease",
+      status: "pending" as const,
+      sourceAgent: "gmail" as const,
+      revision: 1,
+      mailFollowup: { ...finding, waiting_on: "participant" as const, key: "c".repeat(64) },
+    };
+    todos.load.mockResolvedValue({
+      tasks: [
+        { ...owed, status: "done", completedAt: "2026-12-20T00:00:00.000Z" },
+        waiting,
+      ],
+    });
+    const view = mount(services(), null);
+    view.rerenderWith(Promise.resolve({ tasks: [owed, waiting] }));
+
+    const toDoRegion = await screen.findByRole("region", { name: "To Do" });
+    fireEvent.click(within(toDoRegion).getByRole("button", { name: "Mark done" }));
+
+    // Immediately moves into Done column and decrements open counts.
+    await waitFor(() => {
+      expect(within(screen.getByRole("region", { name: "Done" })).getByText(owed.title)).toBeVisible();
+    });
+    expect(todos.setStatus).toHaveBeenCalledWith({
+      ...session,
+      task: owed,
+      status: "done",
+    });
+
+    // Open the remaining In Progress item's detail view and Dismiss from inside it.
+    todos.load.mockResolvedValue({
+      tasks: [{ ...owed, status: "done", completedAt: "2026-12-20T00:00:00.000Z" }],
+    });
+    const inProgressRegion = screen.getByRole("region", { name: "In Progress" });
+    fireEvent.click(within(inProgressRegion).getByRole("button", { name: "Follow up" }));
+    const dialog = await screen.findByRole("dialog", { name: "Next step" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Dismiss" }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Next step" })).toBeNull();
+    });
+    expect(todos.remove).toHaveBeenCalledWith({ ...session, task: waiting });
+    expect(within(screen.getByRole("region", { name: "In Progress" })).queryByText("Waiting on lease")).toBeNull();
   });
 });

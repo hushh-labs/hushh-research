@@ -104,6 +104,8 @@ export function MailFollowupsScreen({
   draftRequest,
   onDraftSaved,
   onDraftSavingChange,
+  overviewAttentionCount = 0,
+  onOpenOverview,
   mail = MailFollowupsService,
 }: {
   mail?: typeof MailFollowupsService;
@@ -113,6 +115,10 @@ export function MailFollowupsScreen({
   /** Called once the draft is stored or sent, with the one line saying which, for the surface that opened this. */
   onDraftSaved?: (message: string) => void;
   onDraftSavingChange?: (saving: boolean) => void;
+  /** Open attention items currently waiting in Overview, shown when Follow-ups has 0 tracked conversations. */
+  overviewAttentionCount?: number;
+  /** Opens the Overview tab to review or track open attention items. */
+  onOpenOverview?: () => void;
   session: TodoWriteParams;
   account: string;
   connection: string;
@@ -371,6 +377,66 @@ export function MailFollowupsScreen({
    * The owner removes a finished conversation from Done (the Feed's swipe). It is the Tasks soft delete,
    * so it stays gone, and a failure is thrown to the row so it can say so and stay where it was.
    */
+  async function markDone(task: TodoItem) {
+    if (task.status !== "pending") return;
+    const previous = items;
+    const nowIso = new Date().toISOString();
+    setError("");
+    setNotice("Marked done.");
+    setItems((current) =>
+      current.map((row) =>
+        row.id === task.id
+          ? { ...row, status: "done" as const, completedAt: nowIso, updatedAt: nowIso }
+          : row,
+      ),
+    );
+    if (activeTask?.id === task.id) {
+      setActiveTask(undefined);
+      setView("board");
+    }
+    try {
+      const result = await tasks.setStatus({ ...session, task, status: "done" });
+      if (!result.success) throw new Error("This follow-up could not be marked done. Try again.");
+      const saved = await tasks.load(session);
+      if (!isVaultSessionEpochCurrent(epoch)) return;
+      setItems(saved.tasks);
+    } catch (cause) {
+      if (!isVaultSessionEpochCurrent(epoch)) return;
+      setItems(previous);
+      setNotice("");
+      setError(cause instanceof Error ? cause.message : "This follow-up could not be marked done. Try again.");
+    }
+  }
+  async function dismissFollowup(task: TodoItem) {
+    if (task.status === "deleted") return;
+    const previous = items;
+    const nowIso = new Date().toISOString();
+    setError("");
+    setNotice("Follow-up dismissed.");
+    setItems((current) =>
+      current.map((row) =>
+        row.id === task.id
+          ? { ...row, status: "deleted" as const, deletedAt: nowIso, updatedAt: nowIso }
+          : row,
+      ),
+    );
+    if (activeTask?.id === task.id) {
+      setActiveTask(undefined);
+      setView("board");
+    }
+    try {
+      const result = await tasks.remove({ ...session, task });
+      if (!result.success) throw new Error("This follow-up could not be dismissed. Try again.");
+      const saved = await tasks.load(session);
+      if (!isVaultSessionEpochCurrent(epoch)) return;
+      setItems(saved.tasks);
+    } catch (cause) {
+      if (!isVaultSessionEpochCurrent(epoch)) return;
+      setItems(previous);
+      setNotice("");
+      setError(cause instanceof Error ? cause.message : "This follow-up could not be dismissed. Try again.");
+    }
+  }
   async function removeDone(task: TodoItem) {
     if (task.status !== "done") return;
     const result = await tasks.remove({ ...session, task });
@@ -1017,6 +1083,8 @@ export function MailFollowupsScreen({
             onCancelDraftPlan={() => planDraft(focus, undefined)}
             onDraftNow={(instruction) => startDraft(focus, instruction)}
             onReviewSend={(when, instruction) => startDraft(focus, instruction, when)}
+            onMarkDone={() => void markDone(focus)}
+            onDismiss={() => void dismissFollowup(focus)}
           />
         )
       )}
@@ -1218,7 +1286,11 @@ export function MailFollowupsScreen({
           onEvidence={openEvidence}
           onAction={plan}
           onDraft={(task) => startDraft(task)}
+          onMarkDone={markDone}
+          onDismiss={dismissFollowup}
           onRemoveDone={removeDone}
+          overviewAttentionCount={overviewAttentionCount}
+          onOpenOverview={onOpenOverview}
           sends={sends}
         />
       )}

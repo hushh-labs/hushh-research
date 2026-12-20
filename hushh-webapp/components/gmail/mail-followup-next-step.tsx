@@ -47,6 +47,8 @@ export function MailFollowupNextStep({
   onCancelDraftPlan,
   onDraftNow,
   onReviewSend,
+  onMarkDone,
+  onDismiss,
 }: {
   task: TodoItem;
   item: MailFollowup;
@@ -65,6 +67,8 @@ export function MailFollowupNextStep({
   onCancelDraftPlan: () => void;
   onDraftNow: (instruction: string) => void;
   onReviewSend: (sendAt: string, instruction: string) => void;
+  onMarkDone?: () => void;
+  onDismiss?: () => void;
 }) {
   const group = useId();
   const defaults = tomorrowMorning();
@@ -235,6 +239,20 @@ export function MailFollowupNextStep({
         <button type="submit" className={styles.cta} disabled={!ready}>
           {busy ? "Working…" : label}
         </button>
+        {onMarkDone || onDismiss ? (
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, width: "100%" }}>
+            {onMarkDone ? (
+              <button type="button" className={styles.link} disabled={busy} onClick={onMarkDone}>
+                Mark done
+              </button>
+            ) : null}
+            {onDismiss ? (
+              <button type="button" className={styles.link} disabled={busy} onClick={onDismiss}>
+                Dismiss
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     </form>
   );
