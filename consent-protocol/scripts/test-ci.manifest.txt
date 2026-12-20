@@ -848,6 +848,7 @@ tests/test_hosting_mode_resolution.py
 tests/test_pod_binding_service.py
 tests/test_pod_browser_boundary.py
 tests/test_pod_browser_startup.py
+tests/test_pod_browser_standby.py
 tests/test_pod_browser_interactive_review.py
 tests/test_pod_browser_delivery.py
 tests/test_pod_browser_downloads.py
