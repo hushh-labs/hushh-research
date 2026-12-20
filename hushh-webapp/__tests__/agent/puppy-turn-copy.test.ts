@@ -14,7 +14,7 @@ import {
 const STAGES: PuppyTurnStage[] = ["checking", "connecting", "reading", "thinking", "answering", "stopping"];
 const REASONS = [
   "PUPPY_OFFLINE", "PUPPY_BUSY", "PUPPY_REVOKED", "PUPPY_CATALOG_STALE", "MODEL_UNAVAILABLE",
-  "PRIVATE_AGENT_UNLOCK_REQUIRED", "PUPPY_CANCEL_UNCONFIRMED", "PUPPY_REQUIRES_BYOC_POD", "SOMETHING_NEW",
+  "PRIVATE_AGENT_UNLOCK_REQUIRED", "PUPPY_CANCEL_UNCONFIRMED", "PUPPY_LINK_UNAVAILABLE", "PUPPY_REQUIRES_BYOC_POD", "SOMETHING_NEW",
 ];
 
 describe("Puppy turn copy", () => {
@@ -39,7 +39,7 @@ describe("Puppy turn copy", () => {
       puppyFailureMessage("x", { timedOut: true, cancelled: false }),
       ...(["checking", "waking", "dispatched"] as const).map((phase) =>
         puppyFailureMessage("x", { timedOut: true, cancelled: false, phase })),
-      ...(["waking", "not-shared", "machine", "hub", "agent"] as const).flatMap((problem) =>
+      ...(["waking", "not-shared", "no-model", "offline", "machine", "hub", "agent"] as const).flatMap((problem) =>
         [true, false].map((remembered) => puppyCatalogMessage(problem, "your Mac", remembered))),
     ];
     for (const line of lines) {
@@ -88,10 +88,20 @@ describe("Puppy turn copy", () => {
     expect(puppyCatalogProblem(new Error("anything"), true)).toBe("waking");
     // Once the agent answered, a timeout is the machine still sharing its list.
     expect(puppyCatalogProblem(new Error("anything"), true, true)).toBe("not-shared");
-    expect(puppyCatalogProblem(new Error("PUPPY_OFFLINE"), false)).toBe("machine");
+    expect(puppyCatalogProblem(new Error("PUPPY_OFFLINE"), false)).toBe("offline");
+    expect(puppyCatalogProblem(new Error("LOCAL_MODEL_OVERLOADED"), false)).toBe("machine");
     expect(puppyCatalogProblem(new Error("PUPPY_ACTIVATION_UNAVAILABLE:503"), false)).toBe("hub");
     expect(puppyCatalogProblem(new Error("POD_DIRECT_UNAVAILABLE:x"), false)).toBe("agent");
     expect(puppyCatalogMessage("waking", "your Mac", false)).toBe("Waking your agent… This can take a minute after a break.");
+  });
+
+  it("tells an owner with no local model to choose one, not to pick another", () => {
+    const say = (modelChosen: boolean) =>
+      puppyFailureMessage("PUPPY_MODEL_UNAVAILABLE", { timedOut: false, cancelled: false, modelChosen }, "your Mac");
+    expect(say(false)).toBe("Your Mac is connected but has no local model ready. Choose one there with hermes model, then try again.");
+    expect(say(true)).toBe("That model isn't on your Mac anymore. Pick another one.");
+    // A Mac with no local model never starts Puppy, so offline has to name that cause too.
+    expect(puppyCatalogMessage("offline", "your Mac", false)).toMatch(/awake and has a local model selected/);
   });
 
   it("names the agent, not One, for a bare browser network failure", () => {
