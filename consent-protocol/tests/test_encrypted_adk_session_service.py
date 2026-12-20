@@ -2229,9 +2229,10 @@ async def test_a_private_turn_reads_its_chat_once_and_saves_a_new_chat_in_one_wr
     # The new chat had nothing to open; the warm turn opened it once.
     assert [timing.session_decrypt_count for timing in stack.timings] == [0, 1]
     # Storage round trips before the agent ran: the upgrade admission's log
-    # read, one log head read for the conversation, then the four calls of one
-    # conditional log append. The first turn also confirms the log is open.
-    assert stack.calls_before_agent == [7, 6]
+    # read, one log head read for the conversation, then the three calls of one
+    # conditional log append, which reuses that head. A new log has no head to
+    # reuse, and its first turn also confirms the log is open.
+    assert stack.calls_before_agent == [7, 5]
     assert stack.seen[-1] == ["First message.", "Noted.", "Second message."]
     assert await stack.stored_texts() == [
         "First message.",
