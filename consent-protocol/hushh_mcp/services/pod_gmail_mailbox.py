@@ -118,7 +118,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
             raise _error("GMAIL_NOT_CONNECTED", "Connect Gmail first.")
         if action not in MAILBOX_ACTIONS or (action in LABEL_ACTIONS) != bool(label.strip()):
             raise _error("GMAIL_MAILBOX_INVALID", "Choose one mailbox change.", 422)
-        bound = self._credential().credential_id
+        bound = (await credentials.read_login(self._credential)).credential_id
         await self.assert_modify_ready(user_id=user_id)
         target_mailbox = "inbox" if action == "archive" else mailbox
         label_name = label.strip() if action in LABEL_ACTIONS else None
@@ -151,7 +151,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
             targets = await reader.resolve_targets(arguments, label_name=label_name)
         if not targets.message_ids:
             return {"status": "no_match", "preview": targets.preview}
-        self._credential(bound)
+        await credentials.read_login(self._credential, bound)
         await require_access()
         issued = await self._proposals().issue(
             kind=KIND,
@@ -194,9 +194,9 @@ class PodGmailMailboxActions(GmailMailboxActions):
             raise _error("GMAIL_DELIVERY_UNSUPPORTED", "Review an email without attachments.", 422)
         draft = normalize_draft(draft_payload)
         await require_access()
-        bound = self._credential()
+        bound = await credentials.read_login(self._credential)
         await self.assert_modify_ready(user_id=user_id)
-        self._credential(bound.credential_id)
+        await credentials.read_login(self._credential, bound.credential_id)
         exact = json.loads(draft.canonical_json())
         issued = await self._proposals().issue(
             kind=KIND,
@@ -209,7 +209,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
             },
         )
         await require_access()
-        self._credential(bound.credential_id)
+        await credentials.read_login(self._credential, bound.credential_id)
         return {
             "status": "confirmation_required",
             "proposal_id": issued["proposal_id"],
@@ -462,11 +462,13 @@ class PodGmailMailboxActions(GmailMailboxActions):
         message_ids = [str(item) for item in proposal.get("message_ids") or []]
         try:
             # Old proposals without a custody binding fail closed too.
-            bound = self._credential(str(proposal.get("credential_id") or ""))
+            bound = await credentials.read_login(
+                self._credential, str(proposal.get("credential_id") or "")
+            )
             token = await self._gmail.get_modify_access_token(
                 user_id=user_id, expected_google_sub=str(proposal.get("google_sub") or "")
             )
-            self._credential(bound.credential_id)
+            await credentials.read_login(self._credential, bound.credential_id)
             if proposal["action"] in EMAIL_ACTIONS:
                 if require_access is not None:
                     await require_access()
@@ -482,7 +484,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
                 if outcome["status"] != "executed":
                     result["total"] = len(message_ids)
             try:
-                self._credential(bound.credential_id)
+                await credentials.read_login(self._credential, bound.credential_id)
             except Exception:
                 raise _unknown_outcome() from None
         except httpx.TransportError:
@@ -496,11 +498,11 @@ class PodGmailMailboxActions(GmailMailboxActions):
         return result
 
     async def linked_calendar_token(self, *, credential_id: str, account: str) -> str:
-        self._credential(credential_id)
+        await credentials.read_login(self._credential, credential_id)
         token = await self._gmail.get_modify_access_token(
             user_id=self._owner, expected_google_sub=account
         )
-        self._credential(credential_id)
+        await credentials.read_login(self._credential, credential_id)
         return token
 
     async def send_linked_calendar_reply(

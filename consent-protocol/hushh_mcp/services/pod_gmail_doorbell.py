@@ -220,11 +220,14 @@ class PodGmailDoorbell:
         account_id: str = "",
         **extra: Any,
     ) -> None:
+        # Pin the position the caller read its point at before anything here can yield.
+        if expected_seq is None:
+            expected_seq = self._cursor.seq if self._cursor else 0
         await self._require_authority()
         log = self._log()
         if log is None:
             raise GmailDoorbellUnavailable("NO_STORE")
-        binding = work_queue.current_binding(account_id)
+        binding = await credentials.read_login(work_queue.current_binding, account_id)
         payload: dict[str, Any] = {
             "hushh_id": (os.environ.get("HUSSH_ID") or "").strip(),
             "historyId": str(history_id),
@@ -234,14 +237,17 @@ class PodGmailDoorbell:
             **({"accountId": account_id} if account_id else {}),
             **extra,
         }
-        if payload["accountSubject"] != work_queue.current_binding(account_id)["accountSubject"]:
+        if (
+            payload["accountSubject"]
+            != (await credentials.read_login(work_queue.current_binding, account_id))[
+                "accountSubject"
+            ]
+        ):
             raise GmailDoorbellUnavailable("MAILBOX_CHANGED_REQUIRES_RECOVERY")
         await log.append(
             WATCH_KIND,
             payload,
-            expected_seq=expected_seq
-            if expected_seq is not None
-            else (self._cursor.seq if self._cursor else 0),
+            expected_seq=expected_seq,
         )
         if await self.stored_point(account_id=account_id) != payload:
             raise GmailDoorbellUnavailable("WORK_CHANGED_RETRY")
@@ -310,7 +316,7 @@ class PodGmailDoorbell:
         work = point.get("work")
         if not work or not work.get("messageIds"):
             return None
-        work_queue.require_binding(work)
+        await credentials.read_login(work_queue.require_binding, work)
         return deepcopy(work)
 
     async def reconcile_missing(self, delivery: dict, require_access: Callable) -> None:
@@ -318,7 +324,7 @@ class PodGmailDoorbell:
         from urllib.parse import quote
 
         await require_access()
-        work_queue.require_binding(delivery)
+        await credentials.read_login(work_queue.require_binding, delivery)
         token = await self._token()
         gone: list[str] = []
         ids = delivery["messageIds"]
@@ -326,7 +332,7 @@ class PodGmailDoorbell:
         inspected = (ids[offset:] + ids[:offset])[:5]
         for message_id in inspected:
             await require_access()
-            work_queue.require_binding(delivery)
+            await credentials.read_login(work_queue.require_binding, delivery)
             status, _ = await self._call(
                 "GET",
                 "/messages/" + quote(message_id, safe=""),
@@ -347,7 +353,9 @@ class PodGmailDoorbell:
         async with self._lock:
             point = await self.stored_point() or {}
             observed_seq = self._cursor.seq if self._cursor else 0
-            work = work_queue.settle(point.get("work") or {}, delivery, returned)
+            work = await credentials.read_login(
+                work_queue.settle, point.get("work") or {}, delivery, returned
+            )
             if work and scan_advance:
                 work["scanOffset"] = (
                     int(work.get("scanOffset") or 0) + scan_advance - len(returned)
@@ -378,7 +386,7 @@ class PodGmailDoorbell:
                     ):
                         resolved_account_id = cred.account_id
                         break
-            binding = work_queue.current_binding(resolved_account_id)
+            binding = await credentials.read_login(work_queue.current_binding, resolved_account_id)
             token = await self._token(account_id=resolved_account_id)
             email, _current = await self._profile(token)
             if address != email:
@@ -390,7 +398,7 @@ class PodGmailDoorbell:
     async def catch_up(self, *, account_id: str = "") -> dict[str, Any]:
         """Bounded startup or authenticated maintenance catch-up, on either cloud."""
         async with self._lock:
-            binding = work_queue.current_binding(account_id)
+            binding = await credentials.read_login(work_queue.current_binding, account_id)
             token = await self._token(account_id=account_id)
             email, current = await self._profile(token)
             return await self._advance(token, email, current, binding, account_id=account_id)
@@ -401,7 +409,7 @@ class PodGmailDoorbell:
         if not topic:
             return {"status": "not_configured"}
         async with self._lock:
-            binding = work_queue.current_binding(account_id)
+            binding = await credentials.read_login(work_queue.current_binding, account_id)
             existing = await self.stored_point(account_id=account_id)
             if existing and existing.get("accountSubject") != binding["accountSubject"]:
                 raise GmailDoorbellUnavailable("MAILBOX_CHANGED_REQUIRES_RECOVERY")
@@ -415,11 +423,11 @@ class PodGmailDoorbell:
             ):
                 raise GmailDoorbellUnavailable("WATCH_REFUSED")
             point = await self.stored_point(account_id=account_id)
-            work_queue.require_binding(binding, account_id)
             observed_seq = self._cursor.seq if self._cursor else 0
+            await credentials.read_login(work_queue.require_binding, binding, account_id)
             if point is None and _history_id(body.get("historyId")):
                 email, _ = await self._profile(token)
-                work_queue.require_binding(binding, account_id)
+                await credentials.read_login(work_queue.require_binding, binding, account_id)
                 await self._store(
                     int(str(body["historyId"])),
                     email,
@@ -477,7 +485,9 @@ class PodGmailDoorbell:
         if (
             point
             and point.get("accountSubject")
-            != work_queue.current_binding(account_id)["accountSubject"]
+            != (await credentials.read_login(work_queue.current_binding, account_id))[
+                "accountSubject"
+            ]
         ):
             raise GmailDoorbellUnavailable("MAILBOX_CHANGED_REQUIRES_RECOVERY")
         now = int(self._clock() * 1000)

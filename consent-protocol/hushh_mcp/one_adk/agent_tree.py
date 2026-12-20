@@ -1445,7 +1445,9 @@ async def _specialist_turn(
             try:
                 from hushh_mcp.services import pod_connector_credentials as pod_creds
 
-                held_drive = pod_creds.active_connector_credential("drive")
+                held_drive = await pod_creds.read_login(
+                    pod_creds.active_connector_credential, "drive"
+                )
                 drive_connected = (
                     held_drive is not None and held_drive.status == pod_creds.STATUS_CONNECTED
                 )
