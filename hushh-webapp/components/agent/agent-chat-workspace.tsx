@@ -505,7 +505,9 @@ import {
 } from "@/lib/navigation/finance-bottom-chrome-visibility";
 import {
   AgentChatDeleteError,
+  chatClearMainFailureCause,
   chatDeleteFailureCause,
+  clearMainAgentChatConversation,
   createQueuedInputPorts,
   deleteAgentChatConversation,
   getAgentChatConsentOutcomes,
@@ -4424,7 +4426,7 @@ export function AgentChatWorkspace({
     applicationOwnerId,
   ]);
 
-  const handleCreateNewChat = useCallback((options?: { triggerMemory?: boolean; oneStreamDraft?: boolean } | unknown) => {
+  const handleCreateNewChat = useCallback((options?: { triggerMemory?: boolean; oneStreamDraft?: boolean; preserveConversationId?: string | null } | unknown) => {
     const shouldTriggerMemory = !(
       options &&
       typeof options === "object" &&
@@ -4437,6 +4439,13 @@ export function AgentChatWorkspace({
       "oneStreamDraft" in options &&
       (options as { oneStreamDraft?: boolean }).oneStreamDraft === true,
     );
+    const preservedConversationId =
+      options &&
+      typeof options === "object" &&
+      "preserveConversationId" in options &&
+      typeof (options as { preserveConversationId?: string | null }).preserveConversationId === "string"
+        ? (options as { preserveConversationId: string }).preserveConversationId
+        : null;
     if (shouldTriggerMemory) {
       void chatMemory.trigger("new_chat").catch(() => undefined);
     }
@@ -4470,7 +4479,7 @@ export function AgentChatWorkspace({
     inlineConsentRequestIdsRef.current.clear();
     isOneStreamDraftRef.current = keepOneStreamDraft;
     setIsOneStreamDraft(keepOneStreamDraft);
-    updateConversationId(null);
+    updateConversationId(preservedConversationId);
     setMessages([createGreetingMessage()]);
     setIsChatLoading(false);
     setIsStreaming(false);
@@ -7482,13 +7491,13 @@ export function AgentChatWorkspace({
       }
       setHistoryActionPendingId(targetConversationId);
       try {
-        await deleteAgentChatConversation({
+        const receipt = await clearMainAgentChatConversation({
           vaultKey: vaultKeyRef.current ?? "",
           conversationId: targetConversationId,
           vaultOwnerToken: token,
         });
         if (!stillCurrent()) return;
-        // Preserve saved Memory and separate chats; only clear Main chat messages.
+        // Preserve saved Memory, separate chats, and the same Main chat id; only clear Main chat messages.
         useOneConversationSession
           .getState()
           .forgetComposerDraft(owner.userId, targetConversationId);
@@ -7501,10 +7510,21 @@ export function AgentChatWorkspace({
           handleCreateNewChat({
             triggerMemory: false,
             oneStreamDraft: true,
+            preserveConversationId: targetConversationId,
           });
         }
         setConversations((current) =>
-          current.filter((item) => item.id !== targetConversationId),
+          current.map((item) =>
+            item.id === targetConversationId
+              ? {
+                  ...item,
+                  is_main_chat: true,
+                  title: receipt.title || item.title,
+                  message_count: receipt.message_count,
+                  updated_at: receipt.updated_at ?? item.updated_at,
+                }
+              : item,
+          ),
         );
         toast.success("Main chat cleared.");
         void warmAgentChatHistoryCache({
@@ -7516,10 +7536,11 @@ export function AgentChatWorkspace({
       } catch (error) {
         console.warn("[one-chat] main chat clear failed", {
           status: error instanceof AgentChatDeleteError ? error.status : null,
+          code: error instanceof AgentChatDeleteError ? error.code : null,
           requestId: error instanceof AgentChatDeleteError ? error.requestId : null,
         });
         if (stillCurrent()) {
-          toast.error(`Could not clear main chat. ${chatDeleteFailureCause(error)}`);
+          toast.error(`Could not clear main chat. ${chatClearMainFailureCause(error)}`);
         }
         throw new Error("CHAT_CLEAR_MAIN_FAILED");
       } finally {

@@ -43,11 +43,14 @@ vi.mock("@/lib/services/api-service", () => ({
     searchAgentChatHistory: vi.fn(),
     renameAgentChatConversation: vi.fn(),
     deleteAgentChatConversation: vi.fn(),
+    clearMainAgentChatConversation: vi.fn(),
   },
 }));
 
 import {
   agentChatHttpFailureCause,
+  chatClearMainFailureCause,
+  clearMainAgentChatConversation,
   createQueuedInputPorts,
   getAgentChatHistory,
   listAgentChatConversations,
@@ -55,6 +58,7 @@ import {
   setAgentChatFeedback,
   streamAgentChat,
 } from "@/lib/services/agent-chat-client";
+import { isOwnerPodRoute } from "@/lib/services/pod-app-access";
 import { ownerPodTurnRecoveryAction } from "@/lib/agent/owner-pod-turn-errors";
 import { ApiService } from "@/lib/services/api-service";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
@@ -250,5 +254,96 @@ describe("sending a chat turn to an agent that is not ready", () => {
       Object.assign(new Error("private transport detail"), { status: 503, code: "POD_CHAT_UPDATING" }),
     );
     expect(thrown).toBe("Agent One is updating. Check Agent updates in Profile before trying again.");
+  });
+});
+
+describe("clearing the verified Main chat via POST /conversations/{id}/clear", () => {
+  afterEach(() => {
+    vi.mocked(ApiService.clearMainAgentChatConversation).mockReset();
+  });
+
+  it("allows the private pod /clear route in the owner pod allowlist", () => {
+    expect(isOwnerPodRoute("agent-chat/conversations/conv_main_123/clear")).toBe(true);
+    expect(isOwnerPodRoute("agent-chat/conversations/conv_main_123/clear/extra")).toBe(false);
+  });
+
+  it("returns the verified receipt and preserves the same Main conversation id", async () => {
+    vi.mocked(ApiService.clearMainAgentChatConversation).mockResolvedValueOnce(
+      Response.json({
+        conversation_id: "conv_main_123",
+        cleared: true,
+        is_main_chat: true,
+        title: "One",
+        message_count: 0,
+        updated_at: 1766000000,
+      }),
+    );
+    const receipt = await clearMainAgentChatConversation({
+      conversationId: "conv_main_123",
+      vaultOwnerToken: "t",
+      vaultKey: VAULT_KEY,
+    });
+    expect(receipt).toEqual({
+      conversation_id: "conv_main_123",
+      cleared: true,
+      is_main_chat: true,
+      title: "One",
+      message_count: 0,
+      updated_at: 1766000000,
+    });
+  });
+
+  it("never treats a 404 from an older pod release as cleared", async () => {
+    vi.mocked(ApiService.clearMainAgentChatConversation).mockResolvedValueOnce(
+      Response.json({ detail: "Not Found" }, { status: 404 }),
+    );
+    let caught: unknown = null;
+    try {
+      await clearMainAgentChatConversation({
+        conversationId: "conv_main_123",
+        vaultOwnerToken: "t",
+        vaultKey: VAULT_KEY,
+      });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeTruthy();
+    expect(chatClearMainFailureCause(caught)).toContain("not available on this agent yet");
+  });
+
+  it("maps 409 POD_CHAT_BUSY and 409 CHAT_IDENTITY_PROTECTED to plain sentences", async () => {
+    vi.mocked(ApiService.clearMainAgentChatConversation).mockResolvedValueOnce(
+      Response.json({ detail: { code: "POD_CHAT_BUSY" } }, { status: 409 }),
+    );
+    let busyError: unknown = null;
+    try {
+      await clearMainAgentChatConversation({
+        conversationId: "conv_main_123",
+        vaultOwnerToken: "t",
+        vaultKey: VAULT_KEY,
+      });
+    } catch (error) {
+      busyError = error;
+    }
+    expect(chatClearMainFailureCause(busyError)).toBe(
+      "One is still replying. Try again when it finishes.",
+    );
+
+    vi.mocked(ApiService.clearMainAgentChatConversation).mockResolvedValueOnce(
+      Response.json({ detail: { code: "CHAT_IDENTITY_PROTECTED" } }, { status: 409 }),
+    );
+    let protectedError: unknown = null;
+    try {
+      await clearMainAgentChatConversation({
+        conversationId: "conv_main_123",
+        vaultOwnerToken: "t",
+        vaultKey: VAULT_KEY,
+      });
+    } catch (error) {
+      protectedError = error;
+    }
+    expect(chatClearMainFailureCause(protectedError)).toBe(
+      "This chat is protected and cannot be cleared.",
+    );
   });
 });
