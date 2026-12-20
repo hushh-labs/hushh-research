@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Globe, Lock } from "@/components/icons";
+import { AgentMarkdown } from "@/components/agent/agent-markdown";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -322,6 +323,13 @@ export function ComputerUseTaskCard({
       setSawAgentControl(true);
     }
   }, [snapshot?.controlOwner]);
+  const agentStandby = Boolean(
+    usable &&
+      snapshot?.controlOwner === "agent" &&
+      snapshot.code === "BROWSER_AGENT_STANDBY" &&
+      !snapshot.downloads?.length &&
+      !snapshot.review,
+  );
   const interactiveReady = Boolean(
     usable &&
       snapshot?.controlOwner === "owner" &&
@@ -345,13 +353,15 @@ export function ComputerUseTaskCard({
             ? isTimedOut
               ? "Browser · Timed out"
               : "Browser · Stopped"
-            : interactiveReady
-              ? "Browser · Ready"
-              : snapshot?.code === "BROWSER_AGENT_HALTED" || snapshot?.controlOwner === "owner"
-                ? "Browser · Paused"
-                : snapshot?.phase === "needs_owner"
-                  ? "Browser · Waiting for you"
-                  : "Browser";
+            : agentStandby
+              ? "Browser · Ready for One"
+              : interactiveReady
+                ? "Browser · Ready"
+                : snapshot?.code === "BROWSER_AGENT_HALTED" || snapshot?.controlOwner === "owner"
+                  ? "Browser · Paused"
+                  : snapshot?.phase === "needs_owner"
+                    ? "Browser · Waiting for you"
+                    : "Browser";
   const stopReasonCopy =
     snapshot?.code === "BROWSER_NATIVE_ACTION_UNSUPPORTED"
       ? snapshot.phase === "needs_owner"
@@ -387,6 +397,7 @@ export function ComputerUseTaskCard({
     : snapshot?.code === "BROWSER_MODEL_RATE_LIMITED" ? "Your AI is busy. Try this task again later."
     : snapshot?.code === "BROWSER_WAITING_FOR_WORKER" ? "Waiting for current background work to finish…"
     : snapshot?.code === "BROWSER_DOWNLOAD_READY" ? "Download ready to save."
+    : agentStandby ? "Finished. The browser is open and ready for your next request."
     : snapshot?.phase === "needs_owner" && stopReasonCopy ? stopReasonCopy
     : interactiveReady ? "Browser ready. Browse directly here or tell One what to do in chat."
     : snapshot?.code === "BROWSER_AGENT_HALTED" ? "Paused on this page. Sign in, reply in chat to guide One, or resume."
@@ -618,14 +629,16 @@ export function ComputerUseTaskCard({
   }
 
   if (open && !overlayBrowser && Boolean(splitPaneHost) && !isTerminal) {
-    const activeDot =
+      const activeDot =
       snapshot?.phase === "running"
         ? "bg-[color:var(--app-accent)] motion-safe:animate-pulse"
         : snapshot?.controlOwner === "owner"
           ? "bg-emerald-500"
-          : snapshot?.phase === "needs_owner"
-            ? "bg-amber-500"
-            : "bg-muted-foreground/50";
+          : agentStandby
+            ? "bg-[color:var(--app-accent)]"
+            : snapshot?.phase === "needs_owner"
+              ? "bg-amber-500"
+              : "bg-muted-foreground/50";
     return (
       <section
         ref={cardRef}
@@ -696,7 +709,7 @@ export function ComputerUseTaskCard({
         : "Finished"
       : message;
   const globeTone =
-    snapshot?.phase === "running"
+    snapshot?.phase === "running" || agentStandby
       ? "text-[color:var(--app-accent)]"
       : snapshot?.controlOwner === "owner"
         ? "text-emerald-500"
@@ -741,17 +754,58 @@ export function ComputerUseTaskCard({
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
         {usable && snapshot?.controlOwner === "owner" && !open ? (
           <>
-            {!interactiveReady ? (
-              <ShellActionSurface
-                variant="pill"
-                className={COMPACT_BROWSER_ACTION_CLASS}
-                contentClassName="gap-1.5 sm:gap-1.5"
-                disabled={state.pending || Boolean(snapshot?.review) || snapshot.goalCompleted}
-                onClick={() => control("resume")}
-              >
-                {snapshot.goalCompleted ? "Task finished" : "Resume agent"}
-              </ShellActionSurface>
-            ) : null}
+            <ShellActionSurface
+              variant="pill"
+              className={COMPACT_BROWSER_ACTION_CLASS}
+              contentClassName="gap-1.5 sm:gap-1.5"
+              disabled={state.pending || Boolean(snapshot?.review) || Boolean(snapshot?.downloads?.length)}
+              title={
+                snapshot?.downloads?.length
+                  ? "Save or close the pending download before handing control back to One."
+                  : snapshot.goalCompleted
+                    ? "Hand the browser back to One and continue in chat"
+                    : "Hand control back to One"
+              }
+              onClick={() => {
+                const handBack =
+                  typeof controller.releaseControl === "function"
+                    ? controller.releaseControl()
+                    : controller.control("resume");
+                void handBack
+                  .then(() => {
+                    if (snapshot.goalCompleted && typeof window !== "undefined") {
+                      window.dispatchEvent(new CustomEvent("hussh:focus-chat-composer"));
+                    }
+                  })
+                  .catch(() => {
+                    morphyToast.error("Couldn’t confirm handing control back. Check the browser before continuing.");
+                    void controller.refresh().catch(() => undefined);
+                  });
+              }}
+            >
+              {snapshot.goalCompleted ? "Give control to One" : "Resume agent"}
+            </ShellActionSurface>
+            <ShellActionSurface
+              variant="pill"
+              className={COMPACT_BROWSER_ACTION_CLASS}
+              contentClassName="gap-1.5 sm:gap-1.5"
+              disabled={state.pending}
+              onClick={() => control("cancel")}
+            >
+              Close
+            </ShellActionSurface>
+          </>
+        ) : agentStandby && !open ? (
+          <>
+            <ShellActionSurface
+              variant="pill"
+              className={COMPACT_BROWSER_ACTION_CLASS}
+              contentClassName="gap-1.5 sm:gap-1.5"
+              disabled={takeControlDisabled}
+              onClick={() => control("takeover")}
+            >
+              Take control
+            </ShellActionSurface>
             <ShellActionSurface
               variant="pill"
               className={COMPACT_BROWSER_ACTION_CLASS}
@@ -827,7 +881,7 @@ export function ComputerUseTaskCard({
         </div>
       </div>
       {!open ? loginCaptureNode : null}
-      {!open && canPreview && snapshot && (snapshot.phase === "running" || snapshot.controlOwner === "owner") ? (
+      {!open && canPreview && snapshot && (snapshot.phase === "running" || snapshot.controlOwner === "owner" || agentStandby) ? (
         <InlineBrowserThumbnail
           controller={controller}
           snapshot={snapshot}
@@ -835,7 +889,7 @@ export function ComputerUseTaskCard({
           onOpen={() => setOpen(true)}
         />
       ) : null}
-      {usable && snapshot?.phase === "needs_owner" && snapshot.controlOwner !== "owner" ? (
+      {usable && snapshot?.phase === "needs_owner" && snapshot.controlOwner !== "owner" && !agentStandby ? (
         <div
           data-testid="browser-protected-entry-card"
           className="flex flex-wrap items-center justify-between gap-2.5 border-t border-[color:var(--app-separator)]/65 pt-2.5 text-xs"
@@ -873,11 +927,9 @@ export function ComputerUseTaskCard({
       {showCompletedInlineSummary && snapshot?.summary ? (
         <div
           data-testid="browser-task-summary"
-          className="border-t border-[color:var(--app-separator)]/60 pt-2.5"
+          className="border-t border-[color:var(--app-separator)]/60 pt-2.5 text-[13px] leading-[1.5] text-foreground/88"
         >
-          <p className="whitespace-pre-wrap break-words text-[13px] leading-[1.48] text-foreground/88">
-            {snapshot.summary}
-          </p>
+          <AgentMarkdown text={snapshot.summary} className="text-[13px] leading-[1.5]" />
         </div>
       ) : null}
       {usable && snapshot?.downloads?.map(download => (

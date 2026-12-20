@@ -192,6 +192,9 @@ function activeBrowserTabUrl(snapshot: ComputerUseSnapshot | null): string | nul
 function humanStateLabel(snapshot: ComputerUseSnapshot | null): string {
   if (!snapshot) return "Connecting";
   if (snapshot.controlOwner === "owner") return "In control";
+  if (snapshot.controlOwner === "agent" && snapshot.code === "BROWSER_AGENT_STANDBY") {
+    return "Ready for One";
+  }
   switch (snapshot.phase) {
     case "running":
       return "One is browsing";
@@ -214,6 +217,9 @@ function statusDotClass(snapshot: ComputerUseSnapshot | null): string {
     return "bg-[color:var(--app-accent)] motion-safe:animate-pulse";
   }
   if (snapshot.controlOwner === "owner") return "bg-emerald-500";
+  if (snapshot.controlOwner === "agent" && snapshot.code === "BROWSER_AGENT_STANDBY") {
+    return "bg-[color:var(--app-accent)]";
+  }
   if (snapshot.phase === "needs_owner") return "bg-amber-500";
   return "bg-muted-foreground/50";
 }
@@ -223,7 +229,10 @@ function ownershipBadgeClass(snapshot: ComputerUseSnapshot | null): string {
   if (snapshot.controlOwner === "owner") {
     return "bg-emerald-500/12 text-emerald-700 dark:text-emerald-400";
   }
-  if (snapshot.phase === "running") {
+  if (
+    snapshot.phase === "running" ||
+    (snapshot.controlOwner === "agent" && snapshot.code === "BROWSER_AGENT_STANDBY")
+  ) {
     return "bg-[color:var(--app-accent)]/12 text-[color:var(--app-accent)]";
   }
   if (snapshot.phase === "needs_owner") {
@@ -456,20 +465,34 @@ export const WorkspaceSplitPaneSurface = memo(function WorkspaceSplitPaneSurface
             />
             {stateLabel}
           </span>
-          {ownerCanInteract && !snapshot?.goalCompleted && snapshot?.phase === "needs_owner" ? (
+          {ownerCanInteract && snapshot && !isComputerUseTerminal(snapshot.phase) ? (
             <button
               type="button"
               data-testid="browser-release-control-button"
+              disabled={Boolean(snapshot.downloads?.length) || Boolean(snapshot.review)}
+              title={
+                snapshot.downloads?.length
+                  ? "Save pending downloads before giving control back to One"
+                  : snapshot.goalCompleted
+                    ? "Hand the browser back to One in standby and continue in chat"
+                    : "Hand control back to One to continue"
+              }
               onClick={() => {
                 const release =
                   typeof controller.releaseControl === "function"
                     ? controller.releaseControl()
                     : controller.control("resume");
-                void release.catch(() => undefined);
+                void release
+                  .then(() => {
+                    if (snapshot.goalCompleted && typeof window !== "undefined") {
+                      window.dispatchEvent(new CustomEvent("hussh:focus-chat-composer"));
+                    }
+                  })
+                  .catch(() => undefined);
               }}
-              className="inline-flex h-6 items-center rounded-full border border-[color:var(--app-separator)] bg-background px-2.5 text-[11px] font-medium text-foreground transition-colors duration-[120ms] hover:bg-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex h-6 items-center rounded-full border border-[color:var(--app-separator)] bg-background px-2.5 text-[11px] font-medium text-foreground transition-colors duration-[120ms] hover:bg-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-45"
             >
-              Release control
+              Give control to One
             </button>
           ) : null}
           {controls}

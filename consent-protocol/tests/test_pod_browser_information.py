@@ -29,7 +29,7 @@ async def test_browser_resolves_owner_selection_and_fences_a_later_change(monkey
     monkeypatch.setattr(selections, "_REVISION", 0)
     selected = selections.AiSelection(
         provider="gemini",
-        model="gemini-3.8-flash",
+        model="gemini-helium",
         api_key="synthetic-owner-key",
         transport="developer_api",
         vertex_project=None,
@@ -123,6 +123,51 @@ async def test_model_factory_rejects_custom_transport_and_unverified_native_mode
             model=Gemini(model="gemini-3.6-flash"),
             processing=process,
         )
+
+
+async def test_sealed_selection_naming_retired_flash_keeps_browser_on_the_default(monkeypatch):
+    """A sealed selection stored before the slot change still names gemini-3.8-flash.
+    It resolves to the lane default, so Browser admits it instead of failing closed."""
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from google.adk.models import Gemini
+
+    from hushh_mcp.hushh_adk.manifest import ManifestLoader
+    from hushh_mcp.one_adk.computer_use_agent import build_computer_use_agent
+    from hushh_mcp.services.pod_ai_selection_check import selection_model
+    from hushh_mcp.services.pod_browser.information import (
+        BrowserInformation,
+        BrowserModelProcessing,
+    )
+
+    manifest = ManifestLoader.load(
+        str(Path(__file__).resolve().parents[1] / "hushh_mcp/agents/computer_use/agent.yaml")
+    )
+    monkeypatch.setenv("POD_COMPUTER_USE_ENABLED", "true")
+
+    def build(model_name: str):
+        runtime = control(ready=readiness(model_name=model_name))
+        process = BrowserModelProcessing(
+            BrowserInformation(SimpleNamespace(), _BrowserConsent()),
+            runtime.binding,
+            (),
+            model_name,
+            readiness().model_transport,
+            ("https://example.com",),
+        )
+        return build_computer_use_agent(
+            manifest, control=runtime, model=Gemini(model=model_name), processing=process
+        )
+
+    # Negative control: the raw retired id still fails closed.
+    with pytest.raises(BrowserRefused, match="MODEL_UNSUPPORTED"):
+        build("gemini-3.8-flash")
+    for lane in ("gemini-helium", "gemini-4-hydrogen"):
+        monkeypatch.setattr("hushh_mcp.constants.GEMINI_MODEL", lane)
+        resolved = selection_model("gemini", "gemini-3.8-flash", gemini_default="ignored")
+        assert resolved == lane
+        assert build(resolved).model.model == lane
 
 
 def test_session_review_display_never_exports_sign_in_values():

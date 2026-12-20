@@ -39,17 +39,16 @@ describe("agent fault", () => {
 });
 
 describe("identity pill edge", () => {
-  it("draws the trail only for a confirmed start", () => {
+  it("draws the amber starting trail for active starts, checks, and pending reconnects", () => {
     expect(resolveAgentEdgeState({ ...base, isConfirmedStart: true, isPendingWake: true })).toBe("starting");
-    // A probe still waiting for a verdict is not a start and draws nothing.
-    expect(resolveAgentEdgeState({ ...base, isPendingWake: true })).toBeNull();
+    expect(resolveAgentEdgeState({ ...base, isPendingWake: true })).toBe("starting");
   });
 
-  it("settles to online once the agent answers or streams", () => {
+  it("settles to online once the agent answers or streams and rides amber while reconnecting", () => {
     expect(resolveAgentEdgeState({ ...base, livePresence: "awake" })).toBe("online");
     expect(resolveAgentEdgeState({ ...base, isStreaming: true, isBusy: true })).toBe("online");
     expect(resolveAgentEdgeState({ ...base, isBusy: true })).toBeNull();
-    expect(resolveAgentEdgeState({ ...base, livePresence: "unknown" })).toBeNull();
+    expect(resolveAgentEdgeState({ ...base, livePresence: "unknown" })).toBe("starting");
   });
 
   it("shows error on a real fault and recovers to starting, then online", () => {

@@ -401,8 +401,25 @@ async def run_ai_selection_get(
         answer_runtime = paid_answer_runtime(connection=connection)
     except ValueError:
         answer_runtime = None
+    from hushh_mcp.services.pod_config import active_pod_config  # noqa: PLC0415
+    from hushh_mcp.services.pod_text_model import owner_text_model_choices  # noqa: PLC0415
+
+    choices = owner_text_model_choices(
+        connection.get("provider"), owner_key=store.current_ai_selection() is not None
+    )
     return {
         "answerRuntime": answer_runtime,
+        # Written through POST /config {"changes": {"text_model": id}}; "" follows the default.
+        "selectedTextModel": (active_pod_config().text_model or None) if choices else None,
+        "textModelChoices": [
+            {
+                "model_id": choice.model_id,
+                "label": choice.label,
+                "is_default": choice.is_default,
+                "is_active": choice.model_id == connection.get("model"),
+            }
+            for choice in choices
+        ],
         **store.public_selection(store.current_ai_selection()),
         "savedProviders": store.public_saved_selections(),
         "retiredProvider": store.retired_ai_provider(),

@@ -457,7 +457,7 @@ async def task_tabs(request: Request, task_id: str, owner: ObserveOwner):
 async def release_task_control(
     request: Request, task_id: str, body: ReleaseControlRequest, owner: ControlOwner
 ):
-    """Explicit one-click owner handback returning control to the agent (+60 step budget)."""
+    """Hand the browser to One: an unfinished task continues, a finished one waits on standby."""
     try:
         return await runtime(request).control(owner, task_id, "resume", body.control_epoch)
     except BrowserRefused as exc:
