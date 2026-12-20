@@ -113,7 +113,10 @@ describe("SosPanel", () => {
       />,
     );
     expect(screen.getByTestId("sos-recipient-summary")).toHaveTextContent(
-      "Ankit Kumar Singh and Meena Shah will get a text message with your message.",
+      "Ankit Kumar Singh and Meena Shah will get a Save My Soul (SMS) alert with your message.",
+    );
+    expect(screen.getByTestId("sos-recipient-summary").textContent).not.toMatch(
+      /text message/i,
     );
     expect(
       screen.getByText("Your live location is included."),
@@ -259,7 +262,10 @@ describe("SosPanel", () => {
       screen.getByText("Send your location to emergency contacts."),
     ).toBeInTheDocument();
     expect(screen.getByTestId("sos-recipient-summary")).toHaveTextContent(
-      "Carol will get a text message with your message.",
+      "Carol will get a Save My Soul (SMS) alert with your message.",
+    );
+    expect(screen.getByTestId("sos-recipient-summary").textContent).not.toMatch(
+      /text message/i,
     );
     expect(
       screen.getByText("Your live location is included."),
