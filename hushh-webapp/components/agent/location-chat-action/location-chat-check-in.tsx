@@ -641,6 +641,39 @@ function NearbyReview({ token, onBack, onChanged, onFinished, onConversationText
   </div>;
 }
 
+const CHECK_IN_PLACE_STOP_WORDS = new Set([
+  "the", "at", "in", "near", "my", "our", "a", "an", "of", "to", "on",
+  "road", "rd", "street", "st", "lane", "ln", "ave", "avenue", "sector", "block",
+  "hotel", "cafe", "coffee", "restaurant", "mall", "airport", "station", "office",
+  "home", "work", "gym", "park", "hospital", "center", "centre", "club", "plaza",
+  "building", "tower", "square", "market", "store", "shop", "house", "place",
+]);
+
+function significantPlaceTokens(raw: string): string[] {
+  return raw
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter((token) => token.length >= 3 && !CHECK_IN_PLACE_STOP_WORDS.has(token));
+}
+
+/**
+ * Verifies whether a user-typed check-in place name (e.g. "Taj Hotel") plausibly
+ * aligns with the device's reverse-geocoded GPS address before sending a check-in.
+ * Generic labels like "Office" or "Home" always pass without warning.
+ */
+export function checkInPlaceMatchesAddress(
+  typedPlace: string,
+  detectedAddress: string,
+): boolean {
+  const detectedNorm = detectedAddress.normalize("NFKC").toLowerCase();
+  if (!detectedNorm.trim()) return true;
+  const typedTokens = significantPlaceTokens(typedPlace);
+  if (!typedTokens.length) return true;
+  return typedTokens.some((token) => detectedNorm.includes(token));
+}
+
 function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChanged, onFinished, renderPoint, onConversationText, onConversationReply }: Omit<Parameters<typeof LocationChatCheckIn>[0], "vaultKey">) {
   const initialNote = proposal.checkInMessage?.trim()
     || (proposal.checkInPlace?.trim() ? `Checked in at ${proposal.checkInPlace.trim()}` : "");
@@ -654,6 +687,12 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
   } | null>(() => (savedSettlement ? { recipients: savedSettlement.status } : null));
   const [choices, setChoices] = useState<MainLocationTarget[]>([]);
   const [review, setReview] = useState<Review>();
+  const [placeMismatch, setPlaceMismatch] = useState<{
+    typed: string;
+    detected: string;
+    point: PlainLocationPoint;
+    minutes: number;
+  } | null>(null);
   const [draftMinutes, setDraftMinutes] = useState(proposal.durationHours ? Math.round(proposal.durationHours * 60) : 15);
   const [note, setNote] = useState(initialNote);
   const [succeeded, setSucceeded] = useState<Audience[]>([]);
@@ -663,11 +702,19 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
   useLayoutEffect(() => {
     if (!onConversationReply || cancelled || settledReceipt || (succeeded.length && !review)) return;
     const handle: LocationConversationReply = (reply) => {
-      if (locationReviewDecision(reply) === "cancel") {
+      const decision = locationReviewDecision(reply);
+      if (decision === "cancel") {
         setCancelled(true);
+        setPlaceMismatch(null);
         setChoices([]);
         setReview(undefined);
         onConversationText?.("Cancelled. No check-in was sent.");
+        return true;
+      }
+      if (placeMismatch && decision === "confirm") {
+        const pending = placeMismatch;
+        setPlaceMismatch(null);
+        void run((isCurrent) => executeCheckInDelivery(pending.point, pending.minutes, isCurrent));
         return true;
       }
       return false;
@@ -792,6 +839,71 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
     );
   }
 
+  async function executeCheckInDelivery(
+    point: PlainLocationPoint,
+    minutes: number,
+    isCurrent: () => boolean,
+  ) {
+    const audience = await loadAudience(token, ownerId, choices);
+    if (!isCurrent()) return;
+    const operationId = crypto.randomUUID();
+    const confirmedAt = new Date().toISOString();
+    const trimmedNote = note.trim();
+    const sent: Audience[] = [];
+    const remaining: Audience[] = [];
+    let reason: string | undefined;
+    const circleIds = new Set(audience.map((entry) => entry.circleId));
+    for (const circleId of circleIds) {
+      if (!isCurrent()) break;
+      const group = audience.filter((entry) => entry.circleId === circleId);
+      try {
+        const result = await executePrivateCheckIn({
+          ownerId, token, envelopeCache: envelopeCache.current, isCurrent,
+          recipients: group.map(({ person }) => person),
+          request: {
+            recipientIds: group.map(({ person }) => person.userId),
+            durationHours: String(minutes / 60),
+            point,
+            message: trimmedNote,
+            clientOperationId: operationId,
+            confirmedAt,
+            sourceCircleId: circleId,
+          },
+        });
+        sent.push(...group.filter(({ person }) => result.succeededRecipientIds.includes(person.userId)));
+        remaining.push(...group.filter(({ person }) => result.failedRecipientIds.includes(person.userId)));
+      } catch (caught) {
+        remaining.push(...group);
+        if (caught instanceof Error) reason ??= caught.message;
+      }
+    }
+    if (sent.length) onChanged();
+    if (!isCurrent()) return;
+    setSucceeded((previous) => [...previous, ...sent]);
+    if (remaining.length) {
+      setReview({ operationId, point, audience: remaining, hours: minutes / 60, note: trimmedNote, confirmedAt });
+      const names = remaining.map(({ person }) => person.displayName).join(", ");
+      setError(`The check-in could not be confirmed for ${names}.${reason ? ` ${reason}` : ""}`);
+    } else {
+      const names = sent.map(({ person }) => person.displayName).join(", ");
+      const endsAtLabel = new Date(Date.now() + minutes * 60_000).toLocaleTimeString([], {
+        hour: "numeric",
+        minute: "2-digit",
+      });
+      const placeBit = proposal.checkInPlace?.trim() ? ` at ${proposal.checkInPlace.trim()}` : "";
+      const summaryMsg = `Check-in sent to ${names}${placeBit} (visible until ${endsAtLabel})${trimmedNote ? ` (“${trimmedNote}”)` : ""}. No continuous live tracking started.`;
+      setSettledReceipt({
+        recipients: summaryMsg,
+        place: proposal.checkInPlace?.trim() || undefined,
+        endsAt: endsAtLabel,
+        note: trimmedNote || undefined,
+      });
+      markLocationProposalSettled(ownerId, proposal.id, { title: "Check-in sent", status: summaryMsg });
+      onConversationText?.(summaryMsg);
+      clearReview();
+    }
+  }
+
   return <>
     <div hidden={Boolean(choices.length)}>
       <LocationChatSharePicker checkIn token={token} ownerId={ownerId} busy={busy}
@@ -809,7 +921,38 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
       ],
       error: !review ? error : undefined,
     }} /> : null}
-    {choices.length && !review && !succeeded.length ? <LocationChatActionCard model={{
+    {placeMismatch && !review && !succeeded.length ? (
+      <LocationChatActionCard
+        model={{
+          phase: "review",
+          title: "Check your check-in location",
+          description: `Your device GPS is near ${placeMismatch.detected}, which doesn’t look like “${placeMismatch.typed}”. Check-ins always pin your real device location. Send anyway or cancel.`,
+          facts: [
+            { label: "Detected GPS", value: placeMismatch.detected },
+            { label: "Typed place", value: placeMismatch.typed },
+            { label: "Recipients", value: choices.map((choice) => choice.label).join(", ") },
+          ],
+          confirmLabel: "Send check-in anyway",
+          dismissLabel: "Cancel",
+          error,
+        }}
+        busy={busy}
+        onDismiss={() => {
+          setPlaceMismatch(null);
+          setCancelled(true);
+          setChoices([]);
+          clearReview();
+          onConversationText?.("Cancelled. No check-in was sent.");
+        }}
+        onConfirm={(_, event) => {
+          if (!event.nativeEvent.isTrusted) return;
+          const pending = placeMismatch;
+          setPlaceMismatch(null);
+          void run((isCurrent) => executeCheckInDelivery(pending.point, pending.minutes, isCurrent));
+        }}
+      />
+    ) : null}
+    {choices.length && !review && !placeMismatch && !succeeded.length ? <LocationChatActionCard model={{
       phase: "review",
       title: "Private check-in",
       subject: { label: choices.map((choice) => choice.label).join(", ") },
@@ -823,64 +966,26 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
       const minutes = input.durationMinutes ?? draftMinutes;
       setDraftMinutes(minutes);
       void run(async (isCurrent) => {
-        const [point, audience] = await Promise.all([capturePoint(), loadAudience(token, ownerId, choices)]);
+        const point = await capturePoint();
         if (!isCurrent()) return;
-        const operationId = crypto.randomUUID();
-        const confirmedAt = new Date().toISOString();
-        const trimmedNote = note.trim();
-        const sent: Audience[] = [];
-        const remaining: Audience[] = [];
-        let reason: string | undefined;
-        const circleIds = new Set(audience.map((entry) => entry.circleId));
-        for (const circleId of circleIds) {
-          if (!isCurrent()) break;
-          const group = audience.filter((entry) => entry.circleId === circleId);
-          try {
-            const result = await executePrivateCheckIn({
-              ownerId, token, envelopeCache: envelopeCache.current, isCurrent,
-              recipients: group.map(({ person }) => person),
-              request: {
-                recipientIds: group.map(({ person }) => person.userId),
-                durationHours: String(minutes / 60),
-                point,
-                message: trimmedNote,
-                clientOperationId: operationId,
-                confirmedAt,
-                sourceCircleId: circleId,
-              },
-            });
-            sent.push(...group.filter(({ person }) => result.succeededRecipientIds.includes(person.userId)));
-            remaining.push(...group.filter(({ person }) => result.failedRecipientIds.includes(person.userId)));
-          } catch (caught) {
-            remaining.push(...group);
-            if (caught instanceof Error) reason ??= caught.message;
+        const typedPlace = proposal.checkInPlace?.trim();
+        if (typedPlace && typeof OneLocationService.reverseGeocode === "function") {
+          const geocoded = await OneLocationService.reverseGeocode({
+            vaultOwnerToken: token,
+            lat: point.latitude,
+            lng: point.longitude,
+          }).catch(() => null);
+          if (!isCurrent()) return;
+          const detected = (geocoded?.formattedAddress || geocoded?.name || "").trim();
+          if (detected && !checkInPlaceMatchesAddress(typedPlace, detected)) {
+            setPlaceMismatch({ typed: typedPlace, detected, point, minutes });
+            onConversationText?.(
+              `Your device GPS is near ${detected}, which doesn’t look like “${typedPlace}”. Tap Send check-in anyway to use your real device pin, or Cancel.`,
+            );
+            return;
           }
         }
-        if (sent.length) onChanged();
-        if (!isCurrent()) return;
-        setSucceeded((previous) => [...previous, ...sent]);
-        if (remaining.length) {
-          setReview({ operationId, point, audience: remaining, hours: minutes / 60, note: trimmedNote, confirmedAt });
-          const names = remaining.map(({ person }) => person.displayName).join(", ");
-          setError(`The check-in could not be confirmed for ${names}.${reason ? ` ${reason}` : ""}`);
-        } else {
-          const names = sent.map(({ person }) => person.displayName).join(", ");
-          const endsAtLabel = new Date(Date.now() + minutes * 60_000).toLocaleTimeString([], {
-            hour: "numeric",
-            minute: "2-digit",
-          });
-          const placeBit = proposal.checkInPlace?.trim() ? ` at ${proposal.checkInPlace.trim()}` : "";
-          const summaryMsg = `Check-in sent to ${names}${placeBit} (visible until ${endsAtLabel})${trimmedNote ? ` (“${trimmedNote}”)` : ""}. No continuous live tracking started.`;
-          setSettledReceipt({
-            recipients: summaryMsg,
-            place: proposal.checkInPlace?.trim() || undefined,
-            endsAt: endsAtLabel,
-            note: trimmedNote || undefined,
-          });
-          markLocationProposalSettled(ownerId, proposal.id, { title: "Check-in sent", status: summaryMsg });
-          onConversationText?.(summaryMsg);
-          clearReview();
-        }
+        await executeCheckInDelivery(point, minutes, isCurrent);
       });
     }} /> : null}
     {review ? <LocationChatActionCard model={{
