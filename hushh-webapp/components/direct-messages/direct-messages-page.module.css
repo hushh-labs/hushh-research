@@ -539,6 +539,7 @@
 .messageFeedItem {
   display: grid;
   gap: 0.375rem;
+  contain: layout style;
 }
 
 .messageFeedItem article {
@@ -1701,7 +1702,6 @@ article[data-message-role="peer"] .messageCluster {
   background: var(--app-grouped-background);
   font-family: var(--font-app-body);
   color: var(--chat-text);
-  transition: background .18s ease-out, color .18s ease-out;
 }
 .page[data-chat-open="true"] { grid-template-columns: var(--app-messages-sidebar-width) minmax(0, 1fr); }
 .page[data-chat-lane="circles"] > .inbox,
@@ -1817,7 +1817,7 @@ article[data-message-role="peer"] .messageCluster {
 }
 .conversationRow[data-active="true"] { background: transparent; }
 .conversationRow[data-active="true"] .conversationName { color: var(--chat-accent); font-weight: 600; }
-.conversationItem { position: relative; min-width: 0; }
+.conversationItem { position: relative; min-width: 0; contain: layout style; }
 .conversationItem .conversationRow { padding-right: calc(var(--messages-control-size) + var(--messages-row-gap)); }
 .conversationOptions {
   position: absolute;
