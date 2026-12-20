@@ -806,6 +806,7 @@ async def conversations(
     if user_id != owner.owner:
         raise HTTPException(403, detail={"code": "POD_CHAT_OWNER_MISMATCH"})
     response = await owner.sessions.list_sessions(app_name=ONE_APP_NAME, user_id=owner.owner)
+    owner.prepare_first_reply()
     sessions = recent_chats(response.sessions, limit)
     # Old clients could stamp multiple rows as Main. Keep all readable,
     # without choosing one by recency or changing any sealed record.
