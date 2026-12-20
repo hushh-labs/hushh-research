@@ -27,8 +27,8 @@ export type InvitationCardProps = {
   dot?: string;
   /** Who is free for the first suggested time. `loading` while the day is being read; `null` when there is no suggestion to read. */
   availability?: Availability | "loading" | "failed" | null;
-  onSchedule: (date: string) => void; onOriginal: () => void; onOverlaps: () => void; onRetry: () => void;
-  onOffer: () => void; onOpenOfferDialog?: (opening: InvitationOpening) => void; onPropose: (opening: InvitationOpening) => void; onAccept: () => void; onWithdraw: () => void;
+  onSchedule: (date: string) => void; onDetail?: () => void; onOriginal: () => void; onOverlaps: () => void; onRetry: () => void;
+  onOffer: () => void; onOpenOfferDialog?: (opening: InvitationOpening) => void; onPropose: (opening: InvitationOpening) => void; onAccept: () => void; onOpenDecline?: () => void; onWithdraw: () => void;
   /** Declines on Calendar with the owner's own one-line reason; nothing is sent by email. */
   onDeclineSend: (reason: string) => void;
   /** The same decline, written as an email reply instead. */
@@ -139,8 +139,11 @@ export function InvitationCard(props: InvitationCardProps) {
         className={styles.decline}
         disabled={busy}
         aria-label={`Decline ${event.title}`}
-        aria-expanded={declining}
-        onClick={() => setDeclining(open => !open)}
+        aria-haspopup="dialog"
+        onClick={() => {
+          if (props.onOpenDecline) props.onOpenDecline();
+          else setDeclining(open => !open);
+        }}
       >
         Decline
       </button>
@@ -169,7 +172,13 @@ export function InvitationCard(props: InvitationCardProps) {
             <PersonAvatar className={styles.avatar} name={name || event.title} email={event.organizer?.email} photoUrl={props.organizerPhoto} />
             <div className={styles.infoCopy}>
               <div className={styles.infoTitleRow}>
-                <h3 id={titleId}>{event.title?.trim() || "Untitled invitation"}</h3>
+                {props.onDetail ? (
+                  <button type="button" className={styles.titleBtn} aria-haspopup="dialog" onClick={props.onDetail}>
+                    <h3 id={titleId}>{event.title?.trim() || "Untitled invitation"}</h3>
+                  </button>
+                ) : (
+                  <h3 id={titleId}>{event.title?.trim() || "Untitled invitation"}</h3>
+                )}
               </div>
               <p className={styles.facts}>
                 <span className={styles.when}>

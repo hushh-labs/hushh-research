@@ -227,20 +227,29 @@ describe("Invitations for a private agent's own login", () => {
     expect(screen.queryByText("This time couldn’t be checked")).not.toBeInTheDocument();
   });
 
-  it("declines on Calendar alone with the owner's one line when they skip the email", async () => {
+  it("opens Invitation Detail with Going? Yes/No/Maybe and automatically transitions No into Decline invitation (Screenshots 6 & 7)", async () => {
     mock.declineWithoutEmail.mockResolvedValue(done);
-    load("private", [invite()]);
+    mock.draftEmail.mockRejectedValue(new EmailDeliveryError("Connect Gmail to continue.", 409, "GMAIL_NOT_CONNECTED"));
+    load("private", [invite({ location: "Indiranagar, Bengaluru", conference_url: null })]);
     board();
-    fireEvent.click(await screen.findByRole("button", { name: "Decline Design review" }));
-    // The reason is asked for on the card itself, and Send Decline waits for it.
-    const form = await screen.findByRole("form", { name: "Decline Design review" });
-    expect(within(form).getByRole("button", { name: "Send Decline" })).toBeDisabled();
-    fireEvent.change(within(form).getByLabelText("Reason for declining"), { target: { value: "I have another commitment." } });
-    fireEvent.click(within(form).getByRole("button", { name: "Send Decline" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Design review" }));
+    const detail = await screen.findByRole("dialog");
+    expect(within(detail).getByText("Going?")).toBeInTheDocument();
+    expect(within(detail).getByRole("button", { name: "Yes" })).toBeInTheDocument();
+    expect(within(detail).getByRole("button", { name: "No" })).toBeInTheDocument();
+    expect(within(detail).getByRole("button", { name: "Maybe" })).toBeInTheDocument();
+    expect(within(detail).getByRole("button", { name: "Remind me" })).toBeInTheDocument();
+    fireEvent.click(within(detail).getByRole("button", { name: "No" }));
+    const declineDialog = await screen.findByRole("dialog");
+    expect(within(declineDialog).getByRole("heading", { name: "Decline invitation" })).toBeInTheDocument();
+    fireEvent.click(within(declineDialog).getByRole("button", { name: "Another commitment" }));
+    fireEvent.click(within(declineDialog).getByRole("button", { name: "Draft email" }));
+    const connectorPopup = await screen.findByRole("dialog", { name: "Connect your Mail connector" });
+    expect(within(connectorPopup).getByRole("link", { name: "Connect Mail" })).toHaveAttribute("href", "/one/connected-systems");
+    fireEvent.click(within(connectorPopup).getByRole("button", { name: "Decline on Calendar only" }));
     await waitFor(() => expect(mock.declineWithoutEmail).toHaveBeenCalledTimes(1));
     expect(mock.declineWithoutEmail.mock.calls[0]![0]).toMatchObject({ custody: "private" });
-    expect(mock.declineWithoutEmail.mock.calls[0]![1]).toBe("I have another commitment.");
-    expect(mock.draftEmail).not.toHaveBeenCalled();
+    expect(mock.declineWithoutEmail.mock.calls[0]![1]).toBe("Another commitment");
     await waitFor(() => expect(mock.toast.success).toHaveBeenCalledWith("Invitation declined.", expect.anything()));
   });
 
@@ -287,16 +296,20 @@ describe("Invitations for a shared owner", () => {
     expect(mock.withdrawOffer.mock.calls[0]![1]).toBe("h".repeat(32));
   });
 
-  it("drafts the decline email from one line before anything is sent", async () => {
+  it("opens Decline invitation dialog with quick pills and prefilled one-line reason (Screenshot 7)", async () => {
     load("shared", [invite({ calendar_id: "primary", id: "evt" })]);
     board();
     fireEvent.click(await screen.findByRole("button", { name: "Decline Design review" }));
-    const form = await screen.findByRole("form", { name: "Decline Design review" });
-    // Nothing is sent, and no email is drafted, until the owner has written one line.
-    expect(within(form).getByRole("button", { name: "Send Decline" })).toBeDisabled();
-    expect(within(form).getByRole("button", { name: "Write an email reply instead" })).toBeDisabled();
-    fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
-    expect(screen.queryByRole("form", { name: "Decline Design review" })).toBeNull();
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("heading", { name: "Decline invitation" })).toBeInTheDocument();
+    const input = within(dialog).getByLabelText("One-line reason for Maya Desai") as HTMLInputElement;
+    expect(input.value).toBe("I'm unavailable at that time");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Travelling" }));
+    expect(input.value).toBe("Travelling");
+    fireEvent.change(input, { target: { value: "" } });
+    expect(within(dialog).getByRole("button", { name: "Draft email" })).toBeDisabled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close decline invitation" }));
+    expect(screen.queryByRole("heading", { name: "Decline invitation" })).toBeNull();
     expect(mock.declineWithoutEmail).not.toHaveBeenCalled();
     expect(mock.draftEmail).not.toHaveBeenCalled();
   });
@@ -369,12 +382,9 @@ describe("Email, offered times and holds, for either hosting", () => {
     load("private", [invite()]);
     board();
     fireEvent.click(await screen.findByRole("button", { name: "Decline Design review" }));
-    const form = await screen.findByRole("form", { name: "Decline Design review" });
-    fireEvent.change(within(form).getByLabelText("Reason for declining"), { target: { value: "I have another commitment." } });
-    // Writing to the organizer is still one tap away: it opens the same reviewed email draft.
-    fireEvent.click(within(form).getByRole("button", { name: "Write an email reply instead" }));
-    const reason = await screen.findByRole("dialog", { name: "Decline Design review" });
-    fireEvent.click(within(reason).getByRole("button", { name: "Draft reply" }));
+    const declineDialog = await screen.findByRole("dialog");
+    fireEvent.change(within(declineDialog).getByLabelText("One-line reason for Maya Desai"), { target: { value: "I have another commitment." } });
+    fireEvent.click(within(declineDialog).getByRole("button", { name: "Draft email" }));
     const review = await screen.findByRole("dialog", { name: "Review your reply" });
     expect(mock.draftEmail.mock.calls[0]![0]).toMatchObject({ custody: "private" });
     expect(mock.draftEmail.mock.calls[0]![1]).toMatchObject({ reason: "I have another commitment." });
@@ -389,22 +399,18 @@ describe("Email, offered times and holds, for either hosting", () => {
     await waitFor(() => expect(mock.toast.success).toHaveBeenCalledWith("Invitation declined. Reply sent to Maya.", expect.anything()));
   });
 
-  it("says plainly when Mail cannot send, changes nothing, and never asks for access", async () => {
+  it("shows Connect your Mail connector popup with Calendar-only fallback when Mail is disconnected", async () => {
     mock.draftEmail.mockRejectedValue(new EmailDeliveryError("Connect Gmail to continue. Your draft is still here.", 409, "GMAIL_NOT_CONNECTED"));
     load("private", [invite()]);
     board();
     fireEvent.click(await screen.findByRole("button", { name: "Decline Design review" }));
-    const form = await screen.findByRole("form", { name: "Decline Design review" });
-    fireEvent.change(within(form).getByLabelText("Reason for declining"), { target: { value: "Another commitment." } });
-    fireEvent.click(within(form).getByRole("button", { name: "Write an email reply instead" }));
-    const sheet = await screen.findByRole("dialog", { name: "Decline Design review" });
-    fireEvent.click(within(sheet).getByRole("button", { name: "Draft reply" }));
-    expect(await within(sheet).findByRole("alert")).toHaveTextContent("Mail can’t send this email right now, so nothing was changed.");
-    noConsentAsk();
-    expect(screen.queryByRole("button", { name: /connect|allow|grant|enable|sign in/i })).not.toBeInTheDocument();
+    const declineDialog = await screen.findByRole("dialog");
+    fireEvent.click(within(declineDialog).getByRole("button", { name: "Another commitment" }));
+    fireEvent.click(within(declineDialog).getByRole("button", { name: "Draft email" }));
+    const popup = await screen.findByRole("dialog", { name: "Connect your Mail connector" });
+    expect(within(popup).getByRole("link", { name: "Connect Mail" })).toHaveAttribute("href", "/one/connected-systems");
     expect(mock.sendEmailReply).not.toHaveBeenCalled();
-    // Answering without an email stays available.
-    expect(within(sheet).getByRole("button", { name: "Decline without email" })).toBeEnabled();
+    expect(within(popup).getByRole("button", { name: "Decline on Calendar only" })).toBeEnabled();
   });
 
   it("reviews an offered time as an email, holds it when sent, and says so", async () => {
