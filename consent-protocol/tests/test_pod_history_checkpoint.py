@@ -735,9 +735,10 @@ async def test_specialist_chat_limit_counts_only_specialist_messages(tmp_path, m
     turn = await chat.prepare_turn(user_id=OWNER, message="one")
     await chat.prepare_turn(user_id=OWNER, message="two", conversation_id=turn.conversation_id)
     await chat.prepare_turn(user_id=OWNER, message="three", conversation_id=turn.conversation_id)
+    # Past the limit the oldest message is dropped from context; nothing is refused.
     for handle in (log, _open(store)):
-        with pytest.raises(pod_agent_chat_store.PodAgentChatStoreError, match="limit exceeded"):
-            await _chat(handle).prepare_turn(user_id=OWNER, message="four")
+        recent = await _chat(handle).get_recent_messages(turn.conversation_id, user_id=OWNER)
+        assert [m.content for m in recent] == ["two", "three"]
 
 
 async def test_matching_records_stay_bounded(tmp_path, monkeypatch):
