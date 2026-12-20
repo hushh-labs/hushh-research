@@ -47,12 +47,12 @@ function deliveryFacts(result: ChatSosDelivery) {
   const failed = result.delivery.filter((row) => row.failed).map((row) => row.displayName);
   const unknown = result.delivery.filter((row) => !row.failed && row.alerted === null).map((row) => row.displayName);
   return [
-    ...(confirmed.length ? [{ label: "Save My Soul alerts sent", value: confirmed.join(", ") }] : []),
+    ...(confirmed.length ? [{ label: "SMS alerts sent", value: confirmed.join(", ") }] : []),
     ...(sharedWithoutPush.length
       ? [{ label: "Live location shared (no push device)", value: sharedWithoutPush.join(", ") }]
       : []),
-    ...(failed.length ? [{ label: "Could not deliver alert", value: failed.join(", ") }] : []),
-    ...(unknown.length ? [{ label: "Alert delivery pending", value: unknown.join(", ") }] : []),
+    ...(failed.length ? [{ label: "SMS alerts not confirmed", value: failed.join(", ") }] : []),
+    ...(unknown.length ? [{ label: "SMS delivery unknown", value: unknown.join(", ") }] : []),
     ...(result.skippedNotReady.length ? [{ label: "Contacts not ready", value: result.skippedNotReady.map(personName).join(", ") }] : []),
     ...(result.unavailableContactCount ? [{ label: "Unavailable contacts", value: String(result.unavailableContactCount) }] : []),
   ];
