@@ -944,6 +944,7 @@ tests/test_pod_publication.py
 # connector calls pause for exact-call review without leaking arguments or results.
 tests/services/test_consent_db_request_statuses.py
 tests/test_one_output_privacy.py
+tests/test_one_unfinished_turn.py
 # A long paste travels as its own text/plain document part: the model reads it as a
 # named, delimited document and history restores it as a chip, not message text.
 tests/test_one_text_attachments.py
