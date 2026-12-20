@@ -9,12 +9,84 @@ export type LocationChatDirectorySnapshot = {
 
 const CACHE_TTL_MS = 30_000;
 const MAX_DISMISSED_PROPOSALS_PER_USER = 100;
+const SETTLED_STORAGE_PREFIX = "hussh:loc-settled:v1:";
+
+export type LocationProposalSettlement = {
+  title?: string;
+  status: string;
+  settledAt: number;
+};
 
 const directoryByUser = new Map<string, LocationChatDirectorySnapshot>();
 const inflightByUser = new Map<string, Promise<LocationChatDirectorySnapshot>>();
 const generationByUser = new Map<string, number>();
 const dismissedProposalsByUser = new Map<string, Set<string>>();
+const settledProposalsByUser = new Map<string, Map<string, LocationProposalSettlement>>();
 let globalGeneration = 0;
+
+function readSessionSettledMap(ownerId: string): Map<string, LocationProposalSettlement> {
+  const existing = settledProposalsByUser.get(ownerId);
+  if (existing) return existing;
+  const hydrated = new Map<string, LocationProposalSettlement>();
+  if (typeof window !== "undefined") {
+    try {
+      const raw = window.sessionStorage?.getItem(`${SETTLED_STORAGE_PREFIX}${ownerId}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, LocationProposalSettlement>;
+        if (parsed && typeof parsed === "object") {
+          for (const [key, value] of Object.entries(parsed)) {
+            if (value && typeof value.status === "string" && typeof value.settledAt === "number") {
+              hydrated.set(key, value);
+            }
+          }
+        }
+      }
+    } catch {
+      // sessionStorage may be unavailable in restricted WebViews.
+    }
+  }
+  settledProposalsByUser.set(ownerId, hydrated);
+  return hydrated;
+}
+
+function writeSessionSettledMap(ownerId: string, map: Map<string, LocationProposalSettlement>): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage?.setItem(
+      `${SETTLED_STORAGE_PREFIX}${ownerId}`,
+      JSON.stringify(Object.fromEntries(map.entries())),
+    );
+  } catch {
+    // Ignore storage quota / privacy mode errors.
+  }
+}
+
+export function markLocationProposalSettled(
+  ownerId: string | null | undefined,
+  proposalId: string | null | undefined,
+  settlement: { title?: string; status: string },
+): void {
+  if (!ownerId || !proposalId || !settlement.status.trim()) return;
+  const map = readSessionSettledMap(ownerId);
+  map.set(proposalId, {
+    title: settlement.title,
+    status: settlement.status.trim(),
+    settledAt: Date.now(),
+  });
+  if (map.size > MAX_DISMISSED_PROPOSALS_PER_USER) {
+    const oldest = map.keys().next().value;
+    if (typeof oldest === "string") map.delete(oldest);
+  }
+  writeSessionSettledMap(ownerId, map);
+}
+
+export function readLocationProposalSettlement(
+  ownerId: string | null | undefined,
+  proposalId: string | null | undefined,
+): LocationProposalSettlement | null {
+  if (!ownerId || !proposalId) return null;
+  return readSessionSettledMap(ownerId).get(proposalId) ?? null;
+}
 
 export function markLocationProposalDismissed(
   ownerId: string | null | undefined,
@@ -56,6 +128,14 @@ export function discardLocationChatDirectory(ownerId: string | null | undefined)
   directoryByUser.delete(ownerId);
   inflightByUser.delete(ownerId);
   dismissedProposalsByUser.delete(ownerId);
+  settledProposalsByUser.delete(ownerId);
+  if (typeof window !== "undefined") {
+    try {
+      window.sessionStorage?.removeItem(`${SETTLED_STORAGE_PREFIX}${ownerId}`);
+    } catch {
+      // Ignore storage errors.
+    }
+  }
 }
 
 export function discardAllLocationChatDirectories(): void {
@@ -64,6 +144,16 @@ export function discardAllLocationChatDirectories(): void {
   inflightByUser.clear();
   generationByUser.clear();
   dismissedProposalsByUser.clear();
+  if (typeof window !== "undefined") {
+    try {
+      for (const ownerId of settledProposalsByUser.keys()) {
+        window.sessionStorage?.removeItem(`${SETTLED_STORAGE_PREFIX}${ownerId}`);
+      }
+    } catch {
+      // Ignore storage errors.
+    }
+  }
+  settledProposalsByUser.clear();
 }
 
 export function peekLocationChatDirectory(

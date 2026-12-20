@@ -1800,15 +1800,20 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
         const target = locationChoiceFromReply(text, currentChoice.targets, choicePage);
         if (target) { selectChoice(target); return true; }
       }
-      if (stage === "terms" && selected.length) {
+      if ((stage === "terms" || stage === "review") && selected.length) {
         const cleaned = text.trim().toLowerCase().replace(/[.!]+$/, "");
-        if (["until i stop", "until stopped", "indefinitely", "forever"].includes(cleaned) &&
-            (intent.action === "share_live" || intent.action === "set_duration")) {
+        if (
+          /^(?:(?:make it|change(?: it)? to|set(?: it)? to)\s+)?(?:until i stop|until stopped|indefinitely|forever)$/.test(cleaned) &&
+          (intent.action === "share_live" || intent.action === "set_duration")
+        ) {
           void withPending(version => prepare({ ...intent, durationHours: undefined, durationMode: "until_stopped" }, selected, version));
           return true;
         }
         const hours = locationDurationReply(text);
-        if (hours) { void withPending(version => prepare({ ...intent, durationHours: hours, durationMode: "timed" }, selected, version)); return true; }
+        if (hours && (stage === "terms" || intent.action === "share_live" || intent.action === "ask" || intent.action === "set_duration" || intent.action === "extend")) {
+          void withPending(version => prepare({ ...intent, durationHours: hours, durationMode: "timed" }, selected, version));
+          return true;
+        }
       }
       if (decision !== "confirm") return false;
       if (viewCanOfferAsk && currentChoice) { switchViewToAsk(currentChoice.label); return true; }
