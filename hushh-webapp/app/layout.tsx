@@ -5,6 +5,7 @@ import { ThemeProvider } from "@/components/theme-provider";
 import { SITE_URL } from "@/lib/seo/site";
 import { buildOrganizationGraph } from "@/lib/seo/structured-data";
 import type { Metadata, Viewport } from "next";
+import { Pacifico } from "next/font/google";
 import Script from "next/script";
 import "./globals.css";
 import { RootLayoutClient } from "./layout-client";
@@ -95,13 +96,20 @@ export const viewport: Viewport = {
   ],
 };
 
+const pacifico = Pacifico({
+  weight: "400",
+  subsets: ["latin"],
+  display: "swap",
+  variable: "--font-pacifico",
+});
+
 export default function RootLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" suppressHydrationWarning className="h-full">
+    <html lang="en" suppressHydrationWarning className={`h-full ${pacifico.variable}`}>
       <head>
         {webReleaseSha ? (
           <meta name="x-hushh-web-release" content={webReleaseSha} />

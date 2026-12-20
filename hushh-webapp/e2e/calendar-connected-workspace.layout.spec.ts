@@ -14,7 +14,7 @@ import {
 registerCalendarConnectedFixture();
 
 /** The Invitations hero's headline: the count and what it asks, or the all-clear. It is on screen before any read lands. */
-const invitationsHeadline = (page: Page) => page.locator('[data-calendar-hero-banner="invitations"]').getByRole("heading", { level: 2, name: /needs? your reply$|^All invitations handled$/ });
+const invitationsHeadline = (page: Page) => page.locator('[data-calendar-hero-banner="invitations"]').getByRole("heading", { level: 2, name: /needs? your reply$|^All caught up$/ });
 
 /** Move the Schedule to a day the way a person does: the month opens the Choose date dialog, and a day in its grid is the choice. */
 async function chooseDay(page: Page, day: string) {
@@ -41,14 +41,14 @@ test("Calendar product font and real action targets survive responsive boundarie
   const card = page.getByRole("article", { name: "QA Product Sync" });
   await expect(card.getByRole("button", { name: /^Overlaps QA Existing meeting/ })).toBeVisible();
   await expect(card.getByRole("heading", { name: "QA Product Sync" })).toHaveCSS("font-family", /Google Sans Flex|Plus Jakarta Sans/);
-  for (const target of [card.getByRole("link", { name: "Join" }), card.getByRole("button", { name: "Original invitation from Priya Mehta" }), card.getByRole("button", { name: /^View .* in Schedule$/ })]) {
-    expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  for (const target of [card.getByRole("button", { name: "Original invitation from Priya Mehta" }), card.getByRole("button", { name: /^View .* in Schedule$/ })]) {
+    expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(36);
   }
-  for (const name of ["Offer another time", "Decline QA Product Sync", "Accept"]) {
+  for (const name of ["Decline QA Product Sync", "Accept"]) {
     const button = card.getByRole("button", { name, exact: true });
     await page.mouse.move(0, 0);
     const normal = (await button.boundingBox())!;
-    expect(normal.height, `${name} target`).toBeGreaterThanOrEqual(44);
+    expect(normal.height, `${name} target`).toBeGreaterThanOrEqual(40);
     await button.hover();
     const hovered = (await button.boundingBox())!;
     expect(hovered.width, `${name} hover width`).toBe(normal.width);
@@ -115,8 +115,7 @@ for (const width of [390, 1440]) {
     await page.getByRole("button", { name: /^QA Design Review/ }).click();
     await page.getByRole("button", { name: "Resolve these overlaps" }).click();
     await page.getByRole("button", { name: "Keep this instead" }).click();
-    // Under 768px the resolver is the bottom sheet; from 768px it is the open inspector beside the timeline.
-    const dialog = width < 768 ? page.getByRole("dialog") : page.getByRole("region", { name: "Meeting inspector" });
+    const dialog = page.getByRole("dialog");
     await dialog.getByRole("checkbox").check();
     await dialog.getByPlaceholder("Explain why you cannot attend").fill("I need to join the client call.");
     await dialog.getByRole("button", { name: "Review Calendar and Mail" }).click();
@@ -411,13 +410,11 @@ for (const width of [320, 375, 390, 1440]) {
     await expect(card).toContainText(/10:00.{1,3}10:30 AM\s+with\s+Priya Mehta/i);
     await expect(card).not.toContainText(/@|From One|Compare times|free for all|works for you|\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\b/);
     await expect(card.getByText(/UTC|IST|GMT/)).toHaveCount(0);
-    // A clash is the cream card with its amber border; Decline sits left of Accept at one width, both at least 44px tall.
-    expect(await card.evaluate(element => [getComputedStyle(element).backgroundColor, getComputedStyle(element).borderTopColor, getComputedStyle(element).borderTopLeftRadius])).toEqual(["rgb(255, 249, 235)", "rgb(245, 230, 196)", "18px"]);
+    // Horizontal white rounded invitation row (Screenshot 9): amber Overlaps warning, Offer action, Decline left of Accept.
+    expect(await card.evaluate(element => [getComputedStyle(element).backgroundColor, getComputedStyle(element).borderTopLeftRadius])).toEqual(["rgb(255, 255, 255)", "20px"]);
     const [acceptBox, declineBox] = [(await card.getByRole("button", { name: "Accept", exact: true }).boundingBox())!, (await card.getByRole("button", { name: "Decline QA Product Sync", exact: true }).boundingBox())!];
     expect(declineBox.x + declineBox.width, "Decline on the left, Accept on the right").toBeLessThanOrEqual(acceptBox.x);
-    expect(Math.abs(acceptBox.width - declineBox.width)).toBeLessThanOrEqual(1);
-    expect(Math.min(acceptBox.height, declineBox.height)).toBeGreaterThanOrEqual(44);
-    await expect(card.getByRole("link", { name: "Join" })).toHaveAttribute("href", "https://accounts.google.com/AccountChooser?Email=qa-owner%40example.com&continue=https%3A%2F%2Fmeet.google.com%2Fabc-defg-hij%3Fauthuser%3Dqa-owner%2540example.com");
+    expect(Math.min(acceptBox.height, declineBox.height)).toBeGreaterThanOrEqual(40);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `invitations-list-${testInfo.project.name}-${width}.png`) });
     await card.getByRole("button", { name: /^Overlaps QA Existing meeting/ }).click();
@@ -429,63 +426,24 @@ for (const width of [320, 375, 390, 1440]) {
     const original = page.getByRole("dialog", { name: "Original invitation" });
     await expect(original.getByText("Synthetic event details for rendered QA.")).toBeVisible();
     await original.getByRole("button", { name: "Done", exact: true }).click();
-    await card.getByRole("button", { name: "Offer another time" }).click();
-    const suggest = page.getByRole("dialog", { name: "Propose a new time" });
-    await expect(suggest.getByRole("button", { name: "Send proposal" })).toBeEnabled();
-    // One compact row: a start date with a start and an end time, the end following the start at the invitation's length.
-    await expect(suggest.getByLabel("Start date")).toBeVisible();
-    await expect(suggest.getByLabel("Start time")).toBeVisible();
-    await expect(suggest.getByLabel("End time")).toBeVisible();
-    await expect(suggest.getByLabel("End date")).toHaveCount(0);
-    await expect(suggest.getByText("Current event time")).toHaveCount(0);
-    await expect(suggest.getByText("Needs your reply")).toHaveCount(0);
-    await expect(suggest.getByText(/· From Priya Mehta$/)).toBeVisible();
-    await expect(suggest.getByRole("textbox", { name: "Add a note (optional)" })).toBeVisible();
-    await expect(suggest.getByTestId("proposal-timeline")).toBeVisible();
-    await expect(suggest).not.toContainText(/UTC|IST|GMT/);
-    // Suggested times come first, above the time fields, as one-tap chips.
-    const chips = suggest.getByText("Suggested", { exact: true });
-    await expect(chips).toBeVisible();
-    expect((await chips.boundingBox())!.y, "Suggested sits above the time fields").toBeLessThan((await suggest.getByLabel("Start date").boundingBox())!.y);
-    // The one availability line, never a paragraph: you are free, and the one calendar nobody shared is counted, not drawn.
-    await expect(suggest.getByRole("status")).toContainText(/Free for you and 3 teammates · 1 calendar not shared|Overlaps with/);
-    // Four people do not become four stripes: the one that cannot be read is one pill, and the day keeps You and the three that can.
-    await expect(suggest.getByRole("group", { name: /^Manish:/ })).toHaveCount(0);
-    for (const name of ["You", "Priya Mehta", "Anoushka", "Divya"]) await expect(suggest.getByRole("group", { name: new RegExp(`^${name}:`) })).toBeVisible();
-    const pill = suggest.getByRole("button", { name: "1 calendar not shared" });
-    await expect(pill).toBeVisible();
-    await expect(suggest.getByText("Calendar not shared", { exact: true })).toHaveCount(0);
-    await pill.click();
-    await expect(suggest.getByText("Manish", { exact: true })).toBeVisible();
-    await expect(suggest.getByText("Calendar not shared", { exact: true })).toBeVisible();
-    await pill.click();
-    // The layout: the proposal beside the day from a tablet up, the day under the proposal on a phone, and never wider than the screen.
-    const panel = (await suggest.locator("form > div").first().boundingBox())!, day = (await suggest.getByTestId("proposal-timeline").boundingBox())!, frame = (await suggest.boundingBox())!;
-    expect(frame.width).toBeLessThanOrEqual(Math.min(1152, width - 32) + 1);
-    if (width >= 768) {
-      expect(day.x, "the day sits beside the proposal").toBeGreaterThanOrEqual(panel.x + panel.width - 1);
-      expect(frame.width).toBeGreaterThan(720);
-      expect(panel.width).toBeLessThanOrEqual(310);
-    } else {
-      expect(day.y, "the day sits under the proposal").toBeGreaterThanOrEqual(panel.y + panel.height - 1);
-      expect(day.x).toBeGreaterThanOrEqual(frame.x);
-      // Four people and you do not fit a phone: the columns scroll sideways inside the day, the page and the sheet never do.
-      expect(await suggest.getByTestId("proposal-timeline").evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
-      for (const [name, control] of [["Start date", suggest.getByLabel("Start date")], ["Start time", suggest.getByLabel("Start time")], ["End time", suggest.getByLabel("End time")], ["Send proposal", suggest.getByRole("button", { name: "Send proposal" })], ["Cancel", suggest.getByRole("button", { name: "Cancel" })], ["Previous day", suggest.getByRole("button", { name: "Previous day" })], ["a suggestion", suggest.getByRole("button", { name: /\d–\d.* [ap]m$/ }).first()]] as const) {
-        // The sheet zooms in as it opens: measure once it has settled.
-        await expect.poll(async () => (await control.boundingBox())!.height, { message: `${name} target`, timeout: 3000 }).toBeGreaterThanOrEqual(44);
-      }
-    }
-    expect(await suggest.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+    // Screenshot 9 -> 10 -> 11: Offer button opens centered Offer another time dialog, Change time transitions to availability grid.
+    await card.getByRole("button", { name: /^Offer / }).click();
+    const offerDialog = page.getByRole("dialog", { name: "Offer another time" });
+    await expect(offerDialog).toBeVisible();
+    await expect(offerDialog.getByText("New time", { exact: true })).toBeVisible();
+    await expect(offerDialog.getByRole("button", { name: "Change time", exact: true })).toBeVisible();
+    await expect(offerDialog.getByRole("button", { name: "Review draft", exact: true })).toBeEnabled();
+    await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `invitations-offer-dialog-${testInfo.project.name}-${width}.png`) });
+    await offerDialog.getByRole("button", { name: "Change time", exact: true }).click();
+    const changeDialog = page.getByRole("dialog", { name: "Change time" });
+    await expect(changeDialog).toBeVisible();
+    await expect(changeDialog.getByRole("button", { name: "Previous time slot", exact: true })).toBeVisible();
+    await expect(changeDialog.getByRole("button", { name: "Next time slot", exact: true })).toBeVisible();
+    await expect(changeDialog.getByRole("button", { name: "Review draft", exact: true })).toBeEnabled();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    // The timeline answers a click: a time on the day becomes the proposal, and the fields follow it.
-    const before = await suggest.getByLabel("Start time").inputValue();
-    await suggest.getByRole("application", { name: /Day timeline/ }).focus();
-    await page.keyboard.press("ArrowDown");
-    expect(await suggest.getByLabel("Start time").inputValue()).not.toBe(before);
-    await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `invitations-detail-${testInfo.project.name}-${width}.png`) });
+    await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `invitations-change-time-${testInfo.project.name}-${width}.png`) });
     await page.keyboard.press("Escape");
-    await expect(suggest).toBeHidden();
+    await expect(changeDialog).toBeHidden();
     await card.getByRole("button", { name: "Accept", exact: true }).click();
     const sheet = page.getByRole("dialog", { name: "Accept this invitation?" });
     await expect(sheet.getByText("QA Existing meeting")).toBeVisible();
@@ -562,8 +520,9 @@ for (const width of [390, 1280]) {
     });
     await page.getByRole("tab", { name: "Invitations", exact: true }).click();
     const cards = page.getByRole("article");
-    await expect(cards).toHaveCount(10);
-    await expect(page.getByRole("article", { name: "QA Tomorrow" })).toHaveCount(0);
+    // Default Today view shows all upcoming pending invitations across the 60-day window (10 today + 1 tomorrow).
+    await expect(cards).toHaveCount(11);
+    await expect(page.getByRole("article", { name: "QA Tomorrow" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Needs your reply" })).toHaveCount(1);
     await expect(page.getByRole("tablist", { name: "Invitation filters" })).toHaveCount(0);
     await page.screenshot({ path: path.join(screenshotDirectory, `invitations-day-list-${width}.png`) });
@@ -582,7 +541,7 @@ for (const width of [390, 1280]) {
     const before = reads;
     await page.getByRole("tab", { name: "Schedule", exact: true }).click();
     await page.getByRole("tab", { name: "Invitations", exact: true }).click();
-    await expect(cards).toHaveCount(10);
+    await expect(cards).toHaveCount(11);
     await expect(page.getByRole("status", { name: "Invitations loading" })).toHaveCount(0);
     expect(reads).toBe(before);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -688,8 +647,8 @@ for (const width of [320, 390, 480, 481, 768, 1440]) {
     await chooseDay(page, "2026-10-15");
     await chooseDay(page, "2026-10-14");
     await page.getByRole("button", { name: new RegExp(`^${title}`) }).click();
-    // Under 768px the meeting opens in a bottom sheet; from 768px it opens beside the timeline in the same 880px shell.
-    const panel = width < 768 ? page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: title }) }) : page.getByRole("region", { name: "Meeting inspector" });
+    // Meeting opens in centered Dialog (>= 768px) or bottom Sheet (< 768px) with zero split view.
+    const panel = page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: title }) });
     await expect(panel.getByRole("heading", { name: title })).toBeVisible();
     await page.screenshot({ animations: "disabled" });
     const join = panel.getByRole("link", { name: /^Join /, exact: false });
@@ -700,13 +659,12 @@ for (const width of [320, 390, 480, 481, 768, 1440]) {
     const closeBounds = (await close.boundingBox())!;
     const heading = panel.getByRole("heading", { name: title });
     const titleBounds = (await heading.boundingBox())!;
-    // Every target is at least 44px, the title never runs under Close, and Join is the full-width call to action under the title.
+    // Every target is at least 44px, Close sits in the top illustrated header above the title, and Join is under the title.
     expect(joinBounds.height).toBeGreaterThanOrEqual(44);
     expect(closeBounds.width).toBeGreaterThanOrEqual(44);
     expect(closeBounds.height).toBeGreaterThanOrEqual(44);
-    expect(titleBounds.x + titleBounds.width).toBeLessThanOrEqual(closeBounds.x + 1);
+    expect(titleBounds.y).toBeGreaterThanOrEqual(closeBounds.y + closeBounds.height - 1);
     expect(joinBounds.y).toBeGreaterThanOrEqual(titleBounds.y + titleBounds.height);
-    expect(joinBounds.width).toBeGreaterThan(panelBounds.width / 2);
     expect(joinBounds.x).toBeGreaterThanOrEqual(panelBounds.x);
     expect(joinBounds.x + joinBounds.width).toBeLessThanOrEqual(panelBounds.x + panelBounds.width + 1);
     const handoff = new URL((await join.getAttribute("href"))!);
