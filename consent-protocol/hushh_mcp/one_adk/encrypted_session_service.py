@@ -1116,6 +1116,47 @@ class EncryptedAdkSessionService(BaseSessionService):
         )
         return bool(result.data)
 
+    async def clear_main_session(
+        self, *, app_name: str, user_id: str, session_id: str
+    ) -> Session | None:
+        """Empty the verified Main chat in place; ``None`` when it changed meanwhile.
+
+        Same id, same role and a fresh document, as if Main had just been created.
+        One compare-and-swap: a turn that saved first wins and the caller rechecks.
+        A turn that saves afterwards lands on the emptied chat and never restores it.
+        """
+        self._end_turn_reuse(app_name, user_id, session_id)
+        current = await self.get_session(app_name=app_name, user_id=user_id, session_id=session_id)
+        if current is None or main_chat_role(current) is not True:
+            return None
+        cleared = Session(
+            id=session_id,
+            app_name=app_name,
+            user_id=user_id,
+            state={MAIN_CHAT: True, _TITLE: "One"},
+            events=[],
+            last_update_time=time.time(),
+        )
+        self._set_revision(cleared, self._revision(current))
+        persistence_started_at = time.perf_counter()
+        try:
+            result = await self._repository.replace(
+                **{
+                    "app": app_name,
+                    "user": user_id,
+                    "session": session_id,
+                    "revision": self._revision(cleared),
+                    "chat_marker": CHAT_CIPHERTEXT_LIKE,
+                    **self._encode(cleared),
+                }
+            )
+        finally:
+            self._record_phase("persistence", persistence_started_at)
+        if not result.data:
+            return None
+        self._set_revision(cleared, int(result.data[0]["revision"]))
+        return cleared
+
     async def is_legacy_session(self, *, app_name: str, user_id: str, session_id: str) -> bool:
         """True when the id is held by a conversation sealed with the platform key."""
         result = await self._repository.legacy(
