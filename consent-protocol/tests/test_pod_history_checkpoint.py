@@ -12,6 +12,7 @@ import asyncio
 import json
 import sqlite3
 import tempfile
+import time
 from contextlib import closing
 from types import SimpleNamespace
 from typing import Optional
@@ -424,7 +425,7 @@ def _opened_chat(log: PodCommitLog, require_access=None):
     from hushh_mcp.one_adk.pod_agui_context import PodChatContext
 
     chat = object.__new__(PodChatContext)
-    chat.log, chat.owner = log, OWNER
+    chat.log, chat.owner, chat.hushh_id = log, OWNER, HUSHH_ID
     chat.require_access = require_access or AsyncMock()
     return chat
 
@@ -458,7 +459,9 @@ async def test_opening_the_app_reads_history_before_the_first_message(tmp_path, 
     finally:
         request_secret.reset(token)
     await _prepared()
-    assert store.record_reads == 40
+    # Saved details, then the specialists' starting point: one read each, one at a
+    # time so two whole-history reads never sit in memory together.
+    assert store.record_reads == 80
     assert seen == ["absent"]  # one run, and nothing from the request came with it
 
     store.reset()
@@ -493,7 +496,7 @@ async def test_a_refused_preparation_reads_nothing_and_can_run_again(tmp_path, m
 
     _opened_chat(log).prepare_first_reply()
     await _prepared()
-    assert store.record_reads == 40
+    assert store.record_reads == 80  # saved details, then the specialists' starting point
 
 
 @pytest.mark.parametrize(
@@ -739,6 +742,60 @@ async def test_specialist_chat_limit_counts_only_specialist_messages(tmp_path, m
     for handle in (log, _open(store)):
         recent = await _chat(handle).get_recent_messages(turn.conversation_id, user_id=OWNER)
         assert [m.content for m in recent] == ["two", "three"]
+
+
+async def test_a_specialist_answers_without_waiting_for_a_long_history(
+    tmp_path, monkeypatch, caplog
+):
+    """QA 11466: a first Memory question read the whole history for 261 s."""
+    monkeypatch.setattr(pod_agent_chat_store, "_CONTEXT_READ_SECONDS", 0.05)
+    store = CountingStore(str(tmp_path))
+    writer = _open(store)
+    first = await _chat(writer).prepare_turn(user_id=OWNER, message="private question")
+    await _unrelated(writer, records=40)
+    await store.delete(pod_fold_checkpoint.SPECIALIST_CHAT_KEY)
+
+    store.delay = 0.02  # a full read takes about 0.8 s
+    chat = _chat(_open(store))
+    started = time.monotonic()
+    turn = await chat.prepare_turn(
+        user_id=OWNER, message="second", conversation_id=first.conversation_id
+    )
+    reply = await chat.add_message(
+        conversation_id=turn.conversation_id,
+        user_id=OWNER,
+        role="assistant",
+        content="reply",
+        status="complete",
+    )
+    assert time.monotonic() - started < 0.6
+    assert turn.history == []  # it answers without earlier context
+    assert "context_skipped" in caplog.text and "private" not in caplog.text
+
+    # Both messages were saved, and a later read has the whole chat again.
+    store.delay = 0.0
+    recent = await _chat(_open(store)).get_recent_messages(first.conversation_id, user_id=OWNER)
+    assert [m.id for m in recent] == [first.user_message_id, turn.user_message_id, reply.id]
+
+
+async def test_opening_the_app_saves_a_starting_point_for_specialists(tmp_path, monkeypatch):
+    from hushh_mcp.services import pod_pkm_resolver
+
+    monkeypatch.setattr(pod_pkm_resolver, "resolve_pod_pkm_store", AsyncMock())
+    store = CountingStore(str(tmp_path))
+    writer = _open(store)
+    first = await _chat(writer).prepare_turn(user_id=OWNER, message="question")
+    await _unrelated(writer, records=40)
+    await store.delete(pod_fold_checkpoint.SPECIALIST_CHAT_KEY)
+
+    _opened_chat(_open(store)).prepare_first_reply()
+    await _prepared()
+    store.reset()
+    turn = await _chat(_open(store)).prepare_turn(
+        user_id=OWNER, message="second", conversation_id=first.conversation_id
+    )
+    assert [m.content for m in turn.history] == ["question"]
+    assert store.record_reads <= 3
 
 
 async def test_matching_records_stay_bounded(tmp_path, monkeypatch):
