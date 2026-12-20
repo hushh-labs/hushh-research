@@ -171,15 +171,16 @@ describe("OneAgentPresence", () => {
     expect(screen.queryByText("Not responding")).toBeNull();
   });
 
-  it("reports an inconclusive probe without claiming readiness or failure", async () => {
+  it("reports an inconclusive probe as reconnecting on amber without claiming readiness or fatal failure", async () => {
     mockStatus.mockResolvedValue({ state: "active" });
     vi.mocked(ApiService.wakePod).mockRejectedValueOnce(new Error("offline"));
     render(<OneAgentPresence />);
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Connection unverified"));
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Reconnecting…"));
+    expect(screen.getByTestId("one-agent-presence")).toHaveAttribute("data-agent-state", "starting");
     expect(screen.queryByText("Not responding")).toBeNull();
   });
 
-  it("keeps a failed foreground check neutral until a fresh answer", async () => {
+  it("keeps a failed foreground check on amber reconnecting and recovers promptly on foreground return", async () => {
     const clock = vi.spyOn(Date, "now");
     const visibility = vi.spyOn(document, "visibilityState", "get");
     const entry = async (state: DocumentVisibilityState) => {
@@ -196,15 +197,15 @@ describe("OneAgentPresence", () => {
       clock.mockReturnValue(Date.now() + 46_000);
       vi.mocked(ApiService.wakePod).mockRejectedValueOnce(new Error("offline"));
       await entry("visible");
-      expect(screen.getByRole("status")).toHaveTextContent("Connection unverified");
+      expect(screen.getByRole("status")).toHaveTextContent("Reconnecting…");
       const chip = screen.getByTestId("one-agent-presence");
-      expect(chip).not.toHaveAttribute("data-agent-state");
+      expect(chip).toHaveAttribute("data-agent-state", "starting");
       await entry("hidden");
       await entry("visible");
       expect(ApiService.wakePod).toHaveBeenCalledTimes(2);
-      expect(screen.getByRole("status")).toHaveTextContent("Connection unverified");
+      expect(screen.getByRole("status")).toHaveTextContent("Reconnecting…");
       await entry("hidden");
-      clock.mockReturnValue(Date.now() + 46_000);
+      clock.mockReturnValue(Date.now() + 2_000);
       await entry("visible");
       expect(screen.getByRole("status")).toHaveTextContent("Online");
       expect(chip).toHaveAttribute("data-agent-state", "online");

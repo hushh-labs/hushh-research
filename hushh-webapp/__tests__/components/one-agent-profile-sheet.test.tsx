@@ -638,4 +638,18 @@ describe("One agent profile feed preview", () => {
       clearLiveActivity();
     }
   });
+
+  it("keeps side panes symmetric at 460px without widening on the Approvals tab", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const globalsCss = fs.readFileSync(path.resolve(process.cwd(), "app/globals.css"), "utf8");
+    const sheetCss = fs.readFileSync(
+      path.resolve(process.cwd(), "components/agent/one-agent-profile-sheet.module.css"),
+      "utf8",
+    );
+
+    expect(globalsCss).toMatch(/--app-side-pane-max-width:\s*460px;/);
+    expect(sheetCss).not.toMatch(/--app-side-pane-max-width:\s*720px/);
+    expect(sheetCss).not.toMatch(/data-approvals-tab.*720px/s);
+  });
 });
