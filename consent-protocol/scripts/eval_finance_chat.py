@@ -580,7 +580,7 @@ async def run_eval_suite(
             detail: str = "ok",
         ) -> None:
             cost = agui_turn_timing._estimate_turn_cost_usd(
-                model_id="gemini-3.8-flash",
+                model_id="gemini-4-hydrogen",
                 prompt_tokens=prompt_tokens,
                 cached_tokens=cached_tokens,
                 output_tokens=output_tokens,
