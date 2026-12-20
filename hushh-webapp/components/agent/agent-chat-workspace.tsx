@@ -6324,7 +6324,7 @@ export function AgentChatWorkspace({
       !vaultOwnerToken ||
       recoveryCheckedForUid !== applicationOwnerId
     ) return;
-    const loadKey = `${applicationOwnerId}:${vaultKey ? "unlocked" : "locked"}`;
+    const loadKey = `${applicationOwnerId}:${vaultKeyRef.current ? "unlocked" : "locked"}`;
     if (skipInitialHistoryLoadRef.current) {
       skipInitialHistoryLoadRef.current = false;
       historyLoadKeyRef.current = loadKey;
