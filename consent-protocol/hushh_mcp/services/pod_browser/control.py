@@ -73,6 +73,10 @@ class BrowserControl:
         self._active_seconds = 0.0
         self._agent_started = clock()
         self._last_activity = clock()
+        # One holds a finished browser: no model runs, no working time is spent,
+        # and owner input stays refused until the owner takes over.
+        self._standby = False
+        self._held_by_agent = False
         self._initialized = False
         self._frame: BrowserFrame | None = None
         self._visited_origins: list[str] = []
@@ -209,6 +213,16 @@ class BrowserControl:
         return self._mode
 
     @property
+    def standby(self) -> bool:
+        """One holds an open browser with nothing to do until the next command."""
+        return self._standby and self._mode == "agent"
+
+    @property
+    def held_by_agent(self) -> bool:
+        """The owner handed a finished browser back; it returns to standby after each goal."""
+        return self._held_by_agent and self._mode == "agent"
+
+    @property
     def latest_frame(self) -> BrowserFrame | None:
         """Memory-only owner preview; never a model observation grant."""
         return None if self._secret_entry else self._frame
@@ -302,7 +316,7 @@ class BrowserControl:
             await self._check()
             if self._secret_entry:
                 raise BrowserRefused("BROWSER_MODEL_OBSERVATION_PAUSED")
-            if actor != self._mode or action.control_epoch != self._epoch:
+            if actor != self._mode or action.control_epoch != self._epoch or self.standby:
                 raise BrowserRefused("BROWSER_CONTROL_CHANGED")
             qualified_native_focus = native_focus and (
                 (
@@ -415,8 +429,9 @@ class BrowserControl:
         await self._check()
         if self._secret_entry:
             raise BrowserRefused("BROWSER_CREDENTIAL_ENTRY_ACTIVE")
-        if self._mode == "agent":
+        if self._mode == "agent" and not self._standby:
             self._active_seconds += max(0.0, self._clock() - self._agent_started)
+        self._standby = self._held_by_agent = False
         # Publish the observation/input fence before joining an active action.
         self._mode = "owner"
         self._epoch += 1
@@ -442,6 +457,7 @@ class BrowserControl:
             self._secret_entry
             or (self.credentials is not None and self.credentials.owner_pending)
             or self._mode != "agent"
+            or self._standby
             or (expected_epoch is not None and self._epoch != expected_epoch)
         ):
             raise BrowserRefused("BROWSER_MODEL_OBSERVATION_PAUSED")
@@ -534,7 +550,32 @@ class BrowserControl:
                 await install(state.for_origins(approved_origins), approved_origins)
             await self._check()
 
-    async def resume_agent(self) -> BrowserFrame:
+    async def enter_standby(self) -> None:
+        """A goal finished while One holds the browser: keep it open, spend nothing."""
+        async with self._lock:
+            await self._check()
+            if not self.held_by_agent or self._standby:
+                raise BrowserRefused("BROWSER_CONTROL_CHANGED")
+            self._active_seconds += max(0.0, self._clock() - self._agent_started)
+            self._standby = True
+            self._revision += 1
+            self._last_activity = self._clock()
+            self._notify()
+
+    async def leave_standby(self) -> None:
+        """A new owner command starts work in the browser One already holds."""
+        async with self._lock:
+            await self._check()
+            if not self.standby:
+                raise BrowserRefused("BROWSER_CONTROL_CHANGED")
+            self._standby = False
+            self._agent_started = self._last_activity = self._clock()
+            self._stale_actions = 0
+            self._revision += 1
+            self._notify()
+
+    async def resume_agent(self, *, standby: bool = False) -> BrowserFrame:
+        """Hand the browser back to One, working or (``standby``) waiting for a command."""
         async with self._lock:
             await self._check()
             if self._mode != "owner":
@@ -567,6 +608,7 @@ class BrowserControl:
                 self.credentials.owner_pending = False
                 self.credentials.selection = None
             self._mode = "agent"
+            self._standby = self._held_by_agent = standby
             self._agent_started = self._clock()
             self._stale_actions = 0
             self._epoch += 1
@@ -597,6 +639,7 @@ class BrowserControl:
             self._epoch += 1
             self._revision += 1
             self._frame = None
+            self._live_screencast = None
             self._notify()
             await self._executor.close()
             self._initialized = False
