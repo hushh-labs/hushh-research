@@ -10,6 +10,7 @@ conversation history projections.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import re
 from datetime import datetime, timezone
 from typing import Any
@@ -48,7 +49,9 @@ class _PodDeletedMessagesProjection:
     async def deleted_for(self, conversation_id: str) -> set[str]:
         async with self._lock:
             replay_overridden = "replay" in getattr(self._log, "__dict__", {})
-            if not replay_overridden and callable(getattr(self._log, "fold_since", None)):
+            if not replay_overridden and inspect.iscoroutinefunction(
+                getattr(self._log, "fold_since", None)
+            ):
                 tail: list[tuple[str, str]] = []
 
                 def visit(record: dict[str, Any]) -> None:
@@ -148,6 +151,10 @@ async def deleted_message_ids_for_conversation(
 ) -> set[str]:
     """Return the set of tombstoned message ids for one owner conversation."""
     if log is None:
+        return set()
+    fold_since = getattr(log, "fold_since", None)
+    replay = getattr(log, "replay", None)
+    if not inspect.iscoroutinefunction(fold_since) and not inspect.iscoroutinefunction(replay):
         return set()
     clean_owner = _validate_id(owner_id, label="owner_id")
     clean_conversation = _validate_id(conversation_id, label="conversation_id")

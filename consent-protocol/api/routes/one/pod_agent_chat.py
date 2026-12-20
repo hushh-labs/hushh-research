@@ -956,7 +956,7 @@ async def history(
     )
 
     deleted_ids = await deleted_message_ids_for_conversation(
-        owner.log, owner_id=owner.owner, conversation_id=conversation_id
+        getattr(owner, "log", None), owner_id=owner.owner, conversation_id=conversation_id
     )
     if deleted_ids and isinstance(result.get("messages"), list):
         result["messages"] = [
