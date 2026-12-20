@@ -2340,41 +2340,46 @@ export function AgentChatWorkspace({
     if (!openingOnboardingRoute) onboardingRouteLaunching.current = false;
   }, [openingOnboardingRoute]);
   const [settledLocationReview, setSettledLocationReview] = useState<string | null>(null);
-  const markLocationReviewFinished = useCallback((proposalId: string, finished: boolean) => {
-    if (finished) {
-      const hostMessage = messagesRef.current.find(
-        (message) =>
-          message.locationChatProposal?.id === proposalId &&
-          Array.isArray(message.locationChatProposals) &&
-          message.locationChatProposals.length > 1,
-      );
-      if (hostMessage?.locationChatProposals) {
-        const currentIndex = hostMessage.locationChatProposals.findIndex(
-          (item) => item.id === proposalId,
+  const markLocationReviewFinished = useCallback(
+    (proposalId: string, finished: boolean, outcome?: "settled" | "cancelled" | "completed-all") => {
+      if (finished && outcome !== "cancelled" && outcome !== "completed-all") {
+        const hostMessage = messagesRef.current.find(
+          (message) =>
+            message.locationChatProposal?.id === proposalId &&
+            Array.isArray(message.locationChatProposals) &&
+            message.locationChatProposals.length > 1,
         );
-        const nextProposal =
-          currentIndex >= 0 ? hostMessage.locationChatProposals[currentIndex + 1] : undefined;
-        if (nextProposal) {
-          if (liveLocationOrigin.current?.id === proposalId) {
-            liveLocationOrigin.current = {
-              id: nextProposal.id,
-              current: liveLocationOrigin.current.current,
-            };
-          }
-          setMessages((current) =>
-            current.map((item) =>
-              item.id === hostMessage.id
-                ? { ...item, locationChatProposal: nextProposal }
-                : item,
-            ),
+        if (hostMessage?.locationChatProposals) {
+          const currentIndex = hostMessage.locationChatProposals.findIndex(
+            (item) => item.id === proposalId,
           );
-          setSettledLocationReview((current) => (current === nextProposal.id ? null : current));
-          return;
+          const nextProposal =
+            currentIndex >= 0 ? hostMessage.locationChatProposals[currentIndex + 1] : undefined;
+          if (nextProposal) {
+            if (liveLocationOrigin.current?.id === proposalId) {
+              liveLocationOrigin.current = {
+                id: nextProposal.id,
+                current: liveLocationOrigin.current.current,
+              };
+            }
+            setMessages((current) =>
+              current.map((item) =>
+                item.id === hostMessage.id
+                  ? { ...item, locationChatProposal: nextProposal }
+                  : item,
+              ),
+            );
+            setSettledLocationReview((current) => (current === nextProposal.id ? null : current));
+            return;
+          }
         }
       }
-    }
-    setSettledLocationReview((current) => finished ? proposalId : current === proposalId ? null : current);
-  }, []);
+      setSettledLocationReview((current) =>
+        finished ? proposalId : current === proposalId ? null : current,
+      );
+    },
+    [],
+  );
   const [isEmailDrafting, setIsEmailDrafting] = useState(false);
   const [emailDraftInstruction, setEmailDraftInstruction] = useState("");
   const [emailDraftAutoDraft, setEmailDraftAutoDraft] = useState(false);
@@ -10132,6 +10137,8 @@ export function AgentChatWorkspace({
       } else if (!areScheduledTasksAvailable()) return;
       setScheduleReview({ proposal, assistantId: assistantMessageId, ownerId: applicationOwnerId, epoch: vaultSessionEpoch });
     };
+    let turnPrimaryLocationProposalId: string | null = null;
+    let turnLocationProposals: NonNullable<AgentMessage["locationChatProposal"]>[] = [];
     const receiveLocationProposal = (proposal: NonNullable<AgentMessage["locationChatProposal"]>) => {
       if (!locationChatReviewEnabled || turnStopped || streamAbortController.signal.aborted || !isTurnSessionActive() ||
           !isVaultSessionEpochCurrent(vaultSessionEpoch) || workspaceOwnerIdRef.current !== userId) return;
@@ -10140,13 +10147,43 @@ export function AgentChatWorkspace({
         workspaceOwnerIdRef.current === userId && conversationIdRef.current === turnConversationId &&
         !streamAbortController.signal.aborted && !turnStopped;
       const current = () => sameChat() && document.visibilityState !== "hidden";
-      if (options.directLocationComposer && sameChat()) liveLocationOrigin.current = { id: proposal.id, current: sameChat };
+      const existingMsg = messagesRef.current.find((m) => m.id === assistantMessageId);
+      const stateQueue = existingMsg?.locationChatProposals?.length
+        ? existingMsg.locationChatProposals
+        : existingMsg?.locationChatProposal
+          ? [existingMsg.locationChatProposal]
+          : [];
+      const baseQueue = turnLocationProposals.length >= stateQueue.length ? turnLocationProposals : stateQueue;
+      const rawNextQueue = baseQueue.some((item) => item.id === proposal.id)
+        ? baseQueue
+        : [...baseQueue, proposal];
+      // Normalize compound [ask, share_live] turns so share_live is primary and ask is its companion
+      // (executes both seamlessly from one single confirmation without a second user tap).
+      const hasShareAndAsk =
+        rawNextQueue.length === 2 &&
+        rawNextQueue[0]?.action === "ask" &&
+        (rawNextQueue[1]?.action === "share_live" || rawNextQueue[1]?.action === "share_private");
+      const orderedQueue = hasShareAndAsk
+        ? [rawNextQueue[1]!, rawNextQueue[0]!]
+        : rawNextQueue;
+      turnLocationProposals = orderedQueue;
+      const primaryProposal = orderedQueue[0] ?? proposal;
+      turnPrimaryLocationProposalId = primaryProposal.id;
+      if (options.directLocationComposer && sameChat()) {
+        liveLocationOrigin.current = { id: turnPrimaryLocationProposalId, current: sameChat };
+      }
       const submission = shareSubmission.current;
-      if (options.directLocationComposer && submission && submission.id === options.locationShareSubmission && !submission.proposed) {
+      if (
+        options.directLocationComposer &&
+        submission &&
+        submission.id === options.locationShareSubmission &&
+        !submission.proposed &&
+        (primaryProposal.action === "share_live" || primaryProposal.action === "share_private")
+      ) {
         submission.proposed = true;
-        const terms = directLocationShareTerms(text, proposal);
-        if (terms && current()) liveDirectShare.current = { id: proposal.id, share: { ...terms, current: () =>
-          current() && shareSubmission.current === submission && liveLocationOrigin.current?.id === proposal.id &&
+        const terms = directLocationShareTerms(text, primaryProposal);
+        if (terms && current()) liveDirectShare.current = { id: primaryProposal.id, share: { ...terms, current: () =>
+          current() && shareSubmission.current === submission && liveLocationOrigin.current?.id === primaryProposal.id &&
           latestVisibleTurnIdRef.current === debugTurnId } };
       }
       if (options.directLocationComposer && !locationEnableIssued && typedLocationEnableAuthority(text) === proposal.action && current()) {
@@ -10155,17 +10192,22 @@ export function AgentChatWorkspace({
       }
       warmLocationChatCache(userId, getVaultOwnerToken());
       updateMessage(assistantMessageId, (message) => {
-        const existingQueue = message.locationChatProposals?.length
+        const msgQueue = message.locationChatProposals?.length
           ? message.locationChatProposals
           : message.locationChatProposal
             ? [message.locationChatProposal]
             : [];
-        const nextQueue = existingQueue.some((item) => item.id === proposal.id)
-          ? existingQueue
-          : [...existingQueue, proposal];
+        const merged = msgQueue.some((item) => item.id === proposal.id)
+          ? msgQueue
+          : [...msgQueue, proposal];
+        const reorder =
+          merged.length === 2 &&
+          merged[0]?.action === "ask" &&
+          (merged[1]?.action === "share_live" || merged[1]?.action === "share_private");
+        const nextQueue = reorder ? [merged[1]!, merged[0]!] : merged;
         return {
           ...message,
-          locationChatProposal: message.locationChatProposal ?? proposal,
+          locationChatProposal: nextQueue[0] ?? proposal,
           locationChatProposals: nextQueue,
           locationComposerProposal: Boolean(options.directLocationComposer),
         };
@@ -13454,7 +13496,7 @@ export function AgentChatWorkspace({
         isVaultSessionEpochCurrent(vaultSessionEpoch) && workspaceOwnerIdRef.current === applicationOwnerId &&
         lastLocationAnswer && activeLocation && liveLocationOrigin.current?.id === activeLocation.proposalId && liveLocationOrigin.current.current() &&
         (lastLocationAnswer.locationReplyFor ?? lastLocationAnswer.locationChatProposal?.id) === activeLocation.proposalId &&
-        (lastLocationAnswer.locationChatText || lastLocationAnswer.locationReplyFor)) {
+        (lastLocationAnswer.locationChatText || lastLocationAnswer.locationReplyFor || lastLocationAnswer.locationChatProposal?.id === activeLocation.proposalId)) {
       const proposalId = activeLocation.proposalId;
       if (handlingLocationReply.current === proposalId) { onRefused?.(); return false; }
       if (activeLocation.handle(submittedText, lastLocationAnswer.locationChatText)) {
@@ -17530,6 +17572,11 @@ export function AgentChatWorkspace({
                       token={isVaultUnlocked ? vaultOwnerToken ?? null : null}
                       vaultKey={isVaultUnlocked ? vaultKey ?? null : null}
                       proposal={resumedLocation ? returnedLocation.proposal : message.locationChatProposal}
+                      companionProposals={
+                        !resumedLocation && message.locationChatProposals && message.locationChatProposals.length > 1
+                          ? message.locationChatProposals.filter((item) => item.id !== message.locationChatProposal?.id)
+                          : undefined
+                      }
                       onUnlock={() => setVaultDialogOpen(true)}
                       allowReview={
                         message.id === latestLocationProposalMessageId &&

@@ -21,11 +21,13 @@ function activeLink(state: OneLocationState, ownerId: string) {
     Boolean(entry.expiresAt && Date.parse(entry.expiresAt) > Date.now())) ?? null;
 }
 
-export function LocationChatPublicShare({ sendHost, token, ownerId, initialHours, loadState, capture, renderPoint, messageForError, onChanged, onBack, onFinished, onDurationChange, onConversationText, onConversationReply }: {
+export function LocationChatPublicShare({ sendHost, token, ownerId, initialHours, linkLabel, intendedAudience, loadState, capture, renderPoint, messageForError, onChanged, onBack, onFinished, onDurationChange, onConversationText, onConversationReply }: {
   sendHost?: HTMLElement | null;
   token: string;
   ownerId: string;
   initialHours?: number;
+  linkLabel?: string;
+  intendedAudience?: string;
   loadState: () => Promise<OneLocationState>;
   capture: () => Promise<PlainLocationPoint>;
   renderPoint: (point: PlainLocationPoint) => ReactNode;
@@ -126,9 +128,11 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, initialHours
   const expiryClockLabel = active && invite?.expiresAt
     ? new Date(invite.expiresAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
     : "";
-  const text = cancelled ? "Cancelled." : active ? `Your public location link is active${expiryClockLabel ? ` until ${expiryClockLabel}` : ""}. Anyone with the link can see your location until it expires.`
+  const labelBit = linkLabel ? ` “${linkLabel}”` : "";
+  const audienceBit = intendedAudience ? ` for ${intendedAudience}` : "";
+  const text = cancelled ? "Cancelled. No public link was created." : active ? `Your public location link${labelBit}${audienceBit} is active${expiryClockLabel ? ` until ${expiryClockLabel}` : ""}. Anyone with the link can see your location until it expires.`
     : error ? `${error}${validHours ? " Tap Try again to retry." : ""}` : busy ? "Preparing your public location link…" : !loaded ? "Checking your public links…"
-      : validHours ? `${durationCapNotice ? `${durationCapNotice} ` : ""}Create a public link to your location for ${formatLocationDurationLabel(hours)}? Anyone who has it can see your location. Tap Create public link to confirm, or Cancel.`
+      : validHours ? `${durationCapNotice ? `${durationCapNotice} ` : ""}Create a public link${labelBit}${audienceBit} to your location for ${formatLocationDurationLabel(hours)}? Anyone who has it can see your location. Tap Create public link to confirm, or Cancel.`
         : "How long should the public link last? Choose between 15 minutes and 2 hours.";
   useLocationConversationTurn({ onConversationReply, onConversationText }, text, (reply) => {
     if (!loaded || active || cancelled || busy || inFlight.current) return false;

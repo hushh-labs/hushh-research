@@ -241,51 +241,87 @@ async def public_market_quotes(
         else provider_quote_cache_ttl_seconds(FRESH_TTL_SECONDS)
     )
 
-    async def load() -> dict[str, Any]:
-        return await _load_delta_backed_quotes(requested, fresh_ttl=fresh_ttl)
+    us_requested = [s for s in requested if infer_symbol_exchange(s) == "US"]
+    non_us_requested = [s for s in requested if infer_symbol_exchange(s) != "US"]
 
-    cache_key = quotes_cache_key(requested, live=is_live)
-    try:
-        (
-            payload,
-            stale,
-            age_seconds,
-            cache_tier,
-            cache_hit,
-        ) = await _get_or_refresh_public_module(
-            key=cache_key,
-            fresh_ttl_seconds=fresh_ttl,
-            stale_ttl_seconds=STALE_TTL_SECONDS,
-            fetcher=load,
-            warm_source="public_quotes_live" if is_live else "public_quotes",
-        )
-    except MarketPriceRefreshPaused:
-        # When US markets are closed and this exact batch hash has never been cached,
-        # replay last-close quotes already stored in shared picks/history caches
-        # instead of failing with 503.
-        replay_at = datetime.now(timezone.utc)
-        fallback_quotes = await _resolve_closed_shared_quote_fallback(
-            MarketDataRequest("quotes", tuple(requested)),
-            key=cache_key,
-            moment=replay_at,
-            store=get_market_cache_store_service(),
-        )
-        if fallback_quotes is not None and fallback_quotes.value:
-            payload = {"quotes": fallback_quotes.value}
-            stale = True
-            age_seconds = max(0, int(replay_at.timestamp() - fallback_quotes.cached_at))
-            cache_tier = fallback_quotes.cache_tier
-            cache_hit = True
-        else:
-            raise HTTPException(
-                status_code=503, detail="Market quotes are temporarily unavailable."
+    resolved: dict[str, Any] = {}
+    stale = False
+    age_seconds = 0
+    cache_tier = "memory"
+    cache_hit = False
+
+    if us_requested:
+
+        async def load_us() -> dict[str, Any]:
+            return await _load_delta_backed_quotes(us_requested, fresh_ttl=fresh_ttl)
+
+        cache_key = quotes_cache_key(us_requested, live=is_live)
+        try:
+            (
+                payload,
+                us_stale,
+                us_age_seconds,
+                us_cache_tier,
+                us_cache_hit,
+            ) = await _get_or_refresh_public_module(
+                key=cache_key,
+                fresh_ttl_seconds=fresh_ttl,
+                stale_ttl_seconds=STALE_TTL_SECONDS,
+                fetcher=load_us,
+                warm_source="public_quotes_live" if is_live else "public_quotes",
             )
-    except Exception:
-        logger.error("market.public_quotes.error", exc_info=True)
-        raise HTTPException(status_code=503, detail="Market quotes are temporarily unavailable.")
+            us_quotes = payload.get("quotes") if isinstance(payload, dict) else {}
+            if isinstance(us_quotes, dict):
+                resolved.update(us_quotes)
+            stale = bool(us_stale)
+            age_seconds = int(us_age_seconds)
+            cache_tier = us_cache_tier
+            cache_hit = bool(us_cache_hit)
+        except MarketPriceRefreshPaused:
+            # When US markets are closed and this exact batch hash has never been cached,
+            # replay last-close quotes already stored in shared picks/history caches
+            # instead of failing with 503.
+            replay_at = datetime.now(timezone.utc)
+            fallback_quotes = await _resolve_closed_shared_quote_fallback(
+                MarketDataRequest("quotes", tuple(us_requested)),
+                key=cache_key,
+                moment=replay_at,
+                store=get_market_cache_store_service(),
+            )
+            if fallback_quotes is not None and fallback_quotes.value:
+                resolved.update(fallback_quotes.value)
+                stale = True
+                age_seconds = max(0, int(replay_at.timestamp() - fallback_quotes.cached_at))
+                cache_tier = fallback_quotes.cache_tier
+                cache_hit = True
+            elif not non_us_requested:
+                raise HTTPException(
+                    status_code=503, detail="Market quotes are temporarily unavailable."
+                )
+        except Exception:
+            logger.error("market.public_quotes.error", exc_info=True)
+            if not non_us_requested:
+                raise HTTPException(
+                    status_code=503, detail="Market quotes are temporarily unavailable."
+                )
 
-    resolved = payload.get("quotes") if isinstance(payload, dict) else {}
-    resolved = resolved if isinstance(resolved, dict) else {}
+    if non_us_requested:
+        # Non-US exchanges (e.g. NSE .NS, BSE .BO, LSE .L) trade outside US hours and
+        # must never be blocked by US session closed pauses.
+        try:
+            non_us_payload = await _load_delta_backed_quotes(non_us_requested, fresh_ttl=fresh_ttl)
+            non_us_quotes = non_us_payload.get("quotes") if isinstance(non_us_payload, dict) else {}
+            if isinstance(non_us_quotes, dict):
+                resolved.update(non_us_quotes)
+        except Exception:
+            logger.warning("market.public_quotes.non_us_error", exc_info=True)
+            if not resolved:
+                raise HTTPException(
+                    status_code=503, detail="Market quotes are temporarily unavailable."
+                )
+
+    if not resolved:
+        raise HTTPException(status_code=503, detail="Market quotes are temporarily unavailable.")
 
     # The caller's order, and only symbols that actually resolved. A row with no price is omitted
     # rather than zero-filled: a rendered zero is indistinguishable from a real one.
@@ -298,6 +334,12 @@ async def public_market_quotes(
             **quote_observation_fields(resolved[symbol], stale=stale),
             "company_name": resolved[symbol].get("company_name") or symbol,
             "source": resolved[symbol].get("source") or "Unknown",
+            **(
+                {"currency": str(resolved[symbol]["currency"]).strip().upper()[:12]}
+                if isinstance(resolved[symbol].get("currency"), str)
+                and resolved[symbol]["currency"].strip()
+                else {}
+            ),
             **(
                 {"sparkline": resolved[symbol]["sparkline"]}
                 if isinstance(resolved[symbol].get("sparkline"), list)

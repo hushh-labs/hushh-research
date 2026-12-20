@@ -145,7 +145,12 @@ export function DualModeShareChooser({
   }, [eligiblePeople, query]);
 
   const shareableCircles = useMemo(
-    () => (directory?.circles ?? []).filter((circle) => isShareableLocationCircle(circle)),
+    () =>
+      (directory?.circles ?? []).filter(
+        (circle) =>
+          isShareableLocationCircle(circle) &&
+          !(typeof circle.memberCount === "number" && circle.memberCount <= 1),
+      ),
     [directory?.circles],
   );
 

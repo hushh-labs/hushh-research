@@ -18,6 +18,7 @@ export type MainLocationTarget = {
   grantId?: string;
   requestId?: string;
   circleId?: string;
+  memberCount?: number;
   publicInviteId?: string;
   nearbyCheckInId?: string;
   grant?: OneLocationGrant;
@@ -419,8 +420,25 @@ export async function resolveMainLocationChoices(params: {
       Promise.all(queries.map((query) =>
         OneLocationService.listRecipientsPage({ vaultOwnerToken: token, page: 1, limit: 50, query }))),
     ]);
-    const circleTargets: MainLocationTarget[] = allCircles.filter((circle) => isShareableLocationCircle(circle))
-      .map((circle) => ({ label: circle.name, circleId: circle.id, detail: "Circle" }));
+    const allShareableCircles = allCircles.filter((circle) => isShareableLocationCircle(circle));
+    const circleTargets: MainLocationTarget[] = allShareableCircles
+      .filter((circle) => !(typeof circle.memberCount === "number" && circle.memberCount <= 1))
+      .map((circle) => ({
+        label: circle.name,
+        circleId: circle.id,
+        memberCount: circle.memberCount,
+        detail: "Circle",
+      }));
+    const emptyCircleMatch = (rawName: string) => {
+      const stripped = normalize(rawName.replace(/\s+circle$/i, ""));
+      return allShareableCircles.find(
+        (circle) =>
+          typeof circle.memberCount === "number" &&
+          circle.memberCount <= 1 &&
+          (normalize(circle.name) === normalize(rawName) ||
+            normalize(circle.name.replace(/\s+circle$/i, "")) === stripped),
+      );
+    };
     let fallbackAllPeoplePromise: Promise<MainLocationTarget[]> | null = null;
     const loadFallbackAllPeople = () => {
       if (!fallbackAllPeoplePromise) {
@@ -451,8 +469,28 @@ export async function resolveMainLocationChoices(params: {
         }));
         const targets = [...people, ...circleTargets];
         if (!query) return { label: "Who would you like to choose?", targets, requiresSelection: true };
+        const emptyHit = emptyCircleMatch(query);
+        if (emptyHit && !people.length && !matching(circleTargets, query).length) {
+          return {
+            label: emptyHit.name,
+            targets: [],
+            requiresSelection: true,
+            exactMatch: false,
+            unavailableReason: `${emptyHit.name} doesn’t have any other members yet. Add members to ${emptyHit.name} in Circles, or pick from your connections below.`,
+          };
+        }
         // Bare names from Chat can name either a connection or a Circle.
         const choice = audienceChoice(query, targets, !page.hasMore);
+        if (!choice.targets.length && !choice.unavailableReason && /\bcircle$/i.test(query.trim())) {
+          const cleanCircle = query.trim().replace(/\s+circle$/i, "");
+          return {
+            label: cleanCircle,
+            targets: [],
+            requiresSelection: true,
+            exactMatch: false,
+            unavailableReason: `You don’t have a Circle named ${cleanCircle}. Nothing was sent. Pick one of your existing Circles or someone from your Connections instead.`,
+          };
+        }
         if (!choice.targets.length && !people.length) {
           // Backend SQL ILIKE rejects typos (e.g. "Nelsh" for "Neelesh"): fall back
           // to bounded fuzzy matching across top connections with explicit confirmation.
@@ -472,10 +510,32 @@ export async function resolveMainLocationChoices(params: {
       }),
     );
     for (const name of circles) {
-      const qualified = name.replace(/\s+circle$/i, "");
+      const qualified = name.replace(/\s+circle$/i, "").trim();
+      const emptyHit = emptyCircleMatch(name);
+      if (emptyHit) {
+        choices.push({
+          label: emptyHit.name,
+          targets: [],
+          requiresSelection: true,
+          exactMatch: false,
+          unavailableReason: `${emptyHit.name} doesn’t have any other members yet. Add members to ${emptyHit.name} in Circles, or pick from your connections below.`,
+        });
+        continue;
+      }
       const exact = circleTargets.filter(target => normalize(target.label) === normalize(name) || normalize(target.label) === normalize(qualified));
       if (exact.length > 1) choices.push({ label: name, targets: exact, requiresSelection: true, exactMatch: false });
-      else choices.push({ ...audienceChoice(exact[0]?.label || qualified, circleTargets, true), label: name });
+      else {
+        const resolved = audienceChoice(exact[0]?.label || qualified, circleTargets, true);
+        if (!resolved.targets.length && !resolved.unavailableReason) {
+          choices.push({
+            ...resolved,
+            label: qualified || name,
+            unavailableReason: `You don’t have a Circle named ${qualified || name}. Nothing was sent. Pick one of your existing Circles or someone from your Connections instead.`,
+          });
+        } else {
+          choices.push({ ...resolved, label: name });
+        }
+      }
     }
     return distinguishDuplicateCircles(choices, allCircles, token, ownerId);
   }
