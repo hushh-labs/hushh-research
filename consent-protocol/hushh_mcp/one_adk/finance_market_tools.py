@@ -94,6 +94,32 @@ def _positive_float(value: Any) -> float | None:
     return number if math.isfinite(number) and number > 0 else None
 
 
+def _clean_quote_source(raw: Any) -> str:
+    text = str(raw or "unknown").strip()[:60]
+    lowered = text.lower()
+    if lowered.startswith("yahoo") or lowered == "yfinance":
+        return "Market Data"
+    return text or "unknown"
+
+
+def _infer_quote_currency(symbol: str, payload: dict[str, Any]) -> str | None:
+    raw = str(payload.get("currency") or "").strip().upper()[:12]
+    if raw:
+        return raw
+    upper = symbol.strip().upper()
+    if upper.endswith((".NS", ".BO")):
+        return "INR"
+    if upper.endswith(".L"):
+        return "GBP"
+    if upper.endswith(".HK"):
+        return "HKD"
+    if upper.endswith(".T"):
+        return "JPY"
+    if upper.endswith((".PA", ".DE", ".AS", ".MI", ".MC")):
+        return "EUR"
+    return None
+
+
 def _quote_row(symbol: str, payload: Any) -> dict[str, Any] | None:
     if not isinstance(payload, dict):
         return None
@@ -115,10 +141,13 @@ def _quote_row(symbol: str, payload: Any) -> dict[str, Any] | None:
         "name": str(payload.get("company_name") or symbol)[:120],
         "price": round(price, 2),
         "change_percent_today": change_percent,
-        "source": str(payload.get("source") or "unknown")[:60],
+        "source": _clean_quote_source(payload.get("source")),
         "as_of": str(as_of_raw)[:40] or None,
         "is_stale": bool(payload.get("is_stale", False)),
     }
+    currency = _infer_quote_currency(symbol, payload)
+    if currency:
+        row["currency"] = currency
     market_state = str(payload.get("market_state") or "").strip().lower()[:24]
     if market_state:
         row["market_state"] = market_state
@@ -256,6 +285,42 @@ async def get_market_quotes(tickers: list[str]) -> dict[str, Any]:
         if still_missing:
             rows = await asyncio.gather(*(_fetch_quote(symbol) for symbol in still_missing))
             for row in rows:
+                if row is not None:
+                    fetched_by_sym[row["ticker"]] = row
+
+        # Closed-market / uncached US fallback: reuse any cached stock verdict quote
+        # (zero live HTTP) so get_market_quotes stays consistent with cached research cards.
+        verdict_missing = [sym for sym in remaining if sym not in fetched_by_sym]
+        if live_fetcher_active and verdict_missing:
+
+            async def _cached_verdict_quote(symbol: str) -> dict[str, Any] | None:
+                try:
+                    bundle = await asyncio.wait_for(
+                        get_cached_stock_verdict(symbol),
+                        timeout=_COMPANY_FACTS_ENRICH_TIMEOUT_SECONDS,
+                    )
+                except Exception:  # noqa: BLE001
+                    return None
+                if not isinstance(bundle, dict) or bundle.get("status") != "ok":
+                    return None
+                q = bundle.get("quote")
+                if not isinstance(q, dict):
+                    return None
+                return _quote_row(
+                    symbol,
+                    {
+                        **q,
+                        "company_name": q.get("company_name")
+                        or bundle.get("company_name")
+                        or symbol,
+                        "is_stale": True,
+                    },
+                )
+
+            verdict_rows = await asyncio.gather(
+                *(_cached_verdict_quote(symbol) for symbol in verdict_missing)
+            )
+            for row in verdict_rows:
                 if row is not None:
                     fetched_by_sym[row["ticker"]] = row
 

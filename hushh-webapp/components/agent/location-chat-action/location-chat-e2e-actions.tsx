@@ -344,6 +344,25 @@ function LocationControlReview({
         onConversationText?.(text);
         if (!resume && authority.current === review) available.current = "resume";
       } else {
+        const preState =
+          typeof OneLocationStateResource.peek === "function"
+            ? OneLocationStateResource.peek(ownerId)?.data ?? null
+            : null;
+        const nowMs = Date.now();
+        const smsRecipientNames = Array.from(
+          new Set(
+            (preState?.ownerGrants ?? [])
+              .filter(
+                (grant) =>
+                  grant.ownerUserId === ownerId &&
+                  grant.status === "active" &&
+                  isSmsTriggeredGrant(grant) &&
+                  (!grant.expiresAt || Date.parse(grant.expiresAt) > nowMs),
+              )
+              .map((grant) => grant.recipientDisplayName?.trim())
+              .filter((name): name is string => Boolean(name)),
+          ),
+        );
         const result = await OneLocationService.stopEmergencySos(token);
         if (authority.current !== review) return;
         const { revokedCount, revokedGrantIds, notifiedRecipients } = result;
@@ -355,8 +374,12 @@ function LocationControlReview({
         }
         clearSosIncident();
         announce();
+        const safeClock = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+        const notifiedLabel = smsRecipientNames.length
+          ? `${smsRecipientNames.join(", ")} notified you are safe (${safeClock}).`
+          : "Trusted contacts notified you are safe.";
         const text = result.revokedCount > 0
-          ? `SMS alert stopped (${result.revokedCount} active ${result.revokedCount === 1 ? "share" : "shares"} ended).${result.notifiedRecipients > 0 ? " Trusted contacts notified you are safe." : ""}`
+          ? `SMS alert stopped (${result.revokedCount} active ${result.revokedCount === 1 ? "share" : "shares"} ended).${result.notifiedRecipients > 0 ? ` ${notifiedLabel}` : ""}`
           : "No active SMS alert was running.";
         setReceipt({ text });
         onConversationText?.(text);
@@ -1120,9 +1143,11 @@ export function LocationChatE2eActions({
               await OneLocationService.stopEmergencySos(token);
               clearSosIncident();
               announce();
+              const stopTime = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+              const stopMsg = `SMS alert stopped. SMS contacts notified you are safe (${stopTime}).`;
               setEmergencyStopped(true);
-              setStatus("SMS alert stopped. Trusted contacts notified you are safe.");
-              onConversationText?.("SMS alert stopped. Trusted contacts notified you are safe.");
+              setStatus(stopMsg);
+              onConversationText?.(stopMsg);
             } catch (err) {
               setError(err instanceof Error ? err.message : "Could not stop SMS alert.");
             } finally {
