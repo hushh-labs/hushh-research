@@ -2946,7 +2946,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     >
                       <Search className="h-5 w-5" aria-hidden="true" />
                     </button>
-                    {profileAction}
+                    {profileAction ? <span className={styles.threadProfileAction}>{profileAction}</span> : null}
                   </div>
                 </div>
               </header>
