@@ -103,6 +103,7 @@ from hushh_mcp.one_adk.action_tools import (
     get_location_circle_members,
     get_location_setup_status,
     get_location_sharing_history,
+    get_my_location_live_summary,
     journey_for_specialist_request,
     list_active_grants,
     list_app_actions,
@@ -2687,6 +2688,7 @@ def _one_roster_tools(
         get_last_sos_summary,
         list_my_public_location_links,
         get_location_setup_status,
+        get_my_location_live_summary,
         list_my_location_shares,
         list_location_shared_with_me,
         list_pending_location_requests,
@@ -3010,9 +3012,16 @@ def _before_one_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
             tool_context.state[STATE_CHAT_TARGETS] = []
             return None
         return {"status": "blocked", "reason": "connector_read_complete"}
+    follow_ups = getattr(tool, "func", None) is suggest_follow_ups
+    reaction = getattr(tool, "func", None) is react_to_message
     if getattr(tool_context, "invocation_id", None) in (
         tool_context.state.get(STATE_RECEIPT_PRIVATE) or []
     ):
+        if follow_ups or reaction:
+            blocked = block_tools_during_consent_answer(
+                tool_context
+            ) or block_tools_during_feed_attention(tool_context)
+            return blocked
         return {"status": "unavailable", "code": "receipt_result_turn_is_read_only"}
     name = getattr(tool, "name", None)
     location_review = tool_context.state.get(STATE_LOCATION_CHAT_REVIEW) is True
@@ -3020,14 +3029,12 @@ def _before_one_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
         return {"status": "unavailable", "code": "location_chat_review_unavailable"}
     if name in _LOCATION_CHAT_EXCLUDED_TOOLS and location_review:
         return {"status": "chat_review_required", "next_tool": LOCATION_CHAT_TOOL_NAME}
-    follow_ups = getattr(tool, "func", None) is suggest_follow_ups
     if follow_ups and is_consent_answer_turn(tool_context):
         return None
     blocked = block_tools_during_consent_answer(tool_context) or block_tools_during_feed_attention(
         tool_context
     )
     # Presentation metadata reads nothing; consent/feed blocks still apply.
-    reaction = getattr(tool, "func", None) is react_to_message
     if blocked or follow_ups or reaction:
         return blocked
     boundary = before_external_read_tool(tool, args, tool_context)

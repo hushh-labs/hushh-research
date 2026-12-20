@@ -114,7 +114,7 @@ export async function streamNativeCloudChat(input: {
   const deliveredDirectives = new Set<string>();
   const deliveredStructuredResponses = new Set<string>();
   const deliveredEmailDraftEvents = new Set<string>();
-  let lastLocationProposalId: string | undefined;
+  const deliveredLocationProposalIds = new Set<string>();
   let lastFollowUpsKey = "";
   let fileScheduleDelivered = false;
   let podScheduleDelivered = false;
@@ -322,9 +322,16 @@ export async function streamNativeCloudChat(input: {
         lastMessageId = output.serverMessageId;
         handlers.onServerMessageId?.(lastMessageId);
       }
-      if (output.locationChatProposal && output.locationChatProposal.id !== lastLocationProposalId) {
-        lastLocationProposalId = output.locationChatProposal.id;
-        handlers.onLocationProposal?.(output.locationChatProposal);
+      const pendingProposals = output.locationChatProposals?.length
+        ? output.locationChatProposals
+        : output.locationChatProposal
+          ? [output.locationChatProposal]
+          : [];
+      for (const proposal of pendingProposals) {
+        if (!deliveredLocationProposalIds.has(proposal.id)) {
+          deliveredLocationProposalIds.add(proposal.id);
+          handlers.onLocationProposal?.(proposal);
+        }
       }
       if (goalPlanProposal && (output.status === "complete" || output.status === "awaiting_review")) {
         handlers.onGoalPlanProposal?.(goalPlanProposal);

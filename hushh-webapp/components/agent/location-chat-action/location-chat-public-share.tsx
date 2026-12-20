@@ -112,23 +112,42 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, initialHours
     setInvite({ ...created.invite, publicUrl: created.publicUrl });
     setPoint(null);
   }
+  const [copiedUrl, setCopiedUrl] = useState(false);
+  const [durationCapNotice, setDurationCapNotice] = useState<string | undefined>(() =>
+    initialHours !== undefined && initialHours > 2
+      ? `Public links run for up to 2 hours (${formatLocationDurationLabel(initialHours)} was adjusted to 2 hours). For longer sharing up to 8 hours, share privately with a connection or Circle.`
+      : undefined,
+  );
   const hours = minutes === undefined ? (initialHours !== undefined ? Math.min(2, Math.max(0.25, initialHours)) : undefined) : minutes / 60;
   const validHours = hours !== undefined && hours >= 0.25 && hours <= 2;
   useEffect(() => {
     onFinished?.(Boolean(active || cancelled));
   }, [active, cancelled, onFinished]);
-  const text = cancelled ? "Cancelled." : active ? "Your public location link is active. Anyone with the link can see your location until it expires."
+  const expiryClockLabel = active && invite?.expiresAt
+    ? new Date(invite.expiresAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+    : "";
+  const text = cancelled ? "Cancelled." : active ? `Your public location link is active${expiryClockLabel ? ` until ${expiryClockLabel}` : ""}. Anyone with the link can see your location until it expires.`
     : error ? `${error}${validHours ? " Tap Try again to retry." : ""}` : busy ? "Preparing your public location link…" : !loaded ? "Checking your public links…"
-      : validHours ? `Create a public link to your location for ${formatLocationDurationLabel(hours)}? Anyone who has it can see your location. Tap Create public link to confirm, or Cancel.`
+      : validHours ? `${durationCapNotice ? `${durationCapNotice} ` : ""}Create a public link to your location for ${formatLocationDurationLabel(hours)}? Anyone who has it can see your location. Tap Create public link to confirm, or Cancel.`
         : "How long should the public link last? Choose between 15 minutes and 2 hours.";
   useLocationConversationTurn({ onConversationReply, onConversationText }, text, (reply) => {
     if (!loaded || active || cancelled || busy || inFlight.current) return false;
     const decision = locationReviewDecision(reply);
     if (decision === "cancel") { setCancelled(true); return true; }
     const requested = locationDurationReply(reply);
-    if (requested !== undefined && requested <= 2) {
-      setMinutes(requested * 60);
-      onDurationChange?.(requested * 60);
+    if (requested !== undefined) {
+      if (requested > 2) {
+        setMinutes(120);
+        onDurationChange?.(120);
+        setDurationCapNotice(
+          `Public links cap at 2 hours (${formatLocationDurationLabel(requested)} is over the public-link limit). Set to 2 hours, or share privately with a Circle for up to 8 hours.`,
+        );
+        setError(undefined);
+        return true;
+      }
+      setMinutes(Math.max(15, Math.round(requested * 60)));
+      onDurationChange?.(Math.max(15, Math.round(requested * 60)));
+      setDurationCapNotice(undefined);
       setError(undefined);
       return true;
     }
@@ -149,6 +168,7 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, initialHours
             if (!durationMinutes) return;
             setMinutes(durationMinutes);
             onDurationChange?.(durationMinutes);
+            setDurationCapNotice(undefined);
             setError(undefined);
           }}
           onCancel={() => setCancelled(true)}
@@ -165,7 +185,34 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, initialHours
           onCancel={() => setCancelled(true)}
         />
       ) : null}
-      {url ? <a className="text-sm text-primary underline" href={url} target="_blank" rel="noreferrer">Open your location link</a> : null}
+      {url ? (
+        <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl border border-border/60 bg-muted/40 px-3 py-2 text-xs">
+          <a
+            aria-label="Open your location link"
+            className="min-w-0 flex-1 truncate font-mono text-primary underline"
+            href={url}
+            target="_blank"
+            rel="noreferrer"
+          >
+            {url}
+          </a>
+          {expiryClockLabel ? (
+            <span className="shrink-0 text-muted-foreground">Expires {expiryClockLabel}</span>
+          ) : null}
+          <button
+            type="button"
+            className="shrink-0 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted"
+            onClick={() => {
+              void navigator.clipboard?.writeText(url).then(() => {
+                setCopiedUrl(true);
+                window.setTimeout(() => setCopiedUrl(false), 2000);
+              }).catch(() => undefined);
+            }}
+          >
+            {copiedUrl ? "Copied" : "Copy link"}
+          </button>
+        </div>
+      ) : null}
       {permissionIssue ? <LocationChatPermissionRecovery issue={permissionIssue} /> : null}
     </>;
   }
