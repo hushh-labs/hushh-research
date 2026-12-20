@@ -1613,7 +1613,7 @@ async def test_legacy_secondary_needs_unique_main_in_current_owner_snapshot(tmp_
 
     await seed("legacy", {"hussh:thread_title": "One"})
     await seed("foreign", {MAIN_CHAT: True}, "puppy")
-    owner = SimpleNamespace(owner="owner", sessions=service)
+    owner = SimpleNamespace(owner="owner", sessions=service, prepare_first_reply=lambda: None)
     assert main_chat_role(await service.get_session(**scope, session_id="legacy")) is None
     with pytest.raises(HTTPException):
         await pod_agent_chat.delete("legacy", owner)

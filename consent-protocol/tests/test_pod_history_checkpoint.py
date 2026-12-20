@@ -413,6 +413,83 @@ async def test_core_file_edit_after_the_checkpoint_wins(tmp_path):
     }
 
 
+def _opened_chat(log: PodCommitLog, require_access=None):
+    """The real preparation code on a chat context without its HTTP session."""
+    from hushh_mcp.one_adk.pod_agui_context import PodChatContext
+
+    chat = object.__new__(PodChatContext)
+    chat.log, chat.owner = log, OWNER
+    chat.require_access = require_access or AsyncMock()
+    return chat
+
+
+async def _prepared() -> None:
+    from hushh_mcp.one_adk import pod_agui_context
+
+    await asyncio.gather(*pod_agui_context._FIRST_REPLY_TASKS)
+
+
+async def test_opening_the_app_reads_history_before_the_first_message(tmp_path, monkeypatch):
+    from contextvars import ContextVar
+
+    from hushh_mcp.services import pod_pkm_resolver
+
+    request_secret: ContextVar[str] = ContextVar("request_secret", default="absent")
+    seen: list[str] = []
+
+    async def details(owner: str) -> None:
+        assert owner == OWNER
+        seen.append(request_secret.get())
+
+    monkeypatch.setattr(pod_pkm_resolver, "resolve_pod_pkm_store", details)
+    store = CountingStore(str(tmp_path))
+    await _core_file_history(store)
+    log = _open(store)
+    token = request_secret.set("chat key")
+    try:
+        for _ in range(3):  # the app asks for its chats more than once
+            _opened_chat(log).prepare_first_reply()
+    finally:
+        request_secret.reset(token)
+    await _prepared()
+    assert store.record_reads == 40
+    assert seen == ["absent"]  # one run, and nothing from the request came with it
+
+    store.reset()
+    assert await _opened_chat(log)._core_files.list_overrides(OWNER) == CORE_FILES
+    assert store.record_reads == 0
+
+
+async def test_a_message_sent_during_the_first_read_joins_it(tmp_path, monkeypatch):
+    from hushh_mcp.services import pod_pkm_resolver
+
+    monkeypatch.setattr(pod_pkm_resolver, "resolve_pod_pkm_store", AsyncMock())
+    store = CountingStore(str(tmp_path), delay=0.001)
+    await _core_file_history(store)
+    log = _open(store)
+    _opened_chat(log).prepare_first_reply()
+    await asyncio.sleep(0.005)
+    assert await _opened_chat(log)._core_files.list_overrides(OWNER) == CORE_FILES
+    await _prepared()
+    assert store.record_reads == 40
+
+
+async def test_a_refused_preparation_reads_nothing_and_can_run_again(tmp_path, monkeypatch):
+    from hushh_mcp.services import pod_pkm_resolver
+
+    monkeypatch.setattr(pod_pkm_resolver, "resolve_pod_pkm_store", AsyncMock())
+    store = CountingStore(str(tmp_path))
+    await _core_file_history(store)
+    log = _open(store)
+    _opened_chat(log, AsyncMock(side_effect=PermissionError)).prepare_first_reply()
+    await _prepared()
+    assert store.record_reads == 0
+
+    _opened_chat(log).prepare_first_reply()
+    await _prepared()
+    assert store.record_reads == 40
+
+
 @pytest.mark.parametrize(
     "damage", ["missing", "corrupt", "oversized", "oversized_value_error", "foreign", "bad_state"]
 )
