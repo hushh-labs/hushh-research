@@ -38,6 +38,7 @@ from pydantic import (
 
 from api.routes.one.pod_owner_door import admit_owner_local, owner_local_door
 from hushh_mcp.services.mail_attachment_staging import MAX_MESSAGE_FILES
+from hushh_mcp.services.pod_connector_credentials import read_login
 from hushh_mcp.services.pod_session_authority import SCOPE_POD_ACT
 
 logger = logging.getLogger(__name__)
@@ -161,7 +162,7 @@ async def _calendar_terms(payload: CalendarCreateProposal, calendar: Any, owner:
     if action == "create":
         terms["send_updates"] = bool(payload.attendees)
     else:
-        held = calendar.connections.require_current()
+        held = await read_login(calendar.connections.require_current)
         snapshot = await CalendarScheduleService(calendar=calendar).today(
             user_id=owner,
             date=payload.event_date,
@@ -255,7 +256,7 @@ async def _write_calendar_outcome(payload: CalendarOutcomeWrite, **door: Any) ->
     if calendar is None:
         raise _refused(503, "OWNER_GOOGLE_READ_UNAVAILABLE")
     try:
-        subject = calendar.connections.require_current().account_subject
+        subject = (await read_login(calendar.connections.require_current)).account_subject
         result: dict[str, str] = await save_meeting_outcome(
             CalendarInsightsService(
                 CalendarScheduleService(calendar=calendar), account_id=payload.account_id
@@ -508,7 +509,7 @@ async def _calendar_insights_terms(
 
     if payload.event_date is None:
         raise _refused(422, "CALENDAR_PROPOSAL_INVALID")
-    subject = calendar.connections.require_current().account_subject
+    subject = (await read_login(calendar.connections.require_current)).account_subject
     service = CalendarInsightsService(
         CalendarScheduleService(calendar=calendar), account_id=payload.account_id
     )
@@ -583,7 +584,7 @@ async def run_calendar_proposal(
             from hushh_mcp.services.pod_connector_credentials import ensure_loaded
 
             await ensure_loaded()
-            calendar.connections.require_current()
+            await read_login(calendar.connections.require_current)
         binding = (
             await calendar.connections.read_grant_binding(user_id=owner, service="calendar")
             if payload.insights_action
