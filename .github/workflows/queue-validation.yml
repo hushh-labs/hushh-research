@@ -1,5 +1,4 @@
 name: "Queue Validation"
-run-name: "${{ github.event.merge_group.base_ref && format('Queue · {0}', github.ref_name) || 'Queue Validation' }}"
 
 # Validate the actual combined source. Reuse requires identical tested inputs;
 # otherwise call the existing affected-contract workflow on this merge group.

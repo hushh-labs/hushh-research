@@ -1,5 +1,5 @@
 name: "PR Validation"
-run-name: "${{ inputs.uat_candidate_sha && format('Isolated UAT {0}', inputs.uat_candidate_sha) || github.event_name == 'pull_request' && format('PR #{0} · {1} · {2}', github.event.pull_request.number, github.base_ref, github.event.pull_request.title) || 'PR Validation' }}"
+run-name: ${{ inputs.uat_candidate_sha && format('Isolated UAT {0}', inputs.uat_candidate_sha) || 'PR Validation' }}
 
 on:
   pull_request:

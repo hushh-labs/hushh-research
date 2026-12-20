@@ -481,6 +481,10 @@ SOURCE_WORKFLOWS = {
     "PR Validation": ".github/workflows/ci.yml",
     "Queue Validation": ".github/workflows/queue-validation.yml",
 }
+SOURCE_WORKFLOW_EVENTS = {
+    (".github/workflows/ci.yml", "pull_request"): ".github/workflows/ci.yml",
+    (".github/workflows/queue-validation.yml", "merge_group"): ".github/workflows/queue-validation.yml",
+}
 SHA = re.compile(r"[0-9a-f]{40}")
 
 
@@ -493,11 +497,10 @@ def source_identity(read, expected):
         "Source validation identity is missing",
     )
     run = read(f"repos/{REPOSITORY}/actions/runs/{expected['id']}")
-    path = SOURCE_WORKFLOWS.get(run.get("name"))
+    run_path = str(run.get("path", "")).split("@", 1)[0]
+    path = SOURCE_WORKFLOW_EVENTS.get((run_path, run.get("event")))
     require(
         path is not None
-        and run.get("path", "").split("@", 1)[0] == path
-        and run.get("event") in {"pull_request", "merge_group"}
         and run.get("repository", {}).get("full_name") == REPOSITORY
         and SHA.fullmatch(str(run.get("head_sha", "")))
         and run.get("id") == expected["id"]

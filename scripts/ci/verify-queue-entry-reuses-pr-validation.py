@@ -70,9 +70,9 @@ def latest_pr_validation_run(runs: list[WorkflowRun], pr_head_sha: str) -> Workf
         run
         for run in runs
         if run.path == PR_VALIDATION_WORKFLOW_PATH
-        and run.name == PR_VALIDATION_WORKFLOW_NAME
         and run.event == "pull_request"
         and run.head_sha == pr_head_sha
+        and (run.name == PR_VALIDATION_WORKFLOW_NAME or run.name.startswith("PR #"))
     ]
     if not candidates:
         raise QueueEntryRejected(f"no PR Validation run exists for PR head {pr_head_sha}")
@@ -271,6 +271,11 @@ def self_test() -> int:
         run(7, "2026-09-09T00:00:00Z", head_sha="b" * 40),
     ]
     _expect(latest_pr_validation_run([older, newer, *decoys], sha) == newer, "newest PR Validation run wins")
+    descriptive = run(10, "2026-09-03T00:00:00Z", name="PR #11441 · dev · ci(governance): run-name")
+    _expect(
+        latest_pr_validation_run([older, newer, descriptive, *decoys], sha) == descriptive,
+        "descriptive PR run-name on canonical ci.yml pull_request run is accepted",
+    )
     rerun = _attempt_order_self_test(run, older, newer, sha)
     try:
         latest_pr_validation_run(decoys, sha)
