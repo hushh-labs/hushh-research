@@ -785,10 +785,15 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
         scheduled_finish_tool,
     )
     from hushh_mcp.one_adk.skill_toolset import is_one_skill_tool
+    from hushh_mcp.one_adk.tool_scoping import LOAD_TOOLS_TOOL_NAME
 
     if scheduled_finish_tool(tool, tool_context):
         return None
-    if is_one_skill_tool(tool) or is_morphy_a2ui_presenter_tool(tool):
+    if (
+        is_one_skill_tool(tool)
+        or is_morphy_a2ui_presenter_tool(tool)
+        or getattr(tool, "name", "") == LOAD_TOOLS_TOOL_NAME
+    ):
         invocation = getattr(tool_context, "invocation_id", None)
         if invocation and tool_context.state.get(STATE_PROBE_UNTRUSTED) == invocation:
             return {

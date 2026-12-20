@@ -1708,6 +1708,20 @@ function toStoredSafeStructuredExperiences(
           },
         });
         break;
+      case "one.native_finance_receipt.v1":
+        out.push({
+          id: entry.id,
+          activityType: exp.type,
+          content: { type: exp.type, label: exp.label },
+        });
+        break;
+      case "one.turn_location_permission.v1":
+        out.push({
+          id: entry.id,
+          activityType: exp.type,
+          content: exp,
+        });
+        break;
       case "one.a2ui_surface.v1": {
         const safeComponents = [...exp.surface.components.values()].map((node) =>
           node.component === "OtpField" || node.component === "PasswordField"
