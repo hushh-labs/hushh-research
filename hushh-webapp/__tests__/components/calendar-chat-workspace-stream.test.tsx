@@ -589,6 +589,37 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     expect(visiblePose()).toHaveAttribute("data-one-presence-artwork", "connected");
   });
 
+  it("keeps Stop One visible after dispatch while waiting for RUN_STARTED and aborts cleanly", async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    let capturedSignal: AbortSignal | undefined;
+    let resolveLateStream!: (response: Response) => void;
+    const fetchStream = vi.spyOn(ApiService, "apiFetchStream").mockImplementationOnce((_path, init) => {
+      capturedSignal = init?.signal ?? undefined;
+      return new Promise<Response>((resolve) => {
+        resolveLateStream = resolve;
+      });
+    });
+    const view = workspace();
+    const visiblePose = () => view.container.querySelector(
+      '[data-agent-chat-one-profile-trigger] [data-one-presence-layer="current"]',
+    );
+    const composer = await screen.findByRole("textbox", { name: "Message One" });
+    fireEvent.change(composer, { target: { value: "Summarize my week." } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(fetchStream).toHaveBeenCalledOnce());
+    // Before RUN_STARTED or any tokens arrive (thinking / cold wake window), Stop One must be visible.
+    const stopButton = await screen.findByRole("button", { name: "Stop One" });
+    expect(stopButton).toBeVisible();
+    fireEvent.click(stopButton);
+    await waitFor(() => expect(capturedSignal?.aborted).toBe(true));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Stop One" })).toBeNull());
+    await waitFor(() => expect(visiblePose()).toHaveAttribute("data-one-presence-artwork", "connected"));
+    await act(async () => {
+      resolveLateStream(new Response("", { headers: { "Content-Type": "text/event-stream" } }));
+    });
+    expect(screen.queryByText(/Could not confirm that One stopped/)).not.toBeInTheDocument();
+  });
+
   it.each(["result", "error"] as const)("shows working during a tool call and settles after its %s", async outcome => {
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
     let channel!: ReadableStreamDefaultController<Uint8Array>;
