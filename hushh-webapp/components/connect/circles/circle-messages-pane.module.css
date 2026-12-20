@@ -14,7 +14,8 @@
   }
 }
 .rows { min-height: 0; flex: 1; overflow-y: auto; }
-.listHeader a, .back { width: var(--messages-control-size); min-width: var(--messages-control-size); height: var(--messages-control-size); display: grid; place-items: center; border-radius: 50%; color: var(--chat-accent); }
+.listHeader a, .back { width: var(--messages-control-size); min-width: var(--messages-control-size); height: var(--messages-control-size); place-items: center; border-radius: 50%; color: var(--chat-accent); }
+.listHeader a { display: grid; }
 @media (hover: hover) {
   .listHeader a:hover, .back:hover { opacity: .8; }
   .row:hover .rowText strong { color: var(--chat-accent); }
@@ -34,7 +35,7 @@
 .thread { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 
 .thread > :global([data-one-chat-surface]) { min-height: 0; flex: 1; }
-.back { display: grid; }
+.back { display: none; }
 .empty { display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 8px; padding: 40px 20px; color: var(--chat-muted); text-align: center; }
 .listEmptyCard, .threadEmptyCard { padding: 18px; }
 .listEmptyCard { margin-inline: var(--messages-pane-inset); }
