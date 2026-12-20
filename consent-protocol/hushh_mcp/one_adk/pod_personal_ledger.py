@@ -891,6 +891,7 @@ class PersonalLedgerToolset(BaseToolset):
     def __init__(self) -> None:
         super().__init__()
         self._tools: tuple[BaseTool, ...] = tuple(FunctionTool(fn) for fn in PERSONAL_LEDGER_TOOLS)
+        self.declared_names: tuple[str, ...] = tuple(tool.name for tool in self._tools)
 
     async def get_tools(
         self,
