@@ -605,20 +605,18 @@ test("quiet loading preserves same-context previews and exposes real failures", 
 test("decline drafts the email from one line, sends it once and stays on the same Calendar page", async ({ page }) => {
   const { calls, errors, unexpectedRequests } = await openFixture(page, 390);
   await page.getByRole("tab", { name: "Invitations", exact: true }).click();
-  await page.getByRole("button", { name: "Decline QA Product Sync", exact: true }).click();
-  // The reason is asked for on the card itself; nothing is sent until a reviewed email is confirmed.
-  const form = page.getByRole("form", { name: "Decline QA Product Sync" });
-  const send = form.getByRole("button", { name: "Send Decline", exact: true });
-  const byEmail = form.getByRole("button", { name: "Write an email reply instead", exact: true });
-  await expect(send).toBeDisabled();
-  await expect(byEmail).toBeDisabled();
-  await form.getByLabel("Reason for declining").fill("I have another commitment.");
-  await expect(send).toBeEnabled();
-  await byEmail.click();
-  const reason = page.getByRole("dialog", { name: "Decline QA Product Sync" });
-  const draft = reason.getByRole("button", { name: "Draft reply", exact: true });
-  await expect(reason.getByLabel("Reason (one line)")).toHaveValue("I have another commitment.");
-  await draft.click();
+  // Screenshot 6 -> 7: Clicking invitation title opens Invitation Detail (Going? Yes/No/Maybe), and No opens Decline invitation.
+  await page.getByRole("button", { name: "QA Product Sync", exact: true }).click();
+  const detail = page.getByRole("dialog");
+  await expect(detail.getByText("Going?", { exact: true })).toBeVisible();
+  await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, "invitation-detail-390.png") });
+  await detail.getByRole("button", { name: "No", exact: true }).click();
+  const declineDialog = page.getByRole("dialog", { name: "Decline invitation" });
+  await expect(declineDialog.getByRole("button", { name: "Another commitment", exact: true })).toBeVisible();
+  await expect(declineDialog.getByRole("button", { name: "Travelling", exact: true })).toBeVisible();
+  await declineDialog.getByLabel(/One-line reason for/).fill("I have another commitment.");
+  await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, "invitation-decline-390.png") });
+  await declineDialog.getByRole("button", { name: "Draft email", exact: true }).click();
   const review = page.getByRole("dialog", { name: "Review your reply" });
   await expect(review.getByText("qa-organizer-0@example.test")).toBeVisible();
   await expect(review.getByLabel("Message")).toHaveValue("I have another commitment.");

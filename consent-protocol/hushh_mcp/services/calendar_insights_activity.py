@@ -27,6 +27,48 @@ _MEMORY_RETRY_DELAY_S = 0.15
 Mode = Literal["activity", "archive"]
 
 
+def _classify_attachment_kind(item: dict[str, Any]) -> str:
+    mime = str(item.get("mime_type") or item.get("mimeType") or "").lower()
+    title = str(item.get("title") or "").lower()
+    if "transcript" in title:
+        return "transcript"
+    if mime.startswith("video/") or "recording" in title:
+        return "recording"
+    if (
+        mime in {"application/vnd.google-apps.document", "text/plain", "text/markdown"}
+        or "notes by gemini" in title
+        or "meeting notes" in title
+        or "notes" in title
+    ):
+        return "notes"
+    return "shared"
+
+
+def _event_attachments(event: dict[str, Any], *, private: bool) -> list[dict[str, Any]]:
+    raw = event.get("artifact_refs") or event.get("attachments") or []
+    result: list[dict[str, Any]] = []
+    for item in raw[:20]:
+        if not isinstance(item, dict):
+            continue
+        title = str(item.get("title") or "").strip()[:200]
+        mime = str(item.get("mime_type") or item.get("mimeType") or "").strip()[:120]
+        file_url = str(item.get("file_url") or item.get("fileUrl") or "").strip()[:500]
+        file_id = str(item.get("file_id") or item.get("fileId") or "").strip()[:200]
+        if not (title or file_url or file_id):
+            continue
+        entry: dict[str, Any] = {
+            "kind": _classify_attachment_kind(item),
+            "title": title or "Shared file",
+            "mime_type": mime or None,
+        }
+        if file_url.startswith("https://"):
+            entry["file_url"] = file_url
+        if not private and file_id:
+            entry["file_id"] = file_id
+        result.append(entry)
+    return result
+
+
 def activity_event(
     event: dict[str, Any], *, event_id: str, calendar_id: str, private: bool, owner: str = ""
 ) -> dict[str, Any]:
@@ -49,6 +91,10 @@ def activity_event(
         if uid and instant
         else None
     )
+    attachments = _event_attachments(event, private=private)
+    description = str(event.get("description") or "").strip()
+    conference_url = str(event.get("conference_url") or "").strip()
+    location = str(event.get("location") or "").strip()
     return {
         "id": event_id,
         "calendar_id": calendar_id,
@@ -70,7 +116,15 @@ def activity_event(
         "attendee_count": sum(
             1 for person in attendees if isinstance(person, dict) and not person.get("resource")
         ),
-        "has_agenda": bool(str(event.get("description") or "").strip()),
+        "has_agenda": bool(description),
+        **({"description": description[:1200]} if description else {}),
+        **({"location": location[:300]} if location else {}),
+        **(
+            {"conference_url": conference_url[:500]}
+            if conference_url.startswith("https://")
+            else {}
+        ),
+        **({"attachments": attachments} if attachments else {}),
         "attendees": [
             {key: person.get(key) for key in ("email", "display_name", "self", "response_status")}
             for person in attendees[:100]

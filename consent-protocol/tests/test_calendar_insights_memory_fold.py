@@ -140,3 +140,90 @@ async def test_read_activity_retries_transient_memory_failure_and_succeeds(monke
     assert attempts["count"] == 2
     assert result["memory_complete"] is True
     assert result["complete"] is True
+
+
+def test_activity_event_preserves_calendar_native_attachments_and_redacts_private_file_id():
+    from hushh_mcp.services.calendar_insights_activity import activity_event
+
+    raw = {
+        "title": "Chris — daily customer call",
+        "start": {"dateTime": "2026-12-11T08:30:00Z"},
+        "end": {"dateTime": "2026-12-11T09:00:00Z"},
+        "status": "confirmed",
+        "description": "Walk through live demo agenda",
+        "conference_url": "https://meet.google.com/abc-defg-hij",
+        "artifact_refs": [
+            {
+                "file_id": "1DocNotesFileId",
+                "title": "Notes by Gemini - Chris daily call",
+                "mime_type": "application/vnd.google-apps.document",
+                "file_url": "https://docs.google.com/document/d/1DocNotesFileId/edit",
+            },
+            {
+                "file_id": "1VideoRecFileId",
+                "title": "Chris — daily customer call - Recording",
+                "mime_type": "video/mp4",
+                "file_url": "https://drive.google.com/file/d/1VideoRecFileId/view",
+            },
+        ],
+    }
+    hub = activity_event(raw, event_id="ev-1", calendar_id="primary", private=False, owner=OWNER)
+    assert [a["kind"] for a in hub["attachments"]] == ["notes", "recording"]
+    assert hub["attachments"][0]["file_id"] == "1DocNotesFileId"
+    assert hub["description"] == "Walk through live demo agenda"
+    assert hub["conference_url"] == "https://meet.google.com/abc-defg-hij"
+
+    private_row = activity_event(
+        raw, event_id="hashed-1", calendar_id="cal-1", private=True, owner=OWNER
+    )
+    assert [a["kind"] for a in private_row["attachments"]] == ["notes", "recording"]
+    assert "file_id" not in private_row["attachments"][0]
+
+
+async def test_meeting_artifacts_reuses_connected_drive_connector_for_shared_workspace_files(
+    monkeypatch,
+):
+    from types import SimpleNamespace
+
+    from hushh_mcp.services import calendar_meeting_artifacts as mod
+
+    async def fake_inspect(token, subject):
+        assert subject == "sub-owner"
+        if token == "drive-token":
+            return {"https://www.googleapis.com/auth/drive.readonly"}
+        return {"https://www.googleapis.com/auth/calendar.readonly"}
+
+    monkeypatch.setattr(mod, "inspect_token", fake_inspect)
+
+    class _Connections:
+        async def access_token(self, *, user_id, service, access_level, **_kwargs):
+            return "drive-token" if service == "drive" else "cal-token"
+
+    class _Drive:
+        async def list_files(self, *, access_token, query, **_kwargs):
+            assert access_token == "drive-token"
+            assert "CEO Office Hours" in query
+            return {
+                "files": [
+                    {
+                        "id": "1SharedRecId",
+                        "name": "CEO Office Hours - Recording.mp4",
+                        "mimeType": "video/mp4",
+                        "webViewLink": "https://drive.google.com/file/d/1SharedRecId/view",
+                        "sharedWithMeTime": "2026-11-20T12:00:00Z",
+                    }
+                ]
+            }
+
+    insights = SimpleNamespace(calendar=SimpleNamespace(connections=_Connections()))
+    service = mod.CalendarMeetingArtifacts(
+        insights=insights, drive=_Drive(), oauth=SimpleNamespace()
+    )
+    grant = SimpleNamespace(provider_subject="sub-owner", binding=("owner", "calendar"))
+    files = await service.discover_drive_shared_meeting_files(
+        user_id="owner", grant=grant, title="CEO Office Hours - Sharu Khan"
+    )
+    assert len(files) == 1
+    assert files[0]["kind"] == "recording"
+    assert files[0]["shared_with_me"] is True
+    assert files[0]["provenance"] == "drive_connector"
