@@ -681,6 +681,78 @@ describe("native Cloud chat", () => {
     expect(forwardedProps.singleMemory).toBe(sent);
   });
 
+  it.each([
+    { name: "pod advertising pendingEmailDraftVersion=1", supported: 1, sent: true },
+    { name: "older pod without pendingEmailDraftVersion", supported: undefined, sent: false },
+  ])("keeps pendingEmailDraft follow-ups on native-adk-v1 for $name", async ({ supported, sent }) => {
+    const pendingEmailDraft = {
+      to: "pat@example.com",
+      cc: "",
+      bcc: "",
+      subject: "Launch notes",
+      body: "Hi Pat, please review.",
+      sourceBound: false,
+    };
+    const draftFrame = `data: ${JSON.stringify({
+      id: "evt-draft-1",
+      author: "one",
+      partial: false,
+      content: {
+        parts: [{
+          functionResponse: {
+            id: "call-draft-1",
+            name: "open_gmail_email_draft",
+            response: {
+              status: "draft_opened",
+              envelope: { to: "pat@example.com", cc: "priya@example.com", bcc: "" },
+              draft: {
+                instruction: "Add priya@example.com to cc",
+                to: "pat@example.com",
+                cc: "priya@example.com",
+                bcc: "",
+                subject: "Launch notes",
+                body: "Hi Pat, please review.",
+              },
+              gmail_send: "ready",
+            },
+          },
+        }],
+      },
+    })}\n\n`;
+    const pod = vi.mocked(ApiService.ownerPodRequest).mockReset()
+      .mockResolvedValueOnce(Response.json({ nativeAdkChatVersion: 1, pendingEmailDraftVersion: supported }))
+      .mockResolvedValueOnce(stream(`${start}${draftFrame}event: done\ndata: {}\n\n`));
+    const onToolResult = vi.fn();
+    await streamAgentChat({
+      ...input,
+      message: "Add priya@example.com to cc",
+      pendingEmailDraft,
+      handlers: { onNativeOutput: vi.fn(), onToolResult },
+    });
+    expect(mockTransport.runAgent).not.toHaveBeenCalled();
+    const { forwardedProps } = JSON.parse(String(pod.mock.calls[1]![1]?.body));
+    if (sent) {
+      expect(forwardedProps.pendingEmailDraft).toEqual(pendingEmailDraft);
+    } else {
+      expect(forwardedProps).not.toHaveProperty("pendingEmailDraft");
+    }
+    expect(onToolResult).toHaveBeenCalledWith(expect.objectContaining({
+      callId: "call-draft-1",
+      slots: expect.objectContaining({
+        request: "Add priya@example.com to cc",
+        to: "pat@example.com",
+        cc: "priya@example.com",
+        subject: "Launch notes",
+        body: "Hi Pat, please review.",
+      }),
+      raw: expect.objectContaining({
+        protocol: "native-adk",
+        toolName: "open_gmail_email_draft",
+        result: expect.objectContaining({ status: "draft_opened", gmail_send: "ready" }),
+      }),
+    }));
+  });
+
   it.each(["owner", "vault", "stop"] as const)("discards a native Browser receipt after %s retirement", async retirement => {
     const abort = new AbortController();
     const receipt = { invocationId: "run-1", toolCallId: "call-1", status: "accepted",
