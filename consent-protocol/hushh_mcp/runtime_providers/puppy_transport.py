@@ -37,6 +37,14 @@ class PuppyRelayProtocolError(RuntimeError):
     """Puppy returned a malformed, mismatched, or explicitly failed frame."""
 
 
+class PuppyDeviceRefused(PuppyRelayUnavailable):
+    """The device dropped, was busy or lost access. ``code`` is safe to show the app."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__("Puppy device did not take this request")
+        self.code = code
+
+
 class PuppyModelUnavailable(PuppyRelayUnavailable):
     """The selected local model is no longer installed or reachable."""
 
