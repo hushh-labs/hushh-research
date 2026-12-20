@@ -62,6 +62,20 @@ FINANCE_FOLLOW_UP_TOOL_NAMES = frozenset(
     }
 )
 
+LOCATION_FOLLOW_UP_TOOL_NAMES = frozenset(
+    {
+        "get_location_sharing_history",
+        "get_location_checkin_history",
+        "get_last_sos_summary",
+        "list_my_public_location_links",
+        "get_location_setup_status",
+        "list_my_location_circles",
+        "get_location_circle_members",
+        "list_eligible_location_recipients",
+        "get_my_location",
+    }
+)
+
 _BROAD_MARKET_INDICES = frozenset({"SPY", "QQQ", "DIA", "IWM"})
 _SAFE_TICKER_RE = re.compile(r"^[A-Z][A-Z0-9.-]{0,15}$")
 _SKIP_FOLLOW_UP_PATTERNS = (
@@ -391,6 +405,65 @@ def synthesize_finance_follow_ups(
     return normalize_follow_ups(candidates)[:2]
 
 
+def synthesize_location_follow_ups(
+    location_tools: Sequence[str],
+    *,
+    answer_text: str = "",
+) -> list[str]:
+    """Synthesize 2 relevant, non-private Location follow-up chips for read/status turns.
+
+    Never fires on errors, unavailability, permission prompts, or active review cards.
+    Always names the emergency feature Save My Soul (never SOS).
+    """
+    text_clean = (answer_text or "").strip()
+    if not text_clean or not location_tools:
+        return []
+    lowered = text_clean.casefold()
+    if any(marker in lowered for marker in _SKIP_FOLLOW_UP_PATTERNS):
+        return []
+    if "location permission" in lowered or "enable location" in lowered:
+        return []
+
+    tool_set = set(location_tools)
+    candidates: list[str]
+    if "get_last_sos_summary" in tool_set:
+        candidates = [
+            "Manage my Save My Soul contacts",
+            "Check who currently has my location",
+        ]
+    elif "get_location_checkin_history" in tool_set:
+        candidates = [
+            "Check out from nearby",
+            "Check who currently has my location",
+        ]
+    elif "list_my_public_location_links" in tool_set:
+        candidates = [
+            "Create a temporary public location link",
+            "Check who currently has my location",
+        ]
+    elif tool_set & {"list_my_location_circles", "get_location_circle_members"}:
+        candidates = [
+            "Share my location with a Circle",
+            "Check who currently has my location",
+        ]
+    elif "get_location_sharing_history" in tool_set:
+        candidates = [
+            "Check who currently has my location",
+            "Share my location with a connection",
+        ]
+    elif "get_my_location" in tool_set:
+        candidates = [
+            "Share my location with a connection",
+            "Check in at my current place",
+        ]
+    else:
+        candidates = [
+            "Share my location",
+            "Check who currently has my location",
+        ]
+    return normalize_follow_ups(candidates)[:2]
+
+
 def encode_follow_up_suggestions_frame(suggestions: Sequence[str]) -> bytes:
     """Encode a validated suggest_follow_ups native SSE frame matching encode_native_chat_output."""
     clean = normalize_follow_ups(list(suggestions))
@@ -429,6 +502,7 @@ __all__ = [
     "FINANCE_FOLLOW_UP_TOOL_NAMES",
     "FOLLOW_UP_INSTRUCTION",
     "FOLLOW_UP_TOOL_NAME",
+    "LOCATION_FOLLOW_UP_TOOL_NAMES",
     "encode_follow_up_suggestions_frame",
     "ends_turn_after_answer_and_only_call",
     "follow_up_instruction",
@@ -436,4 +510,5 @@ __all__ = [
     "normalize_follow_ups",
     "suggest_follow_ups",
     "synthesize_finance_follow_ups",
+    "synthesize_location_follow_ups",
 ]
