@@ -355,6 +355,18 @@ describe("private Puppy relay", () => {
     }));
   });
 
+  it.each([
+    ["unavailable", "Couldn't check your Puppy link right now. Try again in a moment.", true],
+    ["revoked", "This computer's access was removed. Link it again to keep chatting.", false],
+  ])("does not call the Mac offline when the link is %s", async (state, message, retryable) => {
+    mocks.refreshPuppyLink.mockResolvedValue({ state, device: null });
+    render(<PrivatePuppyInferencePanel />);
+    await ask();
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(Boolean(screen.queryByRole("button", { name: "Try again" }))).toBe(retryable);
+    expect(mocks.streamPuppyPodTurn).not.toHaveBeenCalled();
+  });
+
   it("opens on a friendly greeting whose suggestions send straight away", async () => {
     render(<PrivatePuppyInferencePanel />);
     expect(screen.getByText("Hi, I'm Puppy One")).toBeInTheDocument();

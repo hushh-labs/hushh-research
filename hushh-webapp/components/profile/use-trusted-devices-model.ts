@@ -1,5 +1,6 @@
 "use client";
 
+import { puppyCatalogMessage } from "@/lib/agent/puppy-turn-copy";
 import { puppyConnectCommand } from "@/lib/services/puppy-one-service";
 import { deadlineSignal, whileNotAborted } from "@/lib/agent/puppy-abort";
 import { isPuppyLiveOnBuild, supportsPuppyRelay } from "@/lib/one/owner-cloud";
@@ -135,11 +136,12 @@ export function useTrustedDevicesModel(ownerId: string | null, enabled: boolean,
     try {
       const result = await whileNotAborted(ApiService.testPuppyRelay(id, vaultOwnerToken, deadline.signal, canAct), deadline.signal);
       if (canAct()) patch({ puppyNotice: result === "ready" ? "Your Mac answered the test. Open Puppy to chat."
+        : result === "no-model" ? puppyCatalogMessage("no-model", "your Mac", false)
         : result === "busy" ? "Your Mac is busy. Try again when it finishes."
         : "No response from the local model. Check Hermes and try again." });
     } catch (error) {
       if (canAct()) patch({ puppyNotice: error instanceof Error && error.message === "LOCAL_MODEL_OVERLOADED"
-        ? "Your Mac is busy. Try again when it finishes." : "Couldn’t reach Puppy. Check that your Mac is awake and Hermes is running." });
+        ? "Your Mac is busy. Try again when it finishes." : "Couldn’t reach Puppy. Check that your Mac is awake, Hermes is running and a local model is selected." });
     } finally {
       deadline.clear();
       scope.probe = null;
