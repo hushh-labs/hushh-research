@@ -462,7 +462,7 @@ async def _additional_gmail_accounts(user_id: str) -> list[dict[str, Any]]:
         primary_cred_id = ""
         if isinstance(primary_svc, PodGmailConnection):
             try:
-                held_primary = primary_svc._credential()
+                held_primary = await pod_store.read_login(primary_svc._credential)
                 primary_cred_id = str(getattr(held_primary, "credential_id", "") or "")
             except Exception:  # noqa: BLE001
                 primary_cred_id = ""
@@ -492,7 +492,7 @@ async def _additional_gmail_accounts(user_id: str) -> list[dict[str, Any]]:
                         "_pod_credential": cred,
                     }
                 )
-            for item in _brokered_gmail_accounts():
+            for item in await pod_store.read_login(_brokered_gmail_accounts):
                 acct_id = str(item.get("accountId") or item.get("account_id") or "").strip()
                 if not acct_id or acct_id == "default" or acct_id in seen_ids:
                     continue
