@@ -347,6 +347,9 @@ async def _close_fences(store: ObjectStore) -> None:
     from hushh_mcp.services.pod_fold_checkpoint import GMAIL_WATCH_KEY as GMAIL_WATCH_PROJECTION
     from hushh_mcp.services.pod_fold_checkpoint import GOALS_KEY as GOALS_PROJECTION
     from hushh_mcp.services.pod_fold_checkpoint import MAIL_STATE_KEY as MAIL_STATE_PROJECTION
+    from hushh_mcp.services.pod_fold_checkpoint import (
+        PERSONAL_LEDGER_KEY as PERSONAL_LEDGER_PROJECTION,
+    )
     from hushh_mcp.services.pod_fold_checkpoint import PKM_KEY as PKM_PROJECTION
     from hushh_mcp.services.pod_fold_checkpoint import SCHEDULES_KEY as SCHEDULES_PROJECTION
     from hushh_mcp.services.pod_fold_checkpoint import (
@@ -377,6 +380,7 @@ async def _close_fences(store: ObjectStore) -> None:
         SCHEDULES_PROJECTION,
         GOALS_PROJECTION,
         MAIL_STATE_PROJECTION,
+        PERSONAL_LEDGER_PROJECTION,
         GMAIL_WATCH_PROJECTION,
         PROPOSALS_PROJECTION,
         MEMORY_DOCUMENT_KEY,

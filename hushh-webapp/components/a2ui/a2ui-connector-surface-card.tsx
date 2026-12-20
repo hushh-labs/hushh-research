@@ -93,6 +93,11 @@ const EVERYDAY_CONNECTOR_METADATA: Record<
     purpose: "Receive payouts and manage settlement details for approved requests.",
     supportsMultiple: false,
   },
+  stripe_paying: {
+    displayName: "Stripe Paying",
+    purpose: "Connect a payment method to prepare bill and subscription payments. Nothing is charged before you tap confirm.",
+    supportsMultiple: false,
+  },
   location: {
     displayName: "Location",
     purpose: "Use your current area for nearby answers or trusted check-ins when you allow it.",
@@ -274,7 +279,16 @@ export function A2uiConnectorSurfaceCard({
     typeof surface.dataModel?.provider === "string"
       ? surface.dataModel.provider.trim().toLowerCase()
       : "custom";
-  const provider = rawProvider === "google_drive" ? "drive" : rawProvider;
+  const rawPurpose =
+    typeof surface.dataModel?.purpose === "string"
+      ? surface.dataModel.purpose.trim().toLowerCase()
+      : "";
+  const provider =
+    rawProvider === "google_drive"
+      ? "drive"
+      : rawProvider === "stripe" && rawPurpose === "paying"
+        ? "stripe_paying"
+        : rawProvider;
   const meta = EVERYDAY_CONNECTOR_METADATA[provider] ?? DEFAULT_CONNECTOR_META;
 
   const isGoogle = GOOGLE_CONNECTORS.has(provider as GoogleConnector);
@@ -503,6 +517,7 @@ export function A2uiConnectorSurfaceCard({
                   : hostedAccount && effectiveStatus === "needs_reauth" ? "Review access to check which account needs attention."
                   : effectiveStatus === "unverified" ? "One could not verify access for this request."
                   : effectiveStatus === "restricted" ? "Review your deployment settings to use this connection."
+                  : firstConnect && provider === "stripe_paying" ? meta.purpose
                   : firstConnect ? `Connect ${meta.displayName} to continue.`
                   : meta.purpose}
               </SurfaceCardDescription>

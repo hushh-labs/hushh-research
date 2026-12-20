@@ -347,6 +347,7 @@ const CONNECTOR_DETAIL_MAP: Record<string, string | null> = {
   contacts: "contacts",
   plaid: "plaid",
   stripe: "stripe",
+  stripe_paying: "stripe",
   location: null,
   custom: null,
 };
@@ -358,6 +359,7 @@ const CONNECTOR_LABELS: Record<string, string> = {
   contacts: "Google Contacts",
   plaid: "Plaid",
   stripe: "Stripe",
+  stripe_paying: "Stripe Paying",
   location: "Location",
   custom: "Custom connection",
 };
@@ -631,15 +633,68 @@ export async function dispatchA2uiSurfaceIntent(
         return { handled: true, domain: "connector", action, target: provider };
       }
     }
-    // Inline Stripe Connect Express onboarding returning straight back to Chat
+    // Inline Stripe Paying setup (`mode="setup"`, zero charge) returning straight back to Chat
+    const surfacePurpose = stringDataField(ctx.surface, "purpose").trim().toLowerCase();
+    const isStripePaying =
+      provider === "stripe_paying" || (provider === "stripe" && surfacePurpose === "paying");
+    if (
+      isStripePaying &&
+      (action === "connect" || action === "reconnect") &&
+      (ctx.vaultAccess?.getFirebaseIdToken || ctx.vaultAccess?.vaultOwnerToken)
+    ) {
+      try {
+        const { ApiService } = await import("@/lib/services/api-service");
+        const firebaseToken = ctx.vaultAccess.getFirebaseIdToken
+          ? await ctx.vaultAccess.getFirebaseIdToken()
+          : null;
+        const headers: Record<string, string> = {
+          "Content-Type": "application/json",
+        };
+        if (firebaseToken) {
+          headers.Authorization = `Bearer ${firebaseToken}`;
+        }
+        if (ctx.vaultAccess.vaultOwnerToken) {
+          headers["X-Hushh-Consent"] = ctx.vaultAccess.vaultOwnerToken;
+        }
+        const resp = await ApiService.apiFetch("/api/scope-commerce/payment-methods/setup", {
+          method: "POST",
+          cache: "no-store",
+          headers,
+          body: JSON.stringify({ return_surface: "one" }),
+        });
+        const data = (await resp.json().catch(() => null)) as { url?: string } | null;
+        if (resp.ok && typeof data?.url === "string") {
+          let parsedUrl: URL | null = null;
+          try {
+            parsedUrl = new URL(data.url);
+          } catch {
+            parsedUrl = null;
+          }
+          if (parsedUrl?.protocol === "https:" && parsedUrl.hostname === "checkout.stripe.com") {
+            const { Capacitor } = await import("@capacitor/core");
+            if (Capacitor.isNativePlatform()) {
+              const { Browser } = await import("@capacitor/browser");
+              await Browser.open({ url: data.url });
+            } else if (typeof window !== "undefined") {
+              window.open(data.url, "_blank", "noopener,noreferrer");
+            }
+            return { handled: true, domain: "connector", action, target: "stripe_paying" };
+          }
+        }
+      } catch {
+        // Fall through to connector hub
+      }
+    }
+    // Inline Stripe Connect Express onboarding for seller payouts returning straight back to Chat
     if (
       provider === "stripe" &&
+      !isStripePaying &&
       (action === "connect" || action === "reconnect") &&
       ctx.vaultAccess?.vaultOwnerToken
     ) {
       try {
         const { ApiService } = await import("@/lib/services/api-service");
-        const resp = await ApiService.apiFetch("/api/pkm/payouts/onboarding", {
+        const resp = await ApiService.apiFetch("/api/one/payouts/onboard", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -1088,6 +1143,29 @@ export async function dispatchA2uiSurfaceIntent(
       }
       emitFollowUp(ctx, "Review this place on my map before saving.");
       return { handled: true, domain: "location", action };
+    }
+  }
+
+  if (head.startsWith("payment.")) {
+    const action = head.slice("payment.".length);
+    const merchant = stringDataField(ctx.surface, "merchant").trim();
+    if (action === "confirm") {
+      emitFollowUp(
+        ctx,
+        merchant
+          ? `Confirm my prepared payment to ${merchant}.`
+          : "Confirm my prepared bill payment.",
+      );
+      return { handled: true, domain: "payment", action, target: target || undefined };
+    }
+    if (action === "cancel") {
+      emitFollowUp(
+        ctx,
+        merchant
+          ? `Cancel my prepared payment to ${merchant}. Nothing should be charged.`
+          : "Cancel my prepared bill payment. Nothing should be charged.",
+      );
+      return { handled: true, domain: "payment", action, target: target || undefined };
     }
   }
 

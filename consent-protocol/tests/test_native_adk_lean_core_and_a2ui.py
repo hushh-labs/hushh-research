@@ -179,6 +179,7 @@ def test_all_14_morphy_one_a2ui_builders_pass_strict_catalog_validation() -> Non
         "contacts",
         "plaid",
         "stripe",
+        "stripe_paying",
         "location",
         "custom",
     }
@@ -405,9 +406,9 @@ def test_native_chat_output_projects_a2ui_surfaces_from_enriched_tool_completion
 
 
 def test_tier0_lean_core_budget_13_skills_and_parallel_a2ui_read_boundary() -> None:
-    assert len(EXPECTED_ONE_SKILL_NAMES) == 15
+    assert len(EXPECTED_ONE_SKILL_NAMES) == 16
     skills = load_one_domain_skills()
-    assert len(skills) == 15
+    assert len(skills) == 16
     assert tuple(skill.name for skill in skills) == EXPECTED_ONE_SKILL_NAMES
     for skill in skills:
         for text in (skill.frontmatter.description, skill.instructions):
