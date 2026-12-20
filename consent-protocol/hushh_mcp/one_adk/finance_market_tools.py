@@ -497,8 +497,20 @@ async def get_ticker_news(ticker: str) -> dict[str, Any]:
     }
 
 
+async def _fetch_hub_screening(symbol: str) -> dict[str, Any] | None:
+    """The screening view from the hub: an agent holds no database credential."""
+    from hushh_mcp.services.pod_hub_client import PodHubClient  # noqa: PLC0415
+
+    client = PodHubClient(timeout_seconds=_FETCH_TIMEOUT_SECONDS)
+    return await asyncio.to_thread(client.market_screening, symbol)
+
+
 async def _fetch_screening_verdict(symbol: str) -> dict[str, Any] | None:
     try:
+        if pod_mode():
+            return await asyncio.wait_for(
+                _fetch_hub_screening(symbol), timeout=_FETCH_TIMEOUT_SECONDS
+            )
         ctx = await asyncio.wait_for(
             get_renaissance_service().get_analysis_context(symbol),
             timeout=_FETCH_TIMEOUT_SECONDS,
@@ -506,6 +518,11 @@ async def _fetch_screening_verdict(symbol: str) -> dict[str, Any] | None:
     except Exception:  # noqa: BLE001 - screening lookup failure never crashes chat
         logger.info("one.finance.verdict_screening_unavailable ticker=%s", symbol)
         return None
+    return screening_view(ctx)
+
+
+def screening_view(ctx: Any) -> dict[str, Any] | None:
+    """The bounded public screening fields of one ticker's analysis context."""
     if not isinstance(ctx, dict):
         return None
     is_avoid = bool(ctx.get("is_avoid"))
