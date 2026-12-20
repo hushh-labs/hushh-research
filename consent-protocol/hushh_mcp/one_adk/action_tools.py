@@ -2324,10 +2324,11 @@ async def list_my_public_location_links(tool_context: ToolContext) -> dict[str, 
 
 
 async def get_location_setup_status(tool_context: ToolContext) -> dict[str, Any]:
-    """Report current Location setup, precision, sharing, pause and OS permission status.
+    """Answer a status question about Location setup, precision, sharing, pause or OS permission.
 
-    Read-only. For help enabling device permission or creating a public link, use
-    propose_location_action in inline review or ask_location_agent when offered.
+    Read-only: it cannot fix anything. When the person says a permission is missing or asks
+    for help turning it on, do not call this first. Call ask_location_agent when offered, or
+    propose_location_action in inline Location review. Same for creating a public link.
     """
     user_id, blocked = await _information_read_user_id(tool_context)
     if blocked is not None:
