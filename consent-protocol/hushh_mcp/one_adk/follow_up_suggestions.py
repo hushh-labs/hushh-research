@@ -69,6 +69,7 @@ LOCATION_FOLLOW_UP_TOOL_NAMES = frozenset(
         "get_last_sos_summary",
         "list_my_public_location_links",
         "get_location_setup_status",
+        "get_my_location_live_summary",
         "list_my_location_circles",
         "get_location_circle_members",
         "list_eligible_location_recipients",
@@ -435,6 +436,11 @@ def synthesize_location_follow_ups(
         candidates = [
             "Check out from nearby",
             "Check who currently has my location",
+        ]
+    elif "get_my_location_live_summary" in tool_set:
+        candidates = [
+            "Share my location",
+            "Stop sharing my location",
         ]
     elif "list_my_public_location_links" in tool_set:
         candidates = [

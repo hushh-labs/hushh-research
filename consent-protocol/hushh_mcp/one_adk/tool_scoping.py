@@ -247,6 +247,7 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
                 "get_last_sos_summary",
                 "list_my_public_location_links",
                 "get_location_setup_status",
+                "get_my_location_live_summary",
             }
         ),
     ),
