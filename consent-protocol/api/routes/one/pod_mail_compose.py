@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Hussh
-"""Owner-local email drafting inside the owner's Private Pod.
+"""Owner-local email drafting and one-time code reveal inside the owner's Private Pod.
 
-Produces an editable draft only; never contacts Gmail, never sends mail, and
-never borrows the Shared Hub's model credentials.
+Drafting produces an editable draft only; never contacts Gmail, never sends
+mail, and never borrows the Shared Hub's model credentials. A code reveal hands
+the owner a verification code this agent held back from a mail read; the code
+lives only in this agent's memory, so only this agent can answer.
 """
 
 from __future__ import annotations
@@ -28,12 +30,17 @@ from hushh_mcp.agents.email.draft_compose import (
     EmailDraftComposeError,
     compose_email_draft_from_instruction,
 )
+from hushh_mcp.services.gmail_sensitive_content import (
+    EPHEMERAL_REF_PATTERN,
+    reveal_ephemeral_code,
+)
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/one/pod", tags=["personal-agent"], route_class=PrivateNoStoreRoute)
 
 _MAX_DRAFT_REQUEST_BYTES = 24_000
+_MAX_REVEAL_REQUEST_BYTES = 512
 
 
 class PrivateEmailDraftRequest(BaseModel):
@@ -99,3 +106,36 @@ async def pod_gmail_draft_route(
     except Exception as exc:
         logger.warning("pod.gmail_draft.failed error=%s", type(exc).__name__)
         raise _refuse(503, "DRAFT_UNAVAILABLE") from None
+
+
+class PrivateCodeRevealRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reveal_ref: str = Field(min_length=1, max_length=160, pattern=EPHEMERAL_REF_PATTERN)
+
+
+@router.post("/gmail/reveal-ephemeral")
+async def pod_gmail_reveal_ephemeral_route(
+    request: Request,
+    x_consent_token: str | None = Header(default=None, alias="X-Consent-Token"),
+    authorization: str | None = Header(default=None),
+) -> JSONResponse:
+    """Hand the owner one held-back code, once. Never logged, never stored on disk."""
+    door = await _door(x_consent_token, authorization)
+    owner = await _suggestion_owner(door)
+    raw = bytearray()
+    async with asyncio.timeout(15):
+        async for chunk in request.stream():
+            raw.extend(chunk)
+            if len(raw) > _MAX_REVEAL_REQUEST_BYTES:
+                raise _refuse(413, "EPHEMERAL_CODE_REQUEST_TOO_LARGE")
+    try:
+        payload = PrivateCodeRevealRequest.model_validate_json(raw)
+    except (ValidationError, ValueError):
+        raise _refuse(422, "INVALID_EPHEMERAL_CODE_REQUEST") from None
+    revealed = await asyncio.to_thread(
+        reveal_ephemeral_code, reveal_ref=payload.reveal_ref, owner_user_id=owner
+    )
+    if revealed is None:
+        raise _refuse(404, "EPHEMERAL_CODE_UNAVAILABLE")
+    return JSONResponse(dict(revealed), headers=_HEADERS)
