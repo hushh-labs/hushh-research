@@ -42,7 +42,6 @@ from hushh_mcp.one_adk.morphy_a2ui import (
     build_finance_portfolio_surface,
     build_finance_share_surface,
     build_mail_brief_surface,
-    build_mail_draft_review_surface,
     build_market_movers_surface,
     build_market_quotes_surface,
     build_plaid_cashflow_surface,
@@ -641,33 +640,10 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
             "confirmation_required",
             "review_required",
         }:
-            raw_draft = payload.get("draft")
-            draft: dict[str, Any] = raw_draft if isinstance(raw_draft, dict) else payload
-            to_val = draft.get("to")
-            if isinstance(to_val, list):
-                to_str = ", ".join(str(x) for x in to_val if str(x).strip())
-            else:
-                to_str = str(to_val or draft.get("recipient") or "Recipient")
-            mode: Any = (
-                "reply"
-                if "reply" in tool_name
-                else "forward"
-                if "forward" in tool_name
-                else "compose"
-            )
-            return [
-                build_mail_draft_review_surface(
-                    to_Summary=to_str,
-                    subject=str(draft.get("subject") or "(No subject)"),
-                    body_preview=str(draft.get("body") or draft.get("body_preview") or ""),
-                    account_email=str(draft.get("account_email") or draft.get("from") or "")
-                    or None,
-                    mode=mode,
-                    scheduled_for=str(draft.get("scheduled_for") or draft.get("send_at") or "")
-                    or None,
-                    draft_id=str(draft.get("draft_id") or draft.get("id") or "") or None,
-                )
-            ]
+            # Interactive mail draft tools open the live editable EmailDraftCard
+            # via their dedicated native functionResponse frame; never emit a
+            # static read-only A2UI draft summary card on top of it.
+            return []
 
         if tool_name in _CALENDAR_PROPOSAL_TOOLS and status in {
             "ok",
@@ -1421,6 +1397,131 @@ _STRUCTURED_REVIEW_STATUSES = frozenset(
 )
 
 
+_SOURCE_MAIL_REF_RE = re.compile(r"^rs1\.[A-Za-z0-9_-]{16,2044}$")
+_EMAIL_SEND_READINESS = frozenset(
+    {
+        "ready",
+        "connect_required",
+        "reconnect_required",
+        "send_permission_required",
+        "send_disabled",
+        "unknown",
+    }
+)
+_EMAIL_PRIMARY_ACTIONS = frozenset({"send", "save_draft", "schedule"})
+
+
+def _bounded_draft_str(value: Any, limit: int) -> str:
+    if not isinstance(value, str):
+        return ""
+    return value.strip()[:limit]
+
+
+def _mail_draft_tool_response(tool_name: str, raw: Any) -> dict[str, Any] | None:
+    """Project bounded live-only fields for interactive EmailDraftCard opening."""
+    if tool_name not in _MAIL_DRAFT_TOOLS:
+        return None
+    payload = _unwrap_tool_dict(raw)
+    if payload is None or payload.get("status") != "draft_opened":
+        return None
+
+    if tool_name == "open_gmail_reply_draft":
+        source_mail_ref = _bounded_draft_str(payload.get("source_mail_ref"), 2048)
+        body = _bounded_draft_str(payload.get("body"), 12_000)
+        if not _SOURCE_MAIL_REF_RE.fullmatch(source_mail_ref) or not body:
+            return None
+        out: dict[str, Any] = {
+            "status": "draft_opened",
+            "source_mail_ref": source_mail_ref,
+            "to": _bounded_draft_str(payload.get("to"), 320),
+            "subject": _bounded_draft_str(payload.get("subject"), 512),
+            "body": body,
+        }
+        recipient_display = _bounded_draft_str(payload.get("recipient_display"), 320)
+        if recipient_display:
+            out["recipient_display"] = recipient_display
+        cc = _bounded_draft_str(payload.get("cc"), 8_192)
+        if cc:
+            out["cc"] = cc
+        primary_action = _bounded_draft_str(payload.get("primary_action"), 32)
+        if primary_action in _EMAIL_PRIMARY_ACTIONS:
+            out["primary_action"] = primary_action
+        scheduled_at = _bounded_draft_str(payload.get("scheduled_send_at"), 64)
+        if scheduled_at:
+            out["scheduled_send_at"] = scheduled_at
+        scheduled_display = _bounded_draft_str(payload.get("scheduled_send_display"), 120)
+        if scheduled_display:
+            out["scheduled_send_display"] = scheduled_display
+        return out
+
+    if tool_name == "open_gmail_information_request_reply":
+        body = _bounded_draft_str(payload.get("body"), 12_000)
+        if not body:
+            return None
+        return {"status": "draft_opened", "body": body}
+
+    raw_envelope = payload.get("envelope")
+    envelope_src: dict[str, Any] = raw_envelope if isinstance(raw_envelope, dict) else {}
+    raw_draft = payload.get("draft")
+    draft_src: dict[str, Any] = raw_draft if isinstance(raw_draft, dict) else {}
+
+    envelope = {
+        "to": _bounded_draft_str(envelope_src.get("to") or draft_src.get("to"), 2_048),
+        "cc": _bounded_draft_str(envelope_src.get("cc") or draft_src.get("cc"), 2_048),
+        "bcc": _bounded_draft_str(envelope_src.get("bcc") or draft_src.get("bcc"), 2_048),
+    }
+    subject = _bounded_draft_str(draft_src.get("subject") or envelope_src.get("subject"), 512)
+    body = _bounded_draft_str(draft_src.get("body") or envelope_src.get("body"), 12_000)
+    default_instruction = (
+        f"Forward: {subject}"
+        if tool_name == "open_gmail_forward_draft" and subject
+        else ("Forward email" if tool_name == "open_gmail_forward_draft" else "Draft an email")
+    )
+    instruction = _bounded_draft_str(draft_src.get("instruction"), 12_000) or default_instruction
+    drive_file_id = _bounded_draft_str(draft_src.get("drive_file_id"), 256)
+
+    draft_out: dict[str, Any] = {
+        "instruction": instruction,
+        "to": envelope["to"],
+        "cc": envelope["cc"],
+        "bcc": envelope["bcc"],
+        "subject": subject,
+        "body": body,
+    }
+    if drive_file_id:
+        draft_out["drive_file_id"] = drive_file_id
+
+    out = {
+        "status": "draft_opened",
+        "envelope": envelope,
+        "draft": draft_out,
+    }
+    gmail_send = _bounded_draft_str(payload.get("gmail_send"), 64)
+    if gmail_send in _EMAIL_SEND_READINESS:
+        out["gmail_send"] = gmail_send
+    primary_action = _bounded_draft_str(payload.get("primary_action"), 32)
+    if primary_action in _EMAIL_PRIMARY_ACTIONS:
+        out["primary_action"] = primary_action
+    scheduled_at = _bounded_draft_str(payload.get("scheduled_send_at"), 64)
+    if scheduled_at:
+        out["scheduled_send_at"] = scheduled_at
+    scheduled_display = _bounded_draft_str(payload.get("scheduled_send_display"), 120)
+    if scheduled_display:
+        out["scheduled_send_display"] = scheduled_display
+    if payload.get("credential_warning") is True:
+        out["credential_warning"] = True
+    raw_omitted = payload.get("attachments_omitted")
+    if isinstance(raw_omitted, list):
+        omitted = [
+            _bounded_draft_str(item, 256)
+            for item in raw_omitted[:20]
+            if isinstance(item, str) and item.strip()
+        ]
+        if omitted:
+            out["attachments_omitted"] = omitted
+    return out
+
+
 def _structured_review_response(tool_name: str, raw: Any) -> dict[str, Any] | None:
     if tool_name not in _STRUCTURED_REVIEW_TOOLS or not isinstance(raw, dict):
         return None
@@ -1519,6 +1620,24 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
                         "functionResponse": {
                             "name": A2UI_TOOL_NAME,
                             "response": {"validated_a2ui_json": [surface]},
+                        }
+                    }
+                )
+                continue
+        if response.name in _MAIL_DRAFT_TOOLS:
+            mail_draft = _mail_draft_tool_response(response.name, response.response)
+            if mail_draft is not None:
+                call_id = (
+                    response.id
+                    if isinstance(response.id, str) and _CORRELATION_ID.fullmatch(response.id)
+                    else f"{response.name}:{event.id or 'result'}"
+                )
+                parts.append(
+                    {
+                        "functionResponse": {
+                            "id": call_id,
+                            "name": response.name,
+                            "response": mail_draft,
                         }
                     }
                 )

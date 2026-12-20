@@ -664,3 +664,172 @@ def test_a_calendar_review_with_its_own_card_is_not_rendered_twice() -> None:
         },
     }
     assert _enriched_tool_a2ui_surfaces("propose_calendar_event", response) == []
+
+
+def test_interactive_mail_draft_tools_emit_live_function_response_not_static_a2ui() -> None:
+    """#11466: Interactive mail drafts open the editable EmailDraftCard, never an empty A2UI card."""
+    import json
+
+    from google.adk.events import Event
+
+    from hushh_mcp.one_adk.native_chat_output import _enriched_tool_a2ui_surfaces
+
+    compose_resp = {
+        "status": "draft_opened",
+        "prefilled": True,
+        "envelope": {"to": "pat@example.com", "cc": "priya@example.com", "bcc": ""},
+        "draft": {
+            "instruction": "Email Pat about launch",
+            "to": "pat@example.com",
+            "cc": "priya@example.com",
+            "bcc": "",
+            "subject": "Launch notes",
+            "body": "Hi Pat,\n\nHere are the launch notes.",
+            "drive_file_id": "drive-file-1",
+        },
+        "gmail_send": "ready",
+        "primary_action": "save_draft",
+        "credential_warning": True,
+    }
+    assert _enriched_tool_a2ui_surfaces("open_gmail_email_draft", compose_resp) == []
+
+    compose_event = Event(
+        id="evt-mail-1",
+        invocation_id="inv-mail-1",
+        author="one",
+        content=types.Content(
+            role="user",
+            parts=[
+                types.Part(
+                    function_response=types.FunctionResponse(
+                        id="call-mail-1",
+                        name="open_gmail_email_draft",
+                        response=compose_resp,
+                    )
+                )
+            ],
+        ),
+    )
+    raw_compose = encode_native_chat_output(compose_event)
+    assert raw_compose.startswith(b"data: ")
+    parsed = json.loads(raw_compose.removeprefix(b"data: "))
+    part = parsed["content"]["parts"][0]["functionResponse"]
+    assert part["id"] == "call-mail-1"
+    assert part["name"] == "open_gmail_email_draft"
+    assert part["response"]["status"] == "draft_opened"
+    assert part["response"]["envelope"] == {
+        "to": "pat@example.com",
+        "cc": "priya@example.com",
+        "bcc": "",
+    }
+    assert part["response"]["draft"]["subject"] == "Launch notes"
+    assert part["response"]["draft"]["body"] == "Hi Pat,\n\nHere are the launch notes."
+    assert part["response"]["draft"]["drive_file_id"] == "drive-file-1"
+    assert part["response"]["gmail_send"] == "ready"
+    assert part["response"]["primary_action"] == "save_draft"
+    assert part["response"]["credential_warning"] is True
+    assert b"validated_a2ui_json" not in raw_compose
+
+    # Reply draft emits bounded source_mail_ref + body for the interactive reply card.
+    reply_ref = "rs1." + "A" * 32
+    reply_event = Event(
+        id="evt-reply-1",
+        invocation_id="inv-reply-1",
+        author="one",
+        content=types.Content(
+            role="user",
+            parts=[
+                types.Part(
+                    function_response=types.FunctionResponse(
+                        id="call-reply-1",
+                        name="open_gmail_reply_draft",
+                        response={
+                            "status": "draft_opened",
+                            "source_mail_ref": reply_ref,
+                            "to": "ravi@example.com",
+                            "recipient_display": "Ravi",
+                            "subject": "Re: Catchup",
+                            "body": "Tuesday 3pm works.",
+                        },
+                    )
+                )
+            ],
+        ),
+    )
+    raw_reply = encode_native_chat_output(reply_event)
+    parsed_reply = json.loads(raw_reply.removeprefix(b"data: "))
+    reply_fr = parsed_reply["content"]["parts"][0]["functionResponse"]
+    assert reply_fr["name"] == "open_gmail_reply_draft"
+    assert reply_fr["response"]["source_mail_ref"] == reply_ref
+    assert reply_fr["response"]["body"] == "Tuesday 3pm works."
+
+    # Forward draft emits envelope + draft body cleanly.
+    fwd_event = Event(
+        id="evt-fwd-1",
+        invocation_id="inv-fwd-1",
+        author="one",
+        content=types.Content(
+            role="user",
+            parts=[
+                types.Part(
+                    function_response=types.FunctionResponse(
+                        id="call-fwd-1",
+                        name="open_gmail_forward_draft",
+                        response={
+                            "status": "draft_opened",
+                            "envelope": {"to": "ca@example.com", "cc": "", "subject": "Fwd: Tax"},
+                            "draft": {
+                                "instruction": "Forward: Fwd: Tax",
+                                "to": "ca@example.com",
+                                "cc": "",
+                                "bcc": "",
+                                "subject": "Fwd: Tax",
+                                "body": "FYI\n\nOriginal invoice",
+                            },
+                            "attachments_omitted": ["inv.pdf"],
+                        },
+                    )
+                )
+            ],
+        ),
+    )
+    raw_fwd = encode_native_chat_output(fwd_event)
+    parsed_fwd = json.loads(raw_fwd.removeprefix(b"data: "))
+    fwd_fr = parsed_fwd["content"]["parts"][0]["functionResponse"]
+    assert fwd_fr["name"] == "open_gmail_forward_draft"
+    assert fwd_fr["response"]["draft"]["body"] == "FYI\n\nOriginal invoice"
+    assert fwd_fr["response"]["attachments_omitted"] == ["inv.pdf"]
+
+    # Refusals do NOT emit an open-draft frame, while connect_required still emits a connector card.
+    refused_event = Event(
+        id="evt-refused",
+        invocation_id="inv-refused",
+        author="one",
+        content=types.Content(
+            role="user",
+            parts=[
+                types.Part.from_function_response(
+                    name="open_gmail_email_draft",
+                    response={"status": "recipient_choice_needed", "choices": []},
+                )
+            ],
+        ),
+    )
+    assert encode_native_chat_output(refused_event) == b""
+
+    connect_event = Event(
+        id="evt-connect",
+        invocation_id="inv-connect",
+        author="one",
+        content=types.Content(
+            role="user",
+            parts=[
+                types.Part.from_function_response(
+                    name="open_gmail_email_draft",
+                    response={"status": "connect_required", "message": "Connect Gmail."},
+                )
+            ],
+        ),
+    )
+    raw_connect = encode_native_chat_output(connect_event)
+    assert b"validated_a2ui_json" in raw_connect

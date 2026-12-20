@@ -692,6 +692,16 @@ export class EmailDeliveryService {
     return { action: stringValue(payload, "action"), count };
   }
   static async draft(input: EmailDeliveryAuth & { instruction: string }): Promise<EmailDraftResult> {
+    if (await ownerUsesPrivateConnectorCustody()) {
+      const response = await ApiService.ownerPodRequest("gmail/draft", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ instruction: input.instruction }),
+        cache: "no-store",
+      });
+      if (!response.ok) throw await readFailure(response);
+      return draftFromPayload(await response.json());
+    }
     const payload = await postJson<unknown>("/api/one/email/draft", input, {
       instruction: input.instruction,
     });

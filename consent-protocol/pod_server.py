@@ -82,6 +82,7 @@ from api.routes.one.pod_gmail_push import router as pod_gmail_push_router
 from api.routes.one.pod_goals_plan import router as pod_goals_plan_router
 from api.routes.one.pod_information_exchange import router as pod_information_exchange_router
 from api.routes.one.pod_live_direct import router as pod_live_direct_router
+from api.routes.one.pod_mail_compose import router as pod_mail_compose_router
 from api.routes.one.pod_mail_followups import router as pod_mail_followups_router
 from api.routes.one.pod_maintenance import router as pod_maintenance_router  # noqa: E402
 from api.routes.one.pod_maintenance import (
@@ -194,6 +195,7 @@ _POD_ROUTERS = (
     pod_calendar_booking_router,
     pod_calendar_schedule_router,
     pod_calendar_sync_router,
+    pod_mail_compose_router,
     pod_mail_followups_router,
     pod_actions_router,
     pod_gmail_push_router,

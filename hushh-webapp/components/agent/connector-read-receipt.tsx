@@ -762,8 +762,8 @@ export function PlaidConnectorChatCard({
         });
         if (!mounted.current) return;
         const label = result.institutionName
-          ? `${result.institutionName} connected and synced to your financial scopes & Personal Wiki.`
-          : "Bank connected and synced to your financial scopes & Personal Wiki.";
+          ? `${result.institutionName} connected and saved to your vault.`
+          : "Bank connected and saved to your vault.";
         setStatusMessage(label);
         setBusyAction(null);
         continuation?.continueAfterConnectorSync(
@@ -808,7 +808,7 @@ export function PlaidConnectorChatCard({
       if (outcome.needsRelink.length > 0) {
         setStatusMessage("One or more institutions need re-authentication.");
       } else if (outcome.refreshed > 0) {
-        setStatusMessage("Balances refreshed, financial scopes & Personal Wiki updated.");
+        setStatusMessage("Balances refreshed and saved to your vault.");
         setBusyAction(null);
         continuation?.continueAfterConnectorSync(
           getConnectorAdapter("plaid").buildContinuation({ action: "refreshed" }),

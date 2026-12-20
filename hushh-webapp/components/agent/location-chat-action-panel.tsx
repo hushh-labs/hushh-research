@@ -2087,7 +2087,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
         onCancel={dismiss} />
     ) : null}
     {viewDecryptError ? <p role="alert" className="mt-2 text-sm text-destructive">{viewDecryptError}</p> : null}
-    {allowReview && settled.filter(plan => plan.action === "view").map(plan => {
+    {settled.filter(plan => plan.action === "view").map(plan => {
       const { id } = snapshotFor(state, plan);
       if (id && hiddenViewIds.includes(id)) return null;
       const point = id && points[id];
@@ -2139,6 +2139,20 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
     onConversationText={childConversation.onConversationText}
     onConversationReply={childConversation.onConversationReply}
     renderPoint={(point) => <InlineLocationMap point={point} ownerId={ownerId} token={token} label="You" />} />;
+  if (stage === "self-location" && !allowReview && preview) {
+    return (
+      <LocationChatActionCard
+        model={{
+          phase: "result",
+          title: "Your current location",
+          description: previewAddress ?? undefined,
+          mode: "current",
+          updatedAt: preview.capturedAt,
+        }}
+        map={<InlineLocationMap point={preview} ownerId={ownerId} token={token} label="You" />}
+      />
+    );
+  }
   if (stage === "self-location" && allowReview) return <>
     <LocationChatActionCard model={{
       phase: "result",
