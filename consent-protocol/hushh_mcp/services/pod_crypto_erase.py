@@ -344,6 +344,7 @@ async def _close_fences(store: ObjectStore) -> None:
     from hushh_mcp.services.pod_fold_checkpoint import CORE_FILES_KEY as CORE_FILES_PROJECTION
     from hushh_mcp.services.pod_fold_checkpoint import FEEDBACK_KEY as FEEDBACK_PROJECTION
     from hushh_mcp.services.pod_fold_checkpoint import PKM_KEY as PKM_PROJECTION
+    from hushh_mcp.services.pod_fold_checkpoint import SCHEDULES_KEY as SCHEDULES_PROJECTION
     from hushh_mcp.services.pod_fold_checkpoint import (
         SPECIALIST_CHAT_KEY as SPECIALIST_CHAT_PROJECTION,
     )
@@ -369,6 +370,7 @@ async def _close_fences(store: ObjectStore) -> None:
         TASKS_PROJECTION,
         SPECIALIST_CHAT_PROJECTION,
         PKM_PROJECTION,
+        SCHEDULES_PROJECTION,
         MEMORY_DOCUMENT_KEY,
     ):
         await _replace(store, key, ERASED_PROJECTION)
