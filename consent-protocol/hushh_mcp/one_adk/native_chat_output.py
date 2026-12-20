@@ -415,8 +415,20 @@ _CONNECTOR_STATUS_TOOLS = frozenset(
     }
 )
 _DIRECT_MAIL_READ_TOOLS = frozenset(
-    {"gmail_search_mail", "gmail_list_needs_reply", "gmail_scan_receipts", "gmail_read_thread"}
+    {
+        "gmail_search_mail",
+        "gmail_list_needs_reply",
+        "gmail_scan_receipts",
+        "gmail_read_thread",
+        "gmail_read_message",
+    }
 )
+# Only explicit multi-message mail browse tools may project a compact "Matched mail"
+# card. Receipt/spend scans, single-message reads, and thread reads never emit one.
+_MAIL_LIST_CARD_TOOLS = frozenset({"gmail_search_mail", "gmail_list_needs_reply"})
+_MAIL_LIST_PRESENTATION_INTENTS = frozenset({"show_list", "list", "browse"})
+_MAX_MATCHED_MAIL_CARD_ROWS = 5
+_MAIL_SUBJECT_PREFIX_RE = re.compile(r"^(?:(?:re|fwd|fw)\s*:\s*)+", re.IGNORECASE)
 _MAIL_DRAFT_TOOLS = frozenset(
     {
         "open_gmail_email_draft",
@@ -485,6 +497,77 @@ def _infer_provider_for_tool(tool_name: str, payload: dict[str, Any]) -> str | N
         if tool_name == prefix or tool_name.startswith(prefix):
             return mapped
     return None
+
+
+def _should_emit_matched_mail_card(tool_name: str, payload: dict[str, Any]) -> bool:
+    """Gate the Matched mail A2UI card to true multi-message mail list/browse turns."""
+    if tool_name not in _MAIL_LIST_CARD_TOOLS:
+        return False
+    if "totals_by_currency" in payload or "scan_coverage" in payload:
+        return False
+    raw_coverage = payload.get("coverage")
+    coverage: dict[str, Any] = raw_coverage if isinstance(raw_coverage, dict) else {}
+    raw_intent = payload.get("presentation_intent") or coverage.get("presentation_intent")
+    if isinstance(raw_intent, str) and raw_intent.strip():
+        return raw_intent.strip().lower() in _MAIL_LIST_PRESENTATION_INTENTS
+    if tool_name == "gmail_list_needs_reply":
+        return True
+    raw_structured = payload.get("structured")
+    structured: dict[str, Any] = raw_structured if isinstance(raw_structured, dict) else {}
+    return structured.get("metadata_only") is True and payload.get("semantic_reranked") is not True
+
+
+def _deduplicate_mail_card_sources(
+    payload: dict[str, Any], live_sources: list[Any]
+) -> tuple[list[tuple[str, str]], list[str]]:
+    """Collapse duplicate threads and cap rows so Matched mail stays compact."""
+    ref_to_thread: dict[str, str] = {}
+    raw_items = payload.get("untrusted_external_content")
+    if isinstance(raw_items, list):
+        for item in raw_items:
+            if not isinstance(item, dict):
+                continue
+            ref = str(item.get("source_ref") or "").strip()
+            tid = str(
+                item.get("thread_id") or item.get("threadId") or item.get("thread_ref") or ""
+            ).strip()
+            if ref and tid:
+                ref_to_thread[ref] = tid
+
+    rows: list[tuple[str, str]] = []
+    accounts_seen: list[str] = []
+    seen_threads: set[str] = set()
+    for idx, src in enumerate(live_sources):
+        if not isinstance(src, dict):
+            continue
+        subj = str(src.get("subject") or src.get("title") or f"Email {idx + 1}").strip()
+        sender = str(src.get("from") or src.get("sender") or "").strip()
+        snippet = str(src.get("snippet") or src.get("summary") or "").strip()
+        acct = str(src.get("account_email") or "").strip()
+        tid = str(
+            src.get("thread_id")
+            or src.get("threadId")
+            or src.get("thread_ref")
+            or ref_to_thread.get(str(src.get("source_ref") or "").strip())
+            or ""
+        ).strip()
+        if tid:
+            dedup_key = f"tid:{acct.casefold()}:{tid}"
+        else:
+            norm_subj = " ".join(_MAIL_SUBJECT_PREFIX_RE.sub("", subj).casefold().split())
+            dedup_key = f"sig:{acct.casefold()}:{sender.casefold()}:{norm_subj}"
+        if dedup_key in seen_threads:
+            continue
+        seen_threads.add(dedup_key)
+        if acct and acct not in accounts_seen:
+            accounts_seen.append(acct)
+        summary_cell = (
+            f"{sender} · {snippet}".strip(" ·") if (sender or snippet) else "Matched message"
+        )
+        rows.append((subj, summary_cell))
+        if len(rows) >= _MAX_MATCHED_MAIL_CARD_ROWS:
+            break
+    return rows, accounts_seen
 
 
 def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict[str, Any]]:
@@ -583,7 +666,9 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
         if tool_name in _DIRECT_MAIL_READ_TOOLS:
             surfaces: list[dict[str, Any]] = []
             otp = payload.get("sensitive_code_reveal")
+            has_otp = False
             if isinstance(otp, dict) and isinstance(otp.get("secretRef"), str):
+                has_otp = True
                 surfaces.append(
                     build_sensitive_code_surface(
                         secret_ref=otp["secretRef"],
@@ -593,25 +678,15 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                     )
                 )
             live_sources = payload.get("live_sources")
-            if status == "ok" and isinstance(live_sources, list) and live_sources:
-                rows: list[tuple[str, str]] = []
-                accounts_seen: list[str] = []
-                for idx, src in enumerate(live_sources[:12]):
-                    if not isinstance(src, dict):
-                        continue
-                    subj = str(src.get("subject") or src.get("title") or f"Email {idx + 1}").strip()
-                    sender = str(src.get("from") or src.get("sender") or "").strip()
-                    snippet = str(src.get("snippet") or src.get("summary") or "").strip()
-                    acct = str(src.get("account_email") or "").strip()
-                    if acct and acct not in accounts_seen:
-                        accounts_seen.append(acct)
-                    summary_cell = (
-                        f"{sender} · {snippet}".strip(" ·")
-                        if (sender or snippet)
-                        else "Matched message"
-                    )
-                    rows.append((subj, summary_cell))
-                if rows:
+            if (
+                not has_otp
+                and status == "ok"
+                and isinstance(live_sources, list)
+                and live_sources
+                and _should_emit_matched_mail_card(tool_name, payload)
+            ):
+                rows, accounts_seen = _deduplicate_mail_card_sources(payload, live_sources)
+                if len(rows) >= 2:
                     chips = [
                         {"label": "Read top thread", "prompt": "Read thread 1 in full"},
                         {"label": "Draft reply", "prompt": "Draft a reply to email 1"},
@@ -624,7 +699,8 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                         build_mail_brief_surface(
                             items=rows,
                             title="Matched mail",
-                            subtitle=f"{len(rows)} message{'s' if len(rows) != 1 else ''} found",
+                            subtitle=f"{len(rows)} threads shown",
+                            preview_rows=len(rows),
                             account_labels=accounts_seen,
                             follow_up_chips=chips,
                         )

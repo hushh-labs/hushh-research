@@ -833,3 +833,218 @@ def test_interactive_mail_draft_tools_emit_live_function_response_not_static_a2u
     )
     raw_connect = encode_native_chat_output(connect_event)
     assert b"validated_a2ui_json" in raw_connect
+
+
+def test_matched_mail_card_gated_off_for_receipts_single_reads_and_question_searches() -> None:
+    """Cause 4: spend/receipt scans, thread/message reads, and question lookups emit zero Matched mail cards."""
+    from hushh_mcp.one_adk.native_chat_output import _enriched_tool_a2ui_surfaces
+
+    twelve_sources = [
+        {
+            "source_ref": f"mail:{idx}",
+            "thread_id": f"thread-{idx}",
+            "subject": f"Pinterest alert {idx}",
+            "sender": "Pinterest",
+            "snippet": "Pins you might like",
+            "account_email": "owner@hussh.si",
+        }
+        for idx in range(1, 13)
+    ]
+
+    # 1. Receipt/spend scan emits zero Matched mail cards even with 12 live_sources.
+    assert (
+        _enriched_tool_a2ui_surfaces(
+            "gmail_scan_receipts",
+            {
+                "status": "ok",
+                "totals_by_currency": {"USD": "142.50"},
+                "live_sources": twelve_sources,
+            },
+        )
+        == []
+    )
+
+    # 2. Thread and single-message reads emit zero Matched mail cards.
+    for tool_name in ("gmail_read_thread", "gmail_read_message"):
+        assert (
+            _enriched_tool_a2ui_surfaces(
+                tool_name,
+                {"status": "ok", "live_sources": twelve_sources[:3]},
+            )
+            == []
+        )
+
+    # 3. Single-item search lookup emits zero Matched mail cards even with show_list.
+    assert (
+        _enriched_tool_a2ui_surfaces(
+            "gmail_search_mail",
+            {
+                "status": "ok",
+                "presentation_intent": "show_list",
+                "live_sources": twelve_sources[:1],
+            },
+        )
+        == []
+    )
+
+    # 4. Non-list presentation_intent emits zero Matched mail cards.
+    assert (
+        _enriched_tool_a2ui_surfaces(
+            "gmail_search_mail",
+            {
+                "status": "ok",
+                "presentation_intent": "answer_question",
+                "live_sources": twelve_sources,
+                "structured": {"metadata_only": True},
+            },
+        )
+        == []
+    )
+
+    # 5. Semantic body-hydrated search (spend/follow-up answer) emits zero Matched mail cards.
+    assert (
+        _enriched_tool_a2ui_surfaces(
+            "gmail_search_mail",
+            {
+                "status": "ok",
+                "semantic_reranked": True,
+                "live_sources": twelve_sources,
+                "structured": {"metadata_only": False},
+            },
+        )
+        == []
+    )
+
+    # 6. Empty live_sources emits zero Matched mail cards.
+    assert (
+        _enriched_tool_a2ui_surfaces(
+            "gmail_list_needs_reply",
+            {"status": "ok", "live_sources": []},
+        )
+        == []
+    )
+
+
+def test_matched_mail_card_deduplicates_threads_and_caps_compactly() -> None:
+    """Cause 4: explicit mail list/browse cards deduplicate threads and stay capped at 5 rows."""
+    from hushh_mcp.one_adk.native_chat_output import _enriched_tool_a2ui_surfaces
+
+    # Duplicate thread_id rows + Re:/Fwd: subject duplicates collapse to unique threads.
+    dup_sources = [
+        {
+            "source_ref": "mail:1",
+            "thread_id": "t-alpha",
+            "subject": "Q4 Plan",
+            "sender": "Priya",
+            "snippet": "Latest reply",
+            "account_email": "owner@hussh.si",
+        },
+        {
+            "source_ref": "mail:2",
+            "thread_id": "t-alpha",
+            "subject": "Re: Q4 Plan",
+            "sender": "Priya",
+            "snippet": "Earlier reply",
+            "account_email": "owner@hussh.si",
+        },
+        {
+            "source_ref": "mail:3",
+            "thread_id": "t-alpha",
+            "subject": "Q4 Plan",
+            "sender": "Priya",
+            "snippet": "Original note",
+            "account_email": "owner@hussh.si",
+        },
+        {
+            "source_ref": "mail:4",
+            "subject": "Re: Board Deck",
+            "sender": "Manish",
+            "snippet": "Updated slides",
+            "account_email": "owner@hussh.si",
+        },
+        {
+            "source_ref": "mail:5",
+            "subject": "Board Deck",
+            "sender": "Manish",
+            "snippet": "First draft",
+            "account_email": "owner@hussh.si",
+        },
+        {
+            "source_ref": "mail:6",
+            "thread_id": "t-gamma",
+            "subject": "Investor intro",
+            "sender": "Asha",
+            "snippet": "Can we meet Thursday?",
+            "account_email": "owner@hussh.si",
+        },
+    ]
+
+    surfaces = _enriched_tool_a2ui_surfaces(
+        "gmail_list_needs_reply",
+        {"status": "ok", "live_sources": dup_sources},
+    )
+    assert len(surfaces) == 1
+    table = next(
+        c for c in surfaces[0]["createSurface"]["components"] if c.get("component") == "DataTable"
+    )
+    assert len(table["rows"]) == 3
+    assert [row[0] for row in table["rows"]] == ["Q4 Plan", "Re: Board Deck", "Investor intro"]
+
+    # Three messages all from one thread collapse to 1 thread -> no card spam.
+    assert (
+        _enriched_tool_a2ui_surfaces(
+            "gmail_list_needs_reply",
+            {"status": "ok", "live_sources": dup_sources[:3]},
+        )
+        == []
+    )
+
+    # Ten distinct threads in an explicit show_list search cap compactly at 5 rows.
+    ten_distinct = [
+        {
+            "source_ref": f"mail:{idx}",
+            "thread_id": f"thread-{idx}",
+            "subject": f"Topic {idx}",
+            "sender": f"Sender {idx}",
+            "snippet": f"Preview {idx}",
+        }
+        for idx in range(1, 11)
+    ]
+    capped = _enriched_tool_a2ui_surfaces(
+        "gmail_search_mail",
+        {
+            "status": "ok",
+            "presentation_intent": "show_list",
+            "live_sources": ten_distinct,
+        },
+    )
+    assert len(capped) == 1
+    capped_table = next(
+        c for c in capped[0]["createSurface"]["components"] if c.get("component") == "DataTable"
+    )
+    assert len(capped_table["rows"]) == 5
+
+
+def test_sensitive_code_reveal_otp_card_always_emits_without_matched_mail_spam() -> None:
+    """Cause 4: OTP reveal surfaces remain unconditional on all direct mail read tools."""
+    from hushh_mcp.one_adk.native_chat_output import _enriched_tool_a2ui_surfaces
+
+    otp_payload = {
+        "status": "ok",
+        "presentation_intent": "show_list",
+        "sensitive_code_reveal": {
+            "secretRef": "one_secret_ref:otp_123",
+            "sender": "Chase Security",
+        },
+        "live_sources": [
+            {"source_ref": "mail:1", "thread_id": "t1", "subject": "Code", "sender": "Chase"},
+            {"source_ref": "mail:2", "thread_id": "t2", "subject": "Promo", "sender": "Shop"},
+        ],
+    }
+    for tool_name in ("gmail_search_mail", "gmail_read_thread", "gmail_read_message"):
+        surfaces = _enriched_tool_a2ui_surfaces(tool_name, otp_payload)
+        assert len(surfaces) == 1
+        surface = surfaces[0]["createSurface"]
+        assert surface["dataModel"]["surfaceKind"] == "sensitive_code"
+        otp_field = next(c for c in surface["components"] if c.get("component") == "OtpField")
+        assert otp_field["secretRef"] == "one_secret_ref:otp_123"
