@@ -91,6 +91,7 @@ type AgentHistorySidebarProps = {
   oneStreamActive?: boolean;
   pendingOneActionCount?: number;
   onSelectOneStream?: () => void;
+  onClearMainChat?: (conversationId: string) => void | Promise<void>;
   onCreateNew: () => void;
   onSelectConversation: (conversationId: string) => void;
   onRenameConversation: (conversationId: string, title: string) => Promise<void> | void;
@@ -276,6 +277,7 @@ export function AgentHistorySidebar({
   oneStreamActive: requestedOneStreamActive = false,
   pendingOneActionCount = 0,
   onSelectOneStream,
+  onClearMainChat,
   onCreateNew,
   onSelectConversation,
   onRenameConversation,
@@ -306,8 +308,25 @@ export function AgentHistorySidebar({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<AgentChatConversation | null>(null);
+  const [clearMainTarget, setClearMainTarget] = useState<AgentChatConversation | null>(null);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [localSearchQuery, setLocalSearchQuery] = useState("");
+
+  const pinnedOneConversation = useMemo(
+    () =>
+      showPinnedOneStream && !pinConflict && pinnedOneConversationId
+        ? conversations.find(
+            (row) => row.id === pinnedOneConversationId && isPinnedOneStreamConversation(row),
+          ) ?? null
+        : null,
+    [conversations, pinnedOneConversationId, showPinnedOneStream, pinConflict],
+  );
+  const canClearMainChat = Boolean(
+    !disabled && pinnedOneConversation && onClearMainChat,
+  );
+  const clearMainAllowed = Boolean(
+    clearMainTarget && canClearMainChat && pinnedOneConversation?.id === clearMainTarget.id,
+  );
 
   useEffect(() => {
     if (!drawerOpen) {
@@ -370,11 +389,12 @@ export function AgentHistorySidebar({
   // Retained drawers must not revive a stale edit when access returns.
   useEffect(() => {
     if (deleteTarget && !deleteAllowed) setDeleteTarget(null);
+    if (clearMainTarget && !clearMainAllowed) setClearMainTarget(null);
     if (renamingId && !renameAllowed) {
       setRenamingId(null);
       setRenameValue("");
     }
-  }, [deleteTarget, deleteAllowed, renamingId, renameAllowed]);
+  }, [deleteTarget, deleteAllowed, clearMainTarget, clearMainAllowed, renamingId, renameAllowed]);
 
   const startRename = (conversation: AgentChatConversation) => {
     setRenamingId(conversation.id);
@@ -403,6 +423,76 @@ export function AgentHistorySidebar({
     const targetId = deleteTarget.id;
     setDeleteTarget(null);
     void Promise.resolve(onDeleteConversation(targetId)).catch(() => undefined);
+  };
+
+  const confirmClearMainChat = () => {
+    if (!clearMainTarget || !clearMainAllowed || !onClearMainChat) return;
+    const targetId = clearMainTarget.id;
+    setClearMainTarget(null);
+    void Promise.resolve(onClearMainChat(targetId)).catch(() => undefined);
+  };
+
+  const renderPinnedOneActions = (mobileStyle: boolean) => {
+    if (!canClearMainChat || !pinnedOneConversation) return null;
+    const menuKey = `pinned-main:${pinnedOneConversation.id}`;
+    const pending = actionPendingId === pinnedOneConversation.id;
+    return (
+      <DropdownMenu
+        open={openMenuId === menuKey}
+        onOpenChange={(open) => setOpenMenuId(open ? menuKey : null)}
+      >
+        <DropdownMenuTrigger asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            data-testid="agent-history-pinned-one-menu"
+            className={cn(
+              "group/row-actions relative shrink-0 rounded-[8px] bg-transparent p-0 text-foreground/65 shadow-none hover:opacity-100 focus-visible:border-transparent focus-visible:opacity-100 focus-visible:ring-0 data-[state=open]:bg-transparent",
+              mobileStyle
+                ? "flex h-11 w-10 items-center justify-center pr-1"
+                : "flex h-9 w-8 items-center justify-center pr-1",
+            )}
+            disabled={disabled || pending}
+            onClick={(event) => event.stopPropagation()}
+            aria-label="Open actions for Main chat"
+          >
+            <span
+              data-agent-history-row-action-pill
+              className={cn(
+                "grid place-items-center rounded-[8px] transition-colors duration-[120ms] motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:group-hover/row-actions:bg-foreground/[0.08] [@media(hover:hover)_and_(pointer:fine)]:group-hover/row-actions:text-foreground group-focus-visible/row-actions:ring-2 group-focus-visible/row-actions:ring-[color:var(--app-accent)]/50 group-data-[state=open]/row-actions:bg-foreground/[0.10] group-data-[state=open]/row-actions:text-foreground",
+                mobileStyle ? "size-8" : "size-7",
+              )}
+            >
+              <MoreHorizontal className="size-4" weight="bold" aria-hidden="true" />
+            </span>
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          data-one-chat-surface
+          data-app-pane-material={mobileStyle ? "profile" : undefined}
+          side={mobileStyle ? "bottom" : "right"}
+          align={mobileStyle ? "end" : "start"}
+          sideOffset={mobileStyle ? 6 : 10}
+          alignOffset={mobileStyle ? 0 : -6}
+          collisionPadding={12}
+          className="flex w-max min-w-[9.5rem] max-w-[calc(100vw-24px)] flex-col gap-0.5 rounded-[17px] border border-[color:var(--app-glass-border)] bg-[color:var(--one-chat-menu,var(--popover))] p-1.5 text-foreground shadow-[0_12px_32px_-10px_rgba(0,0,0,0.22),0_2px_8px_rgba(0,0,0,0.06)] dark:shadow-[0_12px_32px_-8px_rgba(0,0,0,0.7),0_2px_8px_rgba(0,0,0,0.4)]"
+        >
+          <DropdownMenuItem
+            variant="destructive"
+            data-testid="agent-history-clear-main-chat"
+            className="flex h-11 w-full cursor-pointer items-center gap-3 rounded-[11px] px-3 py-0 text-[15px] leading-none data-[variant=destructive]:*:[svg]:!text-inherit focus:!bg-[color:var(--one-chat-row-active)] [&_svg]:!size-[18px] [&_svg]:shrink-0"
+            onSelect={() => {
+              setOpenMenuId(null);
+              setClearMainTarget(pinnedOneConversation);
+            }}
+          >
+            <Trash2 inheritColor aria-hidden="true" />
+            <span>Clear chat</span>
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    );
   };
 
   const renderConversationItem = (conversation: AgentChatConversation) => {
@@ -756,6 +846,7 @@ export function AgentHistorySidebar({
                     </span>
                     <MaterialRipple variant="none" effect="glass" disableHover />
                   </button>
+                  {renderPinnedOneActions(true)}
                 </div>
               </div>
             ) : showPinnedPuppyStream ? (
@@ -902,6 +993,7 @@ export function AgentHistorySidebar({
                   </span>
                   <MaterialRipple variant="none" effect="glass" disableHover />
                 </button>
+                {renderPinnedOneActions(false)}
                 </div>
                 <div
                   data-agent-history-chats-label
@@ -1166,6 +1258,37 @@ export function AgentHistorySidebar({
               }}
             >
               Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={clearMainAllowed}
+        onOpenChange={(open) => {
+          if (!open) setClearMainTarget(null);
+        }}
+      >
+        <AlertDialogContent size="sm">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Clear main chat?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This permanently clears the messages in Main chat and opens a fresh Main chat. Your saved Memory and other chats stay untouched.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={Boolean(clearMainTarget && actionPendingId === clearMainTarget.id)}>
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={Boolean(clearMainTarget && actionPendingId === clearMainTarget.id)}
+              onClick={(event) => {
+                event.preventDefault();
+                void confirmClearMainChat();
+              }}
+            >
+              Clear chat
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

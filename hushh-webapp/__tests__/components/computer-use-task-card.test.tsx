@@ -1936,3 +1936,47 @@ it("shows clean idle timeout recovery copy and an actionable Continue session bu
   expect(standaloneContinue).toHaveTextContent("Continue session");
   standaloneView.unmount();
 });
+
+it("renders Browser task summary markdown cleanly and supports BROWSER_AGENT_STANDBY handback", async () => {
+  const wire = transport();
+  const releaseControl = vi.fn().mockResolvedValue(
+    snapshot({
+      phase: "needs_owner",
+      capability: "ready",
+      controlOwner: "agent",
+      controlEpoch: 3,
+      goalCompleted: true,
+      code: "BROWSER_AGENT_STANDBY",
+      summary: "**Download & Platform Sections:**\n- **Desktop:** Buttons for `macOS` and `Windows`.",
+    }),
+  );
+  wire.releaseControl = releaseControl;
+  vi.mocked(wire.read).mockResolvedValue(
+    snapshot({
+      phase: "needs_owner",
+      capability: "ready",
+      controlOwner: "owner",
+      controlEpoch: 2,
+      goalCompleted: true,
+      summary: "**Download & Platform Sections:**\n- **Desktop:** Buttons for `macOS` and `Windows`.",
+    }),
+  );
+  const view = render(<ComputerUseTaskCard binding={binding} transport={wire} />);
+  const summaryEl = await screen.findByTestId("browser-task-summary");
+  // Raw markdown syntax must be rendered, never printed as literal asterisks/backticks.
+  expect(summaryEl.textContent).not.toContain("**Download");
+  expect(summaryEl.querySelector("strong")?.textContent).toContain("Download & Platform Sections:");
+  expect(summaryEl.querySelector("code")?.textContent).toBe("macOS");
+
+  // Owner in control on a finished browser still gets an enabled Give control to One button.
+  const giveBack = screen.getByRole("button", { name: "Give control to One" });
+  expect(giveBack).toBeEnabled();
+  fireEvent.click(giveBack);
+  await waitFor(() => expect(releaseControl).toHaveBeenCalledOnce());
+
+  // Standby keeps live preview wording calm without showing a protected sign-in prompt.
+  expect(await screen.findByText("Browser · Ready for One")).toBeVisible();
+  expect(screen.queryByTestId("browser-protected-entry-card")).toBeNull();
+  expect(screen.getByRole("button", { name: "Take control" })).toBeVisible();
+  view.unmount();
+});

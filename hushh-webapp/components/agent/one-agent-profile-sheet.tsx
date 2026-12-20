@@ -1155,18 +1155,20 @@ function OneProfileContent({
               >
                 {profileName}
               </h2>
-              {open && userId && isVaultUnlocked && vaultKey && vaultOwnerToken ? (
+              <div className={styles.presenceSlot}>
+                <OneAgentPresenceForOwner
+                  userId={userId}
+                  compact
+                  working={presenceState === "working"}
+                />
+              </div>
+            </div>
+            {open && userId && isVaultUnlocked && vaultKey && vaultOwnerToken ? (
+              <div className={styles.renameRow}>
                 <OneNameDialog key={userId} userId={userId} vaultKey={vaultKey}
                   vaultOwnerToken={vaultOwnerToken} name={profileName} />
-              ) : null}
-            </div>
-            <div className={styles.presenceSlot}>
-              <OneAgentPresenceForOwner
-                userId={userId}
-                compact
-                working={presenceState === "working"}
-              />
-            </div>
+              </div>
+            ) : null}
           </div>
         </div>
       </div>

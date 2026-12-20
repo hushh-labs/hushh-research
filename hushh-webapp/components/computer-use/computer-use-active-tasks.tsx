@@ -355,14 +355,23 @@ function OwnerBrowserTasks({
     seenTaskPhasesRef.current.set(snapshot.binding.taskId, snapshot.phase);
     const domain = extractVerifiedDomain(snapshot);
     const taskId = snapshot.binding.taskId;
+    const isAgentStandby =
+      snapshot.phase === "needs_owner" &&
+      snapshot.controlOwner === "agent" &&
+      snapshot.code === "BROWSER_AGENT_STANDBY" &&
+      !snapshot.review &&
+      !snapshot.credentialRequest &&
+      !snapshot.downloads?.length;
     const status =
       snapshot.phase === "running"
         ? "running"
-        : snapshot.phase === "needs_owner"
-          ? "waiting"
-          : snapshot.phase === "unavailable" || snapshot.phase === "outcome_uncertain"
-            ? "blocked"
-            : "done";
+        : isAgentStandby
+          ? "done"
+          : snapshot.phase === "needs_owner"
+            ? "waiting"
+            : snapshot.phase === "unavailable" || snapshot.phase === "outcome_uncertain"
+              ? "blocked"
+              : "done";
     const stepSummary =
       snapshot.phase === "cancelled"
         ? "Browser session closed"
@@ -370,19 +379,23 @@ function OwnerBrowserTasks({
           ? domain
             ? `Finished on ${domain}`
             : "Browser session completed"
-          : snapshot.phase === "unavailable"
-            ? "Browser session stopped"
-            : snapshot.review
-              ? domain
-                ? `Review requested on ${domain}`
-                : "Review requested"
-              : snapshot.controlOwner === "owner"
+          : isAgentStandby
+            ? domain
+              ? `Ready for One on ${domain}`
+              : "Browser ready for One"
+            : snapshot.phase === "unavailable"
+              ? "Browser session stopped"
+              : snapshot.review
                 ? domain
-                  ? `Browsing ${domain}`
-                  : "Owner in control"
-                : domain
-                  ? `One browsing ${domain}`
-                  : "Browser session active";
+                  ? `Review requested on ${domain}`
+                  : "Review requested"
+                : snapshot.controlOwner === "owner"
+                  ? domain
+                    ? `Browsing ${domain}`
+                    : "Owner in control"
+                  : domain
+                    ? `One browsing ${domain}`
+                    : "Browser session active";
     const nowMs = Date.now();
     const stepKey = `${snapshot.phase}:${snapshot.controlOwner}:${domain ?? ""}:${snapshot.review?.id ?? ""}`;
     const existingSteps = browserLogHistoryRef.current.get(taskId) ?? [];
@@ -427,12 +440,13 @@ function OwnerBrowserTasks({
       substeps: nextSteps,
     });
     const isInteractiveOwnerOnly =
-      snapshot.phase === "needs_owner" &&
-      snapshot.controlOwner === "owner" &&
-      snapshot.code === "BROWSER_AGENT_HALTED" &&
-      !snapshot.review &&
-      !snapshot.credentialRequest &&
-      !snapshot.downloads?.length;
+      isAgentStandby ||
+      (snapshot.phase === "needs_owner" &&
+        snapshot.controlOwner === "owner" &&
+        snapshot.code === "BROWSER_AGENT_HALTED" &&
+        !snapshot.review &&
+        !snapshot.credentialRequest &&
+        !snapshot.downloads?.length);
     setOwnerInteractiveIds((prev) => {
       const has = prev.has(snapshot.binding.taskId);
       if (isInteractiveOwnerOnly === has) return prev;
