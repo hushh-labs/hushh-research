@@ -6,6 +6,7 @@ import asyncio
 import base64
 import json
 import logging
+import ssl
 from copy import deepcopy
 from datetime import datetime, timezone
 
@@ -609,6 +610,66 @@ async def test_gmail_get_does_not_retry_past_session_deadline(
     with pytest.raises(GmailMetadataError, match="^retryable$"):
         await _reader(_Gmail(), respond).read("list_recent", {})
     assert len(calls) == 1
+
+
+def _broken(kind):
+    return {
+        "tls": ssl.SSLError("[SSL: RECORD_LAYER_FAILURE] record layer failure"),
+        "read": httpx.ReadError("closed"),
+        "protocol": httpx.RemoteProtocolError("closed"),
+    }[kind]
+
+
+@pytest.mark.parametrize("kind", ["tls", "read", "protocol"])
+async def test_a_dead_connection_is_replaced_once_and_the_read_succeeds(kind):
+    """UAT failed whole mail reads on the first request after a quiet connection."""
+    calls = []
+    gmail = _Gmail()
+
+    def respond(request):
+        calls.append(request)
+        if len(calls) == 1:
+            raise _broken(kind)
+        return _response({"messages": []})
+
+    result = await _reader(gmail, respond).read("list_recent", {})
+
+    assert result["untrusted_external_content"] == []
+    assert len(calls) == 2
+    assert gmail.marked == []
+
+
+async def test_a_connection_that_keeps_failing_is_reported_as_retryable():
+    calls = []
+
+    def respond(request):
+        calls.append(request)
+        raise _broken("tls")
+
+    with pytest.raises(GmailMetadataError, match="^retryable$"):
+        await _reader(_Gmail(), respond).read("list_recent", {})
+    assert len(calls) == 2
+
+
+async def test_a_slow_answer_is_not_asked_for_again():
+    calls = []
+
+    def respond(request):
+        calls.append(request)
+        raise httpx.ReadTimeout("slow")
+
+    with pytest.raises(GmailMetadataError, match="^retryable$"):
+        await _reader(_Gmail(), respond).read("list_recent", {})
+    assert len(calls) == 1
+
+
+def test_the_shared_connection_is_dropped_before_the_proxy_ends_its_tunnel():
+    from hushh_mcp.services.agent_sandbox import sentinel_proxy_server
+
+    assert (
+        metadata_reader_module._KEEPALIVE_EXPIRY_SECONDS
+        < sentinel_proxy_server._CONNECT_TUNNEL_IDLE_TIMEOUT_S
+    )
 
 
 async def test_stale_provider_rejection_does_not_disable_new_connection():

@@ -118,6 +118,8 @@ _LIVE_WS_FORWARD_HEADERS: tuple[str, ...] = (
     "x-goog-api-client",
 )
 _LIVE_WS_IDLE_TIMEOUT_S = 600.0
+# A quiet CONNECT tunnel is closed after this long; the client then reconnects.
+_CONNECT_TUNNEL_IDLE_TIMEOUT_S = 30.0
 _LIVE_WS_MAX_HEADER_BYTES = 16384
 
 
@@ -1305,9 +1307,15 @@ class SentinelProxyRuntime:
                 self.send_response(200, "Connection Established")
                 self.end_headers()
                 client_sock = self.connection
+                # The bytes after this belong to the client's own encrypted session. Once
+                # the tunnel ends, close it: keeping it open would parse the next TLS record
+                # as an HTTP request and answer 400 in clear text inside that session.
+                self.close_connection = True
                 try:
                     while True:
-                        readable, _, _ = select.select([client_sock, upstream], [], [], 30.0)
+                        readable, _, _ = select.select(
+                            [client_sock, upstream], [], [], _CONNECT_TUNNEL_IDLE_TIMEOUT_S
+                        )
                         if not readable:
                             break
                         for sock in readable:
