@@ -208,7 +208,9 @@ describe("PublicLocationViewPageClient", () => {
 
     expect(mocks.resolvePublicInvite.mock.calls.length).toBeGreaterThan(1);
     expect(
-      screen.getByTitle("Live location map").getAttribute("src") || "",
+      screen.getByTitle("Live location map").getAttribute("data-map-query") ||
+        screen.getByTitle("Live location map").getAttribute("src") ||
+        "",
     ).toContain("25.144100");
   });
 

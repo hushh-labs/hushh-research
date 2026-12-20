@@ -1079,6 +1079,8 @@ async def run_eval_suite(
     report = {
         "mode": mode,
         "measurement_kind": "offline_deterministic",
+        "offline_synthetic_metrics": True,
+        "synthetic_cache_hit_pct": True,
         "strict_slo": strict_slo,
         "baseline_commit": BASELINE_COMMIT,
         "total_cases": len(results),
