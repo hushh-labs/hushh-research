@@ -121,6 +121,10 @@ def active_core_files_port() -> PodCoreFilesPort | None:
 # only to the admitted request. A different log object must prove its own chain.
 _core_file_snapshots: WeakKeyDictionary[Any, tuple[str, PodLogCursor, bytes]] = WeakKeyDictionary()
 
+# The first read of a log can cover its whole history. Callers that arrive
+# meanwhile wait for that one read, then read only what is newer.
+_core_file_first_reads: WeakKeyDictionary[Any, asyncio.Lock] = WeakKeyDictionary()
+
 # A new process starts from this sealed checkpoint and reads only newer records.
 CHECKPOINT_INTERVAL = 64
 _CHECKPOINT_MAX_BYTES = 2 * 1024 * 1024
@@ -228,6 +232,14 @@ class PodCommitLogCoreFilesStore:
             slot.generation, slot.saved_seq = written, cursor.seq
 
     async def _sync_locked(self, owner: str) -> None:
+        snapshot = _core_file_snapshots.get(self._log)
+        if snapshot is not None and snapshot[0] == owner:
+            await self._sync_from_snapshot(owner)
+            return
+        async with _core_file_first_reads.setdefault(self._log, asyncio.Lock()):
+            await self._sync_from_snapshot(owner)
+
+    async def _sync_from_snapshot(self, owner: str) -> None:
         snapshot = _core_file_snapshots.get(self._log)
         if snapshot is not None and snapshot[0] != owner:
             snapshot = None
