@@ -154,6 +154,7 @@ export type AgentChatMessage = {
     compactActivityReceipts?: import("@/lib/agent/compact-activity-receipt").CompactActivityReceipt[];
     display?: string;
     locationChatProposal?: MainLocationProposal;
+    locationChatProposals?: MainLocationProposal[];
     locationReplyFor?: string;
     locationConversationText?: boolean;
     structuredExperience?: {
@@ -1431,6 +1432,11 @@ const SERVER_TOOL_PRESENTATION: Record<
     label: "Location",
     message: "Using your approximate location for this answer.",
     activity: "Checking your location",
+  },
+  get_my_location_live_summary: {
+    label: "Location summary",
+    message: "Checking your active location shares and safety status.",
+    activity: "Checking your active location shares",
   },
   // Rendered as chips under the answer, never as an Activity row; named here so
   // the roster label guard holds and no surface falls back to "Agent step".
@@ -4880,6 +4886,7 @@ export async function getAgentChatHistory(input: {
         kind?: string;
         display?: string;
         locationChatProposal?: unknown;
+        locationChatProposals?: unknown[];
         locationConversationText?: boolean;
         locationReplyFor?: string;
         queuedInput?: "joined";
@@ -4941,8 +4948,23 @@ export async function getAgentChatHistory(input: {
   const mapped: AgentChatHistoryList = payload.messages
     .filter((message) => ["user", "assistant", "system", "tool"].includes(message.role))
     .map((message) => {
-      const locationChatProposal = message.role === "assistant"
-        ? parseMainLocationProposal(message.metadata?.locationChatProposal) : null;
+      const rawLocationProposals =
+        message.role === "assistant" && Array.isArray(message.metadata?.locationChatProposals)
+          ? message.metadata.locationChatProposals
+              .map((entry) => parseMainLocationProposal(entry))
+              .filter((entry): entry is MainLocationProposal => entry !== null)
+          : [];
+      const locationChatProposal =
+        rawLocationProposals[0] ??
+        (message.role === "assistant"
+          ? parseMainLocationProposal(message.metadata?.locationChatProposal)
+          : null);
+      const locationChatProposals =
+        rawLocationProposals.length > 0
+          ? rawLocationProposals
+          : locationChatProposal
+            ? [locationChatProposal]
+            : [];
       const attachments = message.role === "user"
         ? parseStoredTextAttachments(message.metadata?.attachments)
         : [];
@@ -4965,6 +4987,7 @@ export async function getAgentChatHistory(input: {
               kind: message.metadata.kind,
               display: message.metadata.display,
               ...(locationChatProposal ? { locationChatProposal } : {}),
+              ...(locationChatProposals.length > 1 ? { locationChatProposals } : {}),
               ...(message.metadata.locationConversationText === true
                 ? { locationConversationText: true } : {}),
               ...(typeof message.metadata.locationReplyFor === "string" && message.metadata.locationReplyFor
