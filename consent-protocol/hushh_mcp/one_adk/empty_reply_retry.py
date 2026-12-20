@@ -1,9 +1,16 @@
-"""Ask the model once more when its first step of a turn came back empty.
+"""Ask the model once more when a step came back empty or only with a refused read.
 
 A model step can finish with no text and no tool call. When that happens before
 anything else in the turn (no tool has run and no text was shown), asking again
 cannot repeat an action, so One does it once. Any other empty step is left to
 end the turn as unfinished, which the app reports plainly with Try again.
+
+A step can also hold nothing but a device read with arguments the device would
+refuse. Every failed reply on UAT on 2026-12-20 (6 of 190) was that. The read
+never ran, so the model is told why and asked once for a corrected step.
+
+Either way the new answer replaces the step in place, so One's own after-model
+checks still validate it.
 """
 
 from __future__ import annotations
@@ -31,7 +38,14 @@ class _Turn:
     model_calls: int = 0
     shown: bool = False
     retried: bool = False
+    corrected: bool = False
     request: LlmRequest | None = None
+
+
+def _replace_step(step: LlmResponse, answer: LlmResponse) -> None:
+    """Put the new answer in the step. Returning it would skip One's own checks."""
+    for field in answer.model_fields_set:
+        setattr(step, field, getattr(answer, field))
 
 
 class EmptyReplyRetryPlugin(BasePlugin):
@@ -60,6 +74,7 @@ class EmptyReplyRetryPlugin(BasePlugin):
     ) -> LlmResponse | None:
         turn = self._turn(callback_context.invocation_id)
         if has_meaningful_content(llm_response):
+            await self._correct_refused_read(callback_context, turn, llm_response)
             turn.shown = True
             return None
         if (
@@ -80,7 +95,46 @@ class EmptyReplyRetryPlugin(BasePlugin):
             return None
         logger.info("one.empty_reply_retry outcome=answered")
         turn.shown = True
-        return retried
+        _replace_step(llm_response, retried)
+        return None
+
+    async def _correct_refused_read(
+        self, callback_context: CallbackContext, turn: _Turn, llm_response: LlmResponse
+    ) -> None:
+        """Ask once for a corrected step; the refused one stands if that fails."""
+        from hushh_mcp.one_adk.receipt_client_tools import refused_device_reads
+
+        if llm_response.partial or turn.corrected or turn.request is None:
+            return
+        refused = refused_device_reads(callback_context.state, llm_response.content)
+        if not refused:
+            return
+        turn.corrected = True
+        note = "Your last step was not run.\n" + "\n".join(
+            f"{name}: {reason}" for name, reason in refused
+        )
+        note += "\nSend a corrected step now, or answer without that tool."
+        request = turn.request.model_copy(
+            update={
+                "contents": [
+                    *turn.request.contents,
+                    types.Content(role="user", parts=[types.Part(text=note)]),
+                ]
+            }
+        )
+        corrected = await self._ask_again(callback_context, request)
+        answered = (
+            corrected is not None
+            and has_meaningful_content(corrected)
+            and not refused_device_reads(callback_context.state, corrected.content)
+        )
+        logger.info(
+            "one.refused_read_retry outcome=%s tools=%s",
+            "answered" if answered else "refused",
+            ",".join(sorted({name for name, _reason in refused})),
+        )
+        if answered and corrected is not None:
+            _replace_step(llm_response, corrected)
 
     async def _ask_again(
         self, callback_context: CallbackContext, request: LlmRequest
