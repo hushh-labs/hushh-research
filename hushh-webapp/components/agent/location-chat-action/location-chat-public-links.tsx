@@ -143,13 +143,13 @@ export function LocationChatPublicLinks({ sendHost, token, ownerId, loadState, o
   useEffect(() => {
     onFinished?.(isFinished);
   }, [isFinished, onFinished]);
-  const question = feedback || (error ? `${error} Type “retry” to check your links.`
+  const question = feedback || (error ? `${error} Tap Try again to check your links, or Cancel.`
     : busyId ? "Checking your public location link…"
     : !links ? "Checking your public links…"
     : !active.length ? "You have no active public location links."
-    : active.length > 1 ? `You have ${active.length} active public links. Reply “stop all” to revoke all of them, or “no” to keep them.`
+    : active.length > 1 ? `You have ${active.length} active public links. Tap Revoke all ${active.length} links to confirm, or Keep links.`
     : !target ? "Your public link changed. Ask me to review your current links."
-    : `Your public location link expires ${new Date(target.expiresAt!).toLocaleString()}. Stop access for everyone with this link? Reply yes to stop it or no to keep it.`);
+    : `Your public location link expires ${new Date(target.expiresAt!).toLocaleString()}. Stop access for everyone with this link? Tap Revoke link to confirm, or Keep link.`);
   const stopAllActive = () => {
     void (async () => {
       if (operation.current) return;
