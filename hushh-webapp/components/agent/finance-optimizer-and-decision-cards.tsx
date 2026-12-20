@@ -294,7 +294,6 @@ export function FinanceStockDecisionCard({
   const asOfLabel = asString(dataModel.asOfLabel);
   const summary = asString(dataModel.summary);
   const conviction = asNumber(dataModel.conviction);
-  const artifactId = asString(dataModel.artifactId);
   const pillars = asObjectArray<PillarRow>(dataModel.pillars);
 
   const badgeClass =
@@ -376,13 +375,7 @@ export function FinanceStockDecisionCard({
         )}
 
         <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:items-center sm:justify-between">
-          {artifactId ? (
-            <span className="truncate text-[11px] text-muted-foreground">
-              Dossier artifact: {artifactId}
-            </span>
-          ) : (
-            <span />
-          )}
+          <span />
           {onFollowUpPrompt ? (
             <Button
               type="button"
