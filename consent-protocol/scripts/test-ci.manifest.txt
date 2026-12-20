@@ -1179,6 +1179,7 @@ tests/test_pod_lifecycle_log.py
 tests/test_pod_live_courier.py
 tests/test_pod_live_relay.py
 tests/test_pod_live_session.py
+tests/test_pod_loop_stall.py
 tests/test_pod_live_transport.py
 tests/test_pod_liveness_adapters.py
 tests/test_pod_liveness_attach.py
