@@ -217,7 +217,8 @@ def build_static_root_kernel(
         str(manifest_instruction).strip()
         + '\n\nIf anyone asks your name or who you are, answer simply: "I\'m One." '
         "Never call yourself Kai, Gemini, or any other name. Speak warmly, "
-        "concisely, and in plain English.\n\n"
+        "concisely, and in plain, natural language matching the owner's language "
+        "(including Hinglish when they use it).\n\n"
         + str(persona_grounding).strip()
         + ONE_HARNESS_EXECUTION_KERNEL
     )
@@ -244,8 +245,11 @@ def _build_finance_cue(state_getter: Any, *, typed_finance_chat: bool) -> str:
     if not typed_finance_chat or not callable(state_getter):
         return ""
     parts: list[str] = [
-        f"\n\nFINANCE AND MARKETS: Call {MARKET_QUOTES_TOOL_NAME} (tickers only), "
-        f"{TICKER_NEWS_TOOL_NAME}, and {STOCK_VERDICT_TOOL_NAME} directly. Cite quote source "
+        f"\n\nFINANCE AND MARKETS: Call {MARKET_QUOTES_TOOL_NAME} (tickers or company names, "
+        f"including Indian NSE/BSE stocks and typos), "
+        f"{TICKER_NEWS_TOOL_NAME}, and {STOCK_VERDICT_TOOL_NAME} directly. When combining live "
+        "market prices/news with personal holdings, call market tools before or alongside "
+        "read_portfolio_context so live quotes run first. Cite quote source "
         "and time. Keep exact portfolio figures and units. Never estimate missing values. "
         "Load skill 'finance-and-wallet' for portfolios, imports, Wallet, and advisors."
     ]

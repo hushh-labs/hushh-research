@@ -45,6 +45,8 @@ import type {
 import {
   isLocationProposalDismissed,
   markLocationProposalDismissed,
+  markLocationProposalSettled,
+  readLocationProposalSettlement,
 } from "@/lib/agent/location-chat-cache-store";
 import type { MainLocationProposal } from "@/lib/agent/main-chat-location-contract";
 
@@ -433,11 +435,31 @@ export function LocationChatE2eActions({
     publicLat?: number | null;
     publicLng?: number | null;
   } | null>(null);
-  const [settled, setSettled] = useState(false);
+  const savedSettlement = readLocationProposalSettlement(ownerId, proposal.id);
+  const [settled, setSettled] = useState(() => Boolean(savedSettlement));
+  const [activeSmsCountOnStopAll, setActiveSmsCountOnStopAll] = useState(0);
+  const [loadingLinks, setLoadingLinks] = useState(
+    () => proposal.action === "manage_links" && allowReview && !savedSettlement,
+  );
   const [emergencyStopped, setEmergencyStopped] = useState(false);
   const [dismissed, setDismissed] = useState(() =>
     !onConversationText && isLocationProposalDismissed(ownerId, proposal.id),
   );
+
+  // Persist completed results across tab switches & remounts so settled cards never resurrect live buttons.
+  useEffect(() => {
+    if (savedSettlement) {
+      if (savedSettlement.title) setResultTitle((prev) => prev ?? savedSettlement.title);
+      setStatus((prev) => prev ?? savedSettlement.status);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [proposal.id, ownerId]);
+
+  useEffect(() => {
+    if (settled && status) {
+      markLocationProposalSettled(ownerId, proposal.id, { title: resultTitle, status });
+    }
+  }, [ownerId, proposal.id, resultTitle, settled, status]);
 
   const control = proposal.action === "pause_updates" || proposal.action === "sos_stop";
   const [checkingStopAll, setCheckingStopAll] = useState(() =>
@@ -478,24 +500,31 @@ export function LocationChatE2eActions({
     async function runInitial() {
       setError(undefined);
       if (proposal.action === "stop" && proposal.stopAll) {
-        if (!allowReview || (!onConversationText && isLocationProposalDismissed(ownerId, proposal.id))) {
+        if (
+          !allowReview ||
+          Boolean(readLocationProposalSettlement(ownerId, proposal.id)) ||
+          (!onConversationText && isLocationProposalDismissed(ownerId, proposal.id))
+        ) {
           setCheckingStopAll(false);
           return;
         }
         setCheckingStopAll(true);
         let hasActiveShares = true;
+        let activeSmsCount = 0;
         try {
           const state = await OneLocationService.getState(token);
           if (!active) return;
           if (state && Array.isArray(state.ownerGrants)) {
             const nowMs = Date.now();
-            const liveGrants = state.ownerGrants.filter(
+            const allLiveGrants = state.ownerGrants.filter(
               (grant) =>
                 grant.ownerUserId === ownerId &&
                 grant.status === "active" &&
-                (!grant.expiresAt || Date.parse(grant.expiresAt) > nowMs) &&
-                !isSmsTriggeredGrant(grant),
+                (!grant.expiresAt || Date.parse(grant.expiresAt) > nowMs),
             );
+            const liveSmsGrants = allLiveGrants.filter((grant) => isSmsTriggeredGrant(grant));
+            activeSmsCount = liveSmsGrants.length;
+            setActiveSmsCountOnStopAll(activeSmsCount);
             const liveLinks = Array.isArray(state.publicInvites)
               ? state.publicInvites.filter(
                   (invite) =>
@@ -504,9 +533,9 @@ export function LocationChatE2eActions({
                     (!invite.expiresAt || Date.parse(invite.expiresAt) > nowMs),
                 )
               : [];
-            if (liveGrants.length === 0 && liveLinks.length === 0) {
+            if (allLiveGrants.length === 0 && liveLinks.length === 0) {
               hasActiveShares = false;
-              const msg = "You’re not actively sharing your location or any public links right now.";
+              const msg = "You’re not actively sharing your location, any Save My Soul alerts, or any public links right now.";
               setResultTitle("Location sharing");
               setStatus(msg);
               setSettled(true);
@@ -519,7 +548,11 @@ export function LocationChatE2eActions({
           if (active) setCheckingStopAll(false);
         }
         if (active && hasActiveShares) {
-          onConversationText?.("Review stopping all active location shares and public links below.");
+          onConversationText?.(
+            activeSmsCount > 0
+              ? `Review stopping all active location shares, public links, and ${activeSmsCount} active Save My Soul ${activeSmsCount === 1 ? "alert" : "alerts"} below.`
+              : "Review stopping all active location shares and public links below.",
+          );
         }
         return;
       }
@@ -591,7 +624,11 @@ export function LocationChatE2eActions({
       }
 
       if (proposal.action === "manage_links") {
-        if (!allowReview) return;
+        if (!allowReview || Boolean(readLocationProposalSettlement(ownerId, proposal.id))) {
+          setLoadingLinks(false);
+          return;
+        }
+        setLoadingLinks(true);
         setBusy(true);
         try {
           const state = await OneLocationService.getState(token);
@@ -612,7 +649,10 @@ export function LocationChatE2eActions({
         } catch (err) {
           if (active) setError(err instanceof Error ? err.message : "Could not load active public links.");
         } finally {
-          if (active) setBusy(false);
+          if (active) {
+            setBusy(false);
+            setLoadingLinks(false);
+          }
         }
         return;
       }
@@ -811,9 +851,11 @@ export function LocationChatE2eActions({
             const wantedCircles = (proposal.circles ?? []).map((c) =>
               normalizeLabel(c.replace(/\s+circle$/i, "")),
             );
+            // Exact normalized match only so a deleted or differently named Circle
+            // (e.g. "Temp Test") never silently hijacks an unrelated Circle ("Test").
             const exact = circles.find((c) => {
               const cn = normalizeLabel(c.name.replace(/\s+circle$/i, ""));
-              return wantedCircles.some((w) => w === cn || cn.includes(w) || w.includes(cn));
+              return wantedCircles.some((w) => w === cn);
             });
             // Never silently fall back to an unrelated circle when the user explicitly named one.
             const fallback =
@@ -1011,7 +1053,9 @@ export function LocationChatE2eActions({
           phase: "review",
           title: "Stop all location sharing",
           description:
-            "Ends all active live location shares and temporary public links immediately. Active SMS alerts stay separate.",
+            activeSmsCountOnStopAll > 0
+              ? `Ends all active live location shares, temporary public links, and ${activeSmsCountOnStopAll} active Save My Soul ${activeSmsCountOnStopAll === 1 ? "alert" : "alerts"} immediately.`
+              : "Ends all active live location shares, temporary public links, and any active Save My Soul alerts immediately.",
           confirmLabel: "Stop all shares",
           confirmTone: "destructive",
           error,
@@ -1025,15 +1069,16 @@ export function LocationChatE2eActions({
           try {
             const result = await OneLocationService.revokeAllOwnerGrants({
               vaultOwnerToken: token,
-              includeSos: false,
+              includeSos: true,
               includePublicLinks: true,
             });
+            clearSosIncident(ownerId);
             announce();
             const total = result.revokedCount + result.revokedLinkIds.length;
             const msg =
               total === 0
-                ? "No active location shares or public links were running."
-                : `Stopped ${result.revokedCount} live ${result.revokedCount === 1 ? "share" : "shares"}${result.revokedLinkIds.length ? ` and ${result.revokedLinkIds.length} public ${result.revokedLinkIds.length === 1 ? "link" : "links"}` : ""}.`;
+                ? "No active location shares, Save My Soul alerts, or public links were running."
+                : `Stopped ${result.revokedCount} active ${result.revokedCount === 1 ? "share" : "shares"}${result.revokedLinkIds.length ? ` and ${result.revokedLinkIds.length} public ${result.revokedLinkIds.length === 1 ? "link" : "links"}` : ""}. Nothing is sharing your location now.`;
             setStatus(msg);
             setSettled(true);
             onConversationText?.(msg);
@@ -1588,6 +1633,18 @@ export function LocationChatE2eActions({
             title: revokeAll ? "Public links revoked" : "Public link revoked",
             status: status ?? "Public link access stopped. Your private shares remain active.",
           }}
+        />
+      );
+    }
+    if (loadingLinks) {
+      return (
+        <LocationChatActionCard
+          model={{
+            phase: "result",
+            title: "Public location links",
+            status: "Checking your active public links…",
+          }}
+          busy
         />
       );
     }

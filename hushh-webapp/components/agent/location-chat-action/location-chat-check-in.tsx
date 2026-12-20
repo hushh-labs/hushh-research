@@ -25,6 +25,10 @@ import { LocationChatSend } from "./location-chat-send";
 import { LocationChatSharePicker } from "./location-chat-share-picker";
 import { captureChatLocation, chatLocationPermissionIssue, LocationChatPermissionRecovery, type ChatLocationPermissionIssue } from "./location-chat-permission";
 import { locationReviewDecision, type LocationConversationReply } from "@/lib/agent/main-chat-location-conversation";
+import {
+  markLocationProposalSettled,
+  readLocationProposalSettlement,
+} from "@/lib/agent/location-chat-cache-store";
 
 function normalizeName(value: string): string {
   return value.trim().toLocaleLowerCase().replace(/\s+/g, " ");
@@ -88,6 +92,7 @@ export function LocationChatCheckIn({ proposal, ownerId, token, capturePoint, se
   if (proposal.action === "checkout_nearby") {
     return (
       <NearbyCheckout
+        ownerId={ownerId}
         token={token}
         sendHost={sendHost}
         onBack={onBack}
@@ -103,10 +108,11 @@ export function LocationChatCheckIn({ proposal, ownerId, token, capturePoint, se
   }
   return <PrivateCheckIn proposal={proposal} ownerId={ownerId} token={token}
     capturePoint={capturePoint} onBack={onBack} onChanged={onChanged} onFinished={onFinished}
-    renderPoint={renderPoint} onConversationText={onConversationText} />;
+    renderPoint={renderPoint} onConversationText={onConversationText} onConversationReply={onConversationReply} />;
 }
 
-function NearbyCheckout({ token, sendHost, onBack, onChanged, onFinished, onConversationText, onConversationReply }: {
+function NearbyCheckout({ ownerId, token, sendHost, onBack, onChanged, onFinished, onConversationText, onConversationReply }: {
+  ownerId: string;
   token: string;
   sendHost?: HTMLElement | null;
   onBack: () => void;
@@ -118,6 +124,9 @@ function NearbyCheckout({ token, sendHost, onBack, onChanged, onFinished, onConv
   const [phase, setPhase] = useState<"loading" | "active" | "none" | "error" | "checked-out" | "kept" | "switch-to-checkin">("loading");
   const [placeLabel, setPlaceLabel] = useState<string>("Nearby venue");
   const [expiresAt, setExpiresAt] = useState<string | null>(null);
+  const [hasNearbyLive, setHasNearbyLive] = useState(false);
+  const [activePrivateCheckInGrantIds, setActivePrivateCheckInGrantIds] = useState<string[]>([]);
+  const [activePrivateCheckInNames, setActivePrivateCheckInNames] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [reloadSeq, setReloadSeq] = useState(0);
@@ -136,22 +145,53 @@ function NearbyCheckout({ token, sendHost, onBack, onChanged, onFinished, onConv
     setError(undefined);
     void (async () => {
       try {
-        const res = await OneLocationService.getNearbyPresence({ vaultOwnerToken: token });
+        const [nearbyRes, stateRes] = await Promise.all([
+          OneLocationService.getNearbyPresence({ vaultOwnerToken: token }).catch(() => null),
+          OneLocationService.getState(token).catch(() => null),
+        ]);
         if (!active) return;
-        const presence = res?.presence;
-        const isLive = Boolean(
+        const presence = nearbyRes?.presence;
+        const nowMs = Date.now();
+        const isNearbyLive = Boolean(
           presence &&
           presence.status === "active" &&
-          (!presence.expiresAt || Date.parse(presence.expiresAt) > Date.now()),
+          (!presence.expiresAt || Date.parse(presence.expiresAt) > nowMs),
         );
-        if (isLive && presence) {
+        const livePrivateCheckIns = (stateRes?.ownerGrants ?? []).filter(
+          (grant) =>
+            grant.ownerUserId === ownerId &&
+            grant.status === "active" &&
+            grant.shareKind === "check_in" &&
+            (!grant.expiresAt || Date.parse(grant.expiresAt) > nowMs),
+        );
+        setHasNearbyLive(isNearbyLive);
+        setActivePrivateCheckInGrantIds(livePrivateCheckIns.map((g) => g.id));
+        const privateNames = Array.from(
+          new Set(livePrivateCheckIns.map((g) => g.recipientDisplayName?.trim() || "your connection")),
+        );
+        setActivePrivateCheckInNames(privateNames);
+
+        if (isNearbyLive && presence) {
           const label = presence.placeLabel?.trim() || "your current venue";
           setPlaceLabel(label);
           setExpiresAt(presence.expiresAt ?? null);
           setPhase("active");
           const rem = formatRemainingTime(presence.expiresAt);
+          const privateExtra = privateNames.length
+            ? ` and an active private check-in with ${privateNames.join(", ")}`
+            : "";
           onConversationTextRef.current?.(
-            `You’re currently checked in at ${label}${rem ? ` (${rem})` : ""}. Ending it removes you from Nearby check-ins right away.`,
+            `You’re currently checked in at ${label}${rem ? ` (${rem})` : ""}${privateExtra}. Ending it stops your check-in right away.`,
+          );
+        } else if (livePrivateCheckIns.length > 0) {
+          const firstGrant = livePrivateCheckIns[0]!;
+          const label = `private check-in with ${privateNames.join(", ")}`;
+          setPlaceLabel(label);
+          setExpiresAt(firstGrant.expiresAt ?? null);
+          setPhase("active");
+          const rem = formatRemainingTime(firstGrant.expiresAt);
+          onConversationTextRef.current?.(
+            `You have an active private check-in with ${privateNames.join(", ")}${rem ? ` (${rem})` : ""}. Ending it stops sharing your check-in right away.`,
           );
         } else {
           setPhase("none");
@@ -166,7 +206,7 @@ function NearbyCheckout({ token, sendHost, onBack, onChanged, onFinished, onConv
       }
     })();
     return () => { active = false; };
-  }, [reloadSeq, token]);
+  }, [ownerId, reloadSeq, token]);
 
   useEffect(() => {
     onFinished?.(phase === "none" || phase === "checked-out" || phase === "kept");
@@ -177,11 +217,21 @@ function NearbyCheckout({ token, sendHost, onBack, onChanged, onFinished, onConv
     setBusy(true);
     setError(undefined);
     try {
-      await OneLocationService.checkoutNearby({ vaultOwnerToken: token });
+      if (hasNearbyLive) {
+        await OneLocationService.checkoutNearby({ vaultOwnerToken: token });
+      }
+      for (const grantId of activePrivateCheckInGrantIds) {
+        await OneLocationService.revokeGrant({ vaultOwnerToken: token, grantId });
+      }
       if (!mountedRef.current) return;
       setPhase("checked-out");
       onChanged();
-      onConversationTextRef.current?.(`Checked out of ${placeLabel}. Nobody can see your check-in now.`);
+      const summary = hasNearbyLive
+        ? activePrivateCheckInNames.length
+          ? `Checked out of ${placeLabel} and ended your private check-in with ${activePrivateCheckInNames.join(", ")}.`
+          : `Checked out of ${placeLabel}. Nobody can see your check-in now.`
+        : `Ended your private check-in with ${activePrivateCheckInNames.join(", ")}. Nobody can see your check-in now.`;
+      onConversationTextRef.current?.(summary);
     } catch (caught) {
       if (!mountedRef.current) return;
       const msg = caught instanceof Error ? caught.message : "Couldn’t check out right now. Try again.";
@@ -586,17 +636,40 @@ function NearbyReview({ token, onBack, onChanged, onFinished, onConversationText
   </div>;
 }
 
-function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChanged, onFinished, renderPoint, onConversationText }: Omit<Parameters<typeof LocationChatCheckIn>[0], "vaultKey">) {
+function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChanged, onFinished, renderPoint, onConversationText, onConversationReply }: Omit<Parameters<typeof LocationChatCheckIn>[0], "vaultKey">) {
   const initialNote = proposal.checkInMessage?.trim()
     || (proposal.checkInPlace?.trim() ? `Checked in at ${proposal.checkInPlace.trim()}` : "");
+  const savedSettlement = readLocationProposalSettlement(ownerId, proposal.id);
+  const [cancelled, setCancelled] = useState(false);
+  const [settledReceipt, setSettledReceipt] = useState<{
+    recipients: string;
+    place?: string;
+    endsAt?: string;
+    note?: string;
+  } | null>(() => (savedSettlement ? { recipients: savedSettlement.status } : null));
   const [choices, setChoices] = useState<MainLocationTarget[]>([]);
   const [review, setReview] = useState<Review>();
   const [draftMinutes, setDraftMinutes] = useState(proposal.durationHours ? Math.round(proposal.durationHours * 60) : 15);
   const [note, setNote] = useState(initialNote);
   const [succeeded, setSucceeded] = useState<Audience[]>([]);
   useEffect(() => {
-    onFinished?.(Boolean(succeeded.length && !review));
-  }, [onFinished, review, succeeded.length]);
+    onFinished?.(Boolean((succeeded.length && !review) || cancelled || settledReceipt));
+  }, [cancelled, onFinished, review, settledReceipt, succeeded.length]);
+  useLayoutEffect(() => {
+    if (!onConversationReply || cancelled || settledReceipt || (succeeded.length && !review)) return;
+    const handle: LocationConversationReply = (reply) => {
+      if (locationReviewDecision(reply) === "cancel") {
+        setCancelled(true);
+        setChoices([]);
+        setReview(undefined);
+        onConversationText?.("Cancelled. No check-in was sent.");
+        return true;
+      }
+      return false;
+    };
+    onConversationReply(handle);
+    return () => onConversationReply(null);
+  });
   const [error, setError] = useState<string>();
   const [permissionIssue, setPermissionIssue] = useState<ChatLocationPermissionIssue>(null);
   const [busy, setBusy] = useState(false);
@@ -637,8 +710,9 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
         const circleQueries = wantedCircles.length ? wantedCircles : hasPlaceDefault ? ["family"] : [];
         for (const query of circleQueries) {
           const hit = circles.find((circle) => {
+            if (typeof circle.memberCount === "number" && circle.memberCount <= 1) return false;
             const norm = normalizeName(circle.name.replace(/\s+circle$/i, ""));
-            return norm === query || norm.includes(query) || query.includes(norm);
+            return norm === query;
           });
           if (hit) matched.push({ label: hit.name, circleId: hit.id });
         }
@@ -694,15 +768,40 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
       onChange={(event) => setNote(event.target.value)} disabled={busy} />
   </div>;
 
+  if (cancelled) {
+    return (
+      <LocationChatActionCard
+        model={{ phase: "result", title: "Private check-in", status: "Cancelled. No check-in was sent." }}
+      />
+    );
+  }
+  if (settledReceipt && !succeeded.length && !review) {
+    return (
+      <LocationChatActionCard
+        model={{
+          phase: "result",
+          title: "Check-in sent",
+          status: settledReceipt.recipients,
+        }}
+      />
+    );
+  }
+
   return <>
     <div hidden={Boolean(choices.length)}>
       <LocationChatSharePicker checkIn token={token} ownerId={ownerId} busy={busy}
         suggestedPeople={proposal.people} suggestedCircles={proposal.circles}
-        onBack={onBack} onContinue={(_, targets) => setChoices(targets)} />
+        onBack={() => { setCancelled(true); onConversationText?.("Cancelled. No check-in was sent."); onBack(); }}
+        onContinue={(_, targets) => setChoices(targets)} />
     </div>
     {succeeded.length ? <LocationChatActionCard model={{
       phase: "result", title: "Check-in sent",
-      facts: [{ label: "Recipients", value: succeeded.map(({ person }) => person.displayName).join(", ") }],
+      facts: [
+        { label: "Recipients", value: succeeded.map(({ person }) => person.displayName).join(", ") },
+        ...(proposal.checkInPlace?.trim() ? [{ label: "Place", value: proposal.checkInPlace.trim() }] : []),
+        ...(settledReceipt?.endsAt ? [{ label: "Ends", value: settledReceipt.endsAt }] : []),
+        ...(settledReceipt?.note ? [{ label: "Message", value: settledReceipt.note }] : []),
+      ],
       error: !review ? error : undefined,
     }} /> : null}
     {choices.length && !review && !succeeded.length ? <LocationChatActionCard model={{
@@ -711,10 +810,10 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
       subject: { label: choices.map((choice) => choice.label).join(", ") },
       description: "Sends a one-time check-in snapshot without turning on continuous live location tracking.",
       confirmLabel: "Send check-in",
-      dismissLabel: "Back",
+      dismissLabel: "Cancel",
       error,
       duration: { kind: "duration", options: [...new Set([15, 30, 60, 120, draftMinutes])].sort((a, b) => a - b), minutes: draftMinutes },
-    }} busy={busy} map={noteField} onDismiss={() => { setChoices([]); clearReview(); }} onConfirm={(input, event) => {
+    }} busy={busy} map={noteField} onDismiss={() => { setCancelled(true); setChoices([]); clearReview(); onConversationText?.("Cancelled. No check-in was sent."); }} onConfirm={(input, event) => {
       if (!event.nativeEvent.isTrusted) return;
       const minutes = input.durationMinutes ?? draftMinutes;
       setDraftMinutes(minutes);
@@ -761,7 +860,20 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
           setError(`The check-in could not be confirmed for ${names}.${reason ? ` ${reason}` : ""}`);
         } else {
           const names = sent.map(({ person }) => person.displayName).join(", ");
-          onConversationText?.(`Check-in sent to ${names}${trimmedNote ? ` (“${trimmedNote}”)` : ""}. No continuous live tracking started.`);
+          const endsAtLabel = new Date(Date.now() + minutes * 60_000).toLocaleTimeString([], {
+            hour: "numeric",
+            minute: "2-digit",
+          });
+          const placeBit = proposal.checkInPlace?.trim() ? ` at ${proposal.checkInPlace.trim()}` : "";
+          const summaryMsg = `Check-in sent to ${names}${placeBit} (visible until ${endsAtLabel})${trimmedNote ? ` (“${trimmedNote}”)` : ""}. No continuous live tracking started.`;
+          setSettledReceipt({
+            recipients: summaryMsg,
+            place: proposal.checkInPlace?.trim() || undefined,
+            endsAt: endsAtLabel,
+            note: trimmedNote || undefined,
+          });
+          markLocationProposalSettled(ownerId, proposal.id, { title: "Check-in sent", status: summaryMsg });
+          onConversationText?.(summaryMsg);
           clearReview();
         }
       });
