@@ -13,8 +13,11 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
+import hmac
 import json
 import logging
+import re
 import time
 from collections.abc import Sequence
 from dataclasses import asdict
@@ -56,11 +59,45 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 KIND = "gmail_mailbox"
-EMAIL_ACTIONS = frozenset({"save_draft", "send_email"})
+EMAIL_ACTIONS = frozenset({"save_draft", "send_email", "send_draft"})
 _BASE = "https://gmail.googleapis.com/gmail/v1/users/me"
+_SAFE_DRAFT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,200}$")
 # The app waits 60 s for a confirmation, then tells the owner the email did not go out. Gmail
 # itself gets 20 s, so nothing is handed to Gmail later than this after the owner's tap arrived.
 SEND_WINDOW_S = 40.0
+
+
+def envelope_sha256(
+    *,
+    to: Any = "",
+    cc: Any = "",
+    bcc: Any = "",
+    subject: str = "",
+    body: str = "",
+    thread_id: str = "",
+) -> str:
+    """Compute SHA-256 over canonical JSON of normalized email envelope fields."""
+    draft = normalize_draft(
+        {
+            "to": to,
+            "cc": cc,
+            "bcc": bcc,
+            "subject": subject,
+            "body": body,
+        }
+    )
+    canonical_payload = {
+        "to": list(draft.to),
+        "cc": list(draft.cc),
+        "bcc": list(draft.bcc),
+        "subject": draft.subject,
+        "body": draft.body,
+        "thread_id": str(thread_id or "").strip(),
+    }
+    encoded = json.dumps(
+        canonical_payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
 
 
 class _SendExpired(GmailApiError):
@@ -206,7 +243,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
         require_access: RequireAccess,
     ) -> dict[str, Any]:
         """Keep the exact reviewed draft/send envelope in this owner's sealed log."""
-        if user_id != self._owner or action not in EMAIL_ACTIONS:
+        if user_id != self._owner or action not in {"save_draft", "send_email"}:
             raise _error("GMAIL_DELIVERY_INVALID", "Choose a Gmail draft or send action.", 422)
         if not isinstance(draft_payload, dict) or set(draft_payload) - {
             "to",
@@ -242,6 +279,145 @@ class PodGmailMailboxActions(GmailMailboxActions):
             "preview": exact,
             "expires_at": datetime.fromtimestamp(issued["expires_at_ms"] / 1000, UTC).isoformat(),
         }
+
+    async def propose_prepared_draft(
+        self,
+        *,
+        user_id: str,
+        draft_payload: dict[str, Any],
+        draft_id: str = "",
+        thread_id: str = "",
+        require_access: RequireAccess | None = None,
+    ) -> dict[str, Any]:
+        """Bind a saved Gmail draft or prepared envelope to a server-verified send proposal."""
+        if user_id != self._owner:
+            raise _error("GMAIL_NOT_CONNECTED", "Connect Gmail first.")
+        clean_draft_id = str(draft_id or "").strip()
+        if clean_draft_id and not _SAFE_DRAFT_ID_RE.fullmatch(clean_draft_id):
+            raise _error("GMAIL_DELIVERY_INVALID", "Invalid draft reference.", 422)
+        clean_thread_id = str(thread_id or "").strip()
+        if clean_thread_id and not _SAFE_DRAFT_ID_RE.fullmatch(clean_thread_id):
+            raise _error("GMAIL_DELIVERY_INVALID", "Invalid thread reference.", 422)
+        if not isinstance(draft_payload, dict) or set(draft_payload) - {
+            "to",
+            "cc",
+            "bcc",
+            "subject",
+            "body",
+            "html_body",
+        }:
+            raise _error("GMAIL_DELIVERY_UNSUPPORTED", "Review an email without attachments.", 422)
+        draft = normalize_draft(draft_payload)
+        if require_access is not None:
+            await require_access()
+        await credentials.ensure_loaded()
+        bound = await credentials.read_login(self._credential)
+        await self.assert_modify_ready(user_id=user_id)
+        await credentials.read_login(self._credential, bound.credential_id)
+        exact = json.loads(draft.canonical_json())
+        digest = envelope_sha256(
+            to=draft.to,
+            cc=draft.cc,
+            bcc=draft.bcc,
+            subject=draft.subject,
+            body=draft.body,
+            thread_id=clean_thread_id,
+        )
+        action = "send_draft" if clean_draft_id else "send_email"
+        issued = await self._proposals().issue(
+            kind=KIND,
+            owner_id=user_id,
+            payload={
+                "action": action,
+                "draft": exact,
+                "draft_id": clean_draft_id,
+                "thread_id": clean_thread_id,
+                "envelope_sha256": digest,
+                "google_sub": bound.account_subject,
+                "credential_id": bound.credential_id,
+            },
+        )
+        if require_access is not None:
+            await require_access()
+        await credentials.read_login(self._credential, bound.credential_id)
+        return {
+            "status": "confirmation_required",
+            "proposal_id": issued["proposal_id"],
+            "action": action,
+            "draft_id": clean_draft_id,
+            "thread_id": clean_thread_id,
+            "envelope_sha256": digest,
+            "preview": exact,
+            "expires_at": datetime.fromtimestamp(issued["expires_at_ms"] / 1000, UTC).isoformat(),
+        }
+
+    async def confirm_prepared_draft_send(
+        self,
+        *,
+        user_id: str,
+        proposal_id: str,
+        expected_envelope_sha256: str | None = None,
+        require_access: RequireAccess | None = None,
+        received_at: float | None = None,
+    ) -> dict[str, Any]:
+        """Verify ownership, pending state, and envelope digest before single-claim send."""
+        if user_id != self._owner:
+            raise _error(
+                "GMAIL_MAILBOX_PROPOSAL_UNAVAILABLE",
+                "That prepared email is no longer available. Prepare it again before sending.",
+            )
+        peeked = await self._proposals().peek(proposal_id=proposal_id, owner_id=user_id, kind=KIND)
+        if not peeked:
+            raise _error(
+                "GMAIL_MAILBOX_PROPOSAL_UNAVAILABLE",
+                "That prepared email is no longer available or was already sent.",
+            )
+        if peeked.get("action") not in {"send_draft", "send_email"}:
+            raise _error(
+                "GMAIL_DELIVERY_INVALID", "That proposal is not a prepared email send.", 422
+            )
+        self._verify_envelope_digest(peeked, expected_envelope_sha256=expected_envelope_sha256)
+        return await self.execute(
+            user_id=user_id,
+            proposal_id=proposal_id,
+            require_access=require_access,
+            received_at=received_at,
+        )
+
+    @staticmethod
+    def _verify_envelope_digest(
+        proposal: dict[str, Any], *, expected_envelope_sha256: str | None = None
+    ) -> None:
+        stored_digest = str(proposal.get("envelope_sha256") or "").strip()
+        draft_data = proposal.get("draft")
+        if not stored_digest or not isinstance(draft_data, dict):
+            raise _error(
+                "GMAIL_ENVELOPE_MISMATCH",
+                "Prepared email contents did not match the sealed envelope. Review the draft again.",
+                409,
+            )
+        recomputed = envelope_sha256(
+            to=draft_data.get("to", ""),
+            cc=draft_data.get("cc", ""),
+            bcc=draft_data.get("bcc", ""),
+            subject=str(draft_data.get("subject") or ""),
+            body=str(draft_data.get("body") or ""),
+            thread_id=str(proposal.get("thread_id") or ""),
+        )
+        if not hmac.compare_digest(stored_digest, recomputed):
+            raise _error(
+                "GMAIL_ENVELOPE_MISMATCH",
+                "Prepared email contents did not match the sealed envelope. Review the draft again.",
+                409,
+            )
+        if expected_envelope_sha256 is not None:
+            clean_expected = str(expected_envelope_sha256).strip()
+            if not clean_expected or not hmac.compare_digest(stored_digest, clean_expected):
+                raise _error(
+                    "GMAIL_ENVELOPE_MISMATCH",
+                    "Prepared email contents changed since review. Review the draft again.",
+                    409,
+                )
 
     async def _reply_envelope(
         self, selection: Any, require_access: RequireAccess
@@ -502,6 +678,11 @@ class PodGmailMailboxActions(GmailMailboxActions):
             )
             await credentials.read_login(self._credential, bound.credential_id)
             if proposal["action"] in EMAIL_ACTIONS:
+                if "envelope_sha256" in proposal and proposal["action"] in {
+                    "send_draft",
+                    "send_email",
+                }:
+                    self._verify_envelope_digest(proposal)
                 if require_access is not None:
                     await require_access()
                 result = await self._deliver(token, proposal, send_by=send_by)
@@ -570,14 +751,27 @@ class PodGmailMailboxActions(GmailMailboxActions):
         send_by: float | None = None,
     ) -> dict[str, Any]:
         draft = normalize_draft(proposal["draft"])
-        raw = base64.urlsafe_b64encode(
-            _message_for(draft, reply_context=reply_context, files=files).as_bytes()
-        ).decode("ascii")
-        save = proposal["action"] == "save_draft"
-        path = "/drafts" if save else "/messages/send"
-        payload = {"message": {"raw": raw}} if save else {"raw": raw}
-        if reply_context is not None:
-            payload["threadId"] = reply_context.thread_id
+        action = str(proposal["action"])
+        save = action == "save_draft"
+        send_draft = action == "send_draft"
+        draft_id = str(proposal.get("draft_id") or "").strip()
+        if send_draft:
+            if not draft_id or not _SAFE_DRAFT_ID_RE.fullmatch(draft_id):
+                raise _error("GMAIL_DELIVERY_REFUSED", "Review the email again.", 422)
+            path = "/drafts/send"
+            payload: dict[str, Any] = {"id": draft_id}
+        else:
+            raw = base64.urlsafe_b64encode(
+                _message_for(draft, reply_context=reply_context, files=files).as_bytes()
+            ).decode("ascii")
+            path = "/drafts" if save else "/messages/send"
+            payload = {"message": {"raw": raw}} if save else {"raw": raw}
+            if reply_context is not None:
+                payload["threadId"] = reply_context.thread_id
+            elif not save:
+                thread_id = str(proposal.get("thread_id") or "").strip()
+                if thread_id and _SAFE_DRAFT_ID_RE.fullmatch(thread_id):
+                    payload["threadId"] = thread_id
         from opentelemetry.instrumentation.utils import suppress_instrumentation  # noqa: PLC0415
 
         with suppress_instrumentation():
@@ -585,7 +779,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
                 transport=self._transport, timeout=20, follow_redirects=False
             ) as client:
                 if send_by is not None and time.monotonic() > send_by:
-                    logger.warning("pod_gmail_mailbox.send_expired action=%s", proposal["action"])
+                    logger.warning("pod_gmail_mailbox.send_expired action=%s", action)
                     raise _SendExpired()
                 response = await client.post(
                     f"{_BASE}{path}", headers={"Authorization": f"Bearer {token}"}, json=payload
@@ -612,11 +806,24 @@ class PodGmailMailboxActions(GmailMailboxActions):
             or (reply_context is not None and body.get("threadId") != reply_context.thread_id)
         ):
             raise _unknown_outcome()
-        return {
-            "status": "saved" if save else "sent",
-            "draft_id" if save else "message_id": identifier,
-            "action": proposal["action"],
+        if save:
+            return {
+                "status": "saved",
+                "draft_id": identifier,
+                "action": action,
+            }
+        sent_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+        result: dict[str, Any] = {
+            "status": "sent",
+            "message_id": identifier,
+            "action": action,
+            "sent_at": sent_at,
+            "to": ", ".join(draft.to),
+            "subject": draft.subject,
         }
+        if send_draft and draft_id:
+            result["draft_id"] = draft_id
+        return result
 
 
 def pod_mailbox_actions() -> Optional[PodGmailMailboxActions]:
@@ -631,4 +838,4 @@ def pod_mailbox_actions() -> Optional[PodGmailMailboxActions]:
     return PodGmailMailboxActions(pod_owner_user_id())
 
 
-__all__ = ["PodGmailMailboxActions", "pod_mailbox_actions"]
+__all__ = ["EMAIL_ACTIONS", "PodGmailMailboxActions", "envelope_sha256", "pod_mailbox_actions"]

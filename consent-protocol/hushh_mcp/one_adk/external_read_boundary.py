@@ -368,7 +368,7 @@ def _reviewed_mcp_tool(tool: Any) -> bool:
     return type(tool) is _GovernedMcpTool and tool.toolset.authorize_call is review_or_resume_call
 
 
-def _reviewable_draft_tool(tool: Any, context: Any) -> bool:
+def _reviewable_draft_tool(tool: Any, context: Any, args: dict[str, Any] | None = None) -> bool:
     # These exact application-owned functions only prepare owner review.
     # They never execute a provider mutation; confirmation retains its own
     # owner/grant-bound proposal and single-claim provider-write boundary.
@@ -417,6 +417,13 @@ def _reviewable_draft_tool(tool: Any, context: Any) -> bool:
         from hushh_mcp.one_adk.agent_tree import open_gmail_email_draft
 
         return tool.func is open_gmail_email_draft
+    if name == "gmail_manage_drafts":
+        from hushh_mcp.agents.email.workspace_tools import gmail_manage_drafts
+
+        if not isinstance(args, dict):
+            return False
+        draft_action = str(args.get("action") or "").strip().lower()
+        return tool.func is gmail_manage_drafts and draft_action in {"create", "update"}
     if name in {"propose_drive_file_share", "propose_drive_file_trash"}:
         from hushh_mcp.one_adk import drive_write_tools
 
@@ -883,7 +890,7 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
             (
                 (
                     (
-                        _reviewable_draft_tool(tool, tool_context)
+                        _reviewable_draft_tool(tool, tool_context, args)
                         or _reviewable_scheduled_mailbox_tool(tool, args, tool_context)
                     )
                     and tool_context.state.get(STATE_PROBE_UNTRUSTED) != tool_context.invocation_id

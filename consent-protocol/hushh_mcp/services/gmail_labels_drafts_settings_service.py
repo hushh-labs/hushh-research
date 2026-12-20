@@ -128,7 +128,17 @@ class GmailLabelsDraftsSettingsService:
         self._transport = transport
 
     async def _token_for_scope(self, *, user_id: str, required_scope: str) -> str:
-        row = await asyncio.to_thread(self._gmail._fetch_connection_row, user_id=user_id)
+        from hushh_mcp.services.pod_gmail_local import PodGmailConnection  # noqa: PLC0415
+
+        if isinstance(self._gmail, PodGmailConnection):
+            from hushh_mcp.services import pod_connector_credentials as pod_creds  # noqa: PLC0415
+
+            await pod_creds.ensure_loaded()
+            if required_scope == _GMAIL_COMPOSE_SCOPE:
+                return await self._gmail.get_compose_access_token(user_id=user_id)
+            row = await pod_creds.read_login(self._gmail._fetch_connection_row, user_id=user_id)
+        else:
+            row = await asyncio.to_thread(self._gmail._fetch_connection_row, user_id=user_id)
         if not row or self._gmail._derive_connection_state(row) != "connected":
             raise _err("GMAIL_NOT_CONNECTED", "Connect Gmail in Connections first.")
         scopes = self._gmail._granted_scopes(row)
@@ -149,8 +159,6 @@ class GmailLabelsDraftsSettingsService:
                     "Allow Gmail settings permission before managing filters, signatures, or vacation responder.",
                 )
             raise _err("GMAIL_REAUTH_REQUIRED", "Reconnect Gmail in Connections to continue.")
-        from hushh_mcp.services.pod_gmail_local import PodGmailConnection  # noqa: PLC0415
-
         if isinstance(self._gmail, PodGmailConnection) and required_scope != _GMAIL_READONLY_SCOPE:
             return await self._gmail.get_modify_access_token(
                 user_id=user_id,
@@ -573,7 +581,7 @@ class GmailLabelsDraftsSettingsService:
             body_text, _ = cap_utf8(message_text(msg.get("payload") or {}), 8000)
         except MessageTextError:
             body_text = str(msg.get("snippet") or "")
-        return {
+        result: dict[str, Any] = {
             "status": "ok",
             "subject": hdrs.get("subject") or "(no subject)",
             "to": hdrs.get("to") or "",
@@ -581,6 +589,10 @@ class GmailLabelsDraftsSettingsService:
             "bcc": hdrs.get("bcc") or "",
             "body": body_text,
         }
+        tid = str(msg.get("threadId") or "").strip()
+        if tid:
+            result["thread_id"] = tid
+        return result
 
     async def create_draft(
         self,
@@ -591,21 +603,36 @@ class GmailLabelsDraftsSettingsService:
         body: str,
         cc: str = "",
         bcc: str = "",
+        thread_id: str = "",
     ) -> dict[str, Any]:
+        clean_thread_id = str(thread_id or "").strip()
+        if clean_thread_id and not _SAFE_ID_RE.fullmatch(clean_thread_id):
+            raise _err("GMAIL_INVALID_ARGUMENT", "Invalid thread reference.", 422)
         raw = _build_raw_rfc822(to=to, subject=subject, body=body, cc=cc, bcc=bcc)
+        message_payload: dict[str, Any] = {"raw": raw}
+        if clean_thread_id:
+            message_payload["threadId"] = clean_thread_id
         created = await self._request(
             user_id=user_id,
             required_scope=_GMAIL_COMPOSE_SCOPE,
             method="POST",
             path="/drafts",
-            json_body={"message": {"raw": raw}},
+            json_body={"message": message_payload},
         )
-        return {
+        result: dict[str, Any] = {
             "status": "draft_saved",
+            "draft_only": True,
+            "sent": False,
             "draft_id": created.get("id"),
             "to": to,
             "subject": subject,
         }
+        resolved_thread_id = (
+            clean_thread_id or str((created.get("message") or {}).get("threadId") or "").strip()
+        )
+        if resolved_thread_id:
+            result["thread_id"] = resolved_thread_id
+        return result
 
     async def update_draft(
         self,
@@ -617,23 +644,38 @@ class GmailLabelsDraftsSettingsService:
         body: str,
         cc: str = "",
         bcc: str = "",
+        thread_id: str = "",
     ) -> dict[str, Any]:
         if not _SAFE_ID_RE.fullmatch(draft_id):
             raise _err("GMAIL_INVALID_ARGUMENT", "Invalid draft reference.", 422)
+        clean_thread_id = str(thread_id or "").strip()
+        if clean_thread_id and not _SAFE_ID_RE.fullmatch(clean_thread_id):
+            raise _err("GMAIL_INVALID_ARGUMENT", "Invalid thread reference.", 422)
         raw = _build_raw_rfc822(to=to, subject=subject, body=body, cc=cc, bcc=bcc)
+        message_payload: dict[str, Any] = {"raw": raw}
+        if clean_thread_id:
+            message_payload["threadId"] = clean_thread_id
         updated = await self._request(
             user_id=user_id,
             required_scope=_GMAIL_COMPOSE_SCOPE,
             method="PUT",
             path=f"/drafts/{draft_id}",
-            json_body={"message": {"raw": raw}},
+            json_body={"message": message_payload},
         )
-        return {
-            "status": "draft_updated",
+        result: dict[str, Any] = {
+            "status": "draft_saved",
+            "draft_only": True,
+            "sent": False,
             "draft_id": updated.get("id"),
             "to": to,
             "subject": subject,
         }
+        resolved_thread_id = (
+            clean_thread_id or str((updated.get("message") or {}).get("threadId") or "").strip()
+        )
+        if resolved_thread_id:
+            result["thread_id"] = resolved_thread_id
+        return result
 
     async def delete_draft(self, *, user_id: str, draft_id: str) -> dict[str, Any]:
         if not _SAFE_ID_RE.fullmatch(draft_id):
