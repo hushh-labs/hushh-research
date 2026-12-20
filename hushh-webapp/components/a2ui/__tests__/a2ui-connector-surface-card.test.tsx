@@ -641,4 +641,42 @@ describe("first connection (UAT-11, UAT-14)", () => {
     expect(screen.queryByText(/Accounts checked/)).toBeNull();
     expect(screen.getByText(/to continue\.$/)).toBeVisible();
   });
+
+  it("renders Stripe Paying metadata and zero-charge copy instead of Seller Payouts", () => {
+    const onTrigger = vi.fn();
+    const { surface, root } = buildConnectorSurface({
+      provider: "stripe_paying",
+      status: "connect_required",
+      title: "Connect Stripe Paying to continue",
+      rows: [],
+      actions: [
+        {
+          label: "Connect payment method",
+          intent: "connector.connect:stripe_paying",
+          variant: "primary",
+        },
+      ],
+    });
+
+    const { container } = render(
+      <A2uiConnectorSurfaceCard
+        node={root}
+        surface={surface}
+        onTriggerAction={onTrigger}
+      />,
+    );
+
+    expect(container.querySelector('img[data-connector-brand="stripe"]')?.getAttribute("src")).toBe(
+      "/icons/connectors/stripe.svg",
+    );
+    expect(
+      screen.getByText(
+        "Connect a payment method to prepare bill and subscription payments. Nothing is charged before you tap confirm.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText("Receive payouts")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect payment method" }));
+    expect(onTrigger).toHaveBeenCalledWith("connector.connect:stripe_paying");
+  });
 });

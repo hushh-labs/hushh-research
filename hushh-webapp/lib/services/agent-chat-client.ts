@@ -1687,6 +1687,41 @@ const SERVER_TOOL_PRESENTATION: Record<
     message: "Preparing a pricing update for your confirmation.",
     activity: "Preparing pricing update",
   },
+  record_savings_entry: {
+    label: "Savings ledger",
+    message: "Recording a savings entry in your private ledger.",
+    activity: "Recording a savings entry",
+  },
+  get_savings_ledger: {
+    label: "Savings ledger",
+    message: "Checking your savings ledger and totals.",
+    activity: "Checking your savings ledger",
+  },
+  upsert_bill_rule: {
+    label: "Recurring bills",
+    message: "Saving your recurring bill rule and threshold.",
+    activity: "Updating a bill rule",
+  },
+  list_bill_rules: {
+    label: "Recurring bills",
+    message: "Checking your saved recurring bill rules.",
+    activity: "Checking your bill rules",
+  },
+  record_order_preference: {
+    label: "Order preferences",
+    message: "Saving your order preference in private memory.",
+    activity: "Saving an order preference",
+  },
+  lookup_order_preferences: {
+    label: "Order preferences",
+    message: "Checking your saved order preferences.",
+    activity: "Checking order preferences",
+  },
+  prepare_bill_payment: {
+    label: "Bill payment",
+    message: "Preparing a bill payment for your approval.",
+    activity: "Preparing a bill payment",
+  },
 };
 
 const WORKSPACE_PROVIDER_NAMES: Record<string, string> = {
