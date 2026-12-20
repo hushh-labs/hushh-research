@@ -8660,6 +8660,7 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
     position: absolute;
     top: calc(100% + 2px);
     left: 0;
+    z-index: 10;
     margin-left: 0;
     width: max-content;
     opacity: 0;
@@ -8667,13 +8668,21 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
     transition: opacity 140ms var(--ease-out, ease-out);
   }
 
+  [data-one-chat-surface] .one-chat-hover-actions-user {
+    left: auto;
+    right: 0;
+  }
+
   [data-one-chat-surface] [data-message-role="assistant"]:hover .one-chat-hover-actions,
+  [data-one-chat-surface] [data-message-role="user"]:hover .one-chat-hover-actions,
+  [data-one-chat-surface] [data-message-role="user"]:focus-within .one-chat-hover-actions,
   [data-one-chat-surface] .one-chat-hover-actions:focus-within {
     opacity: 1;
     pointer-events: auto;
   }
 
-  [data-one-chat-surface] [data-agent-response-actions="inline"][data-hover-twin="true"] {
+  [data-one-chat-surface] [data-agent-response-actions="inline"][data-hover-twin="true"],
+  [data-one-chat-surface] [data-agent-user-actions="inline"][data-hover-twin="true"] {
     display: none;
   }
 
