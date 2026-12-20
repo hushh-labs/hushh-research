@@ -9,8 +9,10 @@ import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import Any
 from zoneinfo import ZoneInfoNotFoundError
 
+from hushh_mcp.services import pod_fold_checkpoint
 from hushh_mcp.services.pod_action_proposals import (
     RECORD_KIND,
     SETTLED_KIND,
@@ -31,8 +33,28 @@ MAX_RECENT_RUNS = 5
 MAX_LOG_RECORDS = 30_000
 MAX_LOG_BYTES = 64 * 1024 * 1024
 MAX_PROPOSAL_BYTES = 4 * 1024 * 1024
+MAX_CHECKPOINT_BYTES = 8 * 1024 * 1024
+HISTORY_KINDS = frozenset({KIND, POD_CONFIG_RECORD_KIND, WAKE_BUDGET_RECORD_KIND})
+PROPOSAL_KINDS = frozenset({RECORD_KIND, SETTLED_KIND})
 LOCKDOWN_PAUSED = "SCHEDULE_LOCKDOWN_PAUSED"
 WAKE_BUDGET_PAUSED = "SCHEDULE_DAILY_WAKE_CAP_EXHAUSTED"
+
+
+def _saved_records(value: Any, cursor: PodLogCursor, kinds: frozenset[str]) -> list[dict]:
+    """Strict: any surprise discards the checkpoint for a full verified fold."""
+    if not isinstance(value, list):
+        raise ValueError("records")
+    previous = 0
+    for record in value:
+        if (
+            not isinstance(record, dict)
+            or record.get("kind") not in kinds
+            or type(record.get("seq")) is not int
+            or not previous < record["seq"] <= cursor.seq
+        ):
+            raise ValueError("record")
+        previous = record["seq"]
+    return value
 
 
 @dataclass
@@ -59,6 +81,15 @@ class ScheduledTaskJournal:
         dev = os.getenv("HUSHH_DEPLOY_ENV", "").strip().lower() == "dev"
         self._proposal_blobs: list[bytes] | None = [] if dev else None
         self._proposal_bytes = 0
+        self._checkpoint = pod_fold_checkpoint.FoldCheckpoint(
+            log,
+            key=pod_fold_checkpoint.SCHEDULES_KEY,
+            owner=access.owner_id,
+            hushh_id=access.pod_id,
+            max_bytes=MAX_CHECKPOINT_BYTES,
+            decode=self._decode_checkpoint,
+        )
+        self._started = False
         self.proposals = PodActionProposalStore(
             log_resolver=lambda: self.log,
             clock=clock,
@@ -132,10 +163,42 @@ class ScheduledTaskJournal:
             return records, int(records[-1]["seq"]) if records else 0
         return [self.log._unseal(blob) for blob in self._proposal_blobs], sequence
 
+    def _decode_checkpoint(
+        self, state: Any, cursor: PodLogCursor
+    ) -> tuple[list[dict], list[dict] | None]:
+        if not isinstance(state, dict) or set(state) != {"records", "proposals"}:
+            raise ValueError("schedules")
+        records = _saved_records(state["records"], cursor, HISTORY_KINDS)
+        if self._proposal_blobs is None:
+            return records, None
+        # A slot saved without proposals cannot answer for them here.
+        return records, _saved_records(state["proposals"], cursor, PROPOSAL_KINDS)
+
+    async def _start_locked(self) -> None:
+        """Adopt the saved projection once; the fold below still verifies every newer record."""
+        cursor, saved = await self._checkpoint.start()
+        if cursor is not None:
+            records, proposals = saved
+            self._sealed_history = self.log._seal({"records": records})
+            if proposals is not None:
+                self._proposal_blobs = [self.log._seal(record) for record in proposals]
+                self._proposal_bytes = sum(map(len, self._proposal_blobs))
+            self._cursor = cursor
+        self._started = True
+
+    def _checkpoint_state(self, history: list[dict]) -> dict[str, Any]:
+        blobs = self._proposal_blobs
+        return {
+            "records": history,
+            "proposals": None if blobs is None else [self.log._unseal(blob) for blob in blobs],
+        }
+
     async def _read_history(self) -> tuple[list[dict], int]:
         # Every read still verifies the live head and any new records. Retain
         # only the sealed projection for this journal, never owner plaintext.
         async with self._replay_lock:
+            if not self._started:
+                await self._start_locked()
             additions: list[dict] = []
             retained_bytes = len(self._sealed_history or b"")
             proposal_bytes = self._proposal_bytes
@@ -145,7 +208,7 @@ class ScheduledTaskJournal:
                 nonlocal retained_bytes, proposal_bytes
                 if record["seq"] > MAX_LOG_RECORDS:
                     raise ScheduleRefused("SCHEDULE_HISTORY_LIMIT")
-                if record["kind"] in {RECORD_KIND, SETTLED_KIND}:
+                if record["kind"] in PROPOSAL_KINDS:
                     payload = record.get("payload")
                     if (
                         self._proposal_blobs is not None
@@ -162,7 +225,7 @@ class ScheduledTaskJournal:
                         if proposal_bytes <= MAX_PROPOSAL_BYTES:
                             proposal_tail.append(blob)
                     return
-                if record["kind"] not in {KIND, POD_CONFIG_RECORD_KIND, WAKE_BUDGET_RECORD_KIND}:
+                if record["kind"] not in HISTORY_KINDS:
                     return
                 retained_bytes += len(json.dumps(record, separators=(",", ":")).encode()) + 1
                 if retained_bytes > MAX_LOG_BYTES:
@@ -189,6 +252,7 @@ class ScheduledTaskJournal:
                 self._proposal_blobs.extend(reversed(proposal_tail))
                 self._proposal_bytes = proposal_bytes
             self._cursor = cursor
+            await self._checkpoint.save_if_due(cursor, lambda: self._checkpoint_state(history))
             return history, cursor.seq if cursor else 0
 
     async def snapshot(
