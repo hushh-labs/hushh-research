@@ -265,6 +265,34 @@ it("delivers a Plaid result only to the admitted Dev/UAT Chat Pod with the origi
   }
 });
 
+it("delivers a receipt result only to the admitted Chat Pod with the original app scope, in every environment", async () => {
+  const fetch = vi.fn(async (_url: string, _init: RequestInit) => new Response(null, { status: 204 }));
+  const ports = { transport: async () => ({}), fetch, isCurrent: () => true } as Parameters<typeof ownerPodRequest>[2];
+  const route = "agent-chat/receipt-context";
+  const endpoint = { hushhId: "ha1_owner", url: "https://owner.a.run.app" };
+  const session = { session: "synthetic", role: "app", scopes: ["pkm.read"] };
+  const request = { method: "POST", body: "{}" };
+  pod.currentPodConnection.mockResolvedValue({ endpoint, session });
+  await expect(ownerPodRequest(route, request, ports)).rejects.toThrow("POD_CHAT_REQUEST_INVALID");
+  await expect(ownerPodRequest(route, request, ports, "ha1_other")).rejects.toThrow("POD_DIRECT_OWNER_MISMATCH");
+  await expect(ownerPodRequest(route, { method: "GET" }, ports, endpoint.hushhId)).rejects.toThrow("POD_CHAT_REQUEST_INVALID");
+  session.role = "device";
+  await expect(ownerPodRequest(route, request, ports, endpoint.hushhId)).rejects.toThrow("POD_CHAT_REQUEST_INVALID");
+  Object.assign(session, { role: "app", scopes: [] });
+  await expect(ownerPodRequest(route, request, ports, endpoint.hushhId)).rejects.toThrow("POD_CHAT_REQUEST_INVALID");
+  expect(fetch).not.toHaveBeenCalled();
+  session.scopes = ["pkm.read"];
+  try {
+    for (const environment of ["development", "uat", "production"]) {
+      vi.stubEnv("NEXT_PUBLIC_APP_ENV", environment);
+      expect((await ownerPodRequest(route, request, ports, endpoint.hushhId)).status).toBe(204);
+    }
+  } finally {
+    vi.unstubAllEnvs();
+  }
+  expect(fetch).toHaveBeenCalledTimes(3);
+});
+
 it("admits typed Calendar/Mail reads only with app pkm.read authority and exact methods", async () => {
   const fetch = vi.fn(async () => Response.json({ items: [] }));
   const ports = { transport: async () => ({}), fetch } as Parameters<typeof ownerPodRequest>[2];
