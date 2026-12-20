@@ -578,6 +578,87 @@ def _submit_notification_send(
         return False
 
 
+def _submit_notification_batch(
+    *,
+    messaging: Any,
+    items: list[tuple[str, Any]],
+    notification_type: str,
+    user_id: str,
+) -> bool:
+    """Deliver one or more FCM messages on the background executor, batching via send_each when supported."""
+    if not items:
+        return False
+    if len(items) == 1 or not callable(getattr(messaging, "send_each", None)):
+        submitted = False
+        for token, message in items:
+            queued = _submit_notification_send(
+                messaging=messaging,
+                message=message,
+                token=token,
+                notification_type=notification_type,
+                user_id=user_id,
+            )
+            submitted = submitted or queued
+        return submitted
+
+    def _deliver_batch() -> None:
+        stale_errors = tuple(
+            err
+            for err in (
+                getattr(messaging, "UnregisteredError", None),
+                getattr(messaging, "SenderIdMismatchError", None),
+            )
+            if isinstance(err, type) and issubclass(err, BaseException)
+        )
+        # FCM send_each accepts up to 500 messages per call.
+        for start in range(0, len(items), 500):
+            chunk = items[start : start + 500]
+            try:
+                batch_response = messaging.send_each([msg for _, msg in chunk])
+                responses = getattr(batch_response, "responses", None) or []
+                for (token, _), resp in zip(chunk, responses, strict=False):
+                    if getattr(resp, "success", True):
+                        continue
+                    exc = getattr(resp, "exception", None)
+                    if stale_errors and isinstance(exc, stale_errors):
+                        try:
+                            remove_stale_push_token(get_db(), user_id, token)
+                        except Exception as cleanup_exc:
+                            logger.warning(
+                                "one.location.notification_token_cleanup_failed type=%s user=%s error=%s",
+                                notification_type,
+                                redact_log_field("user_id", user_id),
+                                cleanup_exc,
+                            )
+                    elif exc is not None:
+                        logger.warning(
+                            "one.location.notification_send_failed type=%s user=%s error=%s",
+                            notification_type,
+                            redact_log_field("user_id", user_id),
+                            exc,
+                        )
+            except Exception as exc:
+                logger.warning(
+                    "one.location.notification_batch_failed type=%s user=%s count=%d error=%s",
+                    notification_type,
+                    redact_log_field("user_id", user_id),
+                    len(chunk),
+                    exc,
+                )
+
+    try:
+        _NOTIFICATION_EXECUTOR.submit(_deliver_batch)
+        return True
+    except Exception as exc:
+        logger.warning(
+            "one.location.notification_submit_failed type=%s user=%s error=%s",
+            notification_type,
+            redact_log_field("user_id", user_id),
+            exc,
+        )
+        return False
+
+
 def _mask_phone(value: Any) -> str | None:
     digits = "".join(ch for ch in str(value or "") if ch.isdigit())
     if not digits:
@@ -2022,7 +2103,7 @@ class OneLocationAgentService:
                     redact_log_field("user_id", user_id),
                 )
                 return False
-            submitted = False
+            batch_items: list[tuple[str, Any]] = []
             seen: set[str] = set()
             for row in rows:
                 token = str(row.get("token") or "").strip()
@@ -2042,15 +2123,13 @@ class OneLocationAgentService:
                     show_alert=show_alert,
                     sms_alarm_version=int(row.get("sms_alarm_version") or 0),
                 )
-                queued = _submit_notification_send(
-                    messaging=messaging,
-                    message=message,
-                    token=token,
-                    notification_type=notification_type,
-                    user_id=user_id,
-                )
-                submitted = submitted or queued
-            return submitted
+                batch_items.append((token, message))
+            return _submit_notification_batch(
+                messaging=messaging,
+                items=batch_items,
+                notification_type=notification_type,
+                user_id=user_id,
+            )
         except Exception as exc:
             logger.warning(
                 "one.location.notification_skipped type=%s user=%s error=%s",

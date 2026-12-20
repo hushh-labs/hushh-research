@@ -23,6 +23,7 @@ import math
 import re
 from typing import Any, Literal
 
+from hushh_mcp.one_adk.finance_ticker_resolver import resolve_ticker_symbol
 from hushh_mcp.operons.finance.fetchers import (
     _fetch_hub_public_quotes,
     fetch_market_company_facts,
@@ -73,12 +74,12 @@ _TICKER_PATTERN = re.compile(r"^[A-Z0-9^][A-Z0-9.\-^=]{0,15}$")
 
 
 def normalize_tickers(raw: Any, *, limit: int = MAX_QUOTE_TICKERS) -> list[str]:
-    """Upper-case, de-duplicated, order-preserving and bounded ticker symbols."""
+    """Upper-case, company/typo-resolved, de-duplicated, order-preserving and bounded ticker symbols."""
     items = [raw] if isinstance(raw, str) else raw if isinstance(raw, list | tuple) else []
     seen: dict[str, None] = {}
     for item in items:
-        symbol = str(item or "").strip().upper()
-        if _TICKER_PATTERN.fullmatch(symbol):
+        symbol = resolve_ticker_symbol(item)
+        if symbol:
             seen.setdefault(symbol, None)
     return list(seen)[:limit]
 

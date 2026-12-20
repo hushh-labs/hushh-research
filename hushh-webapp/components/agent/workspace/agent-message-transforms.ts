@@ -80,6 +80,7 @@ export type AgentMessage = {
   // Live transcript only. Never serialize draft controls or proposals to chat history.
   planningActivity?: { ownerId: string; epoch: number; outcomes: ChatPlanningOutcome[]; goalDraft?: GoalPlanProposal };
   locationChatProposal?: MainLocationProposal;
+  locationChatProposals?: MainLocationProposal[];
   locationChatText?: string;
   locationTextScope?: LocationConversationScope;
   locationReplyFor?: string;
@@ -1691,6 +1692,9 @@ export function storedMessageToAgentMessage(
     role: message.role,
     text: normalizedDisplayText,
     ...(message.metadata?.locationChatProposal ? { locationChatProposal: message.metadata.locationChatProposal } : {}),
+    ...(message.metadata?.locationChatProposals?.length
+      ? { locationChatProposals: message.metadata.locationChatProposals }
+      : {}),
     ...(message.metadata?.locationReplyFor ? { locationReplyFor: message.metadata.locationReplyFor } : {}),
     ...(message.metadata?.locationConversationText ? { locationChatText: displayText } : {}),
     ...(restoredThinkingSummary ? { thinkingSummary: restoredThinkingSummary } : {}),
@@ -1930,6 +1934,9 @@ export function agentMessagesToStoredMessages(
               }
             : {}),
           ...(message.locationChatProposal ? { locationChatProposal: message.locationChatProposal } : {}),
+          ...(message.locationChatProposals?.length
+            ? { locationChatProposals: message.locationChatProposals }
+            : {}),
           ...(message.locationChatText ? { locationConversationText: true } : {}),
           ...(message.locationReplyFor ? { locationReplyFor: message.locationReplyFor } : {}),
           ...(message.kind === "selection" ? { kind: "selection", display: message.text } : {}),
