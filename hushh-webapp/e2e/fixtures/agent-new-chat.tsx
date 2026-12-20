@@ -37,7 +37,10 @@ if (typingProof) {
   if (new URLSearchParams(location.search).has("native")) {
     window.addEventListener("fixture-sign-out", () => publishValidatedAuthSessionPrincipal(null));
     // eslint-disable-next-line no-restricted-syntax -- Synthetic pod transport, confined to the loopback fixture.
-    ApiService.ownerPodRequest = (path, init) => fetch("/fixture-pod/" + path, init);
+    ApiService.ownerPodRequest = (path, init, _wake, admitted) => {
+      admitted?.("fixture-pod");
+      return fetch("/fixture-pod/" + path, init);
+    };
   }
 }
 

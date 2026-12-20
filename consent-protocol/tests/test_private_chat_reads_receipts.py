@@ -12,6 +12,7 @@ from google.adk.models.llm_response import LlmResponse
 from google.genai import types
 
 from hushh_mcp.one_adk.native_receipt_context import NativeReceiptContext, resolve_native_receipt
+from hushh_mcp.one_adk.receipt_client_tools import PRIVATE_RECEIPT_ANSWER
 from tests import test_private_chat_always_starts as private_chat
 from tests.test_native_receipt_context import PRIVATE_LABEL, _call, _offers, _result
 from tests.test_private_chat_always_starts import (  # noqa: F401
@@ -22,6 +23,8 @@ from tests.test_private_chat_always_starts import (  # noqa: F401
 )
 from tests.test_receipt_client_tools import QUERY
 
+ANSWER = f"You paid {PRIVATE_LABEL}."
+
 
 @pytest.fixture
 def ask(chat, pod, monkeypatch):  # noqa: F811
@@ -31,7 +34,7 @@ def ask(chat, pod, monkeypatch):  # noqa: F811
     async def generate(self, llm_request, stream=False):
         self.calls += 1
         prompts.append(str([item.model_dump(exclude_none=True) for item in llm_request.contents]))
-        part = _call("read-1", QUERY) if self.calls == 1 else types.Part(text="Here you go.")
+        part = _call("read-1", QUERY) if self.calls == 1 else types.Part(text=ANSWER)
         yield LlmResponse(content=types.Content(role="model", parts=[part]), turn_complete=True)
 
     monkeypatch.setattr(private_chat._Model, "generate_content_async", generate)
@@ -64,6 +67,7 @@ def ask(chat, pod, monkeypatch):  # noqa: F811
         return chat(thread)
 
     send.prompts = prompts
+    send.history = chat.history
     return send
 
 
@@ -71,12 +75,15 @@ def test_one_answers_from_the_saved_receipts_and_keeps_none_of_them(ask, pod):  
     body = ask("chat-receipts", receiptContext=True)
     assert "event: receipt_context" in body
     assert "event: done" in body and "event: error" not in body
-    assert "Here you go." in body
-    # One saw the receipts for this answer only. The stream to the app never carries them back.
+    # One saw the receipts for this answer only, and the app gets back just the answer.
     assert PRIVATE_LABEL not in ask.prompts[0]
     assert PRIVATE_LABEL in ask.prompts[1]
-    assert PRIVATE_LABEL not in body
-    # A later turn in the same chat starts without them.
+    assert ANSWER in body
+    assert PRIVATE_LABEL not in body.replace(ANSWER, "")
+    # The saved chat and a later turn in it hold neither the receipts nor the answer.
+    saved = ask.history("chat-receipts")
+    assert "search for a phone" in saved and PRIVATE_RECEIPT_ANSWER in saved
+    assert PRIVATE_LABEL not in saved
     assert "event: done" in ask("chat-receipts", receiptContext=True)
     assert PRIVATE_LABEL not in ask.prompts[2]
 
