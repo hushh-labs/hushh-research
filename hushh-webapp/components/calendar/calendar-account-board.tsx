@@ -149,7 +149,7 @@ function InvitationsSummary({ accounts, date, summaries }: { accounts: GoogleCal
   const needs = ready ? entries.reduce((total, entry) => total + entry.needs, 0) : null;
   const overlaps = ready ? entries.reduce((total, entry) => total + entry.overlaps, 0) : null;
   return <CalendarBannerSummary busy={!ready}
-    headline={needs === 0 ? "All invitations handled" : <><CalendarBannerFigure value={needs} /> {needs === 1 ? "invitation needs" : "invitations need"} your reply</>}
+    headline={needs === 0 ? "All caught up" : <><CalendarBannerFigure value={needs} /> {needs === 1 ? "invitation needs" : "invitations need"} your reply</>}
     detail={overlaps === 0 ? "No overlaps with your calendar" : <><CalendarBannerFigure value={overlaps} /> {overlaps === 1 ? "overlaps" : "overlap"} with your calendar</>} />;
 }
 
@@ -165,15 +165,24 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   const [zone, setZone] = useState(() => calendarTimeZone(restored?.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone));
   const now = Math.max(Date.now(), useCoarseClock(60_000));
   const today = calendarDate(now, zone);
+  const prevTodayRef = useRef(today);
   const [date, setDate] = useState(today);
   const [tab, setTab] = useState<"board" | "invitations" | "insights">(restored ? "insights" : "board");
   const [scope, setScope] = useState(restored?.accountId || "all");
   const [invitationDate, setInvitationDate] = useState(today);
-  // What each account's board says about the day on screen, for the Invitations hero.
+  // When local midnight rolls over (or device timezone shifts), advance the active day if the user was viewing yesterday's "today".
+  useEffect(() => {
+    const previousToday = prevTodayRef.current;
+    if (previousToday === today) return;
+    prevTodayRef.current = today;
+    setDate(current => (current === previousToday ? today : current));
+    setInvitationDate(current => (current === previousToday ? today : current));
+  }, [today]);
+  // What each account's board says about the invitations on screen, for the Invitations hero.
   const [invitationSummaries, setInvitationSummaries] = useState<Record<string, InvitationSummary>>({});
   const reportInvitations = useCallback((summary: InvitationSummary) => setInvitationSummaries(previous => {
     const old = previous[summary.accountId];
-    return old && old.date === summary.date && old.needs === summary.needs && old.overlaps === summary.overlaps && old.ready === summary.ready ? previous : { ...previous, [summary.accountId]: summary };
+    return old && old.date === summary.date && old.needs === summary.needs && old.overlaps === summary.overlaps && old.ready === summary.ready && old.total === summary.total && old.failed === summary.failed ? previous : { ...previous, [summary.accountId]: summary };
   }), []);
   const visibleAccounts = (status.accounts || []).filter(account => scope === "all" || scope === account.account_id).slice(0, 3);
   const invitationAccount = scope === "all" ? undefined : scope;
@@ -231,9 +240,9 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   // Schedule has something to show: read Invitations and Insights quietly now, so switching to either is instant.
   useCalendarWarmup({ enabled: Boolean(board) && !loading, userId, accounts: status.accounts || [], scope, zone, today, connectionRevision, getIdToken });
   const [selected, setSelected] = useState<Selection | null>(null);
-  // A tablet or laptop opens the picked meeting beside the day timeline; a phone raises a bottom sheet.
+  // Meeting details open in a centered Dialog on tablet/laptop (>= 768px) and bottom Sheet on phone (< 768px); right-side split view is removed.
   const wide = useCalendarSplit();
-  const inline = wide && tab === "board" && period === "day";
+  const inline = false;
   const people = useMemo(() => calendarEventPeople(calendarPeople, board?.people, userId), [calendarPeople, board?.people, userId]);
   const [booking, setBooking] = useState<BookingOpening | null>(null);
   const bookingRef = useRef(false); bookingRef.current = Boolean(booking);
@@ -500,8 +509,10 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
             </>}
           </> : null;
   const inspectorNode = tab === "board" && selected && selectedEvent && selectedAccount ? <CalendarMeetingInspector key={identity(selected)} event={selectedEvent} account={selectedAccount}
-    accountIds={(status.accounts || []).map(account => account.account_id)} zone={zone} now={now} board={board} sheet={!inline} disabled={busy || actionBusy} resolving={resolving} readDay={readDay}
-    onClose={() => { close(); if (inline) requestAnimationFrame(() => trigger.current?.focus()); }}
+    accountIds={(status.accounts || []).map(account => account.account_id)} zone={zone} now={now} board={board} range={range} people={people}
+    followups={scheduleTasks.followups} taskActions={taskActions} privateOwner={privateOwner} getIdToken={getIdToken} onChat={prompt => onChat(prompt)}
+    sheet={!wide} disabled={busy || actionBusy} resolving={resolving} readDay={readDay}
+    onClose={() => { close(); requestAnimationFrame(() => trigger.current?.focus()); }}
     onReviewMove={(slot, button) => changeMeeting(selectedEvent, "reschedule", button, { slot })}
     onReviewCancel={(reason, button) => changeMeeting(selectedEvent, "cancel", button, { reason })}>
     {detailBody}
@@ -560,6 +571,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
           accountId={account.account_id} accountEmail={account.google_email} zone={zone} now={now} getIdToken={getIdToken}
           accountDot={ACCOUNT_DOTS[accountSlot((status.accounts || []).map(item => item.account_id), account.account_id)]} hideNeedsTitle onSummary={reportInvitations}
           sharedDate={invitationDate}
+          ownerEvents={scheduleEvents}
           busy={busy} connectionRevision={connectionRevision}
           onReconnectAccount={id => id === "default" ? onConnect("manage", true) : onReconnectAccount(id)}
           onConnect={account.account_id === "default" ? onConnect : () => onReconnectAccount(account.account_id)}

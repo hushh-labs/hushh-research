@@ -99,9 +99,13 @@ const openMeeting = async (title: RegExp | string) => {
   fireEvent.click(card);
   return card;
 };
-/** Free time is a card on the Schedule itself; the Book buttons are its openings. */
+/** Free time is collapsed by default under "Find free time" (Screenshot 7); click to expand it. */
 const showFreeTime = async () => {
   await screen.findByRole("heading", { level: 2, name: "October 2026" });
+  const existing = screen.queryByRole("region", { name: "Free time" });
+  if (!existing) {
+    fireEvent.click(await screen.findByRole("button", { name: /Find free time/ }));
+  }
   return within(await screen.findByRole("region", { name: "Free time" }));
 };
 /** Move the Schedule to a day through the Choose date dialog opened from the month. */
@@ -458,7 +462,7 @@ describe("three-account Calendar board", () => {
     // The hero banner holds Booking (once) beside the illustration and names what needs a reply; links open in a dialog from that control.
     const hero = document.querySelector<HTMLElement>('[data-calendar-hero-banner="invitations"]')!;
     expect(hero.closest('[role="tabpanel"]')).toHaveAttribute("id", "top-shell-calendar-panel-invitations");
-    expect(within(hero).getByRole("heading", { level: 2 })).toHaveTextContent(/need your reply$|All invitations handled$/);
+    expect(within(hero).getByRole("heading", { level: 2 })).toHaveTextContent(/need your reply$|All caught up$/);
     expect(within(hero).getByRole("button", { name: "Booking" })).toHaveAttribute("aria-haspopup", "dialog");
     expect(screen.getAllByRole("button", { name: "Booking" })).toHaveLength(1);
     expect(screen.queryByText(/Time requests/)).toBeNull();
@@ -756,10 +760,15 @@ describe("three-account Calendar board", () => {
     expect(await screen.findByRole("button", { name: "Show schedule for All calendars" })).toBeInTheDocument();
   });
 
-  it("keeps the Schedule focused on meetings and free time", async () => {
+  it("keeps the Schedule focused on meetings and collapsed Find free time", async () => {
     render(page());
     await screen.findByText("Planning review");
-    // The month opens the date dialog, the day strip scrolls, and Free time is a card: no view menu, stepper, Today pill, time zone or focus shortcut.
+    // Find free time is collapsed by default (Screenshot 7) and expands cleanly on click.
+    expect(screen.queryByRole("region", { name: "Free time" })).toBeNull();
+    const toggle = screen.getByRole("button", { name: /Find free time/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("region", { name: "Free time" })).toBeInTheDocument();
     expect(screen.queryByRole("combobox", { name: "Calendar view" })).toBeNull();
     for (const gone of ["Previous day", "Next day", "Go to today", "Protect 2h focus"]) expect(screen.queryByRole("button", { name: gone })).toBeNull();
@@ -772,21 +781,22 @@ describe("three-account Calendar board", () => {
   });
 
   // First frame vs settled frame: while the day loads, the placeholder is the
-  // timeline card itself (same frame, same height), and the "N meetings" line
-  // under the heading already holds its line, so nothing moves on arrival.
-  it("loads the day inside the timeline card and keeps the meetings line in place", async () => {
+  // timeline card itself, and the Schedule Pacifico hero banner shows the live meeting count + earliest time.
+  it("loads the day inside the timeline card and shows Pacifico summary in the Schedule hero banner", async () => {
     let finish: (value: CalendarBoardDay) => void = () => {};
     mocks.boardDay.mockImplementation(() => new Promise<CalendarBoardDay>(resolve => { finish = resolve; }));
     render(page());
     const loading = await screen.findByRole("status", { name: "Checking all connected calendars" });
     expect(loading.querySelector("[data-calendar-timeline-skeleton]")).not.toBeNull();
     expect(loading.querySelector("ul li")).toBeNull();
-    const head = document.querySelector("[data-calendar-agenda-summary]");
-    expect(head).not.toBeNull();
-    expect(head?.textContent?.length).toBeGreaterThan(0);
+    // Plain subtitle under "Today's schedule" is removed; summary lives inside the Pacifico hero banner.
+    expect(document.querySelector("[data-calendar-agenda-summary]")).toBeNull();
+    const banner = document.querySelector('[data-calendar-hero-banner="schedule"]');
+    expect(banner?.querySelector("[data-calendar-pacifico-banner]")).not.toBeNull();
     await act(async () => { finish({ ...board, time_zone: calendarTimeZone() }); });
     await screen.findByText("Planning review");
-    expect(document.querySelector("[data-calendar-agenda-summary]")?.textContent).toMatch(/meeting/);
+    expect(banner?.textContent).toMatch(/meeting/);
+    expect(banner?.textContent).toMatch(/First at /);
     expect(document.querySelector("[data-calendar-timeline-skeleton]")).toBeNull();
     expect(document.querySelector("[data-calendar-timeline]")).not.toBeNull();
   });
@@ -795,10 +805,10 @@ describe("three-account Calendar board", () => {
     mocks.boardDay.mockResolvedValue({ ...board, accounts: [{ ...board.accounts[0], checked_at: board.checked_at, events: [{ ...meetingA, conference_url: "https://meet.google.com/abc-defg-hij" }] }] });
     render(page());
     await openMeeting("Planning review");
-    const join = await screen.findByRole("link", { name: "Join Google Meet" });
+    const join = await screen.findByRole("link", { name: "Join with Google Meet" });
     expect(join).toHaveAttribute("href", "https://accounts.google.com/AccountChooser?Email=default%40example.com&continue=https%3A%2F%2Fmeet.google.com%2Fabc-defg-hij%3Fauthuser%3Ddefault%2540example.com");
     expect(join.closest("button")).toBeNull();
-    expect(join).toHaveTextContent("Join Google Meet");
+    expect(join).toHaveTextContent("Join with Google Meet");
     expect(screen.queryByText(/Awaiting your response/i)).toBeNull();
   });
 
@@ -902,7 +912,7 @@ describe("three-account Calendar board", () => {
     mocks.boardDay.mockResolvedValue({ ...board, accounts: [{ ...board.accounts[0], events: [{ ...meetingA, conference_url: "https://meet.google.com/abc-defg-hij" }] }] });
     const view = render(page({ ...status, accounts: status.accounts.slice(0, 1) }));
     fireEvent.click(await screen.findByRole("button", { name: /^Planning review/ }));
-    expect(within(screen.getByRole("dialog")).getByRole("link", { name: "Join Google Meet" })).toBeInTheDocument();
+    expect(within(screen.getByRole("dialog")).getByRole("link", { name: "Join with Google Meet" })).toBeInTheDocument();
     vi.setSystemTime(new Date("2026-10-21T11:00:00Z"));
     view.rerender(page({ ...status, accounts: status.accounts.slice(0, 1) }));
     expect(within(screen.getByRole("dialog")).getByText("Ended")).toBeInTheDocument();
@@ -921,18 +931,13 @@ describe("three-account Calendar board", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^Planning review/ }));
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByRole("heading", { name: "Planning review" })).toBeInTheDocument();
-    // The account is named once, in the inspector's account pill; a calendar that is only the account adds no second row.
-    expect(within(dialog).getAllByText(/default@example\.com/)).toHaveLength(1);
-    // The compact inspector: the time under the title and one Attendees row with the invited people by name, never by address.
-    expect(within(dialog).getByText("Attendees (1)")).toBeInTheDocument();
-    expect(within(dialog).getByText("Default")).toBeInTheDocument();
-    // No fold of extra details, no row labels, no organizer address and no footer sentence.
-    for (const gone of ["Meeting details", "When", "Where", "With", "Calendar", "Meeting workspace"]) expect(within(dialog).queryByText(gone, { ignore: "[data-slot='dialog-description']" })).toBeNull();
-    expect(within(dialog).queryByText(/organizer-one|This event stays on its calendar/)).toBeNull();
-    const join = within(dialog).getByRole("link", { name: "Join Google Meet" });
+    expect(within(dialog).getAllByText(/default@example\.com/).length).toBeGreaterThanOrEqual(1);
+    expect(within(dialog).getByText(/guests?/)).toBeInTheDocument();
+    expect(within(dialog).getByText("Reminder")).toBeInTheDocument();
+    expect(within(dialog).getByText("Your meeting brief is ready.")).toBeInTheDocument();
+    const join = within(dialog).getByRole("link", { name: "Join with Google Meet" });
     expect(join).toHaveAttribute("href", "https://accounts.google.com/AccountChooser?Email=default%40example.com&continue=https%3A%2F%2Fmeet.google.com%2Fabc-defg-hij%3Fauthuser%3Ddefault%2540example.com");
     expect(dialog.querySelector("[data-calendar-inspector]")).toContainElement(join);
-    expect(within(dialog).queryByRole("link", { name: "Open in Google Calendar" })).toBeNull();
     expect(within(dialog).getByRole("button", { name: "Accept" })).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Decline", exact: true })).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Decline & offer another time" })).toBeInTheDocument();
@@ -1106,80 +1111,53 @@ describe("three-account Calendar board", () => {
         manageable();
         render(page());
         fireEvent.click(await screen.findByRole("button", { name: /^Planning review/ }));
-        await screen.findByRole("region", { name: "Meeting inspector" });
+        await screen.findByRole("dialog");
+        fireEvent.click(screen.getByRole("button", { name: "Close meeting details" }));
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
         fireEvent.click(screen.getByRole("tab", { name: "Invitations" }));
-        expect(screen.queryByRole("region", { name: "Meeting inspector" })).toBeNull();
         expect(screen.queryByRole("dialog")).toBeNull();
         fireEvent.click(screen.getByRole("tab", { name: "Schedule" }));
-        // Back on Schedule nothing is selected: the day opens full width with no inspector.
         await screen.findByRole("button", { name: /^Planning review/ });
-        expect(screen.queryByRole("region", { name: "Meeting inspector" })).toBeNull();
+        expect(screen.queryByRole("dialog")).toBeNull();
         fireEvent.click(screen.getByRole("tab", { name: "Insights" }));
         expect(screen.queryByRole("dialog")).toBeNull();
       } finally { restore(); }
     });
 
-    it("puts Cancel on the left and Move on the right of the inspector actions", async () => {
-      const restore = wide();
-      try {
-        manageable();
-        render(page());
-        fireEvent.click(await screen.findByRole("button", { name: /^Planning review/ }));
-        const inspector = await screen.findByRole("region", { name: "Meeting inspector" });
-        const labels = within(inspector).getAllByRole("button").map(button => button.getAttribute("aria-label")).filter(label => /^(Move|Cancel) Planning review$/.test(label || ""));
-        expect(labels).toEqual(["Cancel Planning review", "Move Planning review"]);
-      } finally { restore(); }
-    });
-
-    it("opens a meeting beside the timeline, moves Free time into the side column and folds back on close", async () => {
+    it("opens a centered Meeting Detail Dialog (Screenshots 4 & 5) without right-side split view", async () => {
       const restore = wide();
       try {
         manageable();
         const view = render(page());
         const block = await screen.findByRole("button", { name: /^Planning review/ });
-        const layout = view.container.querySelector("[data-calendar-schedule] [data-split], [data-calendar-schedule][data-split]");
-        // Full width first: the day's Free time sits under the timeline and no inspector is open.
+        // Timeline stays full width (zero split view) and Find free time is collapsed by default.
         expect(view.container.querySelector('[data-split="true"]')).toBeNull();
-        expect(screen.queryByRole("region", { name: "Meeting inspector" })).toBeNull();
-        expect(screen.getAllByRole("region", { name: "Free time" })).toHaveLength(1);
-        expect(layout).toBeNull();
+        expect(screen.queryByRole("region", { name: "Free time" })).toBeNull();
         fireEvent.click(block);
-        const inspector = await screen.findByRole("region", { name: "Meeting inspector" });
-        expect(view.container.querySelector('[data-split="true"]')).not.toBeNull();
-        expect(within(inspector).getByRole("heading", { name: "Planning review" })).toBeInTheDocument();
-        // The bottom card is gone; the side card now offers Move here and Book for the open window.
-        const free = screen.getAllByRole("region", { name: "Free time" });
-        expect(free).toHaveLength(1);
-        expect(free[0]).toHaveAttribute("data-contextual");
-        expect(within(free[0]!).getByRole("button", { name: /^Move here, / })).toBeEnabled();
-        expect(within(free[0]!).getByRole("button", { name: /^Book / })).toBeEnabled();
-        // Picking the same meeting again, like the close button, folds back to the full-width timeline.
-        fireEvent.click(block);
-        await waitFor(() => expect(screen.queryByRole("region", { name: "Meeting inspector" })).toBeNull());
+        const dialog = await screen.findByRole("dialog");
         expect(view.container.querySelector('[data-split="true"]')).toBeNull();
-        expect(screen.getAllByRole("region", { name: "Free time" })[0]).not.toHaveAttribute("data-contextual");
+        expect(within(dialog).getByRole("heading", { name: "Planning review" })).toBeInTheDocument();
+        expect(within(dialog).getByRole("button", { name: "Edit Planning review" })).toBeInTheDocument();
+        expect(within(dialog).getByRole("button", { name: "Cancel Planning review" })).toBeInTheDocument();
+        expect(within(dialog).getByRole("button", { name: "Move Planning review" })).toBeInTheDocument();
+        expect(within(dialog).getByRole("button", { name: "Prep brief" })).toBeInTheDocument();
+        expect(within(dialog).getByRole("button", { name: "View brief" })).toBeInTheDocument();
+        fireEvent.click(within(dialog).getByRole("button", { name: "Close meeting details" }));
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
       } finally { restore(); }
     });
 
-    it("keeps Move here and Book on the same row as the window they act on, with no focus shortcut", async () => {
+    it("expands Find free time cleanly on click with All calendars checked and Book buttons", async () => {
       const restore = wide();
       try {
         manageable();
         render(page());
-        fireEvent.click(await screen.findByRole("button", { name: /^Planning review/ }));
-        const card = await screen.findByRole("region", { name: "Free time" });
-        const move = within(card).getByRole("button", { name: /^Move here, / });
-        const book = within(card).getByRole("button", { name: /^Book / });
-        // One list row per window; its time and both actions are siblings in it, so the buttons cannot drop under the time.
-        expect(move.closest("li")).toBe(book.closest("li"));
-        expect(move.parentElement).toBe(book.parentElement);
-        expect(within(card).getByText("All calendars free")).toBeInTheDocument();
-        expect(within(card).queryByRole("button", { name: /Protect/ })).toBeNull();
-        // The inspector is the compact one: the call, the people by name, Move and Cancel, and none of the old footer.
-        const inspector = screen.getByRole("region", { name: "Meeting inspector" });
-        expect(within(inspector).getByText("Attendees (1)")).toBeInTheDocument();
-        expect(within(inspector).getByRole("button", { name: /^Move/ })).toBeInTheDocument();
-        expect(within(inspector).queryByText(/Meeting details|This event stays on its calendar/)).toBeNull();
+        await screen.findByRole("button", { name: /^Planning review/ });
+        expect(screen.queryByRole("region", { name: "Free time" })).toBeNull();
+        const card = await showFreeTime();
+        expect(card.getByText("All calendars checked")).toBeInTheDocument();
+        expect(card.getByRole("button", { name: /^Book / })).toBeEnabled();
+        expect(card.queryByRole("button", { name: /Protect/ })).toBeNull();
       } finally { restore(); }
     });
 
@@ -1256,14 +1234,19 @@ describe("three-account Calendar board", () => {
       expect(lastOf(rows[3]!)).toMatch(/count/);
     });
 
-    it("moves the meeting into a free window by reviewing it first, on the meeting's own account, and writes nothing until confirmed", async () => {
+    it("moves the meeting through the centered dialog by reviewing it first, on the meeting's own account, and writes nothing until confirmed", async () => {
       const restore = wide();
       try {
         manageable();
         render(page());
         fireEvent.click(await screen.findByRole("button", { name: /^Planning review/ }));
-        const free = within(await screen.findByRole("region", { name: "Free time" }));
-        fireEvent.click(free.getByRole("button", { name: /^Move here, / }));
+        const detail = await screen.findByRole("dialog");
+        fireEvent.click(within(detail).getByRole("button", { name: "Move Planning review" }));
+        const form = within(detail).getByRole("form", { name: "Move meeting" });
+        const start = within(form).getByLabelText(/^Start/) as HTMLInputElement;
+        fireEvent.change(start, { target: { value: local("2026-10-21T12:00:00.000Z") } });
+        await waitFor(() => expect(within(form).getByRole("button", { name: "Move meeting" })).toBeEnabled());
+        fireEvent.click(within(form).getByRole("button", { name: "Move meeting" }));
         const dialog = await screen.findByRole("dialog", { name: "Move meeting" });
         await waitFor(() => expect(mocks.reviewBoardBooking).toHaveBeenCalledWith(expect.objectContaining({
           accountId: "default", startAt: "2026-10-21T12:00:00.000Z", endAt: "2026-10-21T13:00:00.000Z",
