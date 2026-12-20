@@ -7470,6 +7470,11 @@ html.native-android .ambient-chrome-mask--top {
   );
 }
 
+/* The field's backdrop filter makes it a paint layer above the glyph before it. */
+[data-top-bar-extension-content="true"] :is(svg, span):has(+ input) {
+  z-index: 1;
+}
+
 html.native-android [data-app-top-bar] [data-ui-role="agent-tab-bar"] [role="tablist"],
 html.native-android [data-top-bar-extension-content="true"] [role="tablist"],
 html.native-android [data-top-bar-extension-content="true"] [role="radiogroup"],
