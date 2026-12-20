@@ -261,6 +261,20 @@
   gap: 6px;
   min-width: 0;
 }
+.titleBtn {
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  max-width: 100%;
+}
+.titleBtn:hover h3 { text-decoration: underline; text-underline-offset: 2px; }
 .infoCopy h3 {
   --foundation-title3-size: var(--one-type-label-size, 14px);
   --foundation-title3-line: 20px;

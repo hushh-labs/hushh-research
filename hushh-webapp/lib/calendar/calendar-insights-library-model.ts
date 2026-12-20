@@ -54,6 +54,15 @@ function actionsFor(event: InsightEvent, day: string, series: string | null, act
     : action.series === (series ?? occurrenceKey(event)) && action.meetingDate === day);
 }
 
+function attachmentFileKinds(event: InsightEvent): FileKind[] {
+  const kinds = new Set<FileKind>();
+  for (const item of event.attachments ?? []) {
+    if (item.kind === "recording") kinds.add("recording");
+    else if (item.kind === "notes" || item.kind === "transcript") kinds.add("notes");
+  }
+  return [...kinds];
+}
+
 /**
  * Meetings that already happened or were cancelled, newest first, once each. A meeting carried by
  * two connected calendars shows once, with the first copy's account.
@@ -74,9 +83,10 @@ export function buildPastRows(events: readonly InsightEvent[], options: {
     seen.add(identity);
     const series = seriesKey(event);
     const own = actionsFor(event, day, series, options.actions ?? []);
+    const mergedFiles = [...new Set<FileKind>([...(options.files?.get(fileKey(event)) ?? []), ...attachmentFileKinds(event)])];
     rows.push({
       key: insightKey(event), event, day, series,
-      files: [...(options.files?.get(fileKey(event)) ?? [])], actions: own,
+      files: mergedFiles, actions: own,
       openActions: own.filter(action => !action.done).length, cancelled: event.status === "cancelled",
     });
   }
