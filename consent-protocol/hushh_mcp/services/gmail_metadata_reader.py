@@ -17,6 +17,7 @@ import binascii
 import hashlib
 import json
 import re
+import ssl
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from email.utils import getaddresses
@@ -85,6 +86,12 @@ _ERROR_BUDGET = 16 * 1024
 _RETRY_DELAY_SECONDS = 1.0
 _MIN_RETRY_REQUEST_SECONDS = 2.0
 _RETRYABLE_GET_STATUSES = frozenset({429, 500, 502, 503, 504})
+# Below the agent's outgoing proxy, which ends a tunnel after 30 quiet seconds. An
+# HTTP/2 client does not notice that close, so its next read would fail.
+_KEEPALIVE_EXPIRY_SECONDS = 20.0
+# HTTPX maps a TLS failure while connecting but not while reading, so the raw
+# ``SSLError`` has to be named here.
+_BROKEN_CONNECTION_ERRORS = (httpx.NetworkError, httpx.RemoteProtocolError, ssl.SSLError)
 _RATE_LIMIT_REASONS = frozenset({"rateLimitExceeded", "userRateLimitExceeded"})
 _NUDGE_QUERY = "in:inbox category:primary newer_than:30d -in:spam -in:trash"
 # Per-message reads for one listing page run concurrently, bounded so a page
@@ -112,7 +119,7 @@ def _shared_http_client() -> httpx.AsyncClient:
             limits=httpx.Limits(
                 max_connections=64,
                 max_keepalive_connections=32,
-                keepalive_expiry=60.0,
+                keepalive_expiry=_KEEPALIVE_EXPIRY_SECONDS,
             ),
         )
         _SHARED_HTTP_CLIENTS[loop] = client
@@ -1455,51 +1462,59 @@ class GmailMetadataReader:
                 await self.require_current()
             retry_allowed = False
             retry_delay = _RETRY_DELAY_SECONDS * (attempt + 1)
-            async with client.stream(
-                "GET",
-                _BASE + path,
-                params=params,
-                headers={"Authorization": f"Bearer {token}", "Accept-Encoding": "identity"},
-            ) as response:
-                if response.status_code == 401:
-                    # CAS against the exact grant. A stale rejection never disables
-                    # an account connected while this request was in flight.
-                    await asyncio.to_thread(
-                        self._gmail._mark_connection_needs_reauth,
-                        user_id=self._user_id,
-                        message="Reconnect Mail to continue.",
-                        observed=self._observation,
-                    )
-                    raise GmailMetadataError("reconnect_required")
-                if response.status_code == 403:
-                    code = await _forbidden_code(response)
-                    retry_allowed = code == "retryable"
-                elif response.status_code == 404:
-                    raise GmailMetadataError("source_changed")
-                elif response.status_code != 200:
-                    code = "retryable"
-                    retry_allowed = response.status_code in _RETRYABLE_GET_STATUSES
-                else:
-                    if response.headers.get("content-encoding", "identity").lower() != "identity":
-                        raise GmailMetadataError("invalid_response")
-                    content = bytearray()
-                    async for chunk in response.aiter_raw():
-                        self._remaining -= len(chunk)
-                        if self._remaining < 0:
-                            raise GmailMetadataError("response_too_large")
-                        content.extend(chunk)
-                    break
-                # A provider wait longer than this turn's deadline is returned
-                # as retryable rather than silently ignored or slept through.
-                retry_after = response.headers.get("retry-after", "")
-                if retry_after:
-                    retry_delay = (
-                        max(retry_delay, float(retry_after))
-                        if len(retry_after) <= 3
-                        and retry_after.isascii()
-                        and retry_after.isdecimal()
-                        else _DEADLINE
-                    )
+            try:
+                async with client.stream(
+                    "GET",
+                    _BASE + path,
+                    params=params,
+                    headers={"Authorization": f"Bearer {token}", "Accept-Encoding": "identity"},
+                ) as response:
+                    if response.status_code == 401:
+                        # CAS against the exact grant. A stale rejection never disables
+                        # an account connected while this request was in flight.
+                        await asyncio.to_thread(
+                            self._gmail._mark_connection_needs_reauth,
+                            user_id=self._user_id,
+                            message="Reconnect Mail to continue.",
+                            observed=self._observation,
+                        )
+                        raise GmailMetadataError("reconnect_required")
+                    if response.status_code == 403:
+                        code = await _forbidden_code(response)
+                        retry_allowed = code == "retryable"
+                    elif response.status_code == 404:
+                        raise GmailMetadataError("source_changed")
+                    elif response.status_code != 200:
+                        code = "retryable"
+                        retry_allowed = response.status_code in _RETRYABLE_GET_STATUSES
+                    else:
+                        if (
+                            response.headers.get("content-encoding", "identity").lower()
+                            != "identity"
+                        ):
+                            raise GmailMetadataError("invalid_response")
+                        content = bytearray()
+                        async for chunk in response.aiter_raw():
+                            self._remaining -= len(chunk)
+                            if self._remaining < 0:
+                                raise GmailMetadataError("response_too_large")
+                            content.extend(chunk)
+                        break
+                    # A provider wait longer than this turn's deadline is returned
+                    # as retryable rather than silently ignored or slept through.
+                    retry_after = response.headers.get("retry-after", "")
+                    if retry_after:
+                        retry_delay = (
+                            max(retry_delay, float(retry_after))
+                            if len(retry_after) <= 3
+                            and retry_after.isascii()
+                            and retry_after.isdecimal()
+                            else _DEADLINE
+                        )
+            except _BROKEN_CONNECTION_ERRORS:
+                # The connection died, not the request. A GET is safe to repeat, and the
+                # pool opens a new connection for it at once.
+                code, retry_allowed, retry_delay = "retryable", True, 0.0
             deadline_at = self._deadline_at
             can_retry = (
                 attempt + 1 < attempts
