@@ -1433,6 +1433,11 @@ const SERVER_TOOL_PRESENTATION: Record<
     message: "Using your approximate location for this answer.",
     activity: "Checking your location",
   },
+  get_my_location_live_summary: {
+    label: "Location summary",
+    message: "Checking your active location shares and safety status.",
+    activity: "Checking your active location shares",
+  },
   // Rendered as chips under the answer, never as an Activity row; named here so
   // the roster label guard holds and no surface falls back to "Agent step".
   suggest_follow_ups: {
