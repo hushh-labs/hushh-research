@@ -1160,6 +1160,57 @@ async def test_email_review_refuses_reconnect_and_unknown_delivery_never_retries
     assert len(google.calls("POST", f"{h.GMAIL}/messages/send")) == 1
 
 
+async def test_an_email_is_never_sent_after_the_app_stopped_waiting(agent, monkeypatch):
+    """UAT 2026-12-20: five sends reached Gmail 5 to 8 minutes after the app said "not sent"."""
+    from hushh_mcp.services import pod_gmail_mailbox
+
+    async def require_access():
+        return None
+
+    google = agent[2]
+    google.on("POST", f"{h.GMAIL}/messages/send", {"id": "provider-id"})
+
+    async def confirm(wait: float):
+        mailbox = pod_gmail_mailbox.PodGmailMailboxActions(h.OWNER_UID)
+        proposal = await mailbox.propose_email(
+            user_id=h.OWNER_UID,
+            action="send_email",
+            draft_payload={"to": ["a@example.com"], "subject": "Hi", "body": "Text"},
+            require_access=require_access,
+        )
+        pid = proposal["proposal_id"]
+        late = [0.0]
+        real_claim = pod_gmail_mailbox.PodActionProposalStore.claim
+        real_monotonic = pod_gmail_mailbox.time.monotonic
+
+        async def slow_claim(self, **kwargs):
+            late[0] = wait
+            return await real_claim(self, **kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(pod_gmail_mailbox.PodActionProposalStore, "claim", slow_claim)
+            patch.setattr(
+                pod_gmail_mailbox,
+                "time",
+                SimpleNamespace(monotonic=lambda: real_monotonic() + late[0]),
+            )
+            answer = _client().post(f"/api/one/pod/actions/{pid}/confirm", headers=OWNER_SESSION)
+        state = _client().get(f"/api/one/pod/actions/{pid}/status", headers=OWNER_SESSION)
+        return pid, answer, state.json()["state"]
+
+    pid, late, state = await confirm(400)
+    assert late.status_code == 409 and late.json()["detail"]["code"] == "GMAIL_SEND_EXPIRED"
+    assert google.calls("POST", f"{h.GMAIL}/messages/send") == []
+    assert state == "expired", "the app may offer a retry only because nothing went out"
+    again = _client().post(f"/api/one/pod/actions/{pid}/confirm", headers=OWNER_SESSION)
+    assert again.status_code == 409
+    assert google.calls("POST", f"{h.GMAIL}/messages/send") == []
+
+    _pid, on_time, state = await confirm(5)
+    assert on_time.status_code == 200 and state == "sent"
+    assert len(google.calls("POST", f"{h.GMAIL}/messages/send")) == 1
+
+
 def test_send_status_keeps_neighboring_ingress_routes_closed():
     from api.middlewares.pod_ingress import is_app_surface
 

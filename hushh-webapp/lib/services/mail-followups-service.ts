@@ -49,11 +49,21 @@ export class SendRefused extends Error {
 /** A reply whose outcome is not known: it may have gone out. It must be settled before it is sent again. */
 export class SendUnconfirmed extends Error {}
 
+/**
+ * What became of a send whose answer was lost. "open" may still go out, so nothing new is sent.
+ * "waiting" was never started: confirming the same review again is safe, because it runs at most once.
+ */
+export type SendSettlement = { state: "sent"; source: string | null } | { state: "not_sent" | "waiting" | "open" };
+/** A review expires after ten minutes, so an attempt older than this can no longer go out. */
+const SEND_OPEN_MS = 12 * 60_000;
+const SETTLE_PAUSES_MS = [0, 3_000, 6_000, 12_000];
+
 const SEND_REFUSALS: Readonly<Record<string, string>> = {
   GMAIL_MODIFY_PERMISSION_REQUIRED: "Allow One to send from this Gmail account, then try again.",
   GMAIL_MAILBOX_CONNECTION_CHANGED: "This email changed. Open the follow-up again.",
   MAIL_CONNECTION_CHANGED: "This email changed. Open the follow-up again.",
   MAIL_SOURCE_CHANGED: "This email changed. Open the follow-up again.",
+  GMAIL_SEND_EXPIRED: "This took too long, so it was not sent. You can send it again.",
   GMAIL_DELIVERY_INVALID: "Review the recipients and try again.",
   GMAIL_DELIVERY_REFUSED: "Gmail did not accept this reply. Review it and try again.",
   GMAIL_ATTACHMENT_EXPIRED: "An attachment is no longer available. Remove it, attach it again and send. Nothing was sent.",
@@ -72,6 +82,8 @@ const ATTACH_REFUSALS: Readonly<Record<string, string>> = {
 };
 const ATTACH_FAILED = "This file could not be attached. Try again.";
 const ATTACH_OLDER_POD = "Attachments are not available on your private agent yet. Nothing was attached.";
+const sendReceiptSchema = z.enum(["prepared", "sent", "expired", "outcome_unknown"]);
+type SendReceipt = z.infer<typeof sendReceiptSchema>;
 const NOT_SENT = "This reply could not be sent. Nothing was sent. Try again.";
 
 /** The prepared review lists exactly the files that were reviewed: same ids, digests, sizes and names. */
@@ -404,13 +416,45 @@ function mailFollowupsClient() {
       });
     } catch { /* The files expire by themselves. */ }
   }
+  /** Did a reply with these words go out after `since`? Reads the owner's own sent mail; never sends. */
+  function reconcileSend(
+    box: FollowupMailbox,
+    input: { source: string; body: string; since: number; files?: { name: string; size: number }[] },
+    signal: AbortSignal,
+  ) {
+    return read(
+      "reconcile",
+      {
+        ...selection(box),
+        source: input.source,
+        body: input.body,
+        since: input.since,
+        ...(input.files?.length ? { files: input.files } : {}),
+      },
+      z.object({ state: z.enum(["sent", "not_found"]), source: z.string().regex(/^ms1\.[A-Za-z0-9_-]{16,2044}$/).optional() }),
+      signal,
+    );
+  }
+  /** The pod's own record of one confirmed review, or null when it cannot be read now. */
+  async function sendReceipt(proposalId: string, signal: AbortSignal): Promise<SendReceipt | null> {
+    try {
+      const response = await ApiService.ownerPodRequest(`actions/${proposalId}/status`, { method: "GET", signal });
+      const value = response.ok ? await response.json() : null;
+      return value?.proposalId === proposalId ? (sendReceiptSchema.safeParse(value.state).data ?? null) : null;
+    } catch (error) {
+      if (signal.aborted) throw error;
+      return null;
+    }
+  }
   /** One try at sending exactly this reply: prepare, check it is what was reviewed, confirm. */
   async function sendOnce(
     box: FollowupMailbox,
-    input: { source: string; draft: NonNullable<MailFollowup["draft"]> },
+    input: { source: string; draft: NonNullable<MailFollowup["draft"]>; onPrepared?: (proposalId: string) => void; resume?: string },
     signal: AbortSignal,
   ): Promise<{ proposalId: string; source: string | null }> {
     const { draft } = input;
+    // The same reviewed words, prepared earlier and never started: confirm that review, not a second one.
+    if (input.resume) return confirmReview(input.resume);
     const files = draft.attachments ?? [];
     // A message for the person who must act is a new email to the address the owner reviewed. It is
     // never bound to the email it was written about, so it can never reach that email's sender.
@@ -467,6 +511,10 @@ function mailFollowupsClient() {
     if (preview.subject !== draft.subject)
       throw new SendRefused("The subject follows the conversation and cannot be changed here.");
     signal.throwIfAborted();
+    input.onPrepared?.(proposalId);
+    return confirmReview(proposalId);
+  }
+  async function confirmReview(proposalId: string): Promise<{ proposalId: string; source: string | null }> {
     let confirmed: Response;
     try {
       // Not abortable from here: once confirmation is asked for, the answer is waited for.
@@ -476,7 +524,8 @@ function mailFollowupsClient() {
     }
     if (!confirmed.ok) {
       const code = (await confirmed.json().catch(() => null))?.detail?.code;
-      if (confirmed.status >= 500 || code === "GMAIL_MAILBOX_OUTCOME_UNKNOWN")
+      // Already claimed means another copy of this confirmation is, or was, sending it.
+      if (confirmed.status >= 500 || code === "GMAIL_MAILBOX_OUTCOME_UNKNOWN" || code === "GMAIL_MAILBOX_PROPOSAL_UNAVAILABLE")
         throw new SendUnconfirmed("We could not confirm this reply went out. Checking your Sent mail.");
       throw new SendRefused(SEND_REFUSALS[String(code)] ?? NOT_SENT, String(code));
     }
@@ -696,6 +745,10 @@ function mailFollowupsClient() {
         draft: NonNullable<MailFollowup["draft"]>;
         /** Told when the pod had lost the files and they were put back, so the draft carries the new ids. */
         onRestaged?: (files: MailAttachment[]) => void;
+        /** Told the review's id just before it is confirmed, so a lost answer can be settled by it. */
+        onPrepared?: (proposalId: string) => void;
+        /** A review of these same words that was prepared and never started. */
+        resume?: string;
       },
       signal: AbortSignal,
     ): Promise<{ proposalId: string; source: string | null }> => {
@@ -729,24 +782,34 @@ function mailFollowupsClient() {
         return await sendOnce(box, { ...input, draft: { ...input.draft, attachments: restored } }, signal);
       }
     },
-    /** Did a reply with these words go out after `since`? Reads the owner's own sent mail; never sends. */
-    reconcileSend: (
+    reconcileSend,
+    /**
+     * What became of a send whose answer was lost. Never sends. The pod's own receipt decides first:
+     * a slow pod can still be working, so an empty Sent folder on its own never means "not sent"
+     * until the review is too old to run.
+     */
+    settleSend: async (
       box: FollowupMailbox,
-      input: { source: string; body: string; since: number; files?: { name: string; size: number }[] },
+      input: { proposalId?: string; source: string; body: string; since: number; files?: { name: string; size: number }[]; inThread: boolean },
       signal: AbortSignal,
-    ) =>
-      read(
-        "reconcile",
-        {
-          ...selection(box),
-          source: input.source,
-          body: input.body,
-          since: input.since,
-          ...(input.files?.length ? { files: input.files } : {}),
-        },
-        z.object({ state: z.enum(["sent", "not_found"]), source: z.string().regex(/^ms1\.[A-Za-z0-9_-]{16,2044}$/).optional() }),
-        signal,
-      ),
+    ): Promise<SendSettlement> => {
+      const sentCopy = () => (input.inThread ? reconcileSend(box, input, signal).catch(() => null) : Promise.resolve(null));
+      const tooOldToRun = Date.now() - input.since * 1000 > SEND_OPEN_MS;
+      let receipt: SendReceipt | null = null;
+      for (const pause of input.proposalId ? SETTLE_PAUSES_MS : []) {
+        if (pause) await untilAborted(new Promise((resolve) => setTimeout(resolve, pause)), signal);
+        receipt = await sendReceipt(input.proposalId!, signal);
+        if (receipt === "expired") return { state: "not_sent" };
+        if (receipt === "prepared") return { state: "waiting" };
+        if (receipt === "sent") return { state: "sent", source: (await sentCopy())?.source ?? null };
+        if (tooOldToRun) break;
+      }
+      signal.throwIfAborted();
+      const copy = await sentCopy();
+      if (copy?.state === "sent") return { state: "sent", source: copy.source ?? null };
+      // Outside the conversation nothing can prove it: after the owner was told to check, a new tap decides.
+      return tooOldToRun && (copy || !input.inThread) ? { state: "not_sent" } : { state: "open" };
+    },
     /**
      * The follow-up for this email. With `known`, the card's own verified finding, the pod builds it
      * from the email without asking a model; without it (or on a pod that does not know the field) the

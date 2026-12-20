@@ -712,24 +712,32 @@ export function MailFollowupsScreen({
       // Words sent before whose outcome was never learned: settled first, never sent over.
       const words = attemptWords(reviewed.body, reviewed.attachments);
       const files = sentFiles(reviewed.attachments);
-      // A message for the person who must act is not in the original conversation: its outcome is
-      // never reconciled against that conversation's sent mail, and it is never recorded on the card.
+      // A message for the person who must act is not in the original conversation: only the pod's own
+      // receipt can settle it, never that conversation's sent mail, and it is never put on the card.
       const forSomeoneElse = reviewed.delegate === true;
-      const earlier = forSomeoneElse ? undefined : recallAttempt(owner, mailbox.connection, source, words);
+      const settle = (attempt: { since: number; proposalId?: string }, signal: AbortSignal) =>
+        mail.settleSend(mailbox, { ...attempt, source, body: reviewed.body, files, inThread: !forSomeoneElse }, signal)
+          .catch(() => ({ state: "open" as const }));
+      const earlier = recallAttempt(owner, mailbox.connection, source, words);
+      let resume: typeof earlier = null;
       if (earlier) {
-        const found = await mail.reconcileSend(mailbox, { source, body: reviewed.body, since: earlier.since, files }, controller.signal)
-          .catch(() => { throw new SendUnconfirmed(lost); });
-        if (found.state === "sent") outcome = { source: found.source ?? null };
+        const found = await settle(earlier, controller.signal);
+        if (found.state === "open") throw new SendUnconfirmed(lost);
+        if (found.state === "sent") outcome = { source: found.source };
+        if (found.state === "waiting") resume = earlier;
       }
       if (!outcome) {
-        const since = Math.floor(Date.now() / 1000);
-        rememberAttempt(owner, mailbox.connection, source, words, since);
+        const attempt: { since: number; proposalId?: string } = resume ?? { since: Math.floor(Date.now() / 1000) };
+        const remember = () => rememberAttempt(owner, mailbox.connection, source, words, attempt.since, attempt.proposalId);
+        remember();
         try {
           outcome = await mail.sendReply(mailbox, {
             source,
             draft: reviewed,
             // The pod had lost the files and they were put back: the draft carries the new ones.
             onRestaged: (files) => setDraft((current) => (current ? { ...current, attachments: files } : current)),
+            resume: resume?.proposalId,
+            onPrepared: (proposalId) => { attempt.proposalId = proposalId; remember(); },
           }, controller.signal);
         } catch (cause) {
           if (cause instanceof SendRefused) {
@@ -741,13 +749,11 @@ export function MailFollowupsScreen({
             forgetAttempt(owner, mailbox.connection, source, words);
             throw cause;
           }
-          if (forSomeoneElse) throw new SendUnconfirmed(lost);
-          const found = await mail.reconcileSend(mailbox, { source, body: reviewed.body, since, files }, new AbortController().signal)
-            .catch(() => null);
-          if (found?.state === "sent") outcome = { source: found.source ?? null };
-          else if (found?.state === "not_found") {
+          const found = await settle(attempt, new AbortController().signal);
+          if (found.state === "sent") outcome = { source: found.source };
+          else if (found.state === "not_sent") {
             forgetAttempt(owner, mailbox.connection, source, words);
-            throw new SendRefused("It is not in your Sent mail, so it was not sent. You can send it again.");
+            throw new SendRefused("This took too long, so it was not sent. You can send it again.");
           } else throw new SendUnconfirmed(lost);
         }
       }
