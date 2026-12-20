@@ -23,6 +23,7 @@ from hushh_mcp.one_adk import core_files_tools, tasks_feed_tools
 from hushh_mcp.one_adk.core_files_tools import PodCommitLogCoreFilesStore
 from hushh_mcp.one_adk.tasks_feed_tools import PodCommitLogTasksStore
 from hushh_mcp.services import (
+    pod_action_proposals,
     pod_agent_chat_store,
     pod_fold_checkpoint,
     pod_gmail_doorbell,
@@ -786,6 +787,26 @@ async def _slot_history(store: CountingStore, key: str):
         await _save_watch(log, 7)
         await _unrelated(log)
         read, expected = _watch_state, "7"
+    elif key == pod_fold_checkpoint.ACTION_PROPOSALS_KEY:
+        log = _open(store)
+        assert await _claim(store, await _cancel_proposal(store, "first"))
+        await _unrelated(log)
+        await store.delete(key)
+
+        async def read(opened):
+            return await pod_action_proposals.PodActionProposalStore(
+                log_resolver=lambda: opened, clock=lambda: 1_000.0
+            ).calendar_cancellations(owner_id=OWNER, account_id="a1", account_subject="subject-1")
+
+        expected = [
+            {
+                "id": "e1",
+                "calendar_id": "primary",
+                "status": "cancelled",
+                "cancel_reason": "first",
+                "executed": False,
+            }
+        ]
     else:
         log = _open(store)
         await _chat(log).prepare_turn(
@@ -950,6 +971,75 @@ async def test_each_gmail_hint_reads_only_the_newer_records(tmp_path):
     assert store.record_reads <= 4
 
 
+def _proposals(store: CountingStore, now: float = 1_000.0):
+    return pod_action_proposals.PodActionProposalStore(
+        log_resolver=lambda: _open(store), clock=lambda: now
+    )
+
+
+async def _cancel_proposal(store: CountingStore, reason: str) -> str:
+    plan = {
+        "account_id": "a1",
+        "calendar_id": "primary",
+        "event_id": "e1",
+        "connection_binding": ["x", "y", "z", "subject-1"],
+        "cancel_reason": reason,
+    }
+    issued = await _proposals(store).issue(
+        kind="calendar", owner_id=OWNER, payload={"action": "cancel", "plan": plan}
+    )
+    return issued["proposal_id"]
+
+
+async def _claim(store: CountingStore, proposal_id: str, now: float = 1_000.0):
+    return await _proposals(store, now).claim(
+        proposal_id=proposal_id, owner_id=OWNER, kind="calendar"
+    )
+
+
+async def _cancel_reasons(store: CountingStore) -> list[str]:
+    found = await _proposals(store).calendar_cancellations(
+        owner_id=OWNER, account_id="a1", account_subject="subject-1"
+    )
+    return [item["cancel_reason"] for item in found]
+
+
+async def test_a_confirmation_reads_only_the_newer_records_and_still_runs_once(tmp_path):
+    # UAT, 2026-12-20: six confirmations took 401 s (median), close to the 600 s expiry.
+    store = CountingStore(str(tmp_path))
+    first = await _cancel_proposal(store, "first")
+    assert await _claim(store, first)
+    await _unrelated(_open(store))
+    await store.delete(pod_fold_checkpoint.ACTION_PROPOSALS_KEY)
+    store.reset()
+    assert await _cancel_reasons(store) == ["first"]
+    assert store.record_reads > 50  # no checkpoint yet: one full verified read
+
+    second = await _cancel_proposal(store, "second")
+    store.reset()
+    assert await _claim(store, second)
+    assert store.record_reads <= 4
+    # A saved summary never lets a claimed, settled or expired change run again.
+    assert await _claim(store, second) is None
+    assert await _claim(store, first) is None
+    late = await _cancel_proposal(store, "late")
+    assert await _claim(store, late, now=1_000.0 + 601) is None
+
+
+async def test_the_newest_cancellation_still_wins_from_the_checkpoint(tmp_path, monkeypatch):
+    # Ids that sort opposite to their age: sealing sorts object keys, order must survive.
+    ids = iter(["z" * 32, "a" * 32])
+    monkeypatch.setattr(pod_action_proposals.secrets, "token_urlsafe", lambda _n: next(ids))
+    store = CountingStore(str(tmp_path))
+    for reason in ("older", "newer"):
+        assert await _claim(store, await _cancel_proposal(store, reason))
+    await store.delete(pod_fold_checkpoint.ACTION_PROPOSALS_KEY)
+    assert await _cancel_reasons(store) == ["newer"]
+    store.reset()
+    assert await _cancel_reasons(store) == ["newer"]
+    assert store.record_reads == 0
+
+
 SLOTS = [
     pod_fold_checkpoint.TASKS_KEY,
     pod_fold_checkpoint.SPECIALIST_CHAT_KEY,
@@ -958,6 +1048,7 @@ SLOTS = [
     pod_fold_checkpoint.GOALS_KEY,
     pod_fold_checkpoint.MAIL_STATE_KEY,
     pod_fold_checkpoint.GMAIL_WATCH_KEY,
+    pod_fold_checkpoint.ACTION_PROPOSALS_KEY,
 ]
 
 
@@ -1148,6 +1239,7 @@ async def test_unusable_reader_checkpoint_falls_back_to_the_log(tmp_path, monkey
             pod_goals_projection,
             pod_mail_private_state,
             pod_gmail_doorbell,
+            pod_action_proposals,
         ):
             monkeypatch.setattr(module, "_CHECKPOINT_MAX_BYTES", 16)
         monkeypatch.setattr(pod_scheduled_journal, "MAX_CHECKPOINT_BYTES", 16)

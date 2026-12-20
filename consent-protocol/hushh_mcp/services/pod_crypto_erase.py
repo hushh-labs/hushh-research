@@ -341,6 +341,7 @@ async def _close_fences(store: ObjectStore) -> None:
         COMMANDS_OBJECT,
         MCP_OBJECT,
     )
+    from hushh_mcp.services.pod_fold_checkpoint import ACTION_PROPOSALS_KEY as PROPOSALS_PROJECTION
     from hushh_mcp.services.pod_fold_checkpoint import CORE_FILES_KEY as CORE_FILES_PROJECTION
     from hushh_mcp.services.pod_fold_checkpoint import FEEDBACK_KEY as FEEDBACK_PROJECTION
     from hushh_mcp.services.pod_fold_checkpoint import GMAIL_WATCH_KEY as GMAIL_WATCH_PROJECTION
@@ -377,6 +378,7 @@ async def _close_fences(store: ObjectStore) -> None:
         GOALS_PROJECTION,
         MAIL_STATE_PROJECTION,
         GMAIL_WATCH_PROJECTION,
+        PROPOSALS_PROJECTION,
         MEMORY_DOCUMENT_KEY,
     ):
         await _replace(store, key, ERASED_PROJECTION)

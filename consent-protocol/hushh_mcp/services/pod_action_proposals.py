@@ -28,6 +28,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Callable, Iterator, Literal, Optional, TypedDict
 
+from hushh_mcp.services import pod_fold_checkpoint
 from hushh_mcp.services.pod_log_fold import fold_kinds
 
 logger = logging.getLogger(__name__)
@@ -47,6 +48,7 @@ STATUS_EXECUTING = "executing"
 TERMINAL = frozenset({"executed", "failed"})
 DEFAULT_TTL_S = 600
 _ATTEMPTS = 3
+_CHECKPOINT_MAX_BYTES = 8 * 1024 * 1024
 
 
 class EmailSendStatus(TypedDict):
@@ -105,6 +107,30 @@ def _fold_proposals(
     return reduce
 
 
+def _encode_checkpoint(state: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    # A list, because sealing sorts object keys and the newest cancellation wins by order.
+    return list(state.values())
+
+
+def _decode_checkpoint(saved: Any, hushh_id: str) -> dict[str, dict[str, Any]]:
+    if not isinstance(saved, list):
+        raise ValueError("state")
+    state: dict[str, dict[str, Any]] = {}
+    for entry in saved:
+        proposal = entry.get("proposal") if isinstance(entry, dict) else None
+        proposal_id = proposal.get("proposalId") if isinstance(proposal, dict) else None
+        if (
+            not isinstance(proposal_id, str)
+            or not proposal_id
+            or proposal_id in state
+            or proposal.get("hushh_id") != hushh_id
+            or not isinstance(entry.get("status"), str)
+        ):
+            raise ValueError("state")
+        state[proposal_id] = entry
+    return state
+
+
 class ProposalStoreUnavailable(RuntimeError):
     """This agent has no durable log to keep a proposal in."""
 
@@ -160,7 +186,8 @@ class PodActionProposalStore:
             return _fold_proposals(hushh_id)({}, records or []), last_seq
         # Status polls and claims read only records added since the last call
         # instead of decrypting the whole history each time. The returned head
-        # is the global log head, so append(expected_seq=...) still fences.
+        # is the global log head, so append(expected_seq=...) still fences. Every
+        # request opens its own log, so the sealed checkpoint is what makes that true.
         state: dict[str, dict[str, Any]]
         state, head_seq = await fold_kinds(
             log,
@@ -168,6 +195,15 @@ class PodActionProposalStore:
             key=("pod_action_proposals", hushh_id),
             initial={},
             reducer=_fold_proposals(hushh_id),
+            checkpoint=pod_fold_checkpoint.FoldCheckpoint(
+                log,
+                key=pod_fold_checkpoint.ACTION_PROPOSALS_KEY,
+                owner=getattr(log, "_owner_id", "") or "",
+                hushh_id=hushh_id,
+                max_bytes=_CHECKPOINT_MAX_BYTES,
+                decode=lambda saved, _cursor: _decode_checkpoint(saved, hushh_id),
+            ),
+            encode=_encode_checkpoint,
         )
         return state, head_seq
 
