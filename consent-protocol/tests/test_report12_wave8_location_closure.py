@@ -10,6 +10,7 @@ import pytest
 from hushh_mcp.one_adk.location_chat_proposal import propose_location_action
 from hushh_mcp.services.location_public_link_writer import public_link_terms
 from hushh_mcp.services.one_location_agent_service import OneLocationAgentService, _iso
+from hushh_mcp.services.pod_data_door import project_location_summary_state
 
 
 def test_row12_iso_stamps_utc_on_offsetless_timestamp() -> None:
@@ -123,5 +124,13 @@ def test_row26_row27_checkin_history_detects_active_private_checkin(
     assert summary["isCheckedIn"] is True
     assert summary["activeCheckIn"] is not None
     assert summary["activeCheckIn"]["kind"] == "private"
-    assert summary["activeCheckIn"]["place"] == "Office"
-    assert summary["activeCheckIn"]["recipients"] == ["Ankit Sharma"]
+    assert "Office" in summary["activeCheckIn"]["place"]
+    assert "Ankit Sharma" in summary["activeCheckIn"]["place"]
+    assert summary["entries"][0]["recipientLabel"] == "Ankit Sharma"
+    assert summary["entries"][0]["status"] == "active"
+    # Wire-compatibility invariant: project_location_summary_state must be strictly
+    # idempotent (no new unknown keys that cause BAD_PROJECTION on warm pods).
+    projected = project_location_summary_state({"checkinHistory": summary})
+    assert project_location_summary_state(projected) == projected
+    assert projected["checkinHistory"]["isCheckedIn"] is True
+    assert "Ankit Sharma" in projected["checkinHistory"]["activeCheckIn"]["place"]

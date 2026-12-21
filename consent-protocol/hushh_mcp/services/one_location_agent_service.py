@@ -14690,14 +14690,21 @@ class OneLocationAgentService:
                     if item.get("recipientLabel")
                 )
             )
+            base_place = str(latest_private["place"] or "Check-in").strip() or "Check-in"
+            if private_recipients:
+                shown = ", ".join(private_recipients[:5])
+                extra = len(private_recipients) - 5
+                suffix = f" +{extra} more" if extra > 0 else ""
+                place_summary = f"{base_place} (shared with {shown}{suffix})"[:120]
+            else:
+                place_summary = base_place[:120]
             active_check_in = {
                 "active": True,
-                "place": latest_private["place"],
+                "place": place_summary,
                 "checkedInAt": latest_private["checkedInAt"],
                 "expiresAt": latest_private["expiresAt"],
                 "remainingMinutes": latest_private["remainingMinutes"],
                 "kind": "private",
-                "recipients": private_recipients[:25],
             }
         return {
             "days": bounded_days,

@@ -2435,11 +2435,21 @@ async def get_my_location_live_summary(tool_context: ToolContext) -> dict[str, A
         raise AssertionError("_information_read_user_id returned no user_id with blocked=None")
 
     now = datetime.now(timezone.utc)
+    pod_loc: dict[str, Any] | None = None
+    pod_summary: dict[str, Any] | None = None
+    pod_loc_error = False
+    pod_summary_error = False
     try:
         pod_loc = await _pod_location_state(user_id)
+    except Exception:  # noqa: BLE001
+        pod_loc_error = True
+        logger.warning("get_my_location_live_summary pod_location_unavailable")
+    try:
         pod_summary = await _pod_location_summary_state(user_id)
     except Exception:  # noqa: BLE001
-        logger.warning("get_my_location_live_summary pod_feed_unavailable")
+        pod_summary_error = True
+        logger.warning("get_my_location_live_summary pod_summary_unavailable")
+    if pod_loc_error and pod_summary_error:
         return {
             "status": "unavailable",
             "code": "LOCATION_FEED_UNAVAILABLE",
