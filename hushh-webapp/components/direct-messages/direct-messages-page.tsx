@@ -1840,7 +1840,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     router.replace(ROUTES.ONE_MESSAGES, { scroll: false });
   };
 
-  const chooseLane = (nextLane: "people" | "circles") => {
+  const chooseLane = useCallback((nextLane: "people" | "circles") => {
     if (nextLane === lane) return;
     onClearSelection?.();
     if (nextLane === "circles") replaceMessageHistory(null);
@@ -1848,7 +1848,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       ? { lane: "people", token: null }
       : { lane: "circles", circleId: null });
     setLane(nextLane);
-  };
+  }, [lane, onClearSelection, userId]);
 
   useBackLayer(ROUTES.ONE_MESSAGES, lane === "people" && hasRouteSelection && messageSearchOpen ? 2 : 0, () => {
     setMessageSearchOpen(false);
@@ -2514,33 +2514,11 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     `${userId}:${chatDeleteSession.current.epoch}:${chatDeleteRequest.conversation.id}`,
   ));
 
-  if (!user && !authLoading) {
-    return (
-      <AppPageShell width="agent" fitContent nativeTest={nativeTest}>
-        <section className={styles.unauthenticated} data-one-type-scale="16-14-12">
-          <MessageCircle className="h-7 w-7" aria-hidden="true" />
-          <h1>Messages</h1>
-          <p>Sign in to see conversations with your connections.</p>
-          <Button asChild variant="blue-gradient" effect="fill">
-            <Link href="/login">Sign in</Link>
-          </Button>
-        </section>
-      </AppPageShell>
-    );
-  }
-
-  const openNewChat = () => {
-    setNewChatQuery("");
-    setNewChatPage(1);
-    setNewChatPeople([]);
-    setNewChatHasMore(false);
-    setNewChatOpen(true);
-  };
   const hasPeopleCount = isCurrentInbox && successfulInboxOwner.current === userId;
   const peopleBadge = hasPeopleCount ? nextInboxCursor ? `${inboxItems.length}+` : inboxItems.length : "—";
   const peopleCountLabel = !hasPeopleCount ? "People count unavailable" : nextInboxCursor
     ? `People ${inboxItems.length} loaded, more available` : `People ${inboxItems.length}`;
-  const laneSwitcher = (
+  const laneSwitcher = useMemo(() => (
     <div className={styles.inboxLaneSwitcher}>
       <SegmentedTabs
         variant="compact"
@@ -2563,7 +2541,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         ]}
       />
     </div>
-  );
+  ), [lane, chooseLane, peopleCountLabel, peopleBadge, circleCount]);
   const normalizedThemeMode: "light" | "system" | "dark" =
     theme === "light" || theme === "dark" ? theme : "system";
   const nextThemeMode: "light" | "system" | "dark" =
@@ -2572,7 +2550,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       : normalizedThemeMode === "system"
         ? "dark"
         : "light";
-  const themeToggle = (
+  const themeToggle = useMemo(() => (
     <button
       type="button"
       className={styles.refreshButton}
@@ -2587,8 +2565,36 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         <DesktopIcon className="h-5 w-5" aria-hidden="true" />
       )}
     </button>
+  ), [normalizedThemeMode, nextThemeMode, setTheme]);
+  const profileDisplayName = user?.displayName;
+  const hasSignedInUser = Boolean(user);
+  const profileAction = useMemo(
+    () => hasSignedInUser ? <OpenProfileAction avatarUrl={profileAvatarUrl} displayName={profileDisplayName} /> : null,
+    [hasSignedInUser, profileAvatarUrl, profileDisplayName],
   );
-  const profileAction = user ? <OpenProfileAction avatarUrl={profileAvatarUrl} displayName={user.displayName} /> : null;
+
+  if (!user && !authLoading) {
+    return (
+      <AppPageShell width="agent" fitContent nativeTest={nativeTest}>
+        <section className={styles.unauthenticated} data-one-type-scale="16-14-12">
+          <MessageCircle className="h-7 w-7" aria-hidden="true" />
+          <h1>Messages</h1>
+          <p>Sign in to see conversations with your connections.</p>
+          <Button asChild variant="blue-gradient" effect="fill">
+            <Link href="/login">Sign in</Link>
+          </Button>
+        </section>
+      </AppPageShell>
+    );
+  }
+
+  const openNewChat = () => {
+    setNewChatQuery("");
+    setNewChatPage(1);
+    setNewChatPeople([]);
+    setNewChatHasMore(false);
+    setNewChatOpen(true);
+  };
 
   return (
     <AppPageShell width="expanded" fitContent={false} nativeTest={nativeTest} className={styles.shell}>
