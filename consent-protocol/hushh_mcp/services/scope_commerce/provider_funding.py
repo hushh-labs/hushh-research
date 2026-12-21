@@ -17,7 +17,7 @@ from .stripe_adapter import CommerceProviderError
 
 
 class FundingCheckout(ProviderContext):
-    async def _customer(self, user_id: str) -> str:
+    async def _existing_customer_id(self, user_id: str) -> str | None:
         async def read(connection: Any) -> dict[str, Any] | None:
             row = await connection.fetchrow(
                 "SELECT * FROM scope_commerce_stripe_customers WHERE user_id=$1", user_id
@@ -25,10 +25,16 @@ class FundingCheckout(ProviderContext):
             return dict(row) if row is not None else None
 
         saved = await self.store._transaction(read)
-        if saved is not None:
-            if saved["livemode"] is not self.config.livemode:
-                raise CommerceProviderError("provider_account_mismatch")
-            return saved["customer_id"]
+        if saved is None:
+            return None
+        if saved["livemode"] is not self.config.livemode:
+            raise CommerceProviderError("provider_account_mismatch")
+        return str(saved["customer_id"])
+
+    async def _customer(self, user_id: str) -> str:
+        existing = await self._existing_customer_id(user_id)
+        if existing is not None:
+            return existing
         operation_id = _derived_id(user_id, "customer")
         metadata = self._metadata(operation_id, user_id)
         response = await self._run_operation(
@@ -225,6 +231,117 @@ class FundingCheckout(ProviderContext):
             "checkoutUrl": session["url"],
             "returnUrl": return_path,
             "status": "checkout_open",
+        }
+
+    async def list_payment_methods(self, *, user_id: str) -> dict[str, Any]:
+        """Return non-secret saved Stripe paying method summaries for the owner."""
+        customer_id = await self._existing_customer_id(user_id)
+        if not customer_id:
+            return {
+                "connected": False,
+                "brand": None,
+                "last4": None,
+                "exp_month": None,
+                "exp_year": None,
+                "payment_method_id": None,
+                "payment_methods": [],
+            }
+        raw_methods = await self.adapter.list_payment_methods(customer_id)
+        methods: list[dict[str, Any]] = []
+        for item in raw_methods:
+            pm_id = str(item.get("payment_method_id") or "").strip()
+            if not pm_id:
+                continue
+            methods.append(
+                {
+                    "connected": True,
+                    "brand": item.get("brand"),
+                    "last4": item.get("last4"),
+                    "exp_month": item.get("exp_month"),
+                    "exp_year": item.get("exp_year"),
+                    "payment_method_id": pm_id,
+                }
+            )
+        if not methods:
+            return {
+                "connected": False,
+                "brand": None,
+                "last4": None,
+                "exp_month": None,
+                "exp_year": None,
+                "payment_method_id": None,
+                "payment_methods": [],
+            }
+        primary = methods[0]
+        return {
+            "connected": True,
+            "brand": primary["brand"],
+            "last4": primary["last4"],
+            "exp_month": primary["exp_month"],
+            "exp_year": primary["exp_year"],
+            "payment_method_id": primary["payment_method_id"],
+            "payment_methods": methods,
+        }
+
+    async def payment_method_setup_checkout(
+        self,
+        *,
+        payer_user_id: str,
+        operation_id: str,
+        return_surface: str = "one",
+    ) -> dict[str, Any]:
+        """Create a Stripe Checkout Setup session (mode='setup', zero charge) for paying setup."""
+        operation_id = _operation_id(operation_id)
+        try:
+            return_origin, return_route = resolve_return_surface(self.config, return_surface)
+        except ValueError:
+            raise CommerceProviderError("provider_configuration_invalid") from None
+        self._admit_actor(payer_user_id)
+        await self._admit()
+        customer = await self._customer(payer_user_id)
+        metadata = self._metadata(operation_id, payer_user_id)
+        metadata["payment_kind"] = "payment_method_setup"
+        return_path = (
+            return_origin
+            + return_route
+            + "?"
+            + urlencode({"paymentMethodSetup": "1", "setupAttemptId": operation_id})
+        )
+        request = {
+            "mode": "setup",
+            "currency": "usd",
+            "customer": customer,
+            "client_reference_id": operation_id,
+            "metadata": metadata,
+            "payment_method_types": ["card", "link"],
+            "success_url": return_path,
+            "cancel_url": return_path,
+        }
+
+        def validate(session: dict[str, Any]) -> None:
+            self._validate_object(session, object_type="checkout.session", metadata=metadata)
+            if (
+                session.get("mode") != "setup"
+                or session.get("customer") != customer
+                or session.get("client_reference_id") != operation_id
+                or session.get("livemode") is not self.config.livemode
+                or not _hosted_url(session.get("url"), {"checkout.stripe.com"})
+            ):
+                raise CommerceProviderError("provider_response_mismatch")
+
+        session = await self._run_operation(
+            user_id=payer_user_id,
+            operation_id=operation_id,
+            kind="payment_method_setup",
+            request=request,
+            validate=validate,
+        )
+        return {
+            "setupId": operation_id,
+            "checkoutUrl": session["url"],
+            "returnUrl": return_path,
+            "status": "setup_open",
+            "charged": False,
         }
 
 

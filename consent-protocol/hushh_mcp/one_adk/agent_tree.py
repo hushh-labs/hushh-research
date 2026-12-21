@@ -617,6 +617,9 @@ _SAFE_READ_ONLY_HEAL_TOOLS = frozenset(
         "inspect_private_connectors",
         "get_my_location",
         "google_search",
+        "get_savings_ledger",
+        "list_bill_rules",
+        "lookup_order_preferences",
     }
 )
 
@@ -2190,8 +2193,9 @@ async def ask_documents_agent(request: str, tool_context: ToolContext) -> dict[s
 
 
 async def ask_memory_agent(request: str, tool_context: ToolContext) -> dict[str, Any]:
-    """Ask Memory about owner-bound prices, earnings, costs, refunds and bounded history.
-    Never fund, buy, withdraw, refund, prepare encrypted information or activate access.
+    """Ask the Data Marketplace specialist strictly about published data slices, marketplace pricing, seller earnings, buyer access requests, and marketplace refunds.
+    NEVER call this tool for personal savings, bills, receipts, subscriptions, or restaurant/grocery/occasion order memory: use get_savings_ledger, record_savings_entry, list_bill_rules, upsert_bill_rule, lookup_order_preferences, record_order_preference, prepare_bill_payment, or saved receipt tools instead.
+    Never fund, buy, withdraw, refund, prepare encrypted information, or activate access.
     Saved facts use existing consented turn information; this is not a second PKM lane.
     """
     return await _specialist_turn("agent_personal_information", request, tool_context)
@@ -2847,6 +2851,7 @@ def _one_roster_tools(
     from hushh_mcp.one_adk.earnings_tools import EarningsToolset
     from hushh_mcp.one_adk.finance_domain_toolset import FinanceDomainToolset
     from hushh_mcp.one_adk.messages_circle_tools import MessagesAndCircleToolset
+    from hushh_mcp.one_adk.pod_personal_ledger import PersonalLedgerToolset
     from hushh_mcp.one_adk.preferences_tools import PreferencesToolset
     from hushh_mcp.one_adk.skill_toolset import (
         OneSkillToolset,
@@ -2858,6 +2863,7 @@ def _one_roster_tools(
             # Core tool: brings a tool family into the declared list (tool_scoping.py).
             load_tools,
             CoreFilesToolset(),
+            PersonalLedgerToolset(),
             PreferencesToolset(),
             MessagesAndCircleToolset(),
             # ADK keeps the last callable while declaration pruning keeps the first.

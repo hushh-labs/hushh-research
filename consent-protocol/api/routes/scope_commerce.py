@@ -6,7 +6,7 @@ import hashlib
 import json
 import logging
 from typing import Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from asyncpg import UndefinedTableError
 from fastapi import APIRouter, Header, HTTPException, Request, Response
@@ -69,6 +69,11 @@ class PurchaseBody(OperationBody):
 
 class FundingBody(OperationBody):
     amount_cents: int = Field(strict=True, ge=50, le=100_000)
+    return_surface: Literal["one", "website"] = "one"
+
+
+class PaymentMethodSetupBody(StrictBody):
+    idempotency_key: UUID | None = None
     return_surface: Literal["one", "website"] = "one"
 
 
@@ -358,6 +363,60 @@ async def checkout(body: FundingBody, response: Response, user_id: Payer):
             "url": result["checkout_url"],
             "funding_id": result["funding_id"],
             "return_url": result["return_url"],
+        }
+    except Exception as error:
+        raise _error(error) from None
+
+
+@router.get("/payment-methods")
+async def list_payment_methods(response: Response, user_id: Payer):
+    response.headers.update(NO_STORE)
+    if not _enabled():
+        return {
+            "enabled": False,
+            "connected": False,
+            "brand": None,
+            "last4": None,
+            "exp_month": None,
+            "exp_year": None,
+            "payment_method_id": None,
+            "payment_methods": [],
+        }
+    try:
+        summary = _snake(await _provider().list_payment_methods(user_id=user_id))
+        return {"enabled": True, **summary}
+    except UndefinedTableError:
+        return {
+            "enabled": False,
+            "connected": False,
+            "brand": None,
+            "last4": None,
+            "exp_month": None,
+            "exp_year": None,
+            "payment_method_id": None,
+            "payment_methods": [],
+        }
+    except Exception as error:
+        raise _error(error) from None
+
+
+@router.post("/payment-methods/setup")
+async def setup_payment_method(body: PaymentMethodSetupBody, response: Response, user_id: Payer):
+    response.headers.update(NO_STORE)
+    try:
+        result = _snake(
+            await _provider().payment_method_setup_checkout(
+                payer_user_id=user_id,
+                operation_id=str(body.idempotency_key or uuid4()),
+                **({"return_surface": "website"} if body.return_surface == "website" else {}),
+            )
+        )
+        return {
+            "url": result["checkout_url"],
+            "setup_id": result["setup_id"],
+            "return_url": result["return_url"],
+            "mode": "setup",
+            "charged": False,
         }
     except Exception as error:
         raise _error(error) from None
