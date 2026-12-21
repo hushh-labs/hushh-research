@@ -12704,7 +12704,7 @@ html[data-workspace-fullscreen="true"] [data-slot="sheet-content"]:has([data-wor
    size through a reply. 232px is the compact row's portrait, buttons and gutters.
    Puppy One shows no status line and keeps its own width. */
 .agent-chat-header [data-agent-chat-identity-pill]:has(> p) {
-  min-width: min(100vw - 232px, 7.75rem);
+  min-width: min(100vw - 232px, 8.75rem);
   text-align: center;
 }
 /* One pill for both headers: the centered web portrait and the native compact

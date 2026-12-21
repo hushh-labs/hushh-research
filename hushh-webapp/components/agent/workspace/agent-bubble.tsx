@@ -1461,9 +1461,12 @@ export function ChatAgentSubtitle({ text, working, brand, icon, id }: { text: st
   }, [display, text, working, brand, icon]);
   if (!display.text) return null;
   return <p id={id} aria-live="polite" data-testid="agent-chat-header-status" className="flex max-w-[260px] items-center gap-1.5 truncate text-xs text-muted-foreground sm:max-w-[340px]">
-    <span className={`flex min-w-0 items-center gap-1.5 transition-opacity duration-100 motion-reduce:transition-none ${visible ? "opacity-100" : "opacity-0"}`}>
-      {display.brand || display.icon ? <AgentActivityMark brand={display.brand} icon={display.icon} /> : display.working ? <Loader2 aria-hidden="true" className="size-3 shrink-0 animate-spin motion-reduce:animate-none" /> : null}
-      <span className="truncate">{display.text}</span>
+    {/* Equal side columns keep the words centered under the name whether or not a mark leads them. */}
+    <span className={`grid min-w-0 grid-cols-[1fr_minmax(0,auto)_1fr] items-center transition-opacity duration-100 motion-reduce:transition-none ${visible ? "opacity-100" : "opacity-0"}`}>
+      {display.brand || display.icon || display.working ? <span className="me-1.5 justify-self-end">
+        {display.brand || display.icon ? <AgentActivityMark brand={display.brand} icon={display.icon} /> : <Loader2 aria-hidden="true" className="size-3 shrink-0 animate-spin motion-reduce:animate-none" />}
+      </span> : null}
+      <span className="col-start-2 truncate">{display.text}</span>
     </span>
   </p>;
 }
