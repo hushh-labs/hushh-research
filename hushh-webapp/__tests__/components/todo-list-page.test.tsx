@@ -1457,4 +1457,50 @@ describe("TodoListPage row actions", () => {
       vi.unstubAllEnvs();
     }
   });
+
+  it("validates past due dates live in Add item before submit and clears once valid", async () => {
+    mocks.events = [];
+    const create = vi.spyOn(todoService, "createTodo");
+    render(<TodoListPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add item" }));
+    const dialog = screen.getByRole("dialog", { name: "Add item" });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Title", exact: true }), {
+      target: { value: "Past deadline task" },
+    });
+    const dateInput = within(dialog).getByLabelText("Due date");
+    const timeInput = within(dialog).getByLabelText("Due time");
+    const saveButton = within(dialog).getByRole("button", { name: "Save", exact: true });
+    expect(saveButton).toBeEnabled();
+
+    fireEvent.change(dateInput, { target: { value: "2020-01-01" } });
+    fireEvent.change(timeInput, { target: { value: "09:00" } });
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(
+      "That time has already passed. Pick a future time.",
+    );
+    expect(dateInput).toHaveAttribute("aria-invalid", "true");
+    expect(timeInput).toHaveAttribute("aria-invalid", "true");
+    expect(saveButton).toBeDisabled();
+    expect(create).not.toHaveBeenCalled();
+
+    fireEvent.change(dateInput, { target: { value: "2099-01-01" } });
+    expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
+    expect(dateInput).toHaveAttribute("aria-invalid", "false");
+    expect(saveButton).toBeEnabled();
+  });
+
+  it("does not render a duplicate Done heading when expanding completed tasks", async () => {
+    mocks.events = [];
+    const done = {
+      ...buildTodo({ id: "done-dedupe", title: "Finished task", type: "manual" }),
+      status: "done" as const,
+      completedAt: "2026-12-20T10:00:00.000Z",
+    };
+    vi.mocked(TodoListPkmService.load).mockResolvedValue({ tasks: [done] });
+
+    render(<TodoListPage />);
+    const toggle = await screen.findByRole("button", { name: /^Done\s*1$/ });
+    fireEvent.click(toggle);
+    expect(await screen.findByText("Finished task")).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Done" })).not.toBeInTheDocument();
+  });
 });
