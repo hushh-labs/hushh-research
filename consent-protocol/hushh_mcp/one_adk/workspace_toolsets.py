@@ -20,6 +20,7 @@ agent can still inspect status and open an inline connection card in Chat.
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Iterable, Sequence
 from typing import Any, Literal
 
@@ -160,9 +161,15 @@ async def settle_pod_workspace_providers(callback_context: Any) -> None:
         if (domain != "calendar" or one_calendar_enabled())
         and (domain != "gmail" or one_mail_enabled())
     ]
-    connected = await asyncio.gather(
-        *(_pod_provider_connected(domain, state) for domain in enabled)
-    )
+    from hushh_mcp.one_adk.agui_turn_timing import record_workspace_settle
+
+    started_at = time.perf_counter()
+    try:
+        connected = await asyncio.gather(
+            *(_pod_provider_connected(domain, state) for domain in enabled)
+        )
+    finally:
+        record_workspace_settle((time.perf_counter() - started_at) * 1000)
     state[STATE_CONNECTED_WORKSPACE_PROVIDERS] = [
         domain for domain, is_connected in zip(enabled, connected, strict=True) if is_connected
     ]
