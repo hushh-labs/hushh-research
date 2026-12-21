@@ -1,9 +1,11 @@
 "use client";
 
+import { useRef } from "react";
 import type { BriefStage, MailBrief } from "@/lib/mail/mail-brief-client";
 import { briefStageLine, mailBriefFailureCopy } from "@/lib/mail/mail-overview-copy";
 import type { BriefPart } from "@/lib/mail/use-mail-brief";
 import type { MailboxPortrait } from "@/lib/mail/mail-avatar-identity";
+import { MailHero } from "./mail-hero";
 import { AttentionCard, scanLine, type DraftRequest } from "./mail-brief";
 import type { WhyTarget } from "./mail-brief-why";
 import styles from "./mail-brief.module.css";
@@ -44,12 +46,14 @@ export function MailFollowups({
   onReconnect: () => void;
   onUnlock: () => void;
 }) {
+  const section = useRef<HTMLElement>(null);
   const items = brief.data?.attention ?? [];
   const failure = brief.error ? mailBriefFailureCopy(brief.error, { kept: Boolean(brief.data) }) : null;
   const loading = brief.status === "loading" && !brief.data;
   return (
     <div className={styles.brief} data-testid="mail-followups">
-      <section className={styles.section} aria-labelledby="followups-title">
+      <MailHero variant="followups"><h2>Suggested follow-ups</h2><button type="button" onClick={()=>section.current?.scrollIntoView({block:"start"})}>Review suggestions {brief.data ? `(${items.length})` : ""}</button></MailHero>
+      <section ref={section} className={styles.section} aria-labelledby="followups-title">
         <div className={styles.head}>
           <h2 id="followups-title" className={styles.h2}>
             Follow-ups

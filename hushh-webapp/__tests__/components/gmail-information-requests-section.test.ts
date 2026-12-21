@@ -311,6 +311,7 @@ describe("personal Gmail information-request scope boundary", () => {
     render(
       createElement(GmailInformationRequestsSection, {
         userId: "owner",
+        mailboxGrantRevision: "current-grant",
         vaultKey: "vault-key",
         vaultOwnerToken: "vault-owner-token",
         isConnected: true,
@@ -335,6 +336,9 @@ describe("personal Gmail information-request scope boundary", () => {
     await waitFor(() =>
       expect(screen.queryByText("Start monitoring?")).not.toBeInTheDocument(),
     );
+    expect(gmailServiceMocks.setPreference).toHaveBeenCalledWith(expect.objectContaining({
+      enabled: true, mailboxGrantRevision: "current-grant",
+    }));
     // The scan is still in flight here (resolveScan not called yet) -- its
     // progress panel, not a frozen dialog, is what the person now sees.
     expect(await screen.findByText("Scanning emails: 1")).toBeVisible();
@@ -825,7 +829,7 @@ describe("personal Gmail information-request scope boundary", () => {
     expect(screen.queryByText("Review request")).toBeNull();
   });
 
-  it("moves a KYC request into One without putting private values in the handoff", async () => {
+  it("requires a local field selection before drafting and never hands the request to chat", async () => {
     gmailServiceMocks.getPreference.mockResolvedValue({
       user_id: "owner",
       monitoring_enabled: true,
@@ -865,25 +869,26 @@ describe("personal Gmail information-request scope boundary", () => {
       }),
     );
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Draft with One" }),
-    );
+    fireEvent.click(await screen.findByRole("button", { name: "Review" }));
+    const prepare = await screen.findByRole("button", { name: "Prepare private draft" });
+    expect(prepare).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Draft with One" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Available: Education" }));
+    expect(prepare).toBeEnabled();
+    expect(handoffMocks.createHandoff).not.toHaveBeenCalled();
+    expect(handoffMocks.navigateToAgentChat).not.toHaveBeenCalled();
+  });
 
-    expect(handoffMocks.createHandoff).toHaveBeenCalledWith(
-      expect.objectContaining({
-        reason: "user_requested",
-        gmailInformationRequest: expect.objectContaining({
-          workflow_id: "request-1",
-          requested_field_labels: ["Education"],
-        }),
-      }),
-    );
-    const handoff = handoffMocks.createHandoff.mock.calls[0]?.[0] as Record<
-      string,
-      unknown
-    >;
-    expect(handoff.transcript).toBeUndefined();
-    expect(JSON.stringify(handoff)).not.toContain("private-value");
-    expect(handoffMocks.navigateToAgentChat).toHaveBeenCalledOnce();
+  it("does not reuse a warm queue after a new grant for the same mailbox", async () => {
+    const props = {
+      userId: "owner", accountKey: "same-sub", vaultKey: "test-key",
+      vaultOwnerToken: "test-owner", isConnected: true,
+      idTokenProvider: () => Promise.resolve("firebase-token"), onRequestVaultUnlock: vi.fn(),
+    };
+    const view = render(createElement(GmailInformationRequestsSection, { ...props, mailboxGrantRevision: "first" }));
+    await screen.findByRole("button", { name: "Start monitoring" });
+    view.rerender(createElement(GmailInformationRequestsSection, { ...props, mailboxGrantRevision: "next" }));
+    await waitFor(() => expect(gmailServiceMocks.getPreference).toHaveBeenCalledTimes(2));
+    expect(gmailServiceMocks.scanStream).not.toHaveBeenCalled();
   });
 });

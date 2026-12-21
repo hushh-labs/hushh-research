@@ -434,6 +434,18 @@ async def _forbidden_code(response: httpx.Response) -> str:
     return "permission_denied"
 
 
+def _share_body_budget(items: list[dict[str, Any]], budget: int) -> bool:
+    """Share remaining bytes equally after satisfying shorter messages first."""
+    shortened = False
+    for index, item in enumerate(sorted(items, key=lambda row: len(row["body"].encode()))):
+        allowance = budget // (len(items) - index)
+        body, cut = cap_utf8(item["body"], allowance)
+        item.update(body=body, body_truncated=cut)
+        shortened |= cut
+        budget -= len(body.encode())
+    return shortened
+
+
 class GmailMetadataReader:
     """One owner, one observed Gmail grant, one bounded read per instance."""
 
@@ -1484,6 +1496,27 @@ class GmailMetadataReader:
                         retry_allowed = code == "retryable"
                     elif response.status_code == 404:
                         raise GmailMetadataError("source_changed")
+                    elif response.status_code == 400 and params.get("pageToken"):
+                        # Only an explicit rejection of this parameter permits a page replay.
+                        data = bytearray()
+                        async for chunk in response.aiter_raw():
+                            if len(data) + len(chunk) > _ERROR_BUDGET:
+                                raise GmailMetadataError("retryable")
+                            data.extend(chunk)
+                        try:
+                            error = json.loads(data).get("error", {})
+                            rejected = any(
+                                item.get("reason") == "invalidPageToken"
+                                or item.get("location") == "pageToken"
+                                for item in error.get("errors", [])
+                            ) or str(error.get("message", "")).lower().rstrip(".") in {
+                                "invalid page token",
+                                "invalid pagetoken",
+                                "page token expired",
+                            }
+                        except (ValueError, TypeError, AttributeError):
+                            rejected = False
+                        raise GmailMetadataError("page_token_expired" if rejected else "retryable")
                     elif response.status_code != 200:
                         code = "retryable"
                         retry_allowed = response.status_code in _RETRYABLE_GET_STATUSES
@@ -1709,12 +1742,14 @@ class GmailMetadataReader:
             text_budget = (
                 _ANALYSIS_BODY_TEXT_BUDGET if operation == "analyze_mail" else _BODY_TEXT_BUDGET
             )
-            min_allowance = 1200 if operation == "analyze_mail" else 800
-            max_allowance = 6000 if operation == "analyze_mail" else 12000
+            if operation == "analyze_mail":
+                content_shortened |= _share_body_budget(raw_items, text_budget)
+            min_allowance = 800
+            max_allowance = 12000
             allowance = max(
                 min_allowance, min(max_allowance, text_budget // max(1, len(raw_items)))
             )
-            for item in raw_items:
+            for item in raw_items if operation != "analyze_mail" else ():
                 item["body"], cut_body = cap_utf8(item["body"], allowance)
                 item["body_truncated"] = cut_body
                 content_shortened = content_shortened or cut_body

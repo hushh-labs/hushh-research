@@ -525,6 +525,16 @@ EMAIL_OVERVIEW_BRIEF_SCHEMA: dict[str, Any] = {
             "items": {
                 "type": "OBJECT",
                 "properties": {
+                    "commitment": {
+                        "type": "STRING",
+                        "enum": [
+                            "direct_request",
+                            "explicit_promise",
+                            "operational_blocker",
+                            "none",
+                        ],
+                    },
+                    "commitment_confidence": {"type": "STRING", "enum": ["high", "uncertain"]},
                     "kind": {"type": "STRING", "enum": ["reply", "follow_up"]},
                     "thread": _S,
                     "title": _S,

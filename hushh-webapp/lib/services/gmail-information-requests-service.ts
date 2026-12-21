@@ -170,13 +170,18 @@ export class GmailInformationRequestsService {
     firebaseIdToken: string;
     vaultOwnerToken: string;
     enabled: boolean;
+    mailboxGrantRevision?: string;
   }): Promise<GmailInformationRequestPreference> {
     return apiJson<GmailInformationRequestPreference>(
       "/api/one/email/information-requests/preference",
       {
         method: "PATCH",
         headers: ownerHeaders(input.firebaseIdToken, input.vaultOwnerToken),
-        body: JSON.stringify({ user_id: input.userId, enabled: input.enabled }),
+        body: JSON.stringify({
+          user_id: input.userId,
+          enabled: input.enabled,
+          mailbox_grant_revision: input.mailboxGrantRevision,
+        }),
       },
     );
   }

@@ -249,7 +249,7 @@
 .brief {
   display: flex;
   flex-direction: column;
-  gap: 28px;
+  gap: 12px;
   /* No top padding: the first row starts where Location's first card does, directly under the tab strip. */
   padding-block: 0 8px;
   /* The app sizes every heading from these tokens (with !important); the brief sets its own scale here. */
@@ -959,3 +959,12 @@
   line-height: 22px;
   overflow-wrap: anywhere;
 }
+
+.brief button, .accessory .chip, .accessory .addAccount, .brief .rowText .link { min-height: 44px; }
+.brief .h2 {--foundation-title2-size:16px;font-size:16px;line-height:22px}
+.brief .cardTitle {--foundation-title3-size:14px;--foundation-title3-line:20px;font-size:14px;line-height:20px;--foundation-headline-size:14px;font-weight:600}
+.brief .card {box-shadow:none; border:0;gap:5px}
+.brief .fact, .brief .cardLabel, .brief .link, .brief .cardSummary, .brief .actionRow .pill {font-size:12px;line-height:18px}
+.brief .actionRow .pill {color:#1b55b2;background:#e8f1ff;font-weight:600}
+.brief .actionRow .pillPrimary {color:white;background:#2863c8}
+.brief .card > .rule {margin-block-start:0;background:transparent}

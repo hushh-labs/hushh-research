@@ -33,7 +33,7 @@ export function ReceiptControls({
   categoryOptions?: readonly DynamicCategoryFilterOption[];
 }) {
   const filterClass =
-    "h-11 min-h-11 w-full rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] px-3.5 text-[16px] leading-[22px] text-foreground focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] sm:text-[14px]";
+    "h-11 min-h-11 w-full rounded-xl border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] px-3.5 text-[12px] leading-[18px] text-foreground focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]";
   const showCategoryFilter = categoryOptions.length > 0;
   const categoryComboboxOptions: readonly MorphyComboboxOption[] = [
     { value: "all", label: "All categories" },
@@ -45,12 +45,8 @@ export function ReceiptControls({
   ];
   return (
     <div
-      className={cn(
-        "grid grid-cols-2 gap-2",
-        showCategoryFilter
-          ? "sm:grid-cols-[minmax(0,1fr)_136px_136px_156px]"
-          : "sm:grid-cols-[minmax(0,1fr)_150px_150px]",
-      )}
+      className={styles.filters}
+      data-category={showCategoryFilter}
       data-testid="receipt-controls"
     >
       <div className="relative col-span-2 sm:col-span-1">
@@ -61,7 +57,7 @@ export function ReceiptControls({
           placeholder="Search receipts"
           value={search}
           onChange={(event) => onSearch(event.target.value)}
-          className="h-11 rounded-full pl-11 text-[16px] sm:text-[14px]"
+          className="h-11 min-h-11 rounded-xl pl-11 text-[12px]"
         />
       </div>
       <MorphyCombobox
@@ -124,12 +120,12 @@ export function MonthHeader({ label, summary, headingId }: { label: string; summ
         <p className="text-[12px] leading-[18px] text-muted-foreground">
           {summary.paymentCount} payment{summary.paymentCount === 1 ? "" : "s"}
           {summary.refundCount ? ` · ${summary.refundCount} refund${summary.refundCount === 1 ? "" : "s"}` : ""}
-          {summary.unconfirmedCount ? ` · ${summary.unconfirmedCount} not confirmed paid` : ""}
+          {summary.unconfirmedCount ? ` · ${summary.unconfirmedCount} pending confirmation` : ""}
         </p>
       </div>
       <div className="min-w-0 max-w-[58%] break-words text-right">
-        <p className="break-words text-one-heading font-semibold tabular-nums text-foreground">{money.main}</p>
-        {money.extra.length ? <p className="break-words text-[12px] leading-[18px] tabular-nums text-muted-foreground">+ {money.extra.join(" · ")}</p> : null}
+        <p className="break-words text-[16px] font-semibold tabular-nums text-foreground">{money.main}</p>
+        {money.extra.length ? <p className="break-words text-[12px] leading-[18px] tabular-nums text-muted-foreground">{money.extra.join(" · ")}</p> : null}
         <p className="break-words text-[12px] leading-[18px] text-muted-foreground">{caption}</p>
       </div>
     </div>
@@ -139,7 +135,7 @@ export function MonthHeader({ label, summary, headingId }: { label: string; summ
 function rowDate(value: string | null): string | null {
   if (!value) return null;
   const date = parseReceiptDate(value);
-  return Number.isNaN(date.getTime()) ? null : new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" }).format(date);
+  return Number.isNaN(date.getTime()) ? null : new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short" }).format(date);
 }
 
 function rowStatus(row: RecentReceiptRow): { text: string | null; tone: "neutral" | "bad" } {
@@ -152,22 +148,25 @@ export function ReceiptRowButton({
   row,
   onSelect,
   resolving = false,
+  filed = false,
 }: {
   row: RecentReceiptRow;
   onSelect: (row: RecentReceiptRow, trigger: HTMLButtonElement) => void;
   resolving?: boolean;
+  filed?: boolean;
 }) {
   const amount = formatMajorCompact(row.amount, row.currency, row.amountDecimal);
   const status = rowStatus(row);
   const kind = receiptMoneyKind(row);
-  const type = row.secondaryDetail || (row.category && row.category !== "Other" ? row.category : null);
+  const type = row.lineItems?.[0]?.description || row.secondaryDetail || (row.category && row.category !== "Other" ? row.category : null);
   const meta = [rowDate(row.receiptDate), type].filter(Boolean).join(" · ");
   const third = row.archived ? "Previously saved · reconciliation needed" : row.sourceUnavailable ? "Source unavailable" : row.recurrence === "recurring" ? "Recurring payment" : null;
+  const info = [third, filed ? "Filed" : null, status.text].filter(Boolean).join(" · ");
   return (
     <li className="border-t border-border/60 first:border-t-0">
       <button
         type="button"
-        className="grid min-h-[72px] w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 text-left transition-colors duration-150 hover:bg-foreground/[0.04] active:bg-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-accent-ring)]"
+        className="grid min-h-[72px] w-full cursor-pointer grid-cols-[minmax(0,1fr)_fit-content(43%)] items-center gap-2 px-4 py-3 text-left transition-colors duration-150 hover:bg-foreground/[0.04] active:bg-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-accent-ring)]"
         data-receipt-row-id={row.id}
         data-testid="receipt-row"
         aria-busy={resolving || undefined}
@@ -184,36 +183,27 @@ export function ReceiptRowButton({
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[14px] leading-[21px] font-semibold text-foreground [unicode-bidi:isolate]">{row.merchantName}</span>
             {meta ? <span className="block truncate text-[12px] leading-[18px] text-muted-foreground [unicode-bidi:isolate]">{meta}</span> : null}
-            {third ? <span className="block truncate text-[12px] leading-[18px] text-muted-foreground [unicode-bidi:isolate]">{third}</span> : null}
+            {resolving ? (
+              <span className="flex items-center gap-1 text-[12px] leading-[18px] text-muted-foreground" data-testid="receipt-row-resolving">
+                <Loader2 aria-hidden="true" className="size-3 shrink-0 animate-spin" />
+                <span className="truncate">Checking details…</span>
+              </span>
+            ) : info ? (
+              <span data-receipt-status={row.status || undefined}
+                className={cn("block text-[12px] leading-[18px] [overflow-wrap:anywhere]", status.tone === "bad"
+                  ? "text-[color:var(--app-destructive-deep)] dark:text-[color:var(--app-destructive-bright)]"
+                  : "text-muted-foreground")}>
+                {info}
+              </span>
+            ) : null}
           </span>
         </span>
-        <span className="flex items-center gap-2">
-          <span className="text-right">
-            <span className={cn("block whitespace-nowrap text-[14px] leading-[21px] font-bold tabular-nums", kind === "failed" || kind === "cancelled" ? "text-muted-foreground line-through" : "text-foreground")} title={amount ? undefined : "Amount not found"}>
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="min-w-0 text-right [overflow-wrap:anywhere]">
+            <span className={cn("block text-[14px] leading-[21px] font-bold tabular-nums", kind === "failed" || kind === "cancelled" ? "text-muted-foreground line-through" : "text-foreground")} title={amount ? undefined : "Amount not found"}>
               {kind === "refund" && amount ? `+${amount}` : amount ?? "—"}
               {!amount ? <span className="sr-only">Amount not found</span> : null}
             </span>
-            {resolving ? (
-              <span
-                className="inline-flex items-center justify-end gap-1 whitespace-nowrap text-[12px] leading-[18px] text-muted-foreground"
-                data-testid="receipt-row-resolving"
-              >
-                <Loader2 aria-hidden="true" className="size-3 shrink-0 animate-spin" />
-                <span>Checking details…</span>
-              </span>
-            ) : status.text ? (
-              <span
-                data-receipt-status={row.status || undefined}
-                className={cn(
-                  "block text-[12px] leading-[18px]",
-                  status.tone === "bad"
-                    ? "text-[color:var(--app-destructive-deep)] dark:text-[color:var(--app-destructive-bright)]"
-                    : "text-muted-foreground",
-                )}
-              >
-                {status.text}
-              </span>
-            ) : null}
           </span>
           <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
         </span>

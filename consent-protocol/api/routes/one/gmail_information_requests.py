@@ -38,6 +38,7 @@ logger = logging.getLogger(__name__)
 class MonitoringPreferenceRequest(BaseModel):
     user_id: str = Field(min_length=1, max_length=128)
     enabled: bool
+    mailbox_grant_revision: str | None = Field(default=None, max_length=36)
 
 
 class ScanRequest(BaseModel):
@@ -281,7 +282,11 @@ async def set_monitoring_preference(
     try:
         return cast(
             dict[str, Any],
-            await _service().set_preference(user_id=user_id, enabled=payload.enabled),
+            await _service().set_preference(
+                user_id=user_id,
+                enabled=payload.enabled,
+                mailbox_grant_revision=payload.mailbox_grant_revision,
+            ),
         )
     except Exception as exc:  # noqa: BLE001 - HTTP boundary sanitizes provider/database details
         logger.exception(

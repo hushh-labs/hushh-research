@@ -1716,3 +1716,171 @@ async def test_overview_trash_claims_only_the_reviewed_message(monkeypatch, case
             user_id="owner", proposal_id=review["proposal_id"], require_access=require
         )
     assert apply.await_count == (0 if case == "account_change" else 1)
+
+
+@pytest.mark.parametrize("lost", [False, True])
+async def test_selected_mailbox_send_and_exact_sent_reconciliation(agent, monkeypatch, lost):
+    """A is the default. Only B may send or recover this review, including after a lost response."""
+    from dataclasses import replace
+
+    from hushh_mcp.services.pod_mail_delivery import bind_review
+
+    _, tokens, google = agent
+    held = replace(
+        h.credential(
+            "gmail",
+            h.SCOPES["gmail_manage"],
+            account_id="b" * 32,
+            subject="google-b",
+            credential_id="55555555-2222-4333-8444-555555555555",
+        ),
+        account_email="b@example.test",
+    )
+    credentials.set_active_connector_credentials(
+        {
+            "gmail": h.credential("gmail", h.SCOPES["gmail_manage"]),
+            f"gmail:{held.account_id}": held,
+        }
+    )
+    mailbox = {
+        "owner": h.OWNER_UID,
+        "account": held.account_id,
+        "connection": held.credential_id,
+        "address": held.account_email,
+    }
+    draft = {
+        "to": ["recipient@example.test"],
+        "cc": [],
+        "bcc": ["audit@example.test"],
+        "body": "Approved.",
+        "subject": "PO request",
+        "html_body": "",
+    }
+
+    async def account_token(service, level="read", *, account_id=""):
+        assert account_id == held.account_id
+        return "synthetic-b"
+
+    monkeypatch.setattr(tokens, "access_token", account_token)
+    monkeypatch.setattr(pod_actions, "_require_reply_runtime", AsyncMock())
+    monkeypatch.setattr(
+        "hushh_mcp.services.byoc_key_custody.resolve_pod_log_key", lambda: b"k" * 32
+    )
+    client = _client()
+    result = client.post(
+        "/api/one/pod/actions/gmail/proposals",
+        headers=OWNER_SESSION,
+        json={"action": "send_email", "draft": draft, "mailbox": mailbox},
+    )
+    assert result.status_code == 200, result.text
+    proposal = result.json()
+    assert proposal["mailbox"] == mailbox
+    route = f"/api/one/pod/actions/{proposal['proposal_id']}"
+    url = f"{h.GMAIL}/messages/send"
+    google.on("POST", url, {} if lost else {"id": "provider1"})
+    for stale in ({}, {"review_hash": bind_review(mailbox, {**draft, "bcc": []})["review_hash"]}):
+        assert client.post(route + "/confirm", headers=OWNER_SESSION, json=stale).status_code == 409
+    assert google.calls("POST", url) == []
+    review = {"review_hash": proposal["review_hash"]}
+    sent = client.post(route + "/confirm", headers=OWNER_SESSION, json=review)
+    assert sent.status_code == (502 if lost else 200), sent.text
+    (write,) = google.calls("POST", url)
+    assert write.headers["authorization"] == "Bearer synthetic-b"
+    message = BytesParser(policy=policy.default).parsebytes(
+        base64.urlsafe_b64decode(h.body(write)["raw"])
+    )
+    assert message["To"] == draft["to"][0] and message["Bcc"] == draft["bcc"][0]
+    if lost:
+        # An independent browser has no prior proposal ID. Reopen the original
+        # uncertain attempt instead of minting another send authorization.
+        retried = client.post(
+            "/api/one/pod/actions/gmail/proposals",
+            headers=OWNER_SESSION,
+            json={"action": "send_email", "draft": draft, "mailbox": mailbox},
+        ).json()
+        assert retried["status"] == "outcome_unknown"
+        assert retried["proposal_id"] == proposal["proposal_id"]
+        google.on("GET", f"{h.GMAIL}/messages", {"messages": [{"id": "provider1"}]})
+
+        def copy(identity):
+            google.on(
+                "GET",
+                f"{h.GMAIL}/messages/provider1",
+                {
+                    "id": "provider1",
+                    "labelIds": ["SENT"],
+                    "payload": {
+                        "headers": [
+                            {"name": "From", "value": held.account_email},
+                            {"name": "Message-ID", "value": identity},
+                        ]
+                    },
+                },
+            )
+
+        copy("<other@example.test>")
+        assert (
+            client.get(route + "/status", headers=OWNER_SESSION).json()["state"]
+            == "outcome_unknown"
+        )
+        copy(str(message["Message-ID"]))
+    receipt = client.get(route + "/status", headers=OWNER_SESSION).json()
+    assert receipt["state"] == "sent" and receipt["review_hash"] == proposal["review_hash"]
+    if lost:
+        assert receipt["source"].startswith("ms1.")
+        assert len(google.calls("GET", f"{h.GMAIL}/messages")) == 2
+        assert client.get(route + "/status", headers=OWNER_SESSION).json() == receipt
+        assert len(google.calls("GET", f"{h.GMAIL}/messages")) == 2
+    assert client.post(route + "/confirm", headers=OWNER_SESSION, json=review).status_code == 409
+    assert len(google.calls("POST", url)) == 1
+
+
+@pytest.mark.parametrize("changed", [False, True])
+async def test_pod_sealed_mail_reply_stays_on_source_thread(agent, monkeypatch, changed):
+    from dataclasses import replace
+
+    from hushh_mcp.services import gmail_reply_source_service as replies
+
+    _, _, google = agent
+    box = replace(h.credential("gmail", h.SCOPES["gmail_manage"]), account_email=h.EMAIL)
+    credentials.set_active_connector_credentials({"gmail": box})
+    monkeypatch.setattr(pod_actions, "_require_reply_runtime", AsyncMock())
+    monkeypatch.setattr(replies, "_signing_key", lambda: b"test-key" * 4)
+    message = h.gmail_message("m1")
+    message["payload"]["headers"].append({"name": "Message-ID", "value": "<original@example.test>"})
+    google.on("GET", f"{h.GMAIL}/messages/m1", message)
+    source = replies.reply_source_from_message(
+        message, account=box.account_subject, owner_email=h.EMAIL
+    )
+    ref = replies.seal_reply_source_ref(source, owner_user_id=h.OWNER_UID)
+    client = _client()
+    response = client.post(
+        "/api/one/pod/actions/gmail/proposals",
+        headers=OWNER_SESSION,
+        json={
+            "action": "send_email",
+            "source_mail_ref": ref,
+            "draft": {"to": source.recipient_email, "subject": source.subject, "body": "Reviewed."},
+        },
+    )
+    assert response.status_code == 200, response.text
+    proposal = response.json()
+    if changed:
+        message["threadId"] = "different"
+    url = f"{h.GMAIL}/messages/send"
+    google.on("POST", url, {"id": "delivered", "threadId": source.thread_id})
+    result = client.post(
+        f"/api/one/pod/actions/{proposal['proposal_id']}/confirm",
+        headers=OWNER_SESSION,
+        json={"review_hash": proposal["review_hash"]},
+    )
+    if changed:
+        assert result.status_code >= 400 and not google.calls("POST", url)
+        return
+    assert result.status_code == 200, result.text
+    (write,) = google.calls("POST", url)
+    assert h.body(write)["threadId"] == source.thread_id
+    sent = BytesParser(policy=policy.default).parsebytes(
+        base64.urlsafe_b64decode(h.body(write)["raw"])
+    )
+    assert sent["In-Reply-To"] == "<original@example.test>"

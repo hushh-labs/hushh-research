@@ -10,7 +10,9 @@ let css: string;
 let disposeFixture: (() => void) | undefined;
 
 test.beforeAll(async () => {
-  const fixture = await buildMailWorkspaceFixture();
+  const fixture = await buildMailWorkspaceFixture(false, {
+    aliases: { "@/lib/services/private-agent-specialist-chat": "e2e/fixtures/receipt-workspace-hosting.ts" },
+  });
   script = fixture.script;
   css = fixture.css;
   disposeFixture = fixture.dispose;
@@ -33,6 +35,9 @@ async function openReceipts(
   await page.setViewportSize({ width, height: width < 500 ? 852 : 1000 });
   await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
   await page.clock.setFixedTime(new Date("2026-12-10T10:00:00"));
+  // This bundled fixture runs without the Next.js public directory or image optimizer.
+  await page.route(/\/(?:_next\/image.*|brand\/)hushh-mark\.png/, route =>
+    route.fulfill({ path: "public/brand/hushh-mark.png", contentType: "image/png" }));
   await page.route("http://localhost/fixture.js", (route) => route.fulfill({ contentType: "application/javascript; charset=utf-8", body: script }));
   await page.route("http://localhost/mail-workspace", (route) => route.fulfill({
     contentType: "text/html; charset=utf-8",
@@ -74,7 +79,7 @@ for (const width of [375, 393, 1024, 1440]) {
     const header = page.getByTestId("receipts-header");
     await expect(header.getByRole("heading", { name: "Receipts", level: 2 })).toHaveClass(/\bsr-only\b/);
     const tabs = header.getByRole("tablist", { name: "Receipts view" });
-    await expect(tabs.getByRole("tab")).toHaveText(["All receipts", "Recurring"]);
+    await expect(tabs.getByRole("tab")).toHaveText(["All receipts", "Recurring", "History"]);
     await expect(tabs).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     const all = tabs.getByRole("tab", { name: "All receipts" });
     await expect(all).toHaveAttribute("aria-selected", "true");
@@ -87,12 +92,27 @@ for (const width of [375, 393, 1024, 1440]) {
     const activity = (await action.boundingBox())!;
     expect(links.y).toBeGreaterThanOrEqual(main.y + main.height);
     await expect(page.getByRole("button", { name: /^(?:sync(?:ing)? receipts|sync unavailable)/i })).toHaveCount(0);
-    expect(links.y - (main.y + main.height)).toBeLessThan(64);
+    const hero = header.locator('[data-mail-hero="receipts"]');
+    await expect(hero.getByRole("heading")).toContainText("You spent ₹24,899 in December");
+    await expect(hero.getByRole("heading")).toHaveCSS("font-size", "16px");
+    await expect(hero.getByRole("button", { name: "See breakdown" })).toHaveCSS("font-size", "14px");
+    const banner = (await hero.boundingBox())!;
+    expect(banner.y - (main.y + main.height)).toBeLessThan(64);
+    expect(links.y - (banner.y + banner.height)).toBeLessThan(32);
+    expect(links.y).toBeGreaterThanOrEqual(banner.y + banner.height);
+    const hitBoxes = await header.locator("button:visible").evaluateAll((elements) =>
+      elements.map((element) => [element.getAttribute("role"), element.getBoundingClientRect().height] as const),
+    );
+    for (const [role, height] of hitBoxes) expect(height, role ?? "Receipt header control").toBeGreaterThanOrEqual(44);
     expect(Math.abs(links.x - row.x)).toBeLessThanOrEqual(1);
     expect(Math.abs(activity.y - links.y)).toBeLessThanOrEqual(1);
     expect(activity.x).toBeGreaterThan(links.x + links.width);
     expect(Math.abs(activity.x + activity.width - (row.x + row.width))).toBeLessThanOrEqual(1);
     const card = page.getByTestId("insight-card");
+    await expect(card).toContainText("From One");
+    await expect.poll(() => card.locator("[data-hushh-mark] img").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+    await expect(card.getByRole("heading")).toHaveCSS("font-size", "14px");
+    await expect(card.getByTestId("insight-card-body").locator("p")).toHaveCSS("font-size", "12px");
     await expect(card).toContainText("You pay for 5 subscription plans");
     await expect(card).toContainText("₹1,395 a month");
     await expect(card.getByRole("button", { name: "Review plans" })).toBeVisible();
@@ -119,7 +139,7 @@ for (const width of [375, 393, 1024, 1440]) {
   test(`Recurring shows detected bills with reason, date and amount at ${width}px`, async ({ page }, testInfo) => {
     await openReceipts(page, width);
     await showRecurring(page);
-    await expect(page.getByRole("button", { name: /History/ })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "History" })).toBeVisible();
     await expect(page.getByRole("button", { name: /Add bill/ })).toBeVisible();
     await expect(page.getByTestId("recurring-view")).toContainText("It doesn’t pay bills.");
     await expect(page.getByText(/Step \d of/)).toHaveCount(0);
@@ -164,13 +184,13 @@ test("Track, skip, change date and stop a bill; each choice survives a reload an
   await expect(wifi()).toHaveAttribute("data-bill-status", "tracking");
   await expect(wifi()).toContainText("3 Feb");
 
-  await page.getByRole("button", { name: /History/ }).click();
+  await page.getByRole("tab", { name: "History" }).click();
   const history = page.getByTestId("history-sheet");
   await expect(history).toContainText("You moved Wi-Fi from 30 Jan to 3 Feb");
   await expect(history).toContainText("You skipped Wi-Fi on 30 Dec");
   await expect(history).toContainText("You started tracking Wi-Fi");
   await page.screenshot({ path: testInfo.outputPath("history-393.png") });
-  await page.keyboard.press("Escape");
+  await showRecurring(page);
 
   await wifi().getByTestId("bill-menu").click();
   await page.getByRole("menuitem", { name: "Stop tracking" }).click();
@@ -236,14 +256,13 @@ test("Review plans records keep or cancel; a cancellation stays pending, and Not
   await expect(page.getByTestId("receipt-detail")).toBeVisible();
 });
 
-test("Back from Recurring returns to All receipts; sheets open and close", async ({ page }) => {
+test("Recurring and History remain separate from Receipt Activity", async ({ page }) => {
   await openReceipts(page, 393);
   await showRecurring(page);
-  await page.getByRole("button", { name: /History/ }).click();
+  await page.getByRole("tab", { name: "History" }).click();
   await expect(page.getByTestId("history-sheet")).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(page.getByTestId("history-sheet")).toBeHidden();
   await page.getByRole("tab", { name: "All receipts" }).click();
+  await expect(page.getByTestId("history-sheet")).toBeHidden();
   await page.getByRole("button", { name: /Activity/ }).click();
   await expect(page.getByTestId("activity-sheet")).toBeVisible();
 });
@@ -260,8 +279,11 @@ test("Manage mailboxes offers Disconnect from all three Mail tabs", async ({ pag
     const disconnect = dialog.getByRole("button", { name: /^Disconnect .+@/ });
     await expect(disconnect).toBeEnabled();
     await disconnect.click();
-    await expect(dialog.getByTestId("mail-disconnect-confirm")).toContainText(/^Disconnect .+@/);
-    await dialog.getByRole("button", { name: "Keep connected" }).click();
+    const confirmation = page.getByRole("alertdialog", { name: /^Disconnect .+@/ });
+    await expect(confirmation).toHaveAttribute("data-testid", "mail-disconnect-confirm");
+    await confirmation.getByRole("button", { name: "Keep connected" }).click();
+    await expect(confirmation).toBeHidden();
+    await expect(disconnect).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
   }
@@ -328,13 +350,7 @@ const noticeAnswer = (over: Record<string, unknown> = {}) => ({
   resolved: [], cancellations: [], none_reason: "", ...over,
 });
 
-/** Mail asks whether the owner's content is private before any read; this owner is on shared hosting. */
-async function stubHosting(page: Page) {
-  await page.route("http://localhost/api/one/personal-agent/status", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ hostingMode: "shared" }) }));
-}
-
 async function stubNotice(page: Page, answer: () => unknown, calls: Array<Record<string, unknown>>) {
-  await stubHosting(page);
   await page.route("http://localhost/api/kai/gmail/receipts/notice", async (route) => {
     calls.push(route.request().postDataJSON());
     await route.fulfill({ contentType: "application/json", body: JSON.stringify(answer()) });
@@ -414,7 +430,6 @@ for (const width of [375, 1440]) {
   test(`mixed currencies, extreme unbroken tokens, BiDi merchant, and 16-icon Category Picker have zero horizontal overflow at ${width}px`, async ({ page }) => {
     const pageErrors: string[] = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
-    await stubHosting(page);
     const longEvidenceToken = "VERIFICATION_TOKEN_" + "X".repeat(60);
     await page.route("http://localhost/api/kai/gmail/receipts/detail", async (route) => {
       const body = route.request().postDataJSON() as { source_id: string };
@@ -513,7 +528,6 @@ for (const width of [375, 1440]) {
       if (text.includes("status of 503")) return;
       unexpectedConsoleErrors.push(text);
     });
-    await stubHosting(page);
     await page.route("http://localhost/api/kai/gmail/receipts/detail", async (route) => {
       const body = route.request().postDataJSON() as { source_id: string };
       const isApollo = body.source_id.includes("401");
@@ -668,7 +682,6 @@ test("Phase 4 frugal max-2 auto-enrich preserves <= 1px zero-CLS and aborts on t
   page.on("console", (msg) => {
     if (msg.type() === "error") consoleErrors.push(msg.text());
   });
-  await stubHosting(page);
 
   const calls: string[] = [];
   const gates: Array<() => void> = [];

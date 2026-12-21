@@ -19,6 +19,7 @@ import {
 import { normalizeInternalRouteHref } from "@/lib/navigation/routes";
 import { taskCapabilitySchema, type TaskCapability } from "@/lib/todos/task-suggestion-model";
 
+import { appendFindings, applyReply, type ReplyDecision } from "@/lib/mail/mail-followup-transitions";
 import { followupSchema, type MailFollowup } from "@/lib/mail/mail-followup-model";
 import { mailItemTaskId, mailReminderSchema, type MailReminder } from "@/lib/mail/mail-reminder-model";
 
@@ -510,7 +511,7 @@ async function write(
       const updatedTasks = update(state);
       // Nothing to write: a reminder already in place, or an email that is already tracked.
       // Writing again under the same plan id would be refused as a different request.
-      if (updatedTasks === state.tasks && (source === "one_todo_list_task_reminder" || source === "one_todo_list_owner_reminder" ||
+      if (updatedTasks === state.tasks && (source === "one_todo_list_mail_watch" || source === "one_todo_list_task_reminder" || source === "one_todo_list_owner_reminder" ||
         source === "one_todo_list_focus_block" || source === "one_todo_list_meeting_followup" ||
         (source === "one_todo_list_gmail_follow_up" && selectedCapabilities === undefined))) {
         // A prior attempt may have lost a race. Never sync its abandoned snapshot.
@@ -536,6 +537,7 @@ async function write(
       projectedDomain = nextDomainData;
       return {
         domainData: nextDomainData,
+        ...(source === "one_todo_list_mail_watch" && { operation: "merge" as const }),
         // Consumer details stay entirely under `_private`; the discovery
         // projection carries counters only.
         summary: {
@@ -602,7 +604,39 @@ export async function createTodo(
   return { task, result };
 }
 
+function mailTask(item: MailFollowup) {
+  return buildTodo({ source: "gmail", type: "automatic", sourceId: `mail_thread:${item.key}`,
+    title: item.title, date: item.due_date ?? null, time: item.due_time ?? null, notes: item.fulfilment });
+}
+
 export const TodoListPkmService = {
+  promoteMail(persistence: TodoWriteParams, box: Pick<MailFollowup, "account" | "connection">,
+    findings: MailFollowup[], isCurrent: () => boolean, verifyAuthority: () => Promise<void>) {
+    return write(persistence, "one_todo_list_mail_watch", `one_todo_list:promote:${crypto.randomUUID()}`,
+      current => appendFindings(current.tasks, box, findings, mailTask), undefined, isCurrent, verifyAuthority);
+  },
+
+  applyMailReply(persistence: TodoWriteParams, expected: TodoItem, decision: ReplyDecision,
+    isCurrent: () => boolean, verifyAuthority: () => Promise<void>) {
+    return write(persistence, "one_todo_list_mail_watch", `one_todo_list:reply:${crypto.randomUUID()}`,
+      current => applyReply(current.tasks, expected, decision, new Date().toISOString(), mailTask),
+      undefined, isCurrent, verifyAuthority);
+  },
+
+  moveMail(persistence: TodoWriteParams, task: TodoItem, column: "To Do" | "In Progress", isCurrent: () => boolean) {
+    return write(persistence, "one_todo_list_gmail_follow_up", `one_todo_list:move:${crypto.randomUUID()}`,
+      current => {
+        const row = current.tasks.find(value => value.id === task.id);
+        if (!row?.mailFollowup || row.status === "deleted" || row.revision !== task.revision ||
+          row.mailFollowup.key !== task.mailFollowup?.key) throw new Error("This follow-up changed.");
+        return current.tasks.map(candidate => candidate !== row ? candidate : {
+          ...row, status: "pending", completedAt: null, updatedAt: new Date().toISOString(),
+          mailFollowup: { ...row.mailFollowup!, manualColumn: column, snoozedUntil: undefined,
+            ...(row.status === "done" && { received: undefined, watching: false }) },
+        });
+      }, undefined, isCurrent);
+  },
+
   async load(params: TodoWriteParams): Promise<TodoListState> {
     const domainData = await PersonalKnowledgeModelService.loadDomainData({
       userId: params.userId,
@@ -669,8 +703,7 @@ export const TodoListPkmService = {
 
   trackMail(persistence: TodoWriteParams, finding: MailFollowup) {
     const item = followupSchema.parse(finding);
-    const task = buildTodo({ source: "gmail", type: "automatic", sourceId: `mail_thread:${item.key}`,
-      title: item.title, date: item.due_date ?? null, time: item.due_time ?? null, notes: item.fulfilment });
+    const task = mailTask(item);
     return write(persistence, "one_todo_list_gmail_follow_up", `one_todo_list:create:${task.id}`,
       current => current.tasks.some(existing => existing.id === task.id)
         ? current.tasks : [{ ...task, mailFollowup: { ...item, watching: item.watching ?? true } }, ...current.tasks]);
@@ -717,9 +750,9 @@ export const TodoListPkmService = {
           // Only a send Gmail confirmed gets here. A reply to something the owner owed settles that
           // obligation: the card goes straight to Done, unless the owner chose to wait for an answer.
           // A follow-up asking someone for something keeps waiting for them. Idempotent.
-          if (row.status !== "pending" || item.sent) return row;
+          if (row.status !== "pending" || (item.sent && !item.next)) return row;
           const settles = item.waiting_on === "owner" && !change.keepOpen;
-          return { ...row, mailFollowup: followupSchema.parse({ ...item, sent: change.sent, draft: undefined, draftPlan: undefined,
+          return { ...row, mailFollowup: followupSchema.parse({ ...item, sent: change.sent, draft: undefined, draftPlan: undefined, next: undefined, manualColumn: undefined, snoozedUntil: undefined,
             watching: !settles }), ...(settles ? { status: "done" as const, completedAt: now } : {}), updatedAt: now };
         }
         if ("confirmArrived" in change) {
@@ -740,7 +773,7 @@ export const TodoListPkmService = {
       }); }, undefined, isCurrent, verifyAuthority);
   },
 
-  setPersonalReminder(persistence: TodoWriteParams, task: TodoItem, dueAt: string, isCurrent?: () => boolean) {
+  setPersonalReminder(persistence: TodoWriteParams, task: TodoItem, dueAt: string, isCurrent?: () => boolean, snooze = false) {
     if (!isReminderInstant(dueAt) || Date.parse(dueAt) <= Date.now())
       throw new Error("Choose a future reminder time.");
     const id = task.personalReminder?.state === "pending" ? task.personalReminder.id : crypto.randomUUID();
@@ -752,7 +785,7 @@ export const TodoListPkmService = {
         if (row.revision !== task.revision) throw new Error("This task changed. Reopen it.");
         return current.tasks.map(item => item.id !== row.id ? item : {
           ...row, personalReminder: { id, dueAt, state: "pending" },
-          ...(row.mailFollowup && { mailFollowup: { ...row.mailFollowup, watching: true } }),
+          ...(row.mailFollowup && { mailFollowup: { ...row.mailFollowup, watching: true, snoozedUntil: snooze ? dueAt : undefined } }),
           updatedAt: new Date().toISOString(),
         });
       }, undefined, isCurrent);
@@ -921,6 +954,7 @@ export const TodoListPkmService = {
       `one_todo_list:status:${params.task.id}:${params.status}:${updatedAt}`,
       (current) => {
         const persisted = current.tasks.find((task) => task.id === params.task.id);
+        if (params.task.mailFollowup && persisted?.revision !== params.task.revision) throw new PkmWriteReviewConflict("This follow-up changed.");
         if (params.expectedRevision !== undefined && (
           !persisted || persisted.status === "deleted" || persisted.revision !== params.expectedRevision
         )) {
@@ -947,15 +981,16 @@ export const TodoListPkmService = {
     );
   },
 
-  remove(params: TodoWriteParams & { task: TodoItem }) {
+  remove(params: TodoWriteParams & { task: TodoItem; isCurrent?: () => boolean }) {
     const updatedAt = new Date().toISOString();
     return write(
       params,
       "one_todo_list_owner_confirmed_remove",
       `one_todo_list:remove:${params.task.id}:${updatedAt}`,
       (current) => {
-        const found = current.tasks.some((task) => task.id === params.task.id);
-        if (!found && params.task.type === "automatic") {
+        const persisted = current.tasks.find((task) => task.id === params.task.id);
+        if (params.task.mailFollowup && persisted?.revision !== params.task.revision) throw new PkmWriteReviewConflict("This follow-up changed.");
+        if (!persisted && params.task.type === "automatic") {
           return [
             {
               ...params.task,
@@ -981,6 +1016,8 @@ export const TodoListPkmService = {
           ];
         });
       },
+      undefined,
+      params.isCurrent,
     );
   },
 };

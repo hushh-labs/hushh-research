@@ -602,6 +602,24 @@ async def test_multi_account_doorbell_isolation_and_content_free_sync_hint(agent
     serialized = json.dumps({"first": first_hint, "second": second_hint})
     assert "second@example.com" not in serialized and "sec-m1" not in serialized
 
+    google.on("GET", f"{h.GMAIL}/profile", {"emailAddress": h.EMAIL, "historyId": "330"})
+    google.on(
+        "GET",
+        f"{h.GMAIL}/history",
+        {"historyId": "330", "history": [{"messagesAdded": [{"message": {"id": "first-m1"}}]}]},
+    )
+    await doorbell.ring({"emailAddress": h.EMAIL, "historyId": "330"})
+    a = await doorbell.queued_work()
+    b = await doorbell.queued_work(account_id=second_acct)
+    assert a["messageIds"] == ["first-m1"] and b["messageIds"] == ["sec-m1"]
+    with pytest.raises(ValueError, match="MAILBOX_CHANGED"):
+        await doorbell.acknowledge_read(b, ("sec-m1",))
+    await doorbell.acknowledge_read(b, ("sec-m1",), account_id=second_acct)
+    assert await doorbell.queued_work(account_id=second_acct) is None
+    assert await doorbell.queued_work() == a
+    await doorbell.acknowledge_read(a, ("first-m1",))
+    assert await doorbell.queued_work() is None
+
 
 async def test_expired_watch_404_recovery_pending_binding_disconnected_ring_and_multi_renew(
     agent, monkeypatch
@@ -695,3 +713,106 @@ async def test_expired_watch_404_recovery_pending_binding_disconnected_ring_and_
     )
     assert push_resp.status_code == 204
     assert len(google.calls("POST", f"{h.GMAIL}/watch")) == before_watches + 2
+
+
+async def test_reconnect_forgets_old_grant_work_and_replays_only_unfinished_history(agent):
+    from dataclasses import replace
+
+    from hushh_mcp.services import pod_connector_credentials as credentials
+
+    _log, _tokens, google, _seen = agent
+    doorbell = bell.PodGmailDoorbell(clock=lambda: 1700000000.0)
+    google.on("POST", f"{h.GMAIL}/watch", {"historyId": "100", "expiration": "1890000000000"})
+    await doorbell.renew_watch()
+    google.on(
+        "GET",
+        f"{h.GMAIL}/history",
+        {"historyId": "120", "history": [{"messagesAdded": [{"message": {"id": "stale"}}]}]},
+    )
+    await doorbell.ring({"emailAddress": h.EMAIL, "historyId": "150"})
+    old = await doorbell.queued_work()
+    assert old["messageIds"] == ["stale"] and (await doorbell.stored_point())["pending"]
+    original = credentials.active_connector_credential("gmail")
+    rotated = replace(
+        original,
+        credential_id="99999999-2222-4333-8444-555555555555",
+        gmail_mailbox_lineage=original.gmail_mailbox_id,
+    )
+    credentials.set_active_connector_credentials({"gmail": rotated})
+    assert (await doorbell.renew_if_due())["status"] == "watching"
+    point = await doorbell.stored_point()
+    assert point["historyId"] == "120" and not point["pending"] and not point["work"]
+    assert point["credentialId"] == rotated.credential_id
+    google.on(
+        "GET",
+        f"{h.GMAIL}/history",
+        {"historyId": "160", "history": [{"messagesAdded": [{"message": {"id": "new"}}]}]},
+    )
+    await doorbell.ring({"emailAddress": h.EMAIL, "historyId": "160"})
+    with pytest.raises(ValueError, match="MAILBOX_CHANGED"):
+        await doorbell.acknowledge_read(old, ("new",))
+    current = await doorbell.queued_work()
+    assert current["messageIds"] == ["new"]
+    await doorbell.acknowledge_read(current, ("new",))
+    assert await doorbell.queued_work() is None
+
+
+async def test_one_failing_watch_does_not_block_another_mailbox_catching_up(agent, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from api.routes.one import pod_maintenance
+
+    doorbell = bell.PodGmailDoorbell()
+    monkeypatch.setattr(
+        "hushh_mcp.services.pod_owner_cloud.personal_sandbox_workspace_runtime", lambda: True
+    )
+    monkeypatch.setattr(bell, "_connected_gmail_slots", lambda: ["broken", "working"])
+    monkeypatch.setattr(
+        doorbell,
+        "_renew_one_if_due",
+        AsyncMock(
+            side_effect=[
+                bell.GmailDoorbellUnavailable("WATCH_REFUSED"),
+                {"status": "watch_current"},
+            ]
+        ),
+    )
+    catch_up = AsyncMock(
+        side_effect=[
+            bell.GmailDoorbellUnavailable("PROFILE_UNAVAILABLE"),
+            {"status": "queued_for_owner_read", "new": 1},
+        ]
+    )
+    monkeypatch.setattr(doorbell, "catch_up", catch_up)
+    assert (await pod_maintenance.gmail_notification_job(doorbell=doorbell))["status"] == "deferred"
+    assert [call.kwargs["account_id"] for call in catch_up.await_args_list] == ["broken", "working"]
+
+
+async def test_reused_watch_slot_starts_at_new_mailboxes_own_cursor(agent):
+    from dataclasses import replace
+
+    from hushh_mcp.services import pod_connector_credentials as credentials
+
+    _log, _tokens, google, _seen = agent
+    doorbell = bell.PodGmailDoorbell()
+    await _baseline(doorbell)
+    google.on(
+        "GET",
+        f"{h.GMAIL}/history",
+        {"historyId": "120", "history": [{"messagesAdded": [{"message": {"id": "stale"}}]}]},
+    )
+    await doorbell.ring({"emailAddress": h.EMAIL, "historyId": "150"})
+    original = credentials.active_connector_credential("gmail")
+    replacement = replace(
+        original,
+        credential_id="99999999-2222-4333-8444-555555555555",
+        account_subject="new-account",
+    )
+    credentials.set_active_connector_credentials({"gmail": replacement})
+    google.on("GET", f"{h.GMAIL}/profile", {"emailAddress": "new@example.com", "historyId": "52"})
+    google.on("POST", f"{h.GMAIL}/watch", {"historyId": "50", "expiration": "1890000000000"})
+    await doorbell.renew_watch()
+    point = await doorbell.stored_point()
+    assert point["historyId"] == "50" and point["emailAddress"] == "new@example.com"
+    assert point["credentialId"] == replacement.credential_id
+    assert not point["pending"] and not point["work"]
