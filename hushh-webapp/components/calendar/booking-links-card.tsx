@@ -234,7 +234,7 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
     <button type="button" aria-haspopup="dialog" disabled={busy} data-calendar-booking-trigger={variant}
       className={variant === "banner" ? BOOKING_BANNER_CLASS : "inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border border-[#bfdbfe] bg-[#eff6ff] px-3.5 text-[14px] font-semibold leading-5 text-[#0071e3] transition-[background-color,opacity] duration-150 hover:bg-[#dbeafe] active:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0071e3] disabled:opacity-60 dark:border-[#2f8ff0]/40 dark:bg-[#2f8ff0]/15 dark:text-[#8ec5ff] dark:hover:bg-[#2f8ff0]/25"}
       onClick={event => { trigger.current = event.currentTarget; setFormError(""); setCreating(true); }}>
-      <Link2 aria-hidden="true" size={16} strokeWidth={1.75} />Booking
+      {variant === "banner" ? "Set times" : <><Link2 aria-hidden="true" size={16} strokeWidth={1.75} />Booking</>}
       {pending.length ? <span className="ml-0.5 grid min-w-5 place-items-center rounded-full bg-[#0071e3] px-1.5 text-[12px] font-semibold leading-5 text-white" aria-label={`${pending.length} booking ${pending.length === 1 ? "request needs" : "requests need"} your approval`}>{pending.length}</span> : null}
     </button>
     <span className="sr-only" role="status">{copied ? "Link copied" : ""}</span>

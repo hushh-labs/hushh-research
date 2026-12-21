@@ -9,7 +9,7 @@ vi.mock("@/lib/services/calendar-insights-service", async importOriginal => ({
   CalendarInsightsService: { read: mocks.read, fileAction: mocks.fileAction, approvedDetail: vi.fn(), approvedFileAction: vi.fn() },
 }));
 
-import { CalendarMeetingFiles, fileStateCopy, recordingEmbedUrl } from "@/components/calendar/calendar-meeting-files";
+import { CalendarMeetingFiles, fileStateCopy, readLibrary, recordingEmbedUrl } from "@/components/calendar/calendar-meeting-files";
 
 const account = { account_id: "default", google_email: "owner@example.com", connected: true } as unknown as GoogleCalendarAccount;
 const event = { account_id: "default", calendar_id: "primary", id: "e1", title: "Team stand-up", organizer: { email: "boss@example.com" },
@@ -29,6 +29,26 @@ beforeEach(() => {
   mocks.popup.location.replace.mockReset();
   vi.spyOn(window, "open").mockReturnValue(mocks.popup as unknown as Window);
   mocks.read.mockImplementation(async (path: string) => (path === "meetings" ? library : detail([doc, pdf, video])));
+});
+
+it("refuses a meeting library returned for a different account", async () => {
+  await expect(readLibrary("owner", "other", library.date, "UTC", async () => "fixture", new AbortController().signal))
+    .rejects.toThrow("calendar selection changed");
+});
+
+it("opens a file against the exact source that verified it on a later library page", async () => {
+  const source = { calendar_id: "shared", event_id: "e2" };
+  mocks.read.mockImplementation(async (path, params) => {
+    if (path === "meetings") return params.cursor
+      ? { ...library, meetings: [{ ...row, calendar_id: "shared", id: "e2", sources: [source] }] }
+      : { ...library, meetings: [{ ...row, sources: [{ calendar_id: "primary", event_id: "e1" }] }], next_cursor: "next" };
+    return detail(params.calendar_id === "shared" ? [doc] : []);
+  });
+  mocks.fileAction.mockResolvedValue("https://docs.google.com/document/d/abc/export?format=pdf");
+  show("notes");
+  fireEvent.click(await screen.findByRole("button", { name: "Download Team stand-up - Notes by Gemini" }));
+  await waitFor(() => expect(mocks.fileAction).toHaveBeenCalledWith("download",
+    expect.objectContaining({ ...source, account_id: "default", file_id: "f-notes" }), "token"));
 });
 
 describe("Original notes", () => {

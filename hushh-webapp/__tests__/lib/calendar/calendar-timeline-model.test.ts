@@ -13,9 +13,17 @@ describe("Schedule day timeline layout", () => {
   const zone = "Asia/Kolkata";
   const date = "2026-12-17";
 
+  it("keeps consecutive short meetings separately clickable at 48 pixels per hour", () => {
+    const day = layoutTimeline([
+      meeting("one", "2026-12-17T09:00:00+05:30", "2026-12-17T09:10:00+05:30"),
+      meeting("two", "2026-12-17T09:10:00+05:30", "2026-12-17T09:20:00+05:30"),
+    ], date, zone, 0, date);
+    expect(day.blocks.map(block => block.lane)).toEqual([0, 1]);
+  });
+
   it("always draws the whole day, 12 AM to the closing midnight, whatever the meetings are", () => {
     const quiet = layoutTimeline([meeting("standup", "2026-12-17T10:00:00+05:30", "2026-12-17T10:30:00+05:30")], date, zone, 0, "2026-12-18");
-    expect([quiet.startHour, quiet.endHour, quiet.height]).toEqual([0, 24, 24 * 80]);
+    expect([quiet.startHour, quiet.endHour, quiet.height]).toEqual([0, 24, 24 * 48]);
     const empty = layoutTimeline([], date, zone, 0, "2026-12-18");
     expect([empty.startHour, empty.endHour]).toEqual([0, 24]);
     const wide = layoutTimeline([
@@ -42,9 +50,9 @@ describe("Schedule day timeline layout", () => {
     const over = layoutTimeline(evening, date, zone, instant("2026-12-17T23:45:00+05:30"), date);
     expect(timelineFocusMinute(over, { date, today: date, now: instant("2026-12-17T23:45:00+05:30"), zone })).toBe(23 * 60 + 45);
     // Scrolling leaves a short lead above the minute and never goes negative.
-    expect(timelineScrollTop(day, 23 * 60)).toBe(23 * 80 - 28);
+    expect(timelineScrollTop(day, 23 * 60)).toBe(23 * 48 - 28);
     expect(timelineScrollTop(day, 0)).toBe(0);
-    expect(timelineScrollTop(day, 7 * 60)).toBe(7 * 80 - 28);
+    expect(timelineScrollTop(day, 7 * 60)).toBe(7 * 48 - 28);
   });
 
   it("puts overlapping meetings side by side and leaves a following meeting full width", () => {

@@ -191,11 +191,7 @@ class CalendarMeetingArtifacts:
             drive_token, drive_scopes = await self._connected_drive_connector_token(
                 user_id=user_id, grant=grant, force_refresh=force_refresh
             )
-            if (
-                drive_token
-                and drive_token != token
-                and drive_scopes.intersection(required_drive_scopes)
-            ):
+            if drive_token and drive_scopes.intersection(required_drive_scopes):
                 return (drive_token, drive_scopes) if with_scopes else drive_token
             raise ArtifactUnavailable("permission_required")
         return (token, scopes) if with_scopes else token
@@ -205,12 +201,19 @@ class CalendarMeetingArtifacts:
     ) -> tuple[str | None, set[str]]:
         """Silently reuse an already-connected Google Drive connector for the exact same subject."""
         try:
-            drive_token = await self.insights.calendar.connections.access_token(
-                user_id=user_id,
-                service="drive",
-                access_level="read",
-                **({"force_refresh": True} if force_refresh else {}),
-            )
+            connections = self.insights.calendar.connections
+            resolve = getattr(connections, "meeting_drive_token", None)
+            if resolve is not None:
+                drive_token = await resolve(
+                    user_id=user_id, grant=grant, force_refresh=force_refresh
+                )
+            else:
+                drive_token = await connections.access_token(
+                    user_id=user_id,
+                    service="drive",
+                    access_level="read",
+                    **({"force_refresh": True} if force_refresh else {}),
+                )
         except Exception:  # noqa: BLE001
             return None, set()
         if not isinstance(drive_token, str) or not drive_token.strip():

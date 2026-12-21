@@ -174,7 +174,7 @@ export function EmailMeetingSheet({ meeting, zone, busy, notice, onAdd, onDismis
     <div className={styles.paper}>
       <Stamp text="Original email" />
       <h3>{meeting.subject || meeting.request.title}</h3>
-      <p>{senderName(meeting.sender)} · {dayLabel(start, zone)} · {clockLabel(start, zone)}</p>
+      <p>{meeting.sender ? senderName(meeting.sender) + " · " : ""}{dayLabel(start, zone)} · {clockLabel(start, zone)}</p>
     </div>
     {meeting.request.source_excerpt ? <blockquote className={styles.quote}>{meeting.request.source_excerpt}</blockquote> : null}
     <form id={`${field}-form`} className={styles.form} onSubmit={event => { event.preventDefault(); if (minutes) onAdd(Number(minutes)); }}>

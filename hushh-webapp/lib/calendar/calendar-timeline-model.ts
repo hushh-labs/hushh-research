@@ -17,7 +17,7 @@ export const DEFAULT_END_HOUR = 24;
 /** Where a day with nothing to point at opens: 8 AM. */
 export const QUIET_FOCUS_HOUR = 8;
 /** One hour of the timeline, in CSS pixels. */
-export const HOUR_PX = 80;
+export const HOUR_PX = 48;
 const MINUTE = 60_000;
 
 export type TimelineVariant = "solid" | "sky" | "lavender" | "emerald";
@@ -85,10 +85,11 @@ function assignLanes(blocks: TimelineBlock[]): void {
     if (cluster.length && block.startMinute >= clusterEnd) flush();
     let lane = laneEnds.findIndex(end => end <= block.startMinute);
     if (lane < 0) lane = laneEnds.length;
-    laneEnds[lane] = block.endMinute;
+    // Give short consecutive bookings separate hit areas at the compact hour scale.
+    laneEnds[lane] = Math.max(block.endMinute, block.startMinute + 22 * 60 / HOUR_PX);
     block.lane = lane;
     cluster.push(block);
-    clusterEnd = Math.max(clusterEnd, block.endMinute);
+    clusterEnd = Math.max(clusterEnd, laneEnds[lane]!);
   }
   flush();
 }

@@ -55,6 +55,7 @@ import { monthGrid, occurrenceKey, overlappingEvents, shiftDate, weekStart, type
 import { CalendarBookingDialog, type BookingOpening } from "./calendar-booking-dialog";
 import { CalendarFollowupsService, type FollowupRequest } from "@/lib/services/calendar-followups-service";
 import { calendarJoinHref } from "./calendar-join-link";
+import { CalendarScheduleRequests } from "./calendar-schedule-requests";
 import { CalendarMeetingInspector } from "./calendar-meeting-inspector";
 import { useCalendarSplit } from "@/lib/calendar/use-calendar-split";
 import { ACCOUNT_DOTS, accountSlot, clashesFor } from "@/lib/calendar/calendar-timeline-model";
@@ -142,15 +143,15 @@ export function invitationsEmpty(accounts: GoogleCalendarAccount[], date: string
   return entries.every(entry => Boolean(entry) && entry!.date === date && entry!.ready && !entry!.failed && entry!.total === 0);
 }
 
-/** `4 invitations need your reply` over `2 overlap with your calendar`, summed over the accounts on screen for the day shown. */
-function InvitationsSummary({ accounts, date, summaries }: { accounts: GoogleCalendarAccount[]; date: string; summaries: Record<string, InvitationSummary> }) {
+function InvitationsSummary({ accounts, date, today, summaries }: { today: string; accounts: GoogleCalendarAccount[]; date: string; summaries: Record<string, InvitationSummary> }) {
   const entries = accounts.map(account => summaries[account.account_id]).filter((entry): entry is InvitationSummary => Boolean(entry) && entry!.date === date);
   const ready = accounts.length === 0 || (entries.length === accounts.length && entries.every(entry => entry.ready));
   const needs = ready ? entries.reduce((total, entry) => total + entry.needs, 0) : null;
   const overlaps = ready ? entries.reduce((total, entry) => total + entry.overlaps, 0) : null;
+  const day = date === today ? "Today" : new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).format(new Date(date));
   return <CalendarBannerSummary busy={!ready}
-    headline={needs === 0 ? "All caught up" : <><CalendarBannerFigure value={needs} /> {needs === 1 ? "invitation needs" : "invitations need"} your reply</>}
-    detail={overlaps === 0 ? "No overlaps with your calendar" : <><CalendarBannerFigure value={overlaps} /> {overlaps === 1 ? "overlaps" : "overlap"} with your calendar</>} />;
+    headline={<><CalendarBannerFigure value={needs} /> {needs === 1 ? "invitation" : "invitations"}</>}
+    detail={entries.some(entry => entry.failed) ? "Some invitations unavailable" : overlaps ? day + " · " + overlaps + (overlaps === 1 ? " overlap" : " overlaps") : day} />;
 }
 
 export function CalendarAccountBoard({ userId, status, calendarPeople, busy, connectionRevision, connectionNotice, scheduleTasks = NO_TASKS, taskActions = null, token, getIdToken, getVaultOwnerToken, recoverVaultOwnerToken, onAddAccount, onReconnectAccount, onDisconnectAccount, onAllowMeetingFiles, onConnect, onMailConnect, onFollowupMailConnect, onChat }: Props) {
@@ -508,6 +509,9 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     scope={scope} onScope={setScope} status={status} accounts={status.accounts || []}
     board={board} loading={loading} error={error} onRetry={() => setRevision(value => value + 1)}
     range={range} rangeError={rangeSnapshot.key === rangeKey ? rangeSnapshot.error : null}
+    requests={!privateOwner && <CalendarScheduleRequests key={JSON.stringify([userId, scope, accountGeneration, revision, connectionRevision])}
+      userId={userId} accountIds={visibleAccounts.filter(account => account.connected).map(account => account.account_id)}
+      now={now} zone={zone} today={today} getIdToken={getIdToken} reviews={followupBooking} busy={busy || actionBusy || Boolean(booking)} />}
     brief={brief} briefKey={`${date}:${scope}`} onBriefAction={openBriefAction} briefBusy={Boolean(booking) || actionBusy}
     selectedKey={selected && selectedEvent ? identity(selected) : null}
     onOpenEvent={open} onOpenGroup={(events, button) => open(events[0]!, button)} onOpenOccasion={setOccasionAccountId}
@@ -542,9 +546,9 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
       {connectionNotice}
       <div role="tabpanel" id={`top-shell-calendar-panel-${tab}`} aria-labelledby={`top-shell-calendar-tab-${tab}`}>
       {tab === "board" ? scheduleView : tab === "invitations" ? <section className={styles.secondary} aria-label="Invitations">
-        {/* The hero: Booking beside the illustration, what needs a reply and what overlaps underneath. The cards below are not titled a second time. */}
+
         <CalendarHeroBanner kind="invitations" trailing={<BookingWorkspace key={userId + String(connectionRevision)} variant="banner" getIdToken={getIdToken} status={status} preferredAccountId={invitationAccount} />}>
-          <InvitationsSummary accounts={visibleAccounts.filter(account => account.connected)} date={invitationDate} summaries={invitationSummaries} />
+          <InvitationsSummary today={today} accounts={visibleAccounts.filter(account => account.connected)} date={invitationDate} summaries={invitationSummaries} />
         </CalendarHeroBanner>
 
         {/* One date for every account on screen. `18 December 2026` opens the same Choose date dialog as the Schedule's month. */}
@@ -568,6 +572,10 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
           onReconnect={id => id === "default" ? onConnect("manage", true) : onReconnectAccount(id)}
           followups={scheduleTasks.followups} followupsSettled={scheduleTasks.settled !== false} taskActions={taskActions} privateOwner={privateOwner}
           onChat={prompt => onChat(prompt)}
+          onOpenMailRequest={(accountId, requestId) => {
+            setFollowupIntent({ accountId, requestId });
+            setScope(accountId);
+          }}
           initialFiles={Boolean(restored?.accountId === insightsAccount || followupIntent?.accountId === insightsAccount)}
           followupsAvailable={!privateOwner}
           files={!privateOwner && selectedInsightsAccount?.connected ? (close, showFollowups) => <CalendarInsights embedded webOnly showFollowups={showFollowups} onClose={close}
