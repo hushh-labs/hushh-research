@@ -1951,10 +1951,18 @@ def _fresh_public_links_summary(raw_links: list[dict[str, Any]]) -> dict[str, An
             "remainingLabel": remaining_label,
             "expiresAt": str(expires_raw) if expires_raw else None,
         }
-        if row.get("linkLabel"):
-            link_entry["linkLabel"] = str(row.get("linkLabel"))
-        if row.get("intendedAudience"):
-            link_entry["intendedAudience"] = str(row.get("intendedAudience"))
+        label_str = str(row.get("linkLabel") or "").strip()
+        audience_str = str(row.get("intendedAudience") or "").strip()
+        if label_str:
+            link_entry["linkLabel"] = label_str
+        if audience_str:
+            link_entry["intendedAudience"] = audience_str
+        if label_str and audience_str:
+            link_entry["displayLabel"] = f'"{label_str}" for {audience_str}'
+        elif label_str:
+            link_entry["displayLabel"] = f'"{label_str}"'
+        elif audience_str:
+            link_entry["displayLabel"] = f"for {audience_str}"
         links.append(link_entry)
     return {"activeCount": len(links), "links": links}
 
