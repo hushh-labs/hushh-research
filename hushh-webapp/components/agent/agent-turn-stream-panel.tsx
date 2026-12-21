@@ -207,6 +207,7 @@ const CALENDAR_TOOLS: ReadonlySet<string> = new Set([
   "propose_calendar_event",
   "propose_calendar_reschedule",
   "propose_calendar_cancellation",
+  "confirm_prepared_calendar_proposal",
 ]);
 
 const HIDDEN_BADGE_TOOLS: ReadonlySet<string> = new Set([

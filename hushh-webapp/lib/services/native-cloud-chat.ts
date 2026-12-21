@@ -443,6 +443,21 @@ export async function streamNativeCloudChat(input: {
         }
         return;
       }
+      if (
+        sessionId === conversationId &&
+        directive.kind === "action" &&
+        (directive.payload.type === "calendar.execute_proposal" ||
+          directive.payload.type === "calendar.connect" ||
+          directive.payload.type === "calendar.invitations")
+      ) {
+        handlers.onSpecialistDirective?.({
+          delegateAgentId: "agent_calendar",
+          directive: { kind: "action", payload: directive.payload },
+          message: String(directive.payload.summary ?? "Review your Calendar change"),
+          stateChanged: true,
+        });
+        return;
+      }
       if (sessionId === conversationId && (directive.payload.type === "calendar.booking_requests" || (directive.payload.type === "calendar.review_booking" && typeof directive.payload.reviewId === "string"))) {
         handlers.onSpecialistDirective?.({delegateAgentId: "agent_calendar", directive: {kind: "action", payload: directive.payload}, message: "Review your Calendar settings", stateChanged: false});
         return;

@@ -1193,6 +1193,11 @@ const SERVER_TOOL_PRESENTATION: Record<
     message: "Preparing a cancellation for your confirmation.",
     activity: "Preparing a cancellation",
   },
+  confirm_prepared_calendar_proposal: {
+    label: "Google Calendar",
+    message: "Confirming your calendar change.",
+    activity: "Confirming calendar change",
+  },
   calendar_schedules: {
     label: "Google Calendar",
     message: "Reading your availability schedules.",

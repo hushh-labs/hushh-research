@@ -9,8 +9,15 @@ vi.mock("@/lib/services/secure-durable-resource-service", () => ({
 vi.mock("@/lib/agent/agent-pkm-auto-save-policy", () => ({ AGENT_PKM_PRODUCT_DEFAULT_EFFECTIVE_AT: "2026-09-04T00:00:00.000Z" }));
 vi.mock("@/lib/pkm/memory-format", () => ({ resolveMemoryFormat: async () => "v1", resolveMemoryFormatForSaving: async () => "v1" }));
 vi.mock("@/lib/agent/chat-memory-rewrite", () => ({ rewriteChatMemory: mocks.rewrite }));
-import { ownerChatMemory } from "../chat-memory-owner";
-import { createChatMemoryRuntime, type ChatMemoryMessage, type ChatMemoryRewrite, type ChatMemoryRewriteInput } from "../chat-memory-runtime";
+import { awaitOwnerChatMemorySettled, ownerChatMemory } from "../chat-memory-owner";
+import {
+  createChatMemoryRuntime,
+  DEFAULT_CHAT_MEMORY_IDLE_MS,
+  hasImmediateMemoryMutationCue,
+  type ChatMemoryMessage,
+  type ChatMemoryRewrite,
+  type ChatMemoryRewriteInput,
+} from "../chat-memory-runtime";
 import { emptyMemoryV2, spliceMemoryV2Page } from "@/lib/pkm/memory-v2";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { advanceVaultSessionEpoch, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
@@ -518,5 +525,103 @@ describe("paged memory (Confidential Sandbox)", () => {
     expect(rewrite).toHaveBeenCalledOnce();
     expect(memory.markdown).not.toContain("Lives in Mumbai");
     expect(memory.markdown).toContain("Wants to build AI tools");
+  });
+
+  it("triggers immediate consolidation for natural corrections, personal declarations, and Hinglish cues without firing on questions", async () => {
+    expect(hasImmediateMemoryMutationCue("My favourite flower is rose, not marigold")).toBe(true);
+    expect(hasImmediateMemoryMutationCue("My office moved to Mumbai")).toBe(true);
+    expect(hasImmediateMemoryMutationCue("My papa's birthday is on 14 March")).toBe(true);
+    expect(hasImmediateMemoryMutationCue("Meri favourite flower rose hai, yaad rakhna")).toBe(true);
+    expect(hasImmediateMemoryMutationCue("Bhool jao meri favourite flower")).toBe(true);
+    expect(hasImmediateMemoryMutationCue("Hata do ye memory se")).toBe(true);
+    expect(hasImmediateMemoryMutationCue("What is my favourite flower?")).toBe(false);
+    expect(hasImmediateMemoryMutationCue("Can you clear my doubt about recursion?")).toBe(false);
+
+    memory.markdown = doc("- Favourite flower is marigold");
+    const correctionText = "My favourite flower is rose, not marigold";
+    const rewrite: Rewrite = vi.fn(async () => ({
+      markdown: doc("- Favourite flower is rose"),
+      ownerRequests: [{ page: "career", action: "correct" as const, quote: correctionText }],
+    }));
+    const { runtime } = paged(rewrite);
+    await runtime.registerSnapshot({
+      conversationId: "chat",
+      messages: [source("corr-1", correctionText)],
+    });
+    expect(await runtime.awaitSettled(5_000)).toBe(true);
+    expect(rewrite).toHaveBeenCalledOnce();
+    expect(memory.markdown).toContain("Favourite flower is rose");
+    expect(memory.markdown).not.toContain("marigold");
+  });
+
+  it("commits non-explicit factual turns on the default idle debounce while skipping pure acks", async () => {
+    vi.useFakeTimers();
+    memory.markdown = emptyMemoryV2();
+    const rewrite: Rewrite = vi.fn(async (input) => ({
+      markdown: input.currentMarkdown.replace("## Facts", "## Facts\n\n- Prefers morning flights"),
+    }));
+    const { runtime } = paged(rewrite);
+    await runtime.registerSnapshot({ conversationId: "chat", messages: [source("ack-1", "Thanks!")] });
+    await vi.advanceTimersByTimeAsync(DEFAULT_CHAT_MEMORY_IDLE_MS + 100);
+    expect(rewrite).not.toHaveBeenCalled();
+
+    await runtime.registerSnapshot({
+      conversationId: "chat",
+      messages: [source("fact-1", "Morning flights work much better for team offsites")],
+    });
+    await vi.advanceTimersByTimeAsync(DEFAULT_CHAT_MEMORY_IDLE_MS + 100);
+    expect(rewrite).toHaveBeenCalledOnce();
+    expect(memory.markdown).toContain("Prefers morning flights");
+  });
+
+  it("enforces RYOW via awaitSettled and awaitOwnerChatMemorySettled with bounded timeout safety", async () => {
+    let release!: (value: ChatMemoryRewrite) => void;
+    mocks.rewrite.mockImplementationOnce(() => new Promise<ChatMemoryRewrite>((resolve) => { release = resolve; }));
+    const runtime = ownerChatMemory({
+      ...session,
+      token: session.vaultOwnerToken,
+      vaultEpoch: snapshotVaultSessionEpoch(),
+      readToken: () => session.vaultOwnerToken,
+    });
+    await runtime.registerSnapshot({
+      conversationId: "chat",
+      messages: [source("ryow-1", "My office moved to Mumbai")],
+    });
+    await vi.waitFor(() => expect(mocks.rewrite).toHaveBeenCalledOnce());
+
+    // Bounded timeout returns false cleanly if rewrite is still slow.
+    expect(await runtime.awaitSettled(25)).toBe(false);
+
+    // Waiting via owner barrier resolves once the in-flight commit finishes.
+    let barrierDone = false;
+    const barrier = awaitOwnerChatMemorySettled(session.userId, 5_000).then(() => { barrierDone = true; });
+    await Promise.resolve();
+    expect(barrierDone).toBe(false);
+    release({ markdown: "- Office is in Mumbai\n" });
+    await barrier;
+    expect(barrierDone).toBe(true);
+    expect(memory.markdown).toContain("Office is in Mumbai");
+
+    // Unknown/other owner resolves immediately without blocking.
+    await expect(awaitOwnerChatMemorySettled("other-owner", 100)).resolves.toBeUndefined();
+  });
+
+  it("does not prematurely flush non-mutation idle turns during awaitSettled", async () => {
+    vi.useFakeTimers();
+    memory.markdown = emptyMemoryV2();
+    const rewrite: Rewrite = vi.fn(async (input) => ({
+      markdown: input.currentMarkdown.replace("## Facts", "## Facts\n\n- Prefers aisle seats"),
+    }));
+    const { runtime } = paged(rewrite, { idleMs: 30_000 });
+    await runtime.registerSnapshot({
+      conversationId: "chat",
+      messages: [source("idle-ryow", "Earlier conversation")],
+    });
+    expect(rewrite).not.toHaveBeenCalled();
+    expect(await runtime.awaitSettled(5_000)).toBe(true);
+    expect(rewrite).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(30_100);
+    expect(rewrite).toHaveBeenCalledOnce();
+    expect(memory.markdown).toContain("Prefers aisle seats");
   });
 });
