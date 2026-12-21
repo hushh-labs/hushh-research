@@ -223,7 +223,7 @@ async def test_native_chat_frames_emits_fallback_follow_ups_only_when_model_omit
 @pytest.mark.asyncio
 async def test_get_cached_stock_verdict_returns_decisive_preliminary_decision(monkeypatch) -> None:
     class _FakeRen:
-        def get_analysis_context(self, ticker: str) -> dict:
+        async def get_analysis_context(self, ticker: str) -> dict:
             return {
                 "is_investable": True,
                 "is_avoid": False,
@@ -252,8 +252,9 @@ async def test_get_cached_stock_verdict_returns_decisive_preliminary_decision(mo
     verdict = await market_tools.get_cached_stock_verdict("META")
     assert verdict["status"] == "ok"
     decision = verdict["preliminary_decision"]
-    assert decision["stance"] == "HOLD"
-    assert "Hold META" in decision["action_headline"]
+    assert decision["stance"] == "BUY"
+    assert "Buy META" in decision["action_headline"]
+    assert "staged" not in decision["action_headline"].lower()
     assert decision["staged_pullback_level"] == pytest.approx(644.0, abs=0.2)
     assert decision["basis"] == "preliminary_public_research"
     assert decision["implied_target_upside_pct"] > 15.0

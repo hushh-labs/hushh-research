@@ -1389,10 +1389,8 @@ def _finance_tool_a2ui_surfaces(
                     quality_badge = "Buy"
                 elif rec_bias == "HOLD":
                     quality_badge = "Hold"
-                elif rec_bias in {"REDUCE", "SELL"}:
-                    quality_badge = "Reduce"
-                elif rec_bias == "AVOID":
-                    quality_badge = "Avoid"
+                elif rec_bias in {"REDUCE", "SELL", "AVOID"}:
+                    quality_badge = "Sell"
                 elif verdict:
                     quality_badge = verdict.replace("_", " ").title()
             elif tier:
