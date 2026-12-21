@@ -30,6 +30,7 @@
           "calendar_schedules",
           "calendar_shared_free_slots",
           "calendar_summary",
+          "confirm_prepared_calendar_proposal",
           "open_calendar_invitation",
           "propose_calendar_booking_link",
           "propose_calendar_cancellation",
