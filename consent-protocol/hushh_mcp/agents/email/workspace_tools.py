@@ -276,8 +276,8 @@ async def _attach_prepared_draft_proposal(
             draft_id=draft_id,
             thread_id=thread_id,
         )
-    except GmailDeliveryError:
-        logger.info("one_adk.prepared_draft_proposal_skipped reason=invalid_envelope")
+    except (GmailDeliveryError, GmailApiError):
+        logger.info("one_adk.prepared_draft_proposal_skipped reason=unavailable_or_invalid")
         return draft_result
     pid = str(proposal.get("proposal_id") or "").strip()
     digest = str(proposal.get("envelope_sha256") or "").strip()
@@ -288,7 +288,13 @@ async def _attach_prepared_draft_proposal(
         {
             k: v
             for k, v in existing.items()
-            if not (draft_id and isinstance(v, dict) and v.get("draft_id") == draft_id)
+            if not (
+                isinstance(v, dict)
+                and (
+                    (draft_id and v.get("draft_id") == draft_id)
+                    or (not draft_id and not v.get("draft_id"))
+                )
+            )
         }
         if isinstance(existing, dict)
         else {}
@@ -299,6 +305,9 @@ async def _attach_prepared_draft_proposal(
         "envelope_sha256": digest,
     }
     tool_context.state[_STATE_PREPARED_DRAFT_PROPOSALS] = updated_map
+    from hushh_mcp.one_adk.tool_scoping import join_tool_families  # noqa: PLC0415
+
+    join_tool_families(tool_context.state, ("mail_write",))
     return {
         **draft_result,
         "draft_only": True,

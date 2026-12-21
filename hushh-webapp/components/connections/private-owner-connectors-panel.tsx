@@ -129,7 +129,16 @@ export function PrivateOwnerConnectorsPanel(props: {
                   description={accountStatus}
                   textOverflow="truncate"
                   trailing={
-                    account.custody === "hub" ? undefined : account.status === "needs_reauth" ? (
+                    account.custody === "hub" ? (
+                      <Button
+                        variant="outline"
+                        size="row"
+                        disabled={disabled}
+                        onClick={() => void google.run(entry.connector, false)}
+                      >
+                        {google.busy === entry.connector ? "Working…" : "Reconnect"}
+                      </Button>
+                    ) : account.status === "needs_reauth" ? (
                       <Button
                         variant="outline"
                         size="row"
@@ -299,7 +308,15 @@ export function PrivateOwnerConnectorsPanel(props: {
           key: account.accountId,
           email: account.email || "Google account",
           status: accountStatus,
-          primaryAction: account.custody === "hub" ? undefined : account.status === "needs_reauth"
+          primaryAction: account.custody === "hub"
+            ? {
+                label: google.busy === entry.connector ? "Working…" : "Reconnect",
+                disabled,
+                run: () => {
+                  void google.run(entry.connector, false);
+                },
+              }
+            : account.status === "needs_reauth"
             ? {
                 label: accountBusy ? "Working…" : "Reconnect",
                 disabled,
