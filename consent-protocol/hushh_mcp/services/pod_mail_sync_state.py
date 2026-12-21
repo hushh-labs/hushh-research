@@ -9,8 +9,8 @@ Two things are kept for each connected mailbox, in one sealed object beside the 
 
 This is operational state, not memory. It never holds a message body, a snippet, an attachment or
 a header. A finding keeps only what the owner already sees on a card: a short title and reason,
-a short verified quote and an opaque sealed source id. Nothing here is written to PKM, and a
-finding becomes a Task only when the owner acts on it.
+a short verified quote and an opaque sealed source id. The unlocked owner's task service writes
+verified commitments to PKM separately.
 
 The object is a rebuildable cache. Losing it costs one assessment pass, never an item the owner
 saved. It is sealed with the pod's log key, bound to the owner and the mailbox, written with a
@@ -67,6 +67,7 @@ DEFAULT_WINDOW_DAYS = 7
 # The windows a mailbox can already hold. The owner picked one of the first four while that choice
 # existed, and a mailbox read before that choice was read over 21 days. Each keeps its window.
 WINDOW_CHOICES = (1, 7, 30, 90)
+HISTORY_CHOICES = (7, 30, 90, 180, 365)
 LEGACY_WINDOW_DAYS = 21
 # A reminder stays in view until the day it is about has passed. It is not a passing update: it
 # does not age out with the conversation's last message.
@@ -108,12 +109,13 @@ def fingerprint(identity: str) -> str:
     # model either.
     attention = copy.deepcopy(properties.get("attention", {}))
     item = attention.get("items", {})
-    # Older findings without an explicit commitment decision remain review-only.
-    # Reassess on the next change to that thread, never rescan the entire mailbox.
+    # Requalify only older open findings through due_again. An unchanged history
+    # checkpoint and conversations without open actions need no new scan.
     optional = {
         "summary",
         "requester",
         "reschedule_missed",
+        "request_type",
         "delegated_event",
         "commitment",
         "commitment_confidence",
@@ -178,6 +180,39 @@ def _history_state() -> dict[str, Any]:
     return {"id": None, "at": 0.0, "start": None, "page": None, "target": None}
 
 
+def _needs_qualification(entry: list[Any]) -> bool:
+    """Re-read only legacy open requests whose eligibility was never recorded.
+
+    A fresh rejection is a decision too. A retry keeps its own backoff.
+    """
+    return entry[4] is None and any(
+        ask.get("status") == "open"
+        and (
+            (not card.get("_commitments_checked") and "auto_track" not in ask)
+            or (
+                not card.get("_request_types_checked")
+                and ask.get("kind") == "reply"
+                and "request_type" not in ask
+            )
+        )
+        for card in entry[2]
+        for ask in card.get("obligations") or []
+    )
+
+
+def _review_only(card: dict) -> dict:
+    """Keep a provisional finding visible without granting tracking authority."""
+    if not card.get("obligations"):
+        return card
+    return {
+        **card,
+        "obligations": [
+            {key: value for key, value in ask.items() if key not in ("auto_track", "request_type")}
+            for ask in card["obligations"]
+        ],
+    }
+
+
 class MailboxLedger:
     """One mailbox's checkpoint and assessed conversations. Plain data; no I/O."""
 
@@ -209,7 +244,15 @@ class MailboxLedger:
     def coverage(self, *, complete: bool, unverified: bool) -> dict[str, Any]:
         return {
             "messages": len(self.threads),
-            "window_days": self.window_days(),
+            "window_days": self.window.get("history_days", self.window_days()),
+            "history_since": self.window.get("history_since"),
+            "sync_complete": bool(
+                complete
+                and self.initial_bootstrap_completed
+                and self.history["id"]
+                and not self.backfill
+                and not self.uncovered_gaps
+            ),
             "initial_bootstrap_completed": self.initial_bootstrap_completed,
             "covered_since": self.covered_since,
             "extending_since": self.backfill.get("target"),
@@ -219,6 +262,32 @@ class MailboxLedger:
                 not complete or self.backfill or self.uncovered_gaps or unverified
             ),
         }
+
+    def history_floor(self, now: float) -> int:
+        """Owner's current lookback. The first scan always uses the original window."""
+        days = self.window.get("history_days", self.window_days())
+        return int(self.window.get("history_since", now - days * 86400))
+
+    def choose_history(self, now: float, *, days: int | None, since: int | None) -> None:
+        """Change future recovery and request only missing history. Keep all findings and live progress."""
+        if days is not None and since is None and type(days) is int and days in HISTORY_CHOICES:
+            preference = {"history_days": days}
+        elif days is None and type(since) is int and 0 < since < now:
+            preference = {"history_since": since}
+        else:
+            raise ValueError("INVALID_MAIL_RANGE")
+        changed = any(self.window.get(key) != value for key, value in preference.items())
+        if changed:
+            self.window.pop("history_days", None)
+            self.window.pop("history_since", None)
+            self.window.update(preference)
+            # A narrower choice must stop outstanding reads beyond the new boundary.
+            # A retry of the same choice keeps its original token and fixed bounds.
+            self.backfill = {}
+            self.dirty = True
+        if not self.backfill:
+            self.request_extension(self.history_floor(now))
+            self.next_extension()
 
     def request_extension(self, since: int) -> None:
         """Queue an explicit older range. An in-flight page keeps its exact bounds."""
@@ -293,7 +362,7 @@ class MailboxLedger:
         if entry is None or entry[0] != signature or entry[1] < self.invalidated_at:
             return False
         retry = entry[4]
-        return not (retry and now >= retry["at"])
+        return not (retry and now >= retry["at"]) and not _needs_qualification(entry)
 
     def _parts(self) -> dict[str, mail_related.Part]:
         return {
@@ -323,7 +392,11 @@ class MailboxLedger:
                 and not (retry.get("why") and set(retry["why"]) <= _PATIENT_REASONS)
             )
             if not recovering:
-                attention.extend(effective[thread].cards)
+                cards = effective[thread].cards
+                if (retry and "attention" in retry["sections"]) or entry[1] < self.invalidated_at:
+                    attention.extend(_review_only(card) for card in cards)
+                else:
+                    attention.extend(cards)
             updates.extend(item for item in entry[3] if _is_recent(item, entry[1], now))
             if entry[4]:
                 unverified.update(entry[4]["sections"])
@@ -366,9 +439,11 @@ class MailboxLedger:
         }
 
     def due_again(self, now: float) -> list[str]:
-        """Conversations whose finding could not be verified and whose pause is over."""
+        """Retry due failures and reassess legacy open commitments on the same bounded path."""
         return [
-            thread for thread, entry in self.threads.items() if entry[4] and now >= entry[4]["at"]
+            thread
+            for thread, entry in self.threads.items()
+            if (entry[4] and now >= entry[4]["at"]) or _needs_qualification(entry)
         ]
 
     def contacts(self) -> dict[str, dict[str, Any]]:
@@ -548,7 +623,10 @@ class MailboxLedger:
         self.threads[thread] = [
             signature,
             now,
-            [_stored(item) for item in attention],
+            [
+                {**_stored(item), "_commitments_checked": True, "_request_types_checked": True}
+                for item in attention
+            ],
             [_stored(item) for item in updates],
             retry if unverified else None,
             [_stored(item) for item in reminders or []],
@@ -702,6 +780,10 @@ class MailboxLedger:
             and isinstance(window.get("at"), (int, float))
         ):
             ledger.window = {"days": window["days"], "at": float(window["at"])}
+            if window.get("history_days") in HISTORY_CHOICES:
+                ledger.window["history_days"] = window["history_days"]
+            elif type(window.get("history_since")) is int and window["history_since"] > 0:
+                ledger.window["history_since"] = window["history_since"]
         elif (
             threads
             or raw["scan"].get("started")
@@ -835,7 +917,16 @@ def _shown(item: dict) -> dict:
     return {
         key: value
         for key, value in item.items()
-        if key not in ("_sort", "_thread", "_since", "_at", *mail_repeats.PRIVATE_KEYS)
+        if key
+        not in (
+            "_sort",
+            "_thread",
+            "_since",
+            "_at",
+            "_commitments_checked",
+            "_request_types_checked",
+            *mail_repeats.PRIVATE_KEYS,
+        )
     }
 
 

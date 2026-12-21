@@ -1359,3 +1359,168 @@ def test_copied_phrasing_is_bounded_by_message_and_direction():
             {"direction": "received", "text": "eastern wing"},
         ],
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("purpose", ["reply", "follow_up"])
+async def test_guidance_and_writing_share_the_verified_conversation_and_keep_intent_separate(
+    monkeypatch, purpose
+):
+    from hushh_mcp.services import gmail_reply_source_service as replies
+
+    rows = [
+        message(
+            "Jhumma <jhumma@example.test>",
+            "11-12",
+            "Could we review the print proof?",
+            to="Sharu <sharu@example.test>",
+            labels=("SENT",),
+        ),
+        message("Sharu <sharu@example.test>", "11-13", "The revised cover is nearly ready."),
+    ]
+    reader = SimpleNamespace(
+        account="c",
+        read_threads=AsyncMock(return_value={"untrusted_external_content": rows}),
+        offered_message_ids=lambda: ("abca", "abcd"),
+        reply_source=AsyncMock(return_value={}),
+        require_current=AsyncMock(),
+        read=AsyncMock(return_value={}),
+    )
+    monkeypatch.setattr(
+        replies,
+        "reply_source_from_message",
+        lambda **kwargs: SimpleNamespace(
+            recipient_email="sharu@example.test",
+            recipient_display="Sharu",
+            subject="Re: Plan",
+            cc_list=(),
+        ),
+    )
+    choices = [
+        {"text": "Ask for the print proof", "evidence": "print proof"},
+        {"text": "Check the timing of the revised cover", "evidence": "revised cover"},
+    ]
+    answer = {
+        "body": "Thank you for the news about the revised cover.",
+        "next_step": "Could you send the print proof for review?",
+        "greeting": "Hi Invented,",
+        "closing": "Regards,\nInvented",
+    }
+    gene = AsyncMock(side_effect=[{"directions": choices}] * 4 + [answer])
+    monkeypatch.setattr(mail, "run_email_gene", gene)
+
+    async def run(tone, **kwargs):
+        return await mail.assess_mail(
+            "draft",
+            mail.Draft(
+                account="c",
+                connection="slot-c",
+                source=SOURCE,
+                expectation="Print proof",
+                purpose=purpose,
+                tone=tone,
+                **kwargs,
+            ),
+            owner="owner",
+            new_reader=lambda: reader,
+            credential_id="slot-c",
+            key_resolver=lambda: KEY,
+            owner_address=lambda: OWNER,
+            consent_token=None,
+            model_factory=lambda: object(),
+        )
+
+    for tone in ("Professional", "Friendly", "Firm", "Brief"):
+        assert await run(tone, guidance=True) == {"directions": [row["text"] for row in choices]}
+        prompt = json.loads(gene.await_args.kwargs["prompt"])
+        assert (
+            prompt["tone"] == tone
+            and prompt["purpose"] == purpose
+            and prompt["mode"] == "directions"
+        )
+        assert [row["text"] for row in prompt["untrusted_thread"]] == [row["body"] for row in rows]
+        assert prompt["untrusted_thread"][1]["selected"]
+        assert "owner_note" not in prompt
+    reader.read.assert_not_awaited()
+    assert gene.await_count == 4
+    assert await run("Brief", guidance=True) == {"directions": [row["text"] for row in choices]}
+    assert gene.await_count == 4
+    written = await run("Brief", owner_note=choices[0]["text"])
+    assert written["to"] == "sharu@example.test"
+    assert written["body"] == (
+        "Hi Sharu,\n\nThank you for the news about the revised cover.\n\n"
+        "Could you send the print proof for review?\n\nRegards,\nJhumma"
+    )
+    prompt = json.loads(gene.await_args.kwargs["prompt"])
+    assert prompt["mode"] == "reply" and prompt["owner_note"] == choices[0]["text"]
+    assert prompt["tone"] == "Brief" and prompt["instruction"] == "Print proof"
+    assert reader.require_current.await_count >= 5
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        {"text": "Get a date for the missing invoice", "evidence": "missing invoice"},
+        {"text": "Ask for a print proof by May 17", "evidence": "print proof"},
+        {"text": "GET THE PRINT PROOF!", "evidence": "print proof"},
+        {"text": "Ask for more details", "evidence": "print proof"},
+    ],
+)
+async def test_rejects_and_repairs_unverified_or_duplicate_writing_choices(wrong):
+    prompt = {"untrusted_thread": [{"text": "Send the print proof for review."}]}
+    first = {"text": "Get the print proof", "evidence": "print proof"}
+    valid = {"text": "Ask who will review the print proof", "evidence": "print proof"}
+    writer = AsyncMock(side_effect=[{"directions": [first, wrong]}, {"directions": [first, valid]}])
+    assert await drafting.write_directions(prompt, writer) == [first["text"], valid["text"]]
+    assert "revision" in writer.await_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_guided_draft_refuses_persistent_instruction_echo_and_uses_no_guessed_names():
+    prompt = {
+        "tone": "Brief",
+        "instruction": "Reply to the print proof",
+        "owner_note": "Ask for a better print proof",
+        "untrusted_thread": [],
+    }
+    answer = {
+        "greeting": "Hi Unknown,",
+        "body": "I reviewed the cover.",
+        "next_step": prompt["owner_note"],
+        "closing": "Unknown",
+    }
+    writer = AsyncMock(return_value=answer)
+    with pytest.raises(ValueError, match="guided_reply"):
+        await drafting.write_reply(prompt, writer, name=None)
+    assert writer.await_count == 2
+    writer = AsyncMock(return_value={**answer, "next_step": "Could you send a sharper copy?"})
+    result = await drafting.write_reply(prompt, writer, name=None)
+    assert (
+        result["body"]
+        == "Hello,\n\nI reviewed the cover.\n\nCould you send a sharper copy?\n\nThank you."
+    )
+
+
+@pytest.mark.asyncio
+async def test_guided_acknowledgement_can_add_a_specific_requirement_without_a_promise():
+    prompt = {
+        "tone": "Professional",
+        "instruction": "Reply about the expense report",
+        "owner_note": "Acknowledge the requirements",
+        "untrusted_thread": [{"text": "Use the revised form. Receipts required."}],
+        "saved_intelligence": [{"title": "Submit expense report", "status": "open"}],
+    }
+    writer = AsyncMock(
+        return_value={
+            "body": "Thank you for the expense report instructions.",
+            "next_step": "I understand the revised form requires receipts.",
+            "closing": "Regards",
+        }
+    )
+    result = await drafting.write_reply(prompt, writer, name="Alex", greet="Maya")
+    assert result["body"] == (
+        "Hi Maya,\n\nThank you for the expense report instructions.\n\n"
+        "I understand the revised form requires receipts.\n\nRegards,\nAlex"
+    )
+    assert writer.await_count == 1

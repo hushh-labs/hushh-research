@@ -198,7 +198,7 @@ describe("VaultUnlockDialog", () => {
     );
     expect(overlay?.getAttribute("style")).toContain("opacity: 1");
     expect(content).toHaveAttribute("data-vault-layout", "top-centered-flat");
-    expect(content).toHaveStyle({ transform: "translateX(-50%)" });
+    expect(content).toHaveStyle({ transform: "translateX(-50%)", maxWidth: "28rem" });
     expect(content).toHaveStyle({ background: "transparent", boxShadow: "none" });
     expect(content?.className).not.toContain("bottom-[var(--kb-height,0px)]");
   });

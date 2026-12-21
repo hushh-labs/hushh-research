@@ -128,6 +128,9 @@
   min-width: 0;
 }
 
+.row:has(.reminderRow) { align-items: center; }
+.row:has(.reminderRow) .rowIcon { margin-top: 0; }
+
 .row {
   display: grid;
   grid-template-columns: 24px minmax(0, 1fr);
@@ -209,7 +212,7 @@
   min-height: 44px;
   padding: 0 20px;
   border: 0;
-  border-radius: 999px;
+  border-radius: 9px;
   background: var(--md-blue);
   color: #f0f4f9;
   font-size: var(--one-type-label-size, 14px);
@@ -307,7 +310,7 @@
   min-height: 44px;
   padding: 0 4px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 9px;
   background: transparent;
   color: var(--md-blue);
   font-size: var(--one-type-caption-size, 12px);
@@ -383,7 +386,7 @@
   min-height: 32px;
   padding: 6px 14px;
   border: 0;
-  border-radius: 999px;
+  border-radius: 9px;
   background: var(--md-soft);
   color: var(--md-ink);
   font-size: var(--one-type-caption-size, 12px);
@@ -453,7 +456,7 @@
   min-height: 36px;
   padding: 6px 14px;
   border: 0;
-  border-radius: 999px;
+  border-radius: 9px;
   font-size: var(--one-type-label-size, 14px);
   line-height: 1.35;
   font-weight: 600;

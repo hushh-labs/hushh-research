@@ -14,6 +14,8 @@ const hoisted = vi.hoisted(() => ({
   banner: vi.fn(),
   account: vi.fn(),
   accounts: vi.fn(),
+  track: vi.fn(),
+  promoteMail: vi.fn(),
 }));
 
 vi.mock("@/hooks/use-auth", () => ({
@@ -28,11 +30,11 @@ vi.mock("@/lib/services/private-google-connections", () => ({
   privateMailAccounts: hoisted.accounts,
 }));
 vi.mock("@/lib/services/mail-followups-service", () => ({
-  MailFollowupsService: { brief: hoisted.brief, account: hoisted.account, overviewBanner: hoisted.banner },
+  MailFollowupsService: { track: hoisted.track, brief: hoisted.brief, account: hoisted.account, overviewBanner: hoisted.banner },
 }));
 vi.mock("@/lib/services/todo-list-pkm-service", () => ({
   TODO_LIST_PKM_DOMAIN: "todo",
-  TodoListPkmService: { load: async () => ({ tasks: [] }) },
+  TodoListPkmService: { load: async () => ({ tasks: [] }), promoteMail: hoisted.promoteMail },
 }));
 vi.mock("@/lib/pkm/pkm-domain-change-events", () => ({ subscribeToPkmDomainChanges: () => () => undefined }));
 vi.mock("@/lib/storage/encrypted-owner-ui-cache", () => ({
@@ -79,6 +81,8 @@ beforeEach(() => {
   hoisted.brief.mockReset();
   hoisted.banner.mockReset().mockResolvedValue(null);
   hoisted.account.mockReset();
+  hoisted.track.mockReset();
+  hoisted.promoteMail.mockReset();
   hoisted.accounts.mockReset().mockResolvedValue([mailbox]);
 });
 afterEach(() => {
@@ -134,26 +138,25 @@ describe("how often the private agent is asked", () => {
   );
   const asked = () => hoisted.brief.mock.calls.length;
 
-  it("is once after unlock while the owner is elsewhere, and again as soon as Mail opens", async () => {
-    hoisted.brief.mockResolvedValue({ ...brief, verification: { threads: 1, recovering: true } });
-    const view = render(app(false));
+  it("checks for new requests without a Mail visit, and stops while hidden", async () => {
+    hoisted.brief.mockResolvedValueOnce({ ...brief, verification: { threads: 1, recovering: true } })
+      .mockResolvedValue(brief);
+    render(app(false));
     await settle(50);
     expect(asked()).toBe(1);
-    await settle(30 * MINUTE);
-    await act(async () => { window.dispatchEvent(new Event("focus")); });
-    expect(asked()).toBe(1);
-
-    hoisted.brief.mockResolvedValue(brief);
-    view.rerender(app(true));
-    await settle(50);
+    await settle(MINUTE);
     expect(asked()).toBe(2);
     await settle(5 * MINUTE);
-    expect(asked()).toBeGreaterThanOrEqual(5);
-
-    view.rerender(app(false));
-    const left = asked();
-    await settle(30 * MINUTE);
-    expect(asked()).toBe(left);
+    expect(asked()).toBe(3);
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    try {
+      await settle(6 * MINUTE);
+      expect(asked()).toBe(3);
+    } finally {
+      visibility.mockRestore();
+    }
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    expect(asked()).toBe(4);
   });
 
   it("rests longer after each failure instead of asking on every poll", async () => {
@@ -223,6 +226,43 @@ describe("several connected mailboxes", () => {
     window.sessionStorage.clear();
   });
   const mountBoth = () => render(<PrivateMailSessionProvider><Switcher /></PrivateMailSessionProvider>);
+
+  it("discovers verified work in another authorized mailbox while Mail is closed", async () => {
+    const rows = Array.from({ length: 30 }, (_, i) => {
+      const entry = card(String(i));
+      const request = { ...evidence, sourceId: `ms1.${String(i).padStart(24, "x")}`, quote: `Send permit ${i}` };
+      return {
+        ...entry,
+        action: { ...entry.action, sourceId: request.sourceId },
+        obligations: [{
+          ...entry.obligations[0], evidence: [request], autoTrack: i < 2,
+          kind: i === 1 ? "follow_up" : "reply",
+        }],
+      };
+    });
+    let arrived = false;
+    hoisted.brief.mockImplementation(async ({ account }) => ({
+      ...brief, account, attention: arrived && account === second.accountId ? rows : [],
+      verification: { recovering: arrived, threads: arrived ? 1 : 0 },
+      coverage: { ...brief.coverage, syncComplete: true, mayBePartial: arrived },
+    }));
+    hoisted.track.mockImplementation(async (box, source, title, _signal, _quotes, known) => ({
+      ...box, key: source, title, source, quote: known.quote, waiting_on: known.kind === "reply" ? "owner" : "participant",
+    }));
+    hoisted.promoteMail.mockResolvedValue({ success: true });
+    mountBoth();
+    await settle(50);
+    await pick("A");
+    expect(hoisted.track).not.toHaveBeenCalled();
+    arrived = true;
+    await settle(5 * 60_000);
+    expect(cards()).toBe("none");
+    expect(hoisted.track).toHaveBeenCalledTimes(2);
+    expect(hoisted.promoteMail).toHaveBeenCalledOnce();
+    const [, target, findings] = hoisted.promoteMail.mock.calls[0];
+    expect(target).toMatchObject({ account: second.accountId, connection: second.credentialId });
+    expect(findings).toMatchObject([{ waiting_on: "owner" }, { waiting_on: "participant" }]);
+  });
 
   it("scans each mailbox with its own grant and shows only that mailbox's findings", async () => {
     hoisted.brief.mockImplementation(async (box: { connection: string }) =>
@@ -328,4 +368,28 @@ it("shows the sealed overview count while loading and queues one extension behin
   await settle(500);
   expect(hoisted.brief.mock.calls.map(call => call[3])).toEqual([undefined, 50, undefined]);
   expect(hoisted.brief.mock.calls.every(call => call[0].connection === mailbox.credentialId)).toBe(true);
+});
+
+it("changes history for every readable mailbox in All Mail and only the selected grant otherwise", async () => {
+  window.localStorage.clear();
+  const expired = { ...mailbox, accountId: "expired", status: "needs_reauth", capabilities: { read: false } };
+  hoisted.accounts.mockResolvedValue([mailbox, second, expired]);
+  hoisted.brief.mockImplementation(async box => ({ ...brief, account: box.account }));
+  function History() {
+    const session = usePrivateMailSession();
+    return <>
+      <button onClick={() => session?.extendHistory?.({ days: 30 })}>change</button>
+      <button onClick={() => session?.choose(second.accountId)}>one</button>
+    </>;
+  }
+  render(<PrivateMailSessionProvider><History /></PrivateMailSessionProvider>);
+  await settle(20);
+  await press("change");
+  const changed = () => hoisted.brief.mock.calls.filter(call => call[3]?.days === 30)
+    .map(([box]) => [box.account, box.connection]);
+  expect(changed()).toEqual([[mailbox.accountId, mailbox.credentialId], [second.accountId, second.credentialId]]);
+  await press("one");
+  hoisted.brief.mockClear();
+  await press("change");
+  expect(changed()).toEqual([[second.accountId, second.credentialId]]);
 });

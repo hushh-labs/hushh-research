@@ -55,7 +55,10 @@ import { monthGrid, occurrenceKey, overlappingEvents, shiftDate, weekStart, type
 import { CalendarBookingDialog, type BookingOpening } from "./calendar-booking-dialog";
 import { CalendarFollowupsService, type FollowupRequest } from "@/lib/services/calendar-followups-service";
 import { calendarJoinHref } from "./calendar-join-link";
-import { CalendarScheduleRequests } from "./calendar-schedule-requests";
+import { useMailOnScreen, usePrivateMailSession } from "@/lib/mail/private-mail-session";
+import { calendarMailRequests } from "@/lib/calendar/calendar-mail-requests";
+import { CalendarMailReview } from "./calendar-mail-review";
+import { CalendarScheduleRequests, ScheduleRequestList } from "./calendar-schedule-requests";
 import { CalendarMeetingInspector } from "./calendar-meeting-inspector";
 import { useCalendarSplit } from "@/lib/calendar/use-calendar-split";
 import { ACCOUNT_DOTS, accountSlot, clashesFor } from "@/lib/calendar/calendar-timeline-model";
@@ -148,10 +151,10 @@ function InvitationsSummary({ accounts, date, today, summaries }: { today: strin
   const ready = accounts.length === 0 || (entries.length === accounts.length && entries.every(entry => entry.ready));
   const needs = ready ? entries.reduce((total, entry) => total + entry.needs, 0) : null;
   const overlaps = ready ? entries.reduce((total, entry) => total + entry.overlaps, 0) : null;
-  const day = date === today ? "Today" : new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).format(new Date(date));
+  const day = date === today ? null : new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).format(new Date(date));
   return <CalendarBannerSummary busy={!ready}
     headline={<><CalendarBannerFigure value={needs} /> {needs === 1 ? "invitation" : "invitations"}</>}
-    detail={entries.some(entry => entry.failed) ? "Some invitations unavailable" : overlaps ? day + " · " + overlaps + (overlaps === 1 ? " overlap" : " overlaps") : day} />;
+    detail={entries.some(entry => entry.failed) ? "Some invitations unavailable" : overlaps ? (day ? day + " · " : "") + overlaps + (overlaps === 1 ? " overlap" : " overlaps") : day} />;
 }
 
 export function CalendarAccountBoard({ userId, status, calendarPeople, busy, connectionRevision, connectionNotice, scheduleTasks = NO_TASKS, taskActions = null, token, getIdToken, getVaultOwnerToken, recoverVaultOwnerToken, onAddAccount, onReconnectAccount, onDisconnectAccount, onAllowMeetingFiles, onConnect, onMailConnect, onFollowupMailConnect, onChat }: Props) {
@@ -240,7 +243,24 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   // Meeting details open in a centered Dialog on tablet/laptop (>= 768px) and bottom Sheet on phone (< 768px); right-side split view is removed.
   const wide = useCalendarSplit();
   const people = useMemo(() => calendarEventPeople(calendarPeople, board?.people, userId), [calendarPeople, board?.people, userId]);
-  const [booking, setBooking] = useState<BookingOpening | null>(null);
+  const [booking, setBooking] = useState<(BookingOpening & { mailKey?: string }) | null>(null);
+  const [bookedMail, setBookedMail] = useState<ReadonlySet<string>>(new Set());
+  const [mailKey, setMailKey] = useState<string | null>(null);
+  const mail = usePrivateMailSession();
+  useMailOnScreen(privateOwner);
+  const mailCurrent = privateOwner && mail?.private && mail.owner === userId && !mail.inventoryFailed;
+  const mailView = mailCurrent && mail.decisionsReady
+    ? calendarMailRequests(visibleAccounts, mail.readableLanes, mail.mailItems, now) : null;
+  const mailRequests = mailView?.requests.filter(item => !bookedMail.has(item.action.id));
+  const opened = mailRequests?.find(item => item.action.id === mailKey);
+  const suggestions = mailRequests?.filter(item => item.meeting) ?? [];
+  const [actionBusy, setActionBusy] = useState(false);
+  const mailBusy = busy || actionBusy || Boolean(booking);
+  const privateRequests = suggestions.length ? <ScheduleRequestList busy={mailBusy} key={ownerKey + scope}
+    entries={suggestions.map(({ action, person, detail }) => ({
+      id: action.id, title: action.title, detail: [person, detail].filter(Boolean).join(" · "),
+      open: () => setMailKey(action.id),
+    }))}>{null}</ScheduleRequestList> : null;
   const bookingRef = useRef(false); bookingRef.current = Boolean(booking);
   const bookingTrigger = useRef<HTMLButtonElement | null>(null);
   const [occasionAccountId, setOccasionAccountId] = useState<string | null>(null);
@@ -250,7 +270,6 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   const [conflictDraft, setConflictDraft] = useState<{ selected: string[]; notes: Record<string, string> }>({ selected: [], notes: {} });
   const selectedRef = useRef<Selection | null>(null); selectedRef.current = selected;
   const refreshOnClose = useRef(false);
-  const [actionBusy, setActionBusy] = useState(false);
   const trigger = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
@@ -509,7 +528,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     scope={scope} onScope={setScope} status={status} accounts={status.accounts || []}
     board={board} loading={loading} error={error} onRetry={() => setRevision(value => value + 1)}
     range={range} rangeError={rangeSnapshot.key === rangeKey ? rangeSnapshot.error : null}
-    requests={!privateOwner && <CalendarScheduleRequests key={JSON.stringify([userId, scope, accountGeneration, revision, connectionRevision])}
+    requests={privateOwner ? privateRequests : <CalendarScheduleRequests key={JSON.stringify([userId, scope, accountGeneration, revision, connectionRevision])}
       userId={userId} accountIds={visibleAccounts.filter(account => account.connected).map(account => account.account_id)}
       now={now} zone={zone} today={today} getIdToken={getIdToken} reviews={followupBooking} busy={busy || actionBusy || Boolean(booking)} />}
     brief={brief} briefKey={`${date}:${scope}`} onBriefAction={openBriefAction} briefBusy={Boolean(booking) || actionBusy}
@@ -577,6 +596,9 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
             setScope(accountId);
           }}
           initialFiles={Boolean(restored?.accountId === insightsAccount || followupIntent?.accountId === insightsAccount)}
+          privateRequests={mailRequests} mailChecking={privateOwner && Boolean(mail?.resolving || mailView?.checking || (mailCurrent && mail.readableLanes.length && !mail.decisionsReady && !mail.decisionsFailed))}
+          mailIncomplete={privateOwner && Boolean(mail?.inventoryFailed || mail?.decisionsFailed || mailView?.incomplete || mailView?.missing)}
+          onPrivateRequest={setMailKey}
           followupsAvailable={!privateOwner}
           files={!privateOwner && selectedInsightsAccount?.connected ? (close, showFollowups) => <CalendarInsights embedded webOnly showFollowups={showFollowups} onClose={close}
             key={`${userId}:${insightsAccount}:${zone}`} userId={userId} account={selectedInsightsAccount}
@@ -589,6 +611,13 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
             onReviewFollowupMeeting={followupBooking.get(insightsAccount)} /> : undefined} />
       </section>}
       </div>
+      {opened && !booking && <CalendarMailReview key={opened.action.id} request={opened} zone={zone} busy={mailBusy}
+        onClose={() => setMailKey(null)} onReview={(start, end, timeZone) => {
+          if (!opened.meeting || !opened.action.mail) return;
+          setMailKey(null);
+          setBooking({ start_at: start, end_at: end, timeZoneHint: timeZone, titleHint: opened.action.title,
+            accountId: opened.action.mail.accountId, scope: "account", mailKey: opened.action.id });
+        }} />}
       {booking ? <CalendarBookingDialog key={`${booking.start_at}:${booking.end_at}:${booking.accountId || "all"}:${booking.followupRequest?.id || ""}`} opening={booking} accounts={bookingAccounts} people={calendarPeople} accountPeople={people} userId={userId} token={token} getIdToken={getIdToken} timeZone={booking.timeZoneHint || zone} privateOwner={privateOwner} alternatives={board?.shared_free_windows || []} clashFor={(slot, day, tz) => board && board.date === day && board.time_zone === tz ? clashesFor(board, slot) : null} onClose={closeBooking} onConflict={() => setRevision(value => value + 1)} onRequireWrite={accountId => accountId === "default" ? onConnect("manage", true) : onReconnectAccount(accountId)} onConfirmed={async (result, startAt, accountId, accountEmail) => {
         const reservedTask = focusTask.current; focusTask.current = null;
         const created = result.event;
@@ -596,6 +625,11 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
         if (reservedTask && taskActions && created.id && created.start?.dateTime && created.end?.dateTime) {
           void taskActions.recordFocusBlock(reservedTask.id, { eventRef: focusEventIdentity({ id: created.id, event_ref: created.event_ref }) ?? created.id, account: accountId, start: created.start.dateTime, end: created.end.dateTime, status: "confirmed", bookedAt: new Date().toISOString() })
             .catch(() => morphyToast.error("The booking was made, but this task could not be linked to it. It may be suggested again.", { className: presentationStyles.toast }));
+        }
+        if (booking.mailKey && created.id && booking.accountId === accountId) {
+          const booked = booking.mailKey;
+          setBookedMail(previous => new Set(previous).add(booked));
+          setTab("board");
         }
         const request = booking.followupRequest;
         const selectedAccount = booking.accountId;

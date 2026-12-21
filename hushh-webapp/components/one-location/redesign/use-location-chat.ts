@@ -31,12 +31,12 @@ import { runCheckIn } from "@/lib/one-location/check-in-trigger";
 /**
  * What the API will actually accept for a public link.
  *
- * `CreatePublicInviteRequest.durationHours` is `gt=0, le=2` and the service
+ * `CreatePublicInviteRequest.durationHours` is `gt=0, le=3` and the service
  * refuses anything under the shared fifteen-minute floor. Kept beside the one
  * call site that does not go through the screen's own duration control, so a
  * model-authored directive cannot propose a window that only ever 422s.
  */
-const PUBLIC_LINK_MAX_DURATION_HOURS = 2;
+const PUBLIC_LINK_MAX_DURATION_HOURS = 3;
 const PUBLIC_LINK_MIN_DURATION_HOURS = 0.25;
 
 export interface ChatMessage {

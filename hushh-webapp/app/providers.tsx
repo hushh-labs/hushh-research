@@ -46,6 +46,7 @@ import {
   RetainedPrimaryTabDeck,
   resolveRetainedDeckAdmission,
   resolveRetainedPrimaryTabSlot,
+  type PrimaryRetainedTabSlot,
 } from "@/components/app-ui/retained-primary-tab-deck";
 import { StepProgressProvider } from "@/lib/progress/step-progress-context";
 import { StepProgressBar } from "@/components/app-ui/step-progress-bar";
@@ -313,17 +314,83 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     if (!isAuthenticated || authLoading || sessionVerificationRequired || !userId) return;
     touchSubagentFromPathname(pathname, userId);
   }, [authLoading, isAuthenticated, pathname, sessionVerificationRequired, userId]);
+  const retainedDeckAdmittedOwnerRef = useRef<string | null>(null);
+  const retainedDeckAdmission = resolveRetainedDeckAdmission({
+    featureEnabled: enableRetainedPrimaryTabs,
+    nativePresentation: customNativePresentationEnabled(),
+    isVaultUnlocked,
+    userId: userId ?? null,
+    isAuthenticated,
+    authLoading,
+    sessionVerificationRequired,
+    admittedOwner: retainedDeckAdmittedOwnerRef.current,
+  });
+  retainedDeckAdmittedOwnerRef.current = retainedDeckAdmission.admittedOwner;
+  const retainedDeckEnabled = retainedDeckAdmission.enabled;
+
+  // Frame-0 optimistic slot for peer switches inside the retained primary tab
+  // deck so the active <Activity> pane and bottom bar update immediately before
+  // Next.js processes the deferred History pushState/replaceState write.
+  const [optimisticRetainedTab, setOptimisticRetainedTab] = useState<{
+    slot: PrimaryRetainedTabSlot;
+    pathname: string;
+  } | null>(null);
+  const deferredHistoryFrameRef = useRef<number | null>(null);
+  const cancelDeferredRetainedHistory = useCallback(() => {
+    if (
+      deferredHistoryFrameRef.current !== null &&
+      typeof window !== "undefined"
+    ) {
+      window.cancelAnimationFrame(deferredHistoryFrameRef.current);
+      deferredHistoryFrameRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!retainedDeckEnabled) {
+      cancelDeferredRetainedHistory();
+      setOptimisticRetainedTab(null);
+    }
+  }, [cancelDeferredRetainedHistory, retainedDeckEnabled]);
+
+  useEffect(() => {
+    if (!optimisticRetainedTab) return;
+    if (
+      normalizeStaticExportPathname(pathname || "/") ===
+      optimisticRetainedTab.pathname
+    ) {
+      setOptimisticRetainedTab(null);
+    }
+  }, [optimisticRetainedTab, pathname]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handlePopState = () => {
+      cancelDeferredRetainedHistory();
+      setOptimisticRetainedTab(null);
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+      cancelDeferredRetainedHistory();
+    };
+  }, [cancelDeferredRetainedHistory]);
+
   const isPublicKnowledgeWorkspace =
     pathname === ROUTES.WELCOME &&
     ["research", "blog", "developers"].includes(searchParams?.get("tab") ?? "");
+  const effectiveRoutePathname =
+    retainedDeckEnabled && optimisticRetainedTab !== null
+      ? optimisticRetainedTab.pathname
+      : pathname;
   const shellPathname = useMemo(
     () =>
-      pathname === ROUTES.HOME &&
+      effectiveRoutePathname === ROUTES.HOME &&
       !isPublicKnowledgeWorkspace &&
       (authLoading || !isAuthenticated)
         ? ROUTES.LOGIN
-        : pathname,
-    [authLoading, isAuthenticated, isPublicKnowledgeWorkspace, pathname],
+        : effectiveRoutePathname,
+    [authLoading, effectiveRoutePathname, isAuthenticated, isPublicKnowledgeWorkspace],
   );
   const chromeState = useMemo(
     () => getKaiChromeState(shellPathname),
@@ -483,19 +550,6 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     rootInviteMarkers.length === 1 &&
     rootInviteMarkers[0] === "one" &&
     !rootRedirectTarget;
-  const retainedDeckAdmittedOwnerRef = useRef<string | null>(null);
-  const retainedDeckAdmission = resolveRetainedDeckAdmission({
-    featureEnabled: enableRetainedPrimaryTabs,
-    nativePresentation: customNativePresentationEnabled(),
-    isVaultUnlocked,
-    userId: userId ?? null,
-    isAuthenticated,
-    authLoading,
-    sessionVerificationRequired,
-    admittedOwner: retainedDeckAdmittedOwnerRef.current,
-  });
-  retainedDeckAdmittedOwnerRef.current = retainedDeckAdmission.admittedOwner;
-  const retainedDeckEnabled = retainedDeckAdmission.enabled;
   const activeRetainedSlot = resolveRetainedPrimaryTabSlot(
     normalizedShellPathname,
     {
@@ -967,10 +1021,32 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                 },
               );
               if (targetSlot !== null) {
-                if (replace) {
-                  window.history.replaceState(null, "", href);
-                } else {
-                  window.history.pushState(null, "", href);
+                cancelDeferredRetainedHistory();
+                setOptimisticRetainedTab({
+                  slot: targetSlot,
+                  pathname: normalizedTargetPath,
+                });
+                const alreadyAtTarget =
+                  normalizeStaticExportPathname(window.location.pathname || "/") ===
+                    normalizedTargetPath &&
+                  window.location.search === targetUrl.search;
+                if (!alreadyAtTarget) {
+                  const commitHistory = () => {
+                    deferredHistoryFrameRef.current = null;
+                    startTransition(() => {
+                      if (replace) {
+                        window.history.replaceState(null, "", href);
+                      } else {
+                        window.history.pushState(null, "", href);
+                      }
+                    });
+                  };
+                  if (typeof window.requestAnimationFrame === "function") {
+                    deferredHistoryFrameRef.current =
+                      window.requestAnimationFrame(commitHistory);
+                  } else {
+                    commitHistory();
+                  }
                 }
                 return;
               }
@@ -978,6 +1054,8 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
               // Fall back to router navigation on malformed URL.
             }
           }
+          cancelDeferredRetainedHistory();
+          setOptimisticRetainedTab(null);
           if (replace) {
             router.replace(href, { scroll });
             return;
@@ -1009,7 +1087,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
         handleInternalNavigation,
       );
     };
-  }, [router]);
+  }, [cancelDeferredRetainedHistory, router]);
 
   // Shell geometry mirrored onto <html>: changed values only, restored on
   // unmount (lib/navigation/root-shell-mirror.ts explains why). While moving
@@ -1094,6 +1172,8 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
             style={topShellRouteStyle}
             data-top-shell-profile={topShellRouteProfile.id}
             data-app-shell-root="true"
+            data-app-inline-measure={shellPlatform === "web" ? routeLayout.inlineMeasure : undefined}
+            data-app-chat-active={isCanonicalChatRoute || undefined}
             data-app-shell-offset-mode={signedInShellContentOffset.mode}
           >
             {interfaceRevision < 0 && (
@@ -1299,7 +1379,8 @@ export function Providers({ children, enableRetainedPrimaryTabs = false }: Provi
  * Every notice drops in at the top centre, on a phone and on a desktop alike, just under the header.
  * It used to sit in the bottom right corner on a desktop, away from where the owner was looking.
  */
-const TOAST_TOP_OFFSET = "calc(var(--top-shell-reserved-height, calc(var(--top-inset, 0px) + var(--agent-chat-header-row-height, 64px))) + var(--top-shell-extension-h, 0px) + 12px)";
+const TOAST_TOP_OFFSET =
+  "calc(max(calc(var(--top-shell-reserved-height, 0px) + var(--top-shell-extension-h, 0px)), calc(var(--top-inset, 0px) + var(--agent-chat-header-row-height, 64px) + 16px)) + 12px)";
 
 function ResponsiveToaster() {
   return (

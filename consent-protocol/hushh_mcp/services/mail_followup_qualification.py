@@ -50,6 +50,26 @@ def direct_recipient(message: Message) -> str | None:
     return message.to or address
 
 
+def source_quote(body: str, quote: str, limit: int) -> str:
+    """Recover original line wraps so the watch can re-open the exact span.
+
+    The Overview normalizes spaces. Never relax casing, punctuation, uniqueness
+    or the evidence budget for a watch. Display-only evidence can stay normalized.
+    """
+    if quote in body:
+        return quote
+    compact = " ".join(body.split())
+    start = compact.find(quote)
+    if start < 0 or compact.count(quote) != 1:
+        return quote
+    # Map a compact string's character offsets back to the unmodified message.
+    offsets = [
+        i for i, ch in enumerate(body) if not ch.isspace() or (i > 0 and not body[i - 1].isspace())
+    ]
+    exact = body[offsets[start] : offsets[start + len(quote) - 1] + 1]
+    return exact if len(exact) <= limit else quote
+
+
 def qualifies(
     raw: dict[str, Any],
     primary: Message,
@@ -70,6 +90,7 @@ def qualifies(
     ):
         return False
 
+    allowed: tuple[str, ...]
     if primary.direction == "sent":
         if not direct_recipient(primary) or raw["kind"] != "follow_up":
             return False
@@ -87,7 +108,10 @@ def qualifies(
 
     # The tracking endpoint reopens this same email and checks its exact
     # quote. A paraphrase, quoted history or signature can never start a watch.
-    if primary.text.count(quote) != 1:
+    if (
+        primary.text.count(quote) != 1
+        or " ".join(primary.text.split()).count(" ".join(quote.split())) != 1
+    ):
         return False
     start = primary.text.index(quote)
     return not any(

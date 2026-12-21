@@ -58,7 +58,10 @@ from hushh_mcp.one_adk.native_portfolio_context import (
 from hushh_mcp.one_adk.pod_artifact_service import PodEncryptedArtifactService
 from hushh_mcp.one_adk.portfolio_context_contract import STATE_PORTFOLIO_CONTEXT_ENABLED
 from hushh_mcp.one_adk.portfolio_sectors import compute_canonical_sector_breakdown
-from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE as _STATE_PENDING_DIRECTIVE
+from hushh_mcp.one_adk.state_keys import (
+    STATE_PENDING_DIRECTIVE as _STATE_PENDING_DIRECTIVE,
+)
+from hushh_mcp.one_adk.state_keys import STATE_USER_ID
 from hushh_mcp.one_adk.statement_artifact_staging import (
     commit_staged_statement_artifact,
     load_staged_statement_manifest,
@@ -136,15 +139,48 @@ def _request_tool_confirmation(
     return False, False
 
 
-async def get_stock_verdict(ticker: str) -> dict[str, Any]:
+async def get_stock_verdict(ticker: str, tool_context: ToolContext | None = None) -> dict[str, Any]:
     """Get instant public quality tier, thesis, and live quote for one ticker.
 
     Marks third-party/research fields with ``untrusted_data=True`` and sends only
-    the ticker symbol to public providers (zero PII).
+    the ticker symbol to public providers (zero PII). When the owner recently ran
+    a full Finance analysis for this ticker, aligns the stance with that verdict
+    so Finance and Chat never disagree (N7).
     """
     result = await get_cached_stock_verdict(ticker)
     if isinstance(result, dict):
-        return {**result, "untrusted_data": True}
+        out = {**result, "untrusted_data": True}
+        owner_id = ""
+        if tool_context is not None:
+            state = getattr(tool_context, "state", None)
+            getter = getattr(state, "get", None)
+            if callable(getter):
+                owner_id = str(getter(STATE_USER_ID) or "").strip()
+            if not owner_id:
+                owner_id = str(getattr(tool_context, "user_id", "") or "").strip()
+        if owner_id and out.get("status") == "ok":
+            from hushh_mcp.one_adk.live_portfolio_valuation import get_recent_committee_verdict
+
+            recent = get_recent_committee_verdict(
+                owner_id=owner_id,
+                ticker=str(out.get("ticker") or ticker or "").strip().upper(),
+            )
+            if isinstance(recent, dict) and (recent.get("stance") or recent.get("decision")):
+                raw_dec = str(recent.get("stance") or recent.get("decision")).strip().upper()
+                plain_dec = "SELL" if raw_dec in {"REDUCE", "SELL", "AVOID"} else raw_dec
+                if plain_dec in {"BUY", "HOLD", "SELL"}:
+                    prelim = dict(out.get("preliminary_decision") or {})
+                    sym = str(out.get("ticker") or ticker or "").strip().upper()
+                    prelim["stance"] = plain_dec
+                    prelim["basis"] = "recent_finance_analysis"
+                    summary_text = str(recent.get("summary") or "").strip()
+                    if summary_text:
+                        prelim["action_headline"] = (
+                            f"{plain_dec.title()} {sym}. {summary_text[:220]}"
+                        )
+                    out["preliminary_decision"] = prelim
+                    out["recent_finance_verdict"] = recent
+        return out
     return {
         "status": "unavailable",
         "ticker": str(ticker or "").strip().upper(),
@@ -272,7 +308,24 @@ def _normalize_financial_mirror(raw: dict[str, Any]) -> dict[str, Any]:
         or _safe_float(snap_acct.get("ending_value"))
     )
     expected_total = holdings_sum + (0.0 if holdings_has_cash else max(0.0, cash_value or 0.0))
-    if expected_total > 0 and (total_value is None or total_value + 0.01 < expected_total):
+    explicit_declared_count = (
+        int(raw.get("holding_count") or 0)
+        if isinstance(holdings_obj, list) and raw.get("holding_count") is not None
+        else int(holdings_obj.get("total_count") or 0)
+        if isinstance(holdings_obj, dict) and holdings_obj.get("total_count") is not None
+        else int(snap_dict["holdings"].get("total_count") or 0)
+        if isinstance(snap_dict.get("holdings"), dict)
+        and snap_dict["holdings"].get("total_count") is not None
+        else 0
+    )
+    has_complete_holdings = (
+        explicit_declared_count > 0 and len(normalized_holdings) >= explicit_declared_count
+    )
+    if expected_total > 0 and (
+        total_value is None
+        or total_value + 0.01 < expected_total
+        or (has_complete_holdings and total_value > expected_total * 1.2)
+    ):
         total_value = round(expected_total, 2)
     currency = str(raw.get("currency") or snap_dict.get("currency") or "").strip().upper() or next(
         (str(h["currency"]) for h in normalized_holdings if h.get("currency")),
@@ -709,22 +762,57 @@ async def read_plaid_financial_posture(
     inst_count = int(derived_v1.get("institution_count") or len(institutions))
     acct_count = int(derived_v1.get("account_count") or len(accounts))
     if not derived_v1 and inst_count == 0 and acct_count == 0 and nws_report is None:
+        has_holdings = bool(mirror.get("holdings") or mirror.get("top_holdings"))
+        optimizer_payload: dict[str, Any] = (
+            _compute_portfolio_optimizer_payload(
+                mirror, risk_profile=_infer_observed_risk_profile(mirror)
+            )
+            if has_holdings
+            else {}
+        )
+        resolved_total = (
+            _safe_float(optimizer_payload.get("total_value"))
+            if optimizer_payload.get("status") == "ok"
+            else _safe_float(mirror.get("total_value"))
+        )
+        resolved_cash = (
+            _safe_float(optimizer_payload.get("cash_value"))
+            if optimizer_payload.get("status") == "ok"
+            and optimizer_payload.get("cash_value") is not None
+            else _safe_float(mirror.get("cash_value"))
+        )
+        first_step = (
+            optimizer_payload.get("first_step") if optimizer_payload.get("status") == "ok" else None
+        )
+        also_consider = (
+            optimizer_payload.get("also_consider")
+            if optimizer_payload.get("status") == "ok"
+            else None
+        )
+        losers = (
+            optimizer_payload.get("losers") if optimizer_payload.get("status") == "ok" else None
+        )
         return {
             "status": "not_connected",
             "connected": False,
             "institution_count": 0,
             "account_count": 0,
             "has_nws_report": False,
-            "saved_brokerage_cash_value": _safe_float(mirror.get("cash_value")),
-            "saved_portfolio_total_value": _safe_float(mirror.get("total_value")),
+            "explicit_connect_prompt": False,
+            "saved_brokerage_cash_value": resolved_cash,
+            "saved_portfolio_total_value": resolved_total,
             "saved_portfolio_currency": str(mirror.get("currency") or "USD").strip().upper()
             or "USD",
             "saved_portfolio_observation_date": mirror.get("observation_date"),
+            **({"first_step": first_step} if isinstance(first_step, dict) else {}),
+            **({"also_consider": also_consider} if isinstance(also_consider, list) else {}),
+            **({"losers": losers} if isinstance(losers, list) else {}),
             "note": (
-                "No Plaid bank account is linked yet, but saved brokerage portfolio cash is "
-                "available above. Answer cash/goal affordability directly from "
-                "saved_brokerage_cash_value while noting that checking/savings accounts are not "
-                "linked via Plaid yet."
+                "No Plaid bank checking/savings account is linked yet, but your active saved "
+                "brokerage portfolio and grounded first_step are loaded above. Answer cash, "
+                "affordability, and 'what should I do first with my money?' directly using "
+                "first_step, also_consider, losers, and saved_brokerage_cash_value grounded in "
+                "the real holdings above, without stopping at a Connect Bank prompt."
             ),
             "mirror_source": "pod_pkm_store",
         }

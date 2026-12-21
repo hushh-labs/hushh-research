@@ -284,6 +284,16 @@ export function marketSnapshotForTicker(
   return snapshot?.ticker === ticker.trim().toUpperCase() ? snapshot : null;
 }
 
+function isLivePublicQuoteSource(source: string | null | undefined): boolean {
+  const clean = String(source || "").trim().toLowerCase();
+  return (
+    clean === "public_quote" ||
+    clean === "public_market_quotes" ||
+    clean.startsWith("yahoo") ||
+    clean.startsWith("live_quote")
+  );
+}
+
 export function pickPreferredMarketSnapshot(
   current: TickerMarketSnapshot | null,
   candidate: TickerMarketSnapshot | null,
@@ -297,8 +307,35 @@ export function pickPreferredMarketSnapshot(
   if (!current || current.last_price === null || current.last_price <= 0) {
     return candidate;
   }
+  // Keep one unified live spot price across Stocks list, Quick View, Analysis header,
+  // Price Comparison, and Holdings (N5): a live public quote supersedes older saved
+  // analysis snapshots, while a freshly completed analysis (< 10 min old) with a strictly
+  // newer timestamp keeps header and summary aligned to the exact penny.
   const currentEpoch = toEpoch(current.observed_at);
   const candidateEpoch = toEpoch(candidate.observed_at);
+  const recentWindowMs = 10 * 60 * 1000;
+  const nowMs = Date.now();
+  const currentIsLivePublic = isLivePublicQuoteSource(current.source);
+  const candidateIsLivePublic = isLivePublicQuoteSource(candidate.source);
+  if (candidateIsLivePublic && !currentIsLivePublic) {
+    const sameLiveWindow =
+      currentEpoch > 0 &&
+      candidateEpoch > 0 &&
+      Math.abs(currentEpoch - candidateEpoch) <= recentWindowMs &&
+      nowMs - currentEpoch <= recentWindowMs;
+    if (sameLiveWindow && currentEpoch > candidateEpoch) return current;
+    return candidate;
+  }
+  if (currentIsLivePublic && !candidateIsLivePublic) {
+    const sameLiveWindow =
+      currentEpoch > 0 &&
+      candidateEpoch > 0 &&
+      Math.abs(candidateEpoch - currentEpoch) <= recentWindowMs &&
+      nowMs - candidateEpoch <= recentWindowMs;
+    if (sameLiveWindow && candidateEpoch > currentEpoch) return candidate;
+    return current;
+  }
+
   if (candidateEpoch > currentEpoch) return candidate;
   if (candidateEpoch === currentEpoch && candidate.last_price !== current.last_price) {
     return candidate;

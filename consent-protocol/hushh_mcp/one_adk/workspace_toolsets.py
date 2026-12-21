@@ -20,7 +20,10 @@ agent can still inspect status and open an inline connection card in Chat.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterable, Sequence
+import time
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any, Literal
 
 from google.adk.agents.readonly_context import ReadonlyContext
@@ -134,6 +137,64 @@ async def _pod_provider_connected(provider: WorkspaceDomain, state: Any) -> bool
 _WORKSPACE_DOMAINS: tuple[WorkspaceDomain, ...] = ("calendar", "gmail", "drive", "contacts")
 
 
+# This turn's connection check, started when the turn began (see below).
+_PREFETCHED_PROVIDERS: ContextVar[asyncio.Task[list[str]] | None] = ContextVar(
+    "hussh_prefetched_workspace_providers", default=None
+)
+
+
+async def _connected_workspace_providers(state: Any) -> list[str]:
+    """Which Workspace apps this owner has connected, checked now."""
+    if not personal_sandbox_workspace_runtime():
+        return []
+    enabled = [
+        domain
+        for domain in _WORKSPACE_DOMAINS
+        if (domain != "calendar" or one_calendar_enabled())
+        and (domain != "gmail" or one_mail_enabled())
+    ]
+    connected = await asyncio.gather(
+        *(_pod_provider_connected(domain, state) for domain in enabled)
+    )
+    return [domain for domain, is_connected in zip(enabled, connected, strict=True) if is_connected]
+
+
+@contextmanager
+def prefetch_pod_workspace_providers(turn_state: Mapping[str, Any]) -> Iterator[None]:
+    """Start this turn's connection check while the turn is still being set up.
+
+    The check asks the hub once per turn (no cache, so a revoked Google
+    connection stops at the next turn). Live Dev 2026-12-21 it took 0.23 to
+    0.78 s and ran only after the owner's message was saved, so the first
+    model call waited for both. Started here it overlaps that save. Same
+    inputs, same per-turn freshness; settle_pod_workspace_providers awaits it.
+    Enter inside the owner's runtime scope, since the check reads that scope.
+    """
+    if not pod_mode() or turn_state.get(STATE_CONNECTED_WORKSPACE_PROVIDERS) is not None:
+        yield
+        return
+    task = asyncio.get_running_loop().create_task(_connected_workspace_providers(dict(turn_state)))
+    token = _PREFETCHED_PROVIDERS.set(task)
+    try:
+        yield
+    finally:
+        _PREFETCHED_PROVIDERS.reset(token)
+        if not task.done():
+            task.cancel()
+        elif not task.cancelled():
+            task.exception()  # retrieved: a failed prefetch is not an unhandled error
+
+
+async def _settled_providers(state: Any) -> list[str]:
+    prefetched = _PREFETCHED_PROVIDERS.get()
+    if prefetched is not None:
+        try:
+            return await asyncio.shield(prefetched)
+        except Exception:  # noqa: BLE001 - check again inline, as before the prefetch
+            pass
+    return await _connected_workspace_providers(state)
+
+
 async def settle_pod_workspace_providers(callback_context: Any) -> None:
     """Decide once, at the start of an agent turn, which Workspace apps are connected.
 
@@ -151,21 +212,14 @@ async def settle_pod_workspace_providers(callback_context: Any) -> None:
         return
     if getter(STATE_CONNECTED_WORKSPACE_PROVIDERS) is not None:
         return
-    if not personal_sandbox_workspace_runtime():
-        state[STATE_CONNECTED_WORKSPACE_PROVIDERS] = []
-        return
-    enabled = [
-        domain
-        for domain in _WORKSPACE_DOMAINS
-        if (domain != "calendar" or one_calendar_enabled())
-        and (domain != "gmail" or one_mail_enabled())
-    ]
-    connected = await asyncio.gather(
-        *(_pod_provider_connected(domain, state) for domain in enabled)
-    )
-    state[STATE_CONNECTED_WORKSPACE_PROVIDERS] = [
-        domain for domain, is_connected in zip(enabled, connected, strict=True) if is_connected
-    ]
+    from hushh_mcp.one_adk.agui_turn_timing import record_workspace_settle
+
+    started_at = time.perf_counter()
+    try:
+        providers = await _settled_providers(state)
+    finally:
+        record_workspace_settle((time.perf_counter() - started_at) * 1000)
+    state[STATE_CONNECTED_WORKSPACE_PROVIDERS] = providers
 
 
 class WorkspaceDomainToolset(BaseToolset):

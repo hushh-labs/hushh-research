@@ -147,7 +147,8 @@ const briefApi = async (path: string) => {
   if (scenario === 'failed') return overviewJson({ detail: { code: 'BRIEF_UNAVAILABLE', message: 'One can’t check your mail right now. Try again.' } }, 503);
   const empty = scenario === 'empty';
   return overviewJson({
-   account, generated_at: new Date().toISOString(), coverage: { messages: empty ? 14 : 18, window_days: 21, may_be_partial: false },
+   account, generated_at: new Date().toISOString(), last_synced_at: Math.floor(Date.now() / 1000),
+   coverage: { messages: empty ? 14 : 18, window_days: 7, sync_complete: true, initial_bootstrap_completed: true, may_be_partial: false },
    attention: empty ? [] : briefAttention(scenario),
    updates: empty ? [] : [{ id: 'upd_priya', kind: 'approval', title: 'Proposal approved', line: 'Scope and ₹2.4 lakh budget confirmed.', person: 'Priya Nair', on: '2026-11-22',
      action: { kind: 'thank', source_id: overviewId('priya'), draft: 'Thank you, Priya.' },

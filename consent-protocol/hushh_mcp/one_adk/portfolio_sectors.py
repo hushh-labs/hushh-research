@@ -12,6 +12,8 @@ import math
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from hushh_mcp.one_adk.live_portfolio_valuation import classify_holding_asset_bucket
+
 _CASH_SYMBOLS: frozenset[str] = frozenset(
     {"CASH", "USD", "SPAXX", "VMFXX", "SWVXX", "FDRXX", "MMF", "SGOV", "BIL"}
 )
@@ -273,7 +275,7 @@ def resolve_canonical_gics_sector(
 def compute_canonical_sector_breakdown(
     positions: Sequence[Mapping[str, Any]],
 ) -> dict[str, Any] | None:
-    """Group non-cash equity positions by canonical GICS sector matching Finance Allocation UI."""
+    """Group strictly equity positions by canonical GICS sector matching Finance Allocation UI."""
     buckets: dict[str, dict[str, Any]] = {}
     equity_total = 0.0
     for row in positions:
@@ -281,6 +283,8 @@ def compute_canonical_sector_breakdown(
             continue
         sym = str(row.get("ticker") or row.get("symbol") or "").strip().upper()
         if not sym or bool(row.get("is_cash_equivalent")) or sym in _CASH_SYMBOLS:
+            continue
+        if classify_holding_asset_bucket(row) != "Equities":
             continue
         mv = _finite_positive(row.get("market_value"))
         if mv is None:
@@ -290,6 +294,8 @@ def compute_canonical_sector_breakdown(
             name=str(row.get("name") or "") or None,
             reported_sector=str(row.get("sector") or "") or None,
         )
+        if sector == "Fixed Income":
+            continue
         equity_total += mv
         entry = buckets.setdefault(
             sector, {"sector": sector, "market_value": 0.0, "holding_count": 0, "tickers": []}
@@ -313,6 +319,7 @@ def compute_canonical_sector_breakdown(
     ]
     return {
         "equity_total": round(equity_total, 2),
+        "denominator_basis": "equities_only",
         "sector_count": len(sectors),
         "sectors": sectors,
     }

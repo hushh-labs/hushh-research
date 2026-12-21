@@ -11,6 +11,7 @@ let disposeFixture: (() => void) | undefined;
 
 test.beforeAll(async () => {
   const fixture = await buildMailWorkspaceFixture(false, {
+    module: true,
     aliases: { "@/lib/services/private-agent-specialist-chat": "e2e/fixtures/receipt-workspace-hosting.ts" },
   });
   script = fixture.script;
@@ -41,7 +42,7 @@ async function openReceipts(
   await page.route("http://localhost/fixture.js", (route) => route.fulfill({ contentType: "application/javascript; charset=utf-8", body: script }));
   await page.route("http://localhost/mail-workspace", (route) => route.fulfill({
     contentType: "text/html; charset=utf-8",
-    body: `<!doctype html><html class="${theme}" data-workspace="receipts" data-stress="${stress}"${options.rise ? ' data-rise="1"' : ""}${options.notice ? ' data-notice="1"' : ""}${options.autoEnrich ? ' data-auto-enrich="1"' : ""}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
+    body: `<!doctype html><html class="${theme}" data-workspace="receipts" data-stress="${stress}"${options.rise ? ' data-rise="1"' : ""}${options.notice ? ' data-notice="1"' : ""}${options.autoEnrich ? ' data-auto-enrich="1"' : ""}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>`,
   }));
   await page.goto("http://localhost/mail-workspace");
   await awaitProductFont(page);
@@ -85,17 +86,18 @@ for (const width of [375, 393, 1024, 1440]) {
     await expect(all).toHaveAttribute("aria-selected", "true");
     await expect(all).toHaveCSS("border-bottom-width", "2px");
     await expect(all).toHaveCSS("border-bottom-color", await all.evaluate(element => getComputedStyle(element).color));
-    const action = header.getByRole("button", { name: "Activity", exact: true });
+    await expect(header.getByRole("button", { name: "Activity", exact: true })).toHaveCount(0);
     const main = (await workspaceTabs.boundingBox())!;
     const row = (await header.boundingBox())!;
     const links = (await tabs.boundingBox())!;
-    const activity = (await action.boundingBox())!;
+
     expect(links.y).toBeGreaterThanOrEqual(main.y + main.height);
     await expect(page.getByRole("button", { name: /^(?:sync(?:ing)? receipts|sync unavailable)/i })).toHaveCount(0);
     const hero = header.locator('[data-mail-hero="receipts"]');
-    await expect(hero.getByRole("heading")).toContainText("You spent ₹24,899 in December");
+    await expect(hero.getByRole("heading")).toContainText("₹24,899 spent");
+    await expect(hero).toContainText("December 2026");
     await expect(hero.getByRole("heading")).toHaveCSS("font-size", "16px");
-    await expect(hero.getByRole("button", { name: "See breakdown" })).toHaveCSS("font-size", "14px");
+    await expect(hero.getByRole("button", { name: "Breakdown" })).toHaveCSS("font-size", "14px");
     const banner = (await hero.boundingBox())!;
     expect(banner.y - (main.y + main.height)).toBeLessThan(64);
     expect(links.y - (banner.y + banner.height)).toBeLessThan(32);
@@ -105,9 +107,12 @@ for (const width of [375, 393, 1024, 1440]) {
     );
     for (const [role, height] of hitBoxes) expect(height, role ?? "Receipt header control").toBeGreaterThanOrEqual(44);
     expect(Math.abs(links.x - row.x)).toBeLessThanOrEqual(1);
-    expect(Math.abs(activity.y - links.y)).toBeLessThanOrEqual(1);
-    expect(activity.x).toBeGreaterThan(links.x + links.width);
-    expect(Math.abs(activity.x + activity.width - (row.x + row.width))).toBeLessThanOrEqual(1);
+    expect(Math.abs(links.width - row.width)).toBeLessThanOrEqual(1);
+    for (const tab of await tabs.getByRole("tab").all()) {
+      expect(Math.abs((await tab.boundingBox())!.width - row.width / 3)).toBeLessThanOrEqual(1);
+    }
+    await expect(page.getByTestId("receipt-category-filter")).toHaveCount(0);
+    await expect(page.locator("select")).toHaveCount(0);
     const card = page.getByTestId("insight-card");
     await expect(card).toContainText("From One");
     await expect.poll(() => card.locator("[data-hushh-mark] img").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
@@ -116,6 +121,7 @@ for (const width of [375, 393, 1024, 1440]) {
     await expect(card).toContainText("You pay for 5 subscription plans");
     await expect(card).toContainText("₹1,395 a month");
     await expect(card.getByRole("button", { name: "Review plans" })).toBeVisible();
+    await expect(card.getByRole("button", { name: "Review plans" })).toHaveCSS("border-radius", "9999px");
     await expect(page.getByRole("button", { name: /See all/ })).toBeVisible();
     await expect(page.getByPlaceholder("Search receipts")).toBeVisible();
     await expect(page.getByTestId("receipt-date-filter")).toHaveText("All dates");
@@ -263,6 +269,7 @@ test("Recurring and History remain separate from Receipt Activity", async ({ pag
   await expect(page.getByTestId("history-sheet")).toBeVisible();
   await page.getByRole("tab", { name: "All receipts" }).click();
   await expect(page.getByTestId("history-sheet")).toBeHidden();
+  await page.getByRole("tab", { name: "History" }).click();
   await page.getByRole("button", { name: /Activity/ }).click();
   await expect(page.getByTestId("activity-sheet")).toBeVisible();
 });
@@ -302,6 +309,10 @@ test("Search and filters work, and the last rows stay above the bottom bar", asy
   await expect(page.getByTestId("receipt-row").first()).toBeVisible();
   await date.click();
   await options.getByRole("option", { name: "Last 30 days", exact: true }).click();
+  // Closing the filter restores focus and scrolls its trigger into view.
+  await expect(options).toBeHidden();
+  await expect(date).toBeFocused();
+  await expect(page.getByTestId("receipt-row")).toHaveCount(6);
   await expectLastRowClearsBottomBar(page, "receipt-row");
   await type.click();
   await options.getByRole("option", { name: "All types", exact: true }).click();
@@ -409,7 +420,8 @@ test("Keep it is remembered across a reload, and the same evidence never asks a 
   await expect(card).toContainText("Still using this ₹399 plan?");
   await page.screenshot({ path: testInfo.outputPath("notice-card-with-email-393.png"), animations: "disabled" });
   // The card links the provider's own email, and opening it decides nothing.
-  await card.getByRole("button", { name: "View email" }).click();
+  await card.getByRole("button", { name: "View emails" }).click();
+  await card.getByRole("button", { name: "View email", exact: true }).nth(1).click();
   await expect(page.getByTestId("notice-source-excerpt")).toContainText("We'd love to have you back.");
   await expect(page.getByTestId("notice-quote-mark")).toHaveText("you haven't watched anything on this account in 60 days");
   await page.keyboard.press("Escape");
@@ -528,14 +540,25 @@ for (const width of [375, 1440]) {
       if (text.includes("status of 503")) return;
       unexpectedConsoleErrors.push(text);
     });
+    const { PDFDocument } = await import("pdf-lib");
+    const pdf = await PDFDocument.create();
+    for (const title of ["Invoice", "Statement"]) pdf.addPage([420, 595]).drawText(title);
+    const base64 = await pdf.saveAsBase64();
+    const invoiceRequests: string[] = [];
     await page.route("http://localhost/api/kai/gmail/receipts/detail", async (route) => {
-      const body = route.request().postDataJSON() as { source_id: string };
+      const body = route.request().postDataJSON() as { source_id: string; invoice_index?: number };
+      if (body.invoice_index !== undefined) {
+        expect(body.invoice_index).toBe(0);
+        invoiceRequests.push(body.source_id);
+      }
       const isApollo = body.source_id.includes("401");
       await route.fulfill({
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({
+          ...(body.invoice_index === 0 ? { invoice_pdf: { index: 0, base64 } } : {}),
           item: {
+            invoice_pdf_count: isApollo ? 1 : 0,
             id: isApollo ? 401 : 402,
             source_id: body.source_id,
             receipt_key: body.source_id,
@@ -639,6 +662,16 @@ for (const width of [375, 1440]) {
     await page.getByTestId("receipt-row").filter({ hasText: "Apollo Clinic" }).click();
     const detail = page.getByTestId("receipt-detail");
     await expect(detail).toBeVisible();
+    expect(invoiceRequests).toHaveLength(0);
+    await expect(detail.getByRole("link", { name: "Open in Gmail" })).toHaveAttribute("href", /^https:\/\/mail\.google\.com\/mail\/\?authuser=.+#all\/resolver-msg-1$/);
+    await detail.getByRole("button", { name: "Open invoice PDF" }).click();
+    await expect(detail.locator('canvas[aria-label="Document preview, page 1"]')).toBeVisible();
+    await detail.getByRole("button", { name: "Next page", exact: true }).click();
+    await expect(detail.locator('canvas[aria-label="Document preview, page 2"]')).toBeVisible();
+    await expect(detail.getByRole("button", { name: "Previous page" })).toBeEnabled();
+    await detail.getByRole("button", { name: "Close PDF" }).click();
+    await expect(detail.locator("canvas")).toHaveCount(0);
+    expect(invoiceRequests).toHaveLength(1);
     await detail.getByTestId("receipt-resolve-button").click();
     await expect(detail).toContainText("Deep receipt resolution is busy. Please try again shortly.");
     await expect(detail.getByTestId("receipt-resolve-button")).toHaveText("Try again");
@@ -753,3 +786,31 @@ test("Phase 4 frugal max-2 auto-enrich preserves <= 1px zero-CLS and aborts on t
   expect(calls).toHaveLength(1);
   expect(consoleErrors).toEqual([]);
 });
+
+for (const width of [390, 1280]) {
+  for (const theme of ["light", "dark"] as const) {
+    test(`Receipts card sources and filters at ${width}px in ${theme}`, async ({ page }, testInfo) => {
+      const errors: string[] = [];
+      page.on("pageerror", error => errors.push(error.name));
+      page.on("console", message => { if (message.type() === "error") errors.push(message.type()); });
+      await openReceipts(page, width, { theme });
+      const card = page.getByTestId("insight-card");
+      const disclosure = card.getByRole("button", { name: "View emails", exact: true });
+      await expect(disclosure).toHaveAttribute("aria-expanded", "false");
+      await expect(page.getByTestId("receipt-category-filter")).toHaveCount(0);
+      await expect(page.locator("select")).toHaveCount(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await page.screenshot({ path: testInfo.outputPath(`receipts-${theme}-${width}.png`), animations: "disabled" });
+      await disclosure.click();
+      await expect(disclosure).toHaveAttribute("aria-expanded", "true");
+      await card.getByRole("button", { name: /View receipt/ }).first().click();
+      await expect(page.getByTestId("receipt-detail")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await disclosure.click();
+      await page.getByTestId("receipt-type-filter").click();
+      await page.getByRole("option", { name: "Filter by category" }).click();
+      await expect(page.getByTestId("receipt-category-filter")).toBeVisible();
+      expect(errors).toEqual([]);
+    });
+  }
+}

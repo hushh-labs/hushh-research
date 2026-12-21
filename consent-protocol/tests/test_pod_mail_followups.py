@@ -1288,3 +1288,32 @@ async def test_closing_a_draft_stream_stops_the_work():
     await asyncio.sleep(0.05)  # the work has begun
     await stream.aclose()
     await asyncio.wait_for(stopped.wait(), 2)
+
+
+@pytest.mark.parametrize("counts", [True, False])
+async def test_account_reads_only_requested_grant_projection(counts):
+    from api.routes.one.pod_mail_followups import REQUEST_TYPES
+
+    box = {"account": "mail-c", "connection": "slot-c"}
+    profile = AsyncMock(return_value={"email_address": "maya@example.test"})
+    labels = AsyncMock(return_value={"inbox": 15, "drafts": 2})
+    selection = REQUEST_TYPES["account"].model_validate(
+        {**box, **({"folder_counts": True} if counts else {})}
+    )
+    result = await mail.assess_mail(
+        "account",
+        selection,
+        owner="owner",
+        new_reader=lambda: SimpleNamespace(get_profile_and_history=profile, folder_counts=labels),
+        credential_id=box["connection"],
+        key_resolver=None,
+        owner_address=None,
+        consent_token=None,
+        model_factory=None,
+    )
+    assert result == {
+        **box,
+        **({"counts": labels.return_value} if counts else {"address": "maya@example.test"}),
+    }
+    assert labels.await_count == int(counts)
+    assert profile.await_count == int(not counts)

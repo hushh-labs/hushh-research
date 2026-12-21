@@ -676,6 +676,13 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
             "owner_cloud_required",
             "unsupported_custody",
         }:
+            if (
+                tool_name == "read_plaid_financial_posture"
+                and status == "not_connected"
+                and isinstance(payload.get("first_step"), dict)
+                and payload.get("explicit_connect_prompt") is False
+            ):
+                return []
             provider = _infer_provider_for_tool(tool_name, payload)
             if provider:
                 normalized_status = (
@@ -1378,22 +1385,31 @@ def _finance_tool_a2ui_surfaces(
             quality_badge: str | None = None
             tier = screening.get("tier")
             rec_bias = str(screening.get("recommendation_bias") or "").strip().upper()
+            raw_prelim = payload.get("preliminary_decision")
+            prelim_stance = (
+                str(raw_prelim.get("stance") or "").strip().upper()
+                if isinstance(raw_prelim, dict)
+                else ""
+            )
             verdict = str(
                 screening.get("quality_verdict")
                 or payload.get("decision")
                 or payload.get("verdict")
                 or ""
             ).strip()
-            if isinstance(tier, str) and tier.strip().upper() in _INTERNAL_CARD_TIERS:
-                if rec_bias in {"BUY", "STRONG_BUY"}:
-                    quality_badge = "Buy"
-                elif rec_bias == "HOLD":
-                    quality_badge = "Hold"
-                elif rec_bias in {"REDUCE", "SELL"}:
-                    quality_badge = "Reduce"
-                elif rec_bias == "AVOID":
-                    quality_badge = "Avoid"
-                elif verdict:
+            effective_stance = (
+                prelim_stance
+                if prelim_stance in {"BUY", "STRONG_BUY", "HOLD", "REDUCE", "SELL", "AVOID"}
+                else rec_bias
+            )
+            if effective_stance in {"BUY", "STRONG_BUY"}:
+                quality_badge = "Buy"
+            elif effective_stance == "HOLD":
+                quality_badge = "Hold"
+            elif effective_stance in {"REDUCE", "SELL", "AVOID"}:
+                quality_badge = "Sell"
+            elif isinstance(tier, str) and tier.strip().upper() in _INTERNAL_CARD_TIERS:
+                if verdict:
                     quality_badge = verdict.replace("_", " ").title()
             elif tier:
                 quality_badge = f"Tier {tier}"

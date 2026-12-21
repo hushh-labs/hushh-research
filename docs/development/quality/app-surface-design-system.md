@@ -242,13 +242,13 @@ scrolled fully above fixed chrome on compact viewports. 9. Decorative glass fade
 - `--app-shell-standard: 90rem`
 - `--app-shell-expanded: 96rem`
 
-17. Signed-in app routes default to `standard`; use `reading` for detail/settings
-    pages and the Location workspace, `agent` for other bounded agent roots, and
-    `expanded` for dashboard/table-heavy routes. Location's hub and task screens
-    share the header's 54rem reading measure and gutters; nested page containers
-    must not narrow the notification prompt, headings, or primary lists again.
+17. Signed-in app routes default to `standard`. Use `reading` for detail and
+    settings pages, `agent` for bounded agent roots, and `expanded` for
+    dashboard and table-heavy routes. Web workspaces with
+    `inlineMeasure: "bottom-chrome"` in the route layout contract align their
+    header, tabs, and content to the persistent dock's width and inline inset.
 18. Route files must not add their own outer `max-w-* mx-auto px-*` shells when `AppPageShell` or `FullscreenFlowShell` already owns the page container.
-19. `top-app-bar` and fixed route-tab chrome must align to the owning page's shell measure and gutters, including Location's `reading` column.
+19. The top bar and fixed route-tab chrome align to the owning page's shell measure and gutters.
 20. Mobile uses page gutters, not a second outer card container. Surface padding belongs inside cards, lists, sheets, and insets.
 21. `SurfaceStack` overscan is allowed only as shared shell breathing on tablet/desktop; mobile defaults stay edge-aware and minimal.
 22. Signed-in nested routes must expose a back affordance through the shared top bar when they drill below a parent workspace route.
@@ -312,11 +312,9 @@ scrolled fully above fixed chrome on compact viewports. 9. Decorative glass fade
     Light mode is a neutral white canvas with a visible technical grain at
     ordinary display brightness; it is a shared canvas treatment, not an
     accent wash or route-local gradient.
-33. Finance is a single shared workspace at `/one/kai?tab=`. Its Market,
-    Portfolio, and Analysis content inherits the Profile reading measure and
-    one shared outer gutter. The top shell owns contextual tabs; each tab may
-    have one primary `PageHeader`, never another fixed header or wider
-    route-local dashboard shell.
+33. Finance is a shared workspace at `/one/finance?tab=`. Its Market, Portfolio,
+    and Analysis content uses the workspace shell measure. The top shell hosts
+    the contextual tabs, and each tab may have one primary `PageHeader`.
 34. A query-owned tab selection is a `contextual` interaction intent: it
     commits immediately, settles against `pathname + search`, and never plays
     the full screen route crossfade. Full pathname changes use the shared

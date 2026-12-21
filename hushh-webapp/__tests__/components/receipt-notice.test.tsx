@@ -199,7 +199,9 @@ describe("the card on Receipts", () => {
     });
     mount();
     const card = await screen.findByTestId("insight-card");
-    fireEvent.click(within(card).getByRole("button", { name: "View email" }));
+    fireEvent.click(within(card).getByRole("button", { name: "View emails" }));
+    expect(open).not.toHaveBeenCalled();
+    fireEvent.click(within(card).getAllByRole("button", { name: "View email" })[1]!);
     expect(await screen.findByTestId("notice-source-excerpt")).toHaveTextContent("you haven't watched anything on this account in 60 days");
     expect(open).toHaveBeenCalledWith(expect.objectContaining({ openKey: sealed("note") }));
     // Nothing was decided by looking: the finding is still there, and so is the primary action.
