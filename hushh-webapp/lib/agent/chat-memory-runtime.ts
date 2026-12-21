@@ -43,6 +43,10 @@ const MAX_BATCH_MESSAGES = 2048;
 const MAX_PENDING_CHARS = 1_000_000;
 const MAX_REJECTED_RUNS = 3;
 const MAX_RETRY_MS = 60 * 60_000;
+/** Default post-turn idle debounce so durable facts commit quickly without 60s stalls. */
+export const DEFAULT_CHAT_MEMORY_IDLE_MS = 4_000;
+/** Base backoff after a failed v2 rewrite so provider outages do not spin rapidly. */
+const DEFAULT_CHAT_MEMORY_RETRY_BACKOFF_MS = 60_000;
 const key = (message: Pick<ChatMemoryMessage, "conversationId" | "id">) => JSON.stringify([message.conversationId, message.id]);
 const emptyCheckpoint = (): ChatMemoryCheckpoint => ({ version: 1, editGeneration: 0, conversations: {}, requests: [] });
 const emptyPending = (): Pending => ({ version: 1, editGeneration: 0, messages: [], requests: [], withdrawn: [] });
@@ -56,8 +60,43 @@ const TRANSIENT_CONNECTOR_OR_BROWSER_QUERY_RE =
 export const EXPLICIT_MEMORY_DELETE_CUE_RE =
   /\b(?:forget|(?:delete|remove|erase)(?: [\w'-]+){0,6} (?:from (?:my |your )?(?:memory|memories|wiki|notes|profile)|(?:memory|memories|fact|facts|note|notes|preference|preferences|detail|details|profile|wiki|record|records|entry|entries)|that i |what you (?:know|saved|remember))|(?:delete|remove|erase) (?:that|this|it|my (?:saved |stored )?[\w'-]+)|clear(?: [\w'-]+){0,4} (?:memory|memories|saved|stored|fact|facts|note|notes|preference|preferences|profile|wiki|history|everything|from (?:my |your )?(?:memory|memories|profile|wiki|notes)))\b/i;
 
+export const MULTILINGUAL_MEMORY_MUTATION_CUE_RE =
+  /\b(?:yaad\s+rakh(?:na|o|le|lena)?|bhool\s+ja(?:o|na)?|hata\s+do|mita\s+do)\b/i;
+
+const CORRECTION_OR_REPLACEMENT_CUE_RE =
+  /\b(?:not\s+[\w'’-]+|instead\s+of|changed\s+to|moved\s+to|updated\s+to|actually\b|no\s+longer|correction\b)\b/i;
+
+const PERSONAL_OWNER_SUBJECT_RE =
+  /\b(?:i|i'm|i’m|i've|i’ve|my|mine|me|meri|mera|mere|main|mujhe)\b/i;
+
+const PERSONAL_FACT_DECLARATION_RE =
+  /\b(?:my\s+(?:[\w'’.-]+\s+){0,4}(?:is|are|was|will\s+be|moved\s+to|changed\s+to|lives?\s+in|works?\s+(?:at|in))|(?:birthday|anniversary)\s+is\b|favou?rite\s+[\w'’-]+\s+is\b|i\s+(?:live\s+in|work\s+(?:at|in)|moved\s+to|prefer|love|hate|am\s+allergic\s+to)|(?:meri|mera|mere)\s+(?:[\w'’.-]+\s+){0,4}(?:hai|hain))\b/i;
+
+const QUESTION_LEAD_RE =
+  /^(?:what|who|when|where|why|how|which|is|are|do|does|did|can|could|would|should)\b/i;
+
 export function hasExplicitMemoryOrDeleteAsk(text: string): boolean {
   return hasExplicitMemoryAsk(text) || EXPLICIT_MEMORY_DELETE_CUE_RE.test(text);
+}
+
+/**
+ * Detects personal memory mutations that should trigger immediate background
+ * consolidation instead of waiting for idle debounce: explicit remember/forget,
+ * multilingual Hinglish memory requests, factual corrections/replacements, and
+ * direct declarative personal updates.
+ */
+export function hasImmediateMemoryMutationCue(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  if (hasExplicitMemoryOrDeleteAsk(trimmed)) return true;
+  if (MULTILINGUAL_MEMORY_MUTATION_CUE_RE.test(trimmed)) return true;
+  if (CORRECTION_OR_REPLACEMENT_CUE_RE.test(trimmed) && PERSONAL_OWNER_SUBJECT_RE.test(trimmed)) {
+    return true;
+  }
+  if (!trimmed.endsWith("?") && !QUESTION_LEAD_RE.test(trimmed) && PERSONAL_FACT_DECLARATION_RE.test(trimmed)) {
+    return true;
+  }
+  return false;
 }
 
 function isEphemeralZeroFactBatch(messages: readonly ChatMemoryMessage[]): boolean {
@@ -66,7 +105,7 @@ function isEphemeralZeroFactBatch(messages: readonly ChatMemoryMessage[]): boole
   return userMessages.every((msg) => {
     const text = msg.content.trim();
     if (!text) return true;
-    if (hasExplicitMemoryOrDeleteAsk(text)) return false;
+    if (hasImmediateMemoryMutationCue(text)) return false;
     if (PURE_EPHEMERAL_ACK_RE.test(text)) return true;
     if (text.length <= 96 && TRANSIENT_CONNECTOR_OR_BROWSER_QUERY_RE.test(text)) return true;
     return false;
@@ -205,10 +244,10 @@ export function createChatMemoryRuntime(deps: {
     } else version = await SecureDurableResourceService.version(session.userId, RESOURCE);
     loaded = true;
     if (pending.messages.length > 0 && !timer && !running) {
-      const hasExplicit = pending.messages.some(
-        (message) => message.role === "user" && !message.consentDerived && hasExplicitMemoryOrDeleteAsk(message.content),
+      const hasImmediateMutation = pending.messages.some(
+        (message) => message.role === "user" && !message.consentDerived && hasImmediateMemoryMutationCue(message.content),
       );
-      if (hasExplicit) {
+      if (hasImmediateMutation) {
         void trigger("remember").catch(() => undefined);
       } else {
         scheduleIdle();
@@ -240,11 +279,11 @@ export function createChatMemoryRuntime(deps: {
   const tokenCount = (format: ChatMemoryFormat) => format === "v2"
     ? pending.messages.reduce((sum, message) => sum + approximateTokens(message.content), 0)
     : pending.requests.reduce((sum, request) => sum + request.inputTokens, 0);
-  const scheduleIdle = (delayMs = deps.idleMs ?? 60_000) => {
+  const scheduleIdle = (delayMs = deps.idleMs ?? DEFAULT_CHAT_MEMORY_IDLE_MS) => {
     if (disposed) return;
     if (timer) clearTimeout(timer);
-    // Semantic post-turn cadence: 60s default idle (down from 5 min) so durable
-    // facts land smoothly in encrypted wiki memory without waiting for long chats.
+    // Low-latency post-turn cadence: 4s default idle so durable facts commit
+    // quickly while keeping custom deps.idleMs honored for tests.
     timer = setTimeout(() => { timer = undefined; void trigger("idle").catch(() => undefined); }, delayMs);
   };
 
@@ -278,13 +317,13 @@ export function createChatMemoryRuntime(deps: {
       return messages.length > previousCount;
     });
     if (added) {
-      const explicitAsk = input.messages.some(
+      const immediateMutation = input.messages.some(
         (message) =>
           message.role === "user" &&
           !message.consentDerived &&
-          hasExplicitMemoryOrDeleteAsk(message.content),
+          hasImmediateMemoryMutationCue(message.content),
       );
-      if (explicitAsk) {
+      if (immediateMutation) {
         if (timer) {
           clearTimeout(timer);
           timer = undefined;
@@ -601,14 +640,17 @@ export function createChatMemoryRuntime(deps: {
     })().catch((error: unknown) => {
       if (backsOff) {
         failures += 1;
-        retryAt = Date.now() + Math.min(MAX_RETRY_MS, (deps.idleMs ?? 60_000) * 2 ** (failures - 1));
+        const backoffBaseMs = Math.max(deps.idleMs ?? 0, DEFAULT_CHAT_MEMORY_RETRY_BACKOFF_MS);
+        retryAt = Date.now() + Math.min(MAX_RETRY_MS, backoffBaseMs * 2 ** (failures - 1));
       }
       if (current()) console.warn("[ChatMemory] rewrite_not_committed");
       throw error;
     }).finally(() => {
       running = null;
       // A failed explicit/token run must not consume its one idle retry.
-      if (current() && pending.messages.length && !timer) scheduleIdle(Math.max(deps.idleMs ?? 60_000, retryAt - Date.now()));
+      if (current() && pending.messages.length && !timer) {
+        scheduleIdle(Math.max(deps.idleMs ?? DEFAULT_CHAT_MEMORY_IDLE_MS, retryAt - Date.now()));
+      }
     });
     return running;
   }
@@ -617,10 +659,10 @@ export function createChatMemoryRuntime(deps: {
     if (disposed) return false;
     await enqueue(initialize);
     if (!current() || pending.messages.length === 0) return false;
-    const hasExplicit = pending.messages.some(
-      (message) => message.role === "user" && !message.consentDerived && hasExplicitMemoryOrDeleteAsk(message.content),
+    const hasImmediateMutation = pending.messages.some(
+      (message) => message.role === "user" && !message.consentDerived && hasImmediateMemoryMutationCue(message.content),
     );
-    return trigger(hasExplicit ? "remember" : "switch");
+    return trigger(hasImmediateMutation ? "remember" : "switch");
   }
 
   async function flush(reason: ChatMemoryTrigger = "remember"): Promise<boolean> {
@@ -642,6 +684,44 @@ export function createChatMemoryRuntime(deps: {
     }
   }
 
+  /**
+   * Read-Your-Own-Writes (RYOW) barrier: promotes any pending idle batch to an
+   * immediate commit and waits up to `maxWaitMs` for any in-flight memory rewrite
+   * to settle so Turn N+1 reads freshly committed `memory.md`.
+   */
+  async function awaitSettled(maxWaitMs = 12_000): Promise<boolean> {
+    if (disposed) return true;
+    const waitBounded = async (work: Promise<unknown>, remainingMs: number): Promise<boolean> => {
+      if (remainingMs <= 0) return false;
+      let timeoutId: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([
+          work.then(() => true, () => true),
+          new Promise<boolean>((resolve) => {
+            timeoutId = setTimeout(() => resolve(false), remainingMs);
+          }),
+        ]);
+      } finally {
+        if (timeoutId !== undefined) clearTimeout(timeoutId);
+      }
+    };
+    const deadline = Date.now() + Math.max(0, maxWaitMs);
+    if (!(await waitBounded(serial, deadline - Date.now()))) return false;
+    if (disposed || !current()) return true;
+    if (timer && pending.messages.length > 0) {
+      clearTimeout(timer);
+      timer = undefined;
+      void trigger(pendingReason === "remember" ? "remember" : "idle").catch(() => undefined);
+    }
+    while (running && !disposed) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) return false;
+      if (!(await waitBounded(running, remaining))) return false;
+      if (!(await waitBounded(serial, deadline - Date.now()))) return false;
+    }
+    return true;
+  }
+
   function clear(): void {
     disposed = true;
     rewriteAbort?.abort(); rewriteAbort = null;
@@ -652,5 +732,5 @@ export function createChatMemoryRuntime(deps: {
     timer = undefined; bound = null; loaded = false; pending = emptyPending(); rerun = false; pendingReason = "idle";
   }
   return { registerSnapshot, withdrawConversation, peekPendingMessages, recordUsage, trigger, activity: () => scheduleIdle(), clear,
-    applyOwnerInstruction, hydrateAndFlush, flush, waitForCommit };
+    applyOwnerInstruction, hydrateAndFlush, flush, waitForCommit, awaitSettled };
 }
