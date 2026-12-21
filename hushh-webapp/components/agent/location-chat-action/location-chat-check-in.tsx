@@ -715,7 +715,9 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
         setPlaceMismatch(null);
         setChoices([]);
         setReview(undefined);
-        onConversationText?.("Cancelled. No check-in was sent.");
+        // Defer conversation text to a microtask so AgentChatWorkspace appends the
+        // reply slot first and replaces "Checking Location…" in place cleanly.
+        queueMicrotask(() => onConversationText?.("Cancelled. No check-in was sent."));
         return true;
       }
       if (placeMismatch && decision === "confirm") {
@@ -890,6 +892,7 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
   </div>;
 
   if (cancelled) {
+    if (onConversationText) return null;
     return (
       <LocationChatActionCard
         model={{ phase: "result", title: "Private check-in", status: "Cancelled. No check-in was sent." }}
@@ -981,16 +984,10 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
           title: `${emptyCircleName} has no other members yet`,
           description: `Add members to ${emptyCircleName} in Circles before checking in with this Circle, or choose someone from your connections below.`,
           actions: [
+            { id: "add-members", label: "Add members", variant: "primary", href: ROUTES.ONE_LOCATION },
             { id: "cancel", label: "Cancel" },
           ],
         }}
-        map={
-          <Button asChild size="sm" variant="outline">
-            <Link href={ROUTES.ONE_LOCATION} prefetch={false}>
-              Add members
-            </Link>
-          </Button>
-        }
         onRecover={(action) => {
           if (action === "cancel") {
             setCancelled(true);
