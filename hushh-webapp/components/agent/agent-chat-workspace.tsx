@@ -2372,49 +2372,87 @@ export function AgentChatWorkspace({
       finished: boolean,
       outcome?: "settled" | "cancelled" | "completed-all",
       consumedIds?: readonly string[],
+      remainingProposals?: readonly NonNullable<AgentMessage["locationChatProposal"]>[],
     ) => {
       if (finished && outcome !== "cancelled" && outcome !== "completed-all") {
         const hostMessage = messagesRef.current.find(
-          (message) =>
-            message.locationChatProposal?.id === proposalId &&
-            Array.isArray(message.locationChatProposals) &&
-            message.locationChatProposals.length > 1,
+          (message) => message.locationChatProposal?.id === proposalId,
         );
-        if (hostMessage?.locationChatProposals) {
-          const skip = new Set<string>([proposalId, ...(consumedIds ?? [])]);
-          const currentIndex = hostMessage.locationChatProposals.findIndex(
-            (item) => item.id === proposalId,
-          );
-          const nextProposal =
-            currentIndex >= 0
-              ? hostMessage.locationChatProposals
-                  .slice(currentIndex + 1)
-                  .find((item) => !skip.has(item.id))
-              : undefined;
-          if (nextProposal) {
-            if (liveLocationOrigin.current?.id === proposalId) {
-              liveLocationOrigin.current = {
-                id: nextProposal.id,
-                current: liveLocationOrigin.current.current,
-              };
+        const skip = new Set<string>([proposalId, ...(consumedIds ?? [])]);
+        const queueFromHost =
+          hostMessage?.locationChatProposals && hostMessage.locationChatProposals.length > 1
+            ? (() => {
+                const currentIndex = hostMessage.locationChatProposals.findIndex(
+                  (item) => item.id === proposalId,
+                );
+                return currentIndex >= 0
+                  ? hostMessage.locationChatProposals.slice(currentIndex + 1)
+                  : hostMessage.locationChatProposals;
+              })()
+            : [];
+        const candidates = queueFromHost.length
+          ? queueFromHost
+          : [...(remainingProposals ?? [])];
+        const remainingQueue = candidates.filter((item) => !skip.has(item.id));
+        const nextProposal = remainingQueue[0];
+        if (hostMessage && nextProposal) {
+          const nextMessageId = `${hostMessage.id}:compound:${nextProposal.id}`;
+          const prevOriginCurrent = liveLocationOrigin.current?.current;
+          liveLocationOrigin.current = {
+            id: nextProposal.id,
+            current:
+              prevOriginCurrent ??
+              (() => locationChatScreenActive.current && isWorkspaceMountedRef.current),
+          };
+          const appendFollowUp = (current: AgentMessage[]) => {
+            if (
+              current.some(
+                (item) =>
+                  item.id === nextMessageId ||
+                  item.locationChatProposal?.id === nextProposal.id,
+              )
+            ) {
+              return current;
             }
-            setMessages((current) =>
-              current.map((item) =>
-                item.id === hostMessage.id
-                  ? { ...item, locationChatProposal: nextProposal }
-                  : item,
-              ),
+            const hostIndex = current.findIndex((item) => item.id === hostMessage.id);
+            const followUp: AgentMessage = {
+              id: nextMessageId,
+              role: "assistant",
+              text: "",
+              ...stampNow(),
+              status: "done",
+              locationChatProposal: nextProposal,
+              locationChatProposals: remainingQueue,
+              locationComposerProposal: true,
+              restoredFromHistory: false,
+            };
+            if (hostIndex < 0) return [...current, followUp];
+            return [
+              ...current.slice(0, hostIndex + 1),
+              followUp,
+              ...current.slice(hostIndex + 1),
+            ];
+          };
+          const activeSession = applicationOwnerId
+            ? peekActiveAgentTurnSession<AgentMessage>(applicationOwnerId, vaultSessionEpoch)
+            : null;
+          if (activeSession && applicationOwnerId) {
+            applyActiveAgentTurnMessages<AgentMessage>(
+              applicationOwnerId,
+              activeSession.turnToken,
+              appendFollowUp,
             );
-            setSettledLocationReview((current) => (current === nextProposal.id ? null : current));
-            return;
           }
+          setMessages(appendFollowUp);
+          setSettledLocationReview((current) => (current === nextProposal.id ? null : current));
+          return;
         }
       }
       setSettledLocationReview((current) =>
         finished ? proposalId : current === proposalId ? null : current,
       );
     },
-    [],
+    [applicationOwnerId, vaultSessionEpoch],
   );
   const [isEmailDrafting, setIsEmailDrafting] = useState(false);
   const [emailDraftInstruction, setEmailDraftInstruction] = useState("");
@@ -14132,7 +14170,14 @@ export function AgentChatWorkspace({
     ].includes(action!);
   const isUnsettledLatestLocationMessage = (message: AgentMessage) => {
     const prop = message.locationChatProposal;
-    if (!prop || message.id !== latestLocationProposalMessageId || !message.restoredFromHistory) return false;
+    if (!prop || message.id !== latestLocationProposalMessageId) return false;
+    if (
+      latestVisibleMessage &&
+      latestVisibleMessage.id !== message.id &&
+      latestVisibleMessage.locationReplyFor !== prop.id
+    ) {
+      return false;
+    }
     if (message.receiptRedacted || prop.id === settledLocationReview) return false;
     if (!isResumableWaitingLocationAction(prop.action)) return false;
     if (isLocationProposalSettled(applicationOwnerId, prop.id)) return false;
