@@ -101,7 +101,7 @@ export function CalendarInsightsActivity({
   const [reload, setReload] = useState(0);
   const [historyBusy, setHistoryBusy] = useState(false);
   const [mailRefresh, setMailRefresh] = useState(0);
-  const [mailByAccount, setMailByAccount] = useState<{ partial?: boolean; key: string; connected: Record<string, boolean>; actions: MeetingAction[]; titles: Record<string, string> }>({ key: "", connected: {}, actions: [], titles: {} });
+  const [mailByAccount, setMailByAccount] = useState<{ partial?: boolean; checking?: boolean; key: string; connected: Record<string, boolean>; actions: MeetingAction[]; titles: Record<string, string> }>({ key: "", connected: {}, actions: [], titles: {} });
   const [connectorDialog, setConnectorDialog] = useState<CalendarRequiredConnector | null>(null);
   const [pinnedSeries, setPinnedSeries] = useState<ReadonlySet<string>>(new Set());
   // The first page of each account's activity and history is remembered (and warmed in the background), so
@@ -235,6 +235,7 @@ export function CalendarInsightsActivity({
       setMailByAccount({
         key: identity,
         partial: sources.length !== connectedIds.length || sources.some(source => source.partial),
+        checking: sources.some(source => source.checking && !source.partial),
         connected: Object.fromEntries(sources.map(source => [source.accountId, source.connected])),
         actions: sources.flatMap(source => source.actions),
         titles: Object.assign({}, ...sources.map(source => source.titles)),
@@ -245,6 +246,7 @@ export function CalendarInsightsActivity({
   const mailStateCurrent = !privateOwner && followupsAvailable && mailByAccount.key === identity;
   const mailConnected = mailStateCurrent && Object.values(mailByAccount.connected).some(Boolean);
   const checking = !followupsSettled || Boolean(mailChecking) ||
+    (mailStateCurrent && Boolean(mailByAccount.checking) && mailByAccount.actions.length === 0) ||
     (!privateOwner && followupsAvailable && connectedIds.length > 0 && !mailStateCurrent);
   const partialMail = mailIncomplete || (mailStateCurrent && mailByAccount.partial);
   const allActions = useMemo(() => [

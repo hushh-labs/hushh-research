@@ -1,6 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- SPDX-FileCopyrightText: 2026 Hussh
-BEGIN;
 
 -- Mirror calendar_email_followup_account._bindings. An additional Calendar's
 -- own read grant takes precedence. A primary Mail grant is eligible only
@@ -55,5 +54,3 @@ CREATE OR REPLACE FUNCTION calendar_email_followup_grant_current(
       ] && regexp_split_to_array(a.scope_csv,'[ ,]+')
   ) END;
 $$;
-
-COMMIT;
