@@ -325,6 +325,46 @@ for (const dark of [false, true]) test(`shared dock retains mode materials and i
   }
 });
 
+test("Chat controls and transcript align to the composer and bottom navigation", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  for (const width of [393, 768, 1440]) {
+    await open(page, width, false, {
+      name: "Chat workspace",
+      html: { composer: "true", chatWidthProof: "true", path: "/" },
+    }, errors);
+    await page.addStyleTag({ content: `
+      .agent-chat-transcript-scroll { overflow-y: scroll; scrollbar-width: auto; }
+      .agent-chat-transcript-scroll::-webkit-scrollbar { width: 15px; }
+    ` });
+    const frame = await page.evaluate(() => {
+      const header = document.querySelector<HTMLElement>(".agent-chat-header")!;
+      const { paddingLeft, paddingRight } = getComputedStyle(header);
+      const box = header.getBoundingClientRect();
+      const [transcript, composer, navigation] = [
+        ".agent-chat-transcript-column", "[data-agent-dock-surface='text']", ".kai-bottom-nav-pill",
+      ].map(selector => document.querySelector(selector)!.getBoundingClientRect().toJSON());
+      return {
+        header: { left: box.left + parseFloat(paddingLeft), right: box.right - parseFloat(paddingRight) },
+        transcript,
+        composer,
+        navigation,
+        closeControls: {
+          left: document.querySelector("[data-agent-history-close]")!.getBoundingClientRect().left,
+          right: document.querySelector(".one-agent-profile-pane .app-side-pane-close")!.getBoundingClientRect().right,
+        },
+      };
+    });
+    for (const edge of ["left", "right"] as const) {
+      for (const slot of ["header", "transcript", "composer", "closeControls"] as const) {
+        expect(Math.abs(frame[slot][edge] - frame.navigation[edge]), `${slot} ${edge} at ${width}px`)
+          .toBeLessThanOrEqual(EDGE_TOLERANCE_PX);
+      }
+    }
+  }
+  expect(errors).toEqual([]);
+});
+
 for (const dark of [false, true]) {
   test(`Messages footer matches the shared centered frame in ${dark ? "dark" : "light"} mode`, async ({ page }, testInfo) => {
     const errors: string[] = [];
