@@ -2404,6 +2404,35 @@ describe("ConsentCenterPage requestId deep links", () => {
     ]);
   });
 
+  it("stops the tapped history access when two share one kind of information", async () => {
+    mocks.search = "tab=history&requestId=identifier:macy";
+    mocks.handleRevoke.mockResolvedValue(undefined);
+    const history = groupedHistoryListResponse();
+    const [first] = history.items[0]!.consent_trails;
+    history.items[0]!.consent_trails = [
+      first!,
+      {
+        ...first!,
+        id: "trail_older",
+        issued_at: "2026-06-10T17:30:00.000Z",
+        latest_request_id: "req_older",
+        events: first!.events.map((event) => ({ ...event, request_id: "req_older" })),
+      },
+    ];
+    mocks.listEntries.mockResolvedValue(history);
+    render(<ConsentCenterPage />);
+
+    // Newest first, so the second Stop belongs to the older access.
+    fireEvent.click((await screen.findAllByRole("button", { name: "Stop sharing" }))[1]!);
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Stop sharing" }));
+
+    expect(mocks.handleRevoke.mock.calls[0]!.slice(0, 2)).toEqual([
+      "attr.shopping.profile.*",
+      "req_older",
+    ]);
+  });
+
   it("takes the access out of Active on the confirming tap, before the server agrees", async () => {
     let finishStop: () => void = () => undefined;
     const list = await stopSharingFoodAccess(
