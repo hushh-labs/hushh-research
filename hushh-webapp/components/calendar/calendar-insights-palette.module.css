@@ -5,7 +5,7 @@
  * Applied as a class on both the page and every sheet, never composed, so no build step can drop it.
  */
 .palette {
-  --ins-canvas: #f6f8fb;
+  --ins-canvas: #f0f4f9;
   --ins-card: #ffffff;
   --ins-ink: #0f172a;
   --ins-muted: #64748b;

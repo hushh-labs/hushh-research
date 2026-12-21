@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 
@@ -16,13 +16,20 @@ def cached_bearer(
     now: Callable[[], datetime],
 ) -> str | None:
     expiry = row.get("access_token_expires_at")
+    if force_refresh or not expiry:
+        return None
     try:
-        if (
-            not force_refresh
-            and expiry
-            and datetime.fromisoformat(str(expiry).replace("Z", "+00:00"))
-            > now() + timedelta(seconds=90)
-        ):
+        parsed = (
+            expiry
+            if isinstance(expiry, datetime)
+            else datetime.fromisoformat(str(expiry).replace("Z", "+00:00"))
+        )
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=UTC)
+        current = now()
+        if current.tzinfo is None:
+            current = current.replace(tzinfo=UTC)
+        if parsed > current + timedelta(seconds=90):
             return decrypt(
                 {
                     "ciphertext": row.get("access_token_ciphertext"),
@@ -30,6 +37,6 @@ def cached_bearer(
                 },
                 aad=aad,
             )
-    except ValueError:
+    except (ValueError, TypeError):
         pass
     return None

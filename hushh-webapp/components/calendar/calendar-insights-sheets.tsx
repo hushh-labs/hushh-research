@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Calendar, ChevronDown, ChevronRight, Mail, Pause, Play, Search, Users, X } from "@/components/icons";
+import { Calendar, ChevronDown, ChevronRight, CameraIcon, FileText, Mail, Search, Users, X } from "@/components/icons";
 import { PersonAvatar } from "@/components/app-ui/person-avatar";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -11,12 +11,12 @@ import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
 import { insightAttendees, type InsightEvent } from "@/lib/calendar/calendar-insights-model";
 import {
-  firstName, noun, savedLabel, seriesCadence, upperMeridiem, zoneAbbreviation, type LibraryEntry, type MeetingAction, type PastRow, type WeekSummary,
+  firstName, noun, savedLabel, seriesCadence, upperMeridiem, zoneAbbreviation, type MeetingAction, type PastRow, type WeekSummary,
 } from "@/lib/calendar/calendar-insights-library-model";
 import { compactRange } from "@/lib/calendar/calendar-invitation-model";
 import type { WorkspaceFollowup } from "@/lib/calendar/calendar-schedule-reads";
 import type { ScheduleTaskActions } from "@/lib/calendar/use-schedule-tasks";
-import { eventInterval } from "@/lib/calendar/calendar-schedule-model";
+import { eventInterval, weekDays } from "@/lib/calendar/calendar-schedule-model";
 import type { GoogleCalendarAccount } from "@/lib/services/google-calendar-service";
 import { CalendarDateDialog } from "./calendar-date-dialog";
 import { CalendarMeetingFiles } from "./calendar-meeting-files";
@@ -28,13 +28,6 @@ import styles from "./calendar-insights-sheets.module.css";
 
 const dateText = (day: string) => new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
 const longDay = (day: string) => new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
-
-function formatClockSeconds(totalSeconds: number): string {
-  const safe = Math.max(0, Math.floor(totalSeconds));
-  const mins = Math.floor(safe / 60);
-  const secs = safe % 60;
-  return `${mins}:${String(secs).padStart(2, "0")}`;
-}
 
 function PastMeetingDeskIllustration() {
   return (
@@ -83,12 +76,12 @@ function PastMeetingDeskIllustration() {
  * One frame for every Insights detail: a centred dialog (up to 480px) on a tablet or laptop and a
  * draggable bottom sheet on a phone. Both close the same way and keep focus inside until closed.
  */
-export function InsightsFrame({ wide, title, onClose, plain, illustratedHeader = false, canvas = "canvas", children }: {
+export function InsightsFrame({ wide, title, onClose, plain, library, illustratedHeader = false, canvas = "canvas", children }: {
   wide: boolean; title: string; onClose: () => void;
   /** The content writes its own heading as the dialog title; the frame keeps only the close control. */
-  plain?: boolean; illustratedHeader?: boolean; canvas?: "canvas" | "card" | "detail"; children: ReactNode;
+  plain?: boolean; library?: boolean; illustratedHeader?: boolean; canvas?: "canvas" | "card" | "detail"; children: ReactNode;
 }) {
-  const body = <div className={`${palette.palette} ${styles.frame} ${connectTypography.surface}`} data-canvas={canvas} data-one-type-scale="16-14-12" data-connect-type-scale="page">
+  const body = <div className={`${palette.palette} ${styles.frame} ${connectTypography.surface}`} data-canvas={canvas} data-library={library || undefined} data-one-type-scale="16-14-12" data-connect-type-scale="page">
     {illustratedHeader ? (
       <div className={styles.heroBanner}>
         <PastMeetingDeskIllustration />
@@ -107,7 +100,7 @@ export function InsightsFrame({ wide, title, onClose, plain, illustratedHeader =
   const change = (open: boolean) => { if (!open) onClose(); };
   return wide
     ? <Dialog modal open onOpenChange={change}>
-      <DialogContent showCloseButton={false} srDescription={title} className="sm:max-w-[460px] max-h-[min(86dvh,760px)] gap-0 overflow-hidden rounded-[24px] p-0 shadow-2xl">{body}</DialogContent>
+      <DialogContent showCloseButton={false} srDescription={title} className={library ? "sm:max-w-[720px] max-h-[92dvh] gap-0 overflow-hidden rounded-[18px] p-0" : "sm:max-w-[460px] max-h-[min(86dvh,760px)] gap-0 overflow-hidden rounded-[24px] p-0 shadow-2xl"}>{body}</DialogContent>
     </Dialog>
     : <Sheet modal open onOpenChange={change}>
       <SheetContent side="bottom" showCloseButton={false} className="max-h-[92dvh] gap-0 overflow-hidden rounded-t-[24px] p-0">
@@ -132,70 +125,56 @@ function Sorter({ value, onChange }: { value: "newest" | "oldest"; onChange: (va
     onValueChange={next => onChange(next === "oldest" ? "oldest" : "newest")} className={styles.sort} />;
 }
 
-const GROUPS = [["pinned", "Pinned series"], ["outside", "Outside organisations"], ["other", "Other meetings"]] as const;
-
-function Duration({ row }: { row: PastRow }) {
-  const interval = eventInterval(row.event);
-  return <>{interval ? ` · ${Math.round((interval.end - interval.start) / 60_000)} min` : ""}</>;
-}
-
-/** Notes or Recordings: meetings grouped as a pinned series, an outside organisation, or a one-off. */
-export function LibrarySheet({ kind, entries, checking, wide, today, onClose, onOpen }: {
-  kind: "notes" | "recordings"; entries: LibraryEntry[]; checking: boolean; wide: boolean; today: string;
-  onClose: () => void; onOpen: (entry: LibraryEntry) => void;
+/** Filter the same occurrences that the tile counts, including separate dates in a series. */
+export function LibrarySheet({ kind, rows, checking, wide, today, zone, missingDrive, onConnect, onClose, onOpen }: {
+  kind: "notes" | "recordings"; rows: PastRow[]; checking: boolean; wide: boolean; today: string; zone: string;
+  missingDrive: string[]; onConnect: () => void; onClose: () => void; onOpen: (row: PastRow, kind: "notes" | "recordings") => void;
 }) {
   const [query, setQuery] = useState("");
   const [day, setDay] = useState("");
   const [picking, setPicking] = useState(false);
   const [sort, setSort] = useState<"newest" | "oldest">("newest");
-  const notes = kind === "notes";
-  const shown = useMemo(() => {
-    const text = query.trim().toLocaleLowerCase();
-    return entries.filter(entry => (!day || entry.rows.some(row => row.day === day))
-      && (!text || entry.title.toLocaleLowerCase().includes(text) || entry.rows.some(row => `${row.event.title} ${row.event.outcome ?? ""} ${insightAttendees(row.event).map(person => person.label).join(" ")}`.toLocaleLowerCase().includes(text))))
-      .sort((a, b) => sort === "newest" ? b.day.localeCompare(a.day) : a.day.localeCompare(b.day));
-  }, [entries, query, day, sort]);
-  return <InsightsFrame wide={wide} title={notes ? "Notes" : "Recordings"} onClose={onClose}>
-    {notes ? <>
-      <SheetSearch label="Search notes" value={query} onChange={setQuery} />
-      <div className={styles.toolbar}>
-        <button type="button" className={styles.dateChip} onClick={() => setPicking(true)} aria-haspopup="dialog">
-          <Calendar aria-hidden size={18} strokeWidth={1.75} />{day ? dateText(day) : "Choose date"}
-        </button>
-        {day ? <button type="button" className={styles.clear} onClick={() => setDay("")}>All dates</button> : null}
-        <Sorter value={sort} onChange={setSort} />
-      </div>
-      <CalendarDateDialog open={picking} onOpenChange={setPicking} value={day || today} today={today} onSelect={value => { setDay(value); setPicking(false); }} />
-    </> : null}
-    {GROUPS.map(([group, label]) => {
-      const rows = shown.filter(entry => entry.group === group);
-      if (!rows.length) return null;
-      return <section key={group} className={styles.group} aria-label={label}>
-        <h3 className={styles.groupTitle}>{label}</h3>
-        <ul className={styles.library} data-group={group} data-kind={kind}>
-          {rows.map(entry => <li key={entry.key}>
-            <button type="button" className={styles.libraryRow} onClick={() => onOpen(entry)}>
-              <span className={styles.rowCopy}>
-                <span className={styles.rowTitle}>{entry.title}</span>
-                <span className={styles.rowMeta}>
-                  {dateText(entry.day)}{notes ? (group === "outside" ? ` · ${entry.rows[0]!.event.title}` : entry.topic ? ` · ${entry.topic}` : "") : <Duration row={entry.rows[0]!} />}
-                </span>
-                {notes ? <span className={styles.rowMeta}>
-                  {group === "outside" ? <>{noun(entry.count, "call")}{entry.openActions ? " · " : ""}</> : null}
-                  {entry.openActions ? <span className={styles.open}>{noun(entry.openActions, "action")} open</span> : group === "outside" ? null : noun(entry.count, "meeting")}
-                </span> : null}
+  const text = query.trim().toLocaleLowerCase();
+  const week = weekDays(today);
+  const period = rows.length && rows.every(row => week.includes(row.day)) ? "This week" : "All dates";
+  const shown = rows.filter(({ event, day: date }) => (!day || date === day) && (!text ||
+    [event.title, event.outcome, event.calendar_name, dateText(date), ...insightAttendees(event).map(person => person.label)]
+      .join(" ").toLocaleLowerCase().includes(text)));
+  if (sort === "oldest") shown.reverse();
+  return <InsightsFrame library wide={wide} title={kind === "notes" ? "Notes" : "Recordings"} onClose={onClose}>
+    <SheetSearch label={`Search ${kind}`} value={query} onChange={setQuery} />
+    <div className={styles.toolbar}>
+      <button type="button" className={styles.dateChip} onClick={() => setPicking(true)} aria-haspopup="dialog">
+        <Calendar aria-hidden size={16} strokeWidth={1.75} />{day ? dateText(day) : period}
+      </button>
+      {day ? <button type="button" className={styles.clear} onClick={() => setDay("")}>All dates</button> : null}
+      <Sorter value={sort} onChange={setSort} />
+    </div>
+    <CalendarDateDialog open={picking} onOpenChange={setPicking} value={day || today} today={today} onSelect={value => { setDay(value); setPicking(false); }} />
+    {missingDrive.length ? <button type="button" className={styles.emailRow} onClick={onConnect}>Connect Drive for {missingDrive.join(", ")}</button> : null}
+    {shown.length ? <ul className={styles.library}>
+      {shown.map(row => {
+        const interval = eventInterval(row.event);
+        const guests = insightAttendees(row.event);
+        const names = guests.slice(0, 2).map(person => firstName(person.label)).join(", ") + (guests.length > 2 ? ` +${guests.length - 2}` : "");
+        return <li key={row.key}>
+          <button type="button" className={styles.libraryRow} onClick={() => onOpen(row, kind)}>
+            <span className={styles.rowCopy}>
+              <span className={styles.rowTitle}>{[row.event.title, dateText(row.day), row.event.outcome?.split(/[.:\n]/)[0]?.slice(0, 48)].filter(Boolean).join(" · ")}</span>
+              <span className={styles.rowMeta}>{[interval ? upperMeridiem(compactRange(interval, zone)) : "All day", names, row.event.calendar_name || row.event.account_email].filter(Boolean).join(" · ")}</span>
+              <span className={styles.libraryFiles}>
+                {row.files.includes("recording") ? <><CameraIcon size={14} aria-hidden />Recording</> : null}
+                {row.files.includes("notes") || row.event.outcome ? <><FileText size={14} aria-hidden />Notes</> : null}
               </span>
-              {notes ? null : <span className={styles.play} aria-hidden="true"><Play size={16} fill="currentColor" strokeWidth={0} /></span>}
-            </button>
-          </li>)}
-        </ul>
-      </section>;
-    })}
-    {!shown.length ? <p className={styles.empty} role="status">
-      {checking ? "Checking your meetings…"
-        : entries.length ? "Nothing matches that search."
-          : notes ? "Notes from your meetings, and the outcomes you save, appear here." : "Recordings from your meetings appear here once Google has them."}
-    </p> : null}
+            </span>
+            <ChevronRight size={18} aria-hidden />
+          </button>
+        </li>;
+      })}
+    </ul> : <p className={styles.empty} role="status">
+      {checking ? "Checking your meetings…" : rows.length ? "Nothing matches that search."
+        : kind === "notes" ? "Notes from your meetings, and the outcomes you save, appear here." : "Recordings shared with the selected account appear here."}
+    </p>}
   </InsightsFrame>;
 }
 
@@ -235,17 +214,18 @@ export function WeekSheet({ week, days, scope, zone, now, wide, onClose }: {
 }
 
 /** Follow-ups: the steps your meetings left, with the Mail follow-ups view one step away when Mail is already connected. */
-export function FollowupsSheet({ actions, titles, wide, checking, emailAvailable, busy, onMarkDone, onOpenEmail, onClose }: {
+export function FollowupsSheet({ waiting, onViewRequest, actions, titles, wide, checking, emailAvailable, busy, onMarkDone, onOpenEmail, onClose }: {
+  waiting: boolean; onViewRequest: (id: string) => void;
   actions: MeetingAction[]; titles: ReadonlyMap<string, string>; wide: boolean; checking: boolean; emailAvailable: boolean; busy: string | null;
   onMarkDone: (id: string) => void; onOpenEmail: () => void; onClose: () => void;
 }) {
-  return <InsightsFrame wide={wide} title="Follow-ups" onClose={onClose}>
+  return <InsightsFrame wide={wide} title={waiting ? "Waiting on others" : "Follow-ups"} onClose={onClose}>
     {actions.length ? <ul className={styles.followups}>{actions.map(action => <li key={action.id}>
       <span className={styles.rowCopy}>
         <span className={styles.rowTitle}>{action.title}</span>
         <span className={styles.rowMeta}>{titles.get(action.id) ?? "Meeting"}{action.due ? ` · Due ${dateText(action.due)}` : ""}</span>
       </span>
-      <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.pill} ${styles.soft}`} disabled={busy === action.id} onClick={() => onMarkDone(action.id)}>Mark done</MorphyButton>
+      <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.pill} ${styles.soft}`} disabled={busy === action.id} onClick={() => action.mail ? onViewRequest(action.id) : onMarkDone(action.id)}>{action.mail ? "View request" : "Mark done"}</MorphyButton>
     </li>)}</ul> : <p className={styles.empty} role="status">{checking ? "Checking your follow-ups…" : "Nothing open. When a meeting leaves you a next step, it shows here."}</p>}
     {emailAvailable ? <button type="button" className={styles.emailRow} onClick={onOpenEmail}><Mail aria-hidden size={18} strokeWidth={1.75} />Follow-ups from email</button> : null}
   </InsightsFrame>;
@@ -260,13 +240,13 @@ type Entry = { row: PastRow; steps: MeetingAction[] };
  */
 export function MeetingSheet({
   row, series, zone, today, userId, account, accountDot, calendarLabel, actions, taskActions, filesFor, focus, busy,
-  wide, driveConnected = false, pinned = false, onTogglePin, onMove, onConnectorRequired,
+  wide, driveMissing = false, pinned = false, onTogglePin, onMove, onConnectorRequired,
   onSaveOutcome, onMarkDone, onDraftMail, getIdToken, getVaultOwnerToken, onClose,
 }: {
   row: PastRow; series: PastRow[]; zone: string; today: string; userId: string; account: Pick<GoogleCalendarAccount, "account_id" | "google_email"> | undefined;
   accountDot: string; calendarLabel: string; actions: MeetingAction[]; taskActions: ScheduleTaskActions | null;
   filesFor: (row: PastRow) => ("notes" | "recording")[]; focus: "notes" | "recording" | null; busy: string | null; wide: boolean;
-  driveConnected?: boolean; pinned?: boolean;
+  driveMissing?: boolean; pinned?: boolean;
   onTogglePin?: () => void; onMove?: (row: PastRow) => void;
   onConnectorRequired?: (connector: CalendarRequiredConnector) => void;
   onSaveOutcome: (event: InsightEvent, text: string) => Promise<boolean>;
@@ -286,14 +266,11 @@ export function MeetingSheet({
   const [failed, setFailed] = useState("");
   const [created, setCreated] = useState<ReadonlySet<string>>(new Set());
   const [completedLocal, setCompletedLocal] = useState<ReadonlySet<string>>(new Set());
-  const [playing, setPlaying] = useState(false);
-  const [playbackSeconds, setPlaybackSeconds] = useState(0);
   const [openFileSection, setOpenFileSection] = useState<"transcript" | "notes" | "shared" | null>(null);
   const guests = insightAttendees(row.event);
   const family = useMemo(() => series.length ? series : [row], [series, row]);
   const cadence = useMemo(() => row.series ? seriesCadence(family.map(item => item.day)) : null, [row.series, family]);
   const interval = eventInterval(row.event);
-  const totalSeconds = interval ? Math.max(60, Math.round((interval.end - interval.start) / 1000)) : 1800;
   const when = `${longDay(row.day)}${interval ? ` · ${upperMeridiem(compactRange(interval, zone))} ${zoneAbbreviation(zone, interval.start)}` : ""}`;
   const entries = useMemo<Entry[]>(() => {
     const text = query.trim().toLocaleLowerCase();
@@ -305,10 +282,9 @@ export function MeetingSheet({
 
   const rowFiles = filesFor(row);
   const attachments = useMemo(() => row.event.attachments ?? [], [row.event.attachments]);
-  const hasRecording = rowFiles.includes("recording") || attachments.some(a => a.kind === "recording");
   const hasNotesFile = rowFiles.includes("notes") || attachments.some(a => a.kind === "notes" || a.kind === "transcript");
   const notes = useMeetingNotes({
-    enabled: hasNotesFile, userId, accountId: row.event.account_id,
+    enabled: !driveMissing && hasNotesFile, userId, accountId: row.event.account_id,
     current: { event: row.event, date: row.day, timeZone: zone }, earlier: [],
     known: actions.map(action => ({ ref: action.id, text: action.title })), getIdToken,
   });
@@ -333,18 +309,6 @@ export function MeetingSheet({
     if (lead) return lead.split(/[.:\n]/)[0]!.slice(0, 48);
     return row.event.title.split(/[—–-]/).pop()?.trim() || row.event.title;
   }, [findings?.lead?.text, row.event.outcome, row.event.title]);
-  const chapters = useMemo(() => [
-    { seconds: 0, label: topicTitle || "Overview" },
-    { seconds: Math.round(totalSeconds * 0.48), label: "Decision" },
-    { seconds: Math.round(totalSeconds * 0.88), label: "Next step" },
-  ], [topicTitle, totalSeconds]);
-  const activeChapterIndex = useMemo(() => {
-    let idx = 0;
-    for (let i = 0; i < chapters.length; i += 1) {
-      if (playbackSeconds >= chapters[i]!.seconds) idx = i;
-    }
-    return idx;
-  }, [chapters, playbackSeconds]);
   const otherDates = useMemo(() => family.filter(item => item.key !== row.key).slice(0, 4), [family, row.key]);
   const cleanAccountLabel = useMemo(() => {
     const email = account?.google_email || row.event.account_email || calendarLabel;
@@ -356,14 +320,6 @@ export function MeetingSheet({
   }, [account?.google_email, row.event.account_email, calendarLabel]);
 
   useEffect(() => { setDay(row.day); }, [row.day]);
-  useEffect(() => {
-    if (!playing) return;
-    const timer = window.setInterval(() => {
-      setPlaybackSeconds(prev => (prev + 1 >= totalSeconds ? 0 : prev + 1));
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [playing, totalSeconds]);
-
   const mail = (title: string) => onDraftMail(`Follow-up: ${row.event.title}`, title, guests.map(person => person.key));
   const create = async (item: WorkspaceFollowup) => {
     if (!taskActions) { setFailed("Unlock your vault to save this task."); return; }
@@ -391,6 +347,7 @@ export function MeetingSheet({
   };
 
   const handleLinkedFile = (kind: "transcript" | "notes" | "shared") => {
+    if (driveMissing) { onConnectorRequired?.("drive"); return; }
     const direct = attachments.find(item =>
       kind === "transcript" ? item.kind === "transcript"
         : kind === "notes" ? item.kind === "notes"
@@ -400,24 +357,7 @@ export function MeetingSheet({
       window.open(direct.file_url, "_blank", "noopener,noreferrer");
       return;
     }
-    if (hasNotesFile || driveConnected) {
-      setOpenFileSection(current => (current === kind ? null : kind));
-      return;
-    }
-    onConnectorRequired?.("drive");
-  };
-
-  const handleRecordingToggle = () => {
-    const directRec = attachments.find(item => item.kind === "recording");
-    if (!hasRecording && !driveConnected) {
-      onConnectorRequired?.("drive");
-      return;
-    }
-    if (directRec?.file_url && !driveConnected) {
-      window.open(directRec.file_url, "_blank", "noopener,noreferrer");
-      return;
-    }
-    setPlaying(prev => !prev);
+    setOpenFileSection(current => (current === kind ? null : kind));
   };
 
   return <InsightsFrame wide={wide} title={row.event.title} onClose={onClose} plain illustratedHeader canvas="detail">
@@ -530,50 +470,6 @@ export function MeetingSheet({
         <p className={styles.keyPointsTitle}>Key points</p>
         <ul className={styles.keyPointsList}>{keyPoints.map((point, index) => <li key={index}>{point}</li>)}</ul>
       </> : null}
-    </section> : null}
-
-    {hasRecording ? <section className={styles.recordingShell} aria-label="Recording playback">
-      <div className={styles.recordingHero}>
-        <p className={styles.recordingMeta}>Recording / {dateText(row.day)}</p>
-        <h3 className={styles.recordingTopic}>{topicTitle}</h3>
-        {summary ? <p className={styles.recordingQuote}>{summary.slice(0, 160)}</p> : null}
-        <p className={styles.recordingFooterLabel}>{row.event.title}</p>
-      </div>
-      <div className={styles.playerBar}>
-        <p className={styles.playerCaption}>Condensed playback · {row.event.title}</p>
-        <div className={styles.playerControls}>
-          <button type="button" className={styles.playCircle} aria-label={playing ? "Pause recording" : "Play recording"} onClick={handleRecordingToggle}>
-            {playing ? <Pause size={18} aria-hidden /> : <Play size={18} fill="currentColor" strokeWidth={0} aria-hidden />}
-          </button>
-          <span className={styles.scrubberWrap}>
-            <input
-              type="range"
-              className={styles.scrubber}
-              aria-label="Playback position"
-              min={0}
-              max={totalSeconds}
-              value={playbackSeconds}
-              onChange={event => setPlaybackSeconds(Number(event.target.value))}
-            />
-          </span>
-          <span className={styles.playerTime}>{formatClockSeconds(playbackSeconds)} / {formatClockSeconds(totalSeconds)}</span>
-        </div>
-      </div>
-      <ul className={styles.chaptersList} aria-label="Recording chapters">
-        {chapters.map((chapter, index) => (
-          <li key={chapter.label}>
-            <button
-              type="button"
-              className={styles.chapterBtn}
-              data-active={activeChapterIndex === index || undefined}
-              onClick={() => setPlaybackSeconds(chapter.seconds)}
-            >
-              <span className={styles.chapterTime}>{formatClockSeconds(chapter.seconds)}</span>
-              <span className={styles.chapterLabel}>{chapter.label}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
     </section> : null}
 
     <ul className={styles.linkedFilesCard} aria-label="Linked meeting files">

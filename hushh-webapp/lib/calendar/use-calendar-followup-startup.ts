@@ -2,6 +2,7 @@
 
 import { getAuthSessionGeneration, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { useEffect, useRef } from "react";
+import { CacheService } from "@/lib/services/cache-service";
 import { CalendarFollowupsService } from "@/lib/services/calendar-followups-service";
 import { initializeFollowupMonitor } from "./calendar-followup-sync";
 import { calendarTimeZone } from "./calendar-time-zone";
@@ -31,7 +32,9 @@ export function useCalendarFollowupStartup(options: {
           if (!alive()) return;
           if (initialized) {
             // The existing scheduled worker owns continuation after this bounded first step.
-            void CalendarFollowupsService.scan(options.userId, accountId, idToken, {}, controller.signal).catch(() => undefined);
+            void CalendarFollowupsService.scan(options.userId, accountId, idToken, {}, controller.signal).then(() => {
+              if (alive()) CacheService.getInstance().set("calendar-mail-ready:" + options.userId, Date.now(), 60_000);
+            }).catch(() => undefined);
           }
         } catch {
           // Insights retains its recoverable state; a failed optional startup

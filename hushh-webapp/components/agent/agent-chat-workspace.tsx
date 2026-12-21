@@ -11242,8 +11242,29 @@ export function AgentChatWorkspace({
             if (isSilentMemoryToolEvent(toolEvent)) return;
             openGmailEmailDraftFromDirective(toolEvent, assistantMessageId);
             const calendarDirective = getCalendarDirectiveFromToolEvent(toolEvent);
-            if (!calendarDirective && ["propose_calendar_event", "propose_calendar_reschedule", "propose_calendar_cancellation"].includes(String(toolEvent.raw?.toolName))) {
+            const rawToolName = String(toolEvent.raw?.toolName ?? "");
+            if (
+              !calendarDirective &&
+              toolEvent.raw?.result !== undefined &&
+              ["propose_calendar_event", "propose_calendar_reschedule", "propose_calendar_cancellation"].includes(
+                rawToolName,
+              )
+            ) {
               setPendingSpecialistDirective(current => current?.delegateAgentId === "agent_calendar" ? null : current);
+            }
+            if (
+              rawToolName === "confirm_prepared_calendar_proposal" &&
+              (toolEvent.adkTrace?.status === "ok" ||
+                (typeof toolEvent.raw?.result === "object" &&
+                  toolEvent.raw?.result !== null &&
+                  (toolEvent.raw.result as Record<string, unknown>).status === "confirmed"))
+            ) {
+              setPendingSpecialistDirective((current) =>
+                current?.delegateAgentId === "agent_calendar" &&
+                current.directive.payload.type === "calendar.execute_proposal"
+                  ? null
+                  : current,
+              );
             }
             if (calendarDirective) {
               setPendingSpecialistDirective({ ...calendarDirective, sourceAssistantMessageId: assistantMessageId });
