@@ -392,3 +392,36 @@ for (const width of [360, 393, 768, 1440]) {
     });
   }
 }
+
+for (const width of [390, 1280]) {
+  test(`Mail range and inline search at ${width}px`, async ({ page }, testInfo) => {
+    const errors = await open(page, width, "light", "full");
+    const toolbar = page.getByRole("group", { name: "Mail shortcuts" });
+    await expect(toolbar.getByRole("button", { name: "Inbox" })).toContainText("14");
+    await expect(toolbar.getByRole("button", { name: "Drafts" })).toContainText("3");
+    const range = page.getByRole("button", { name: /Last 7 days synced/ });
+    const brief = (await page.getByTestId("mail-brief").boundingBox())!;
+    const tools = (await toolbar.boundingBox())!;
+    const chip = (await range.boundingBox())!;
+    expect(tools.width).toBeCloseTo(brief.width, 0);
+    if (width >= 768) {
+      expect(chip.x + chip.width).toBeGreaterThan(brief.x + brief.width - 34);
+      expect(tools.height).toBeLessThanOrEqual(60);
+    }
+    await page.screenshot({ path: testInfo.outputPath(`eml5-overview-${width}.png`) });
+    await range.click();
+    const history = page.getByRole("dialog", { name: "Mail history" });
+    await expect(history.getByText("How far back should One look for updates?")).toBeVisible();
+    await history.getByRole("button", { name: "1 month" }).click();
+    await expect(page.getByRole("button", { name: /Last 30 days synced/ })).toBeVisible();
+    const search = toolbar.getByRole("searchbox");
+    await search.fill("shelving");
+    await search.press("Enter");
+    const results = page.getByRole("dialog", { name: "Search" });
+    await results.getByRole("button", { name: /Estimate for shelving/ }).click();
+    await expect(results.getByText(/Could you confirm this by Friday/)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(search).toBeFocused();
+    expect(errors).toEqual([]);
+  });
+}

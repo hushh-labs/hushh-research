@@ -17,7 +17,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from hushh_mcp.services import mail_overview, mail_overview_brief
 from hushh_mcp.services.gmail_mailbox_portrait import MailboxPortrait, get_mailbox_portrait
@@ -43,10 +43,20 @@ class MailboxPortraitRequest(_Request):
 
 
 class BriefRequest(_Request):
+    history_days: Literal[7, 30, 90] | None = None
+
+    @model_validator(mode="after")
+    def _explicit_choice(self):
+        if self.history_days is not None and (
+            not self.expected_account or self.scan_window_days is not None
+        ):
+            raise ValueError("A history choice requires a specific mailbox")
+        return self
+
     # Rollout compatibility for already-open tabs and newer clients talking to older hubs.
     scan_window_days: Literal[1, 7, 30, 90] | None = None
 
-    @field_validator("scan_window_days", mode="before")
+    @field_validator("scan_window_days", "history_days", mode="before")
     @classmethod
     def _a_whole_number(cls, value: Any) -> Any:
         if value is not None and type(value) is not int:
@@ -118,6 +128,7 @@ async def brief(
             consent_token=str(token_data.get("token") or ""),
             expected_account=payload.expected_account,
             scan_window_days=payload.scan_window_days,
+            history_days=payload.history_days,
         )
         return result
     except MailOverviewError as exc:
@@ -160,6 +171,7 @@ async def _brief_stream(
                 consent_token=consent_token,
                 expected_account=payload.expected_account,
                 scan_window_days=payload.scan_window_days,
+                history_days=payload.history_days,
                 on_stage=on_stage,
             )
         except asyncio.CancelledError:

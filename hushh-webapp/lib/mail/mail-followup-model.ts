@@ -26,6 +26,8 @@ export const nextActionSchema = z.object({
   quote: z.string().min(3).max(500),
   due_date: z.string().date().nullish(),
 });
+export const draftTones = ["Professional", "Friendly", "Firm", "Brief"] as const;
+
 export const followupSchema = mailboxSchema.omit({ address: true }).extend({
   source_kind: z.literal("mail_thread"),
   key: z.string().regex(/^[a-f0-9]{64}$/),
@@ -61,7 +63,11 @@ export const followupSchema = mailboxSchema.omit({ address: true }).extend({
     .string()
     .regex(/^schedule_[a-f0-9]{32}$/)
     .optional(),
-  draftPlan: z.object({ dueAt: z.string().datetime(), instruction: z.string().trim().min(1).max(240) }).optional(),
+  draftPlan: z.object({
+    dueAt: z.string().datetime(),
+    instruction: z.string().trim().min(1).max(240),
+    tone: z.enum(draftTones).optional(),
+  }).optional(),
   watching: z.boolean().optional(),
   next: nextActionSchema.optional(),
   lastReplySource: source.optional(),

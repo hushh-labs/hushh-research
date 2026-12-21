@@ -195,6 +195,7 @@ export interface ReceiptListItem {
   /** Stable, account-bound identity used for backend detail selection. */
   source_id?: string;
   receipt_key?: string;
+  invoice_pdf_count?: number;
   source_kind?: "gmail_live" | "gmail_device" | "legacy_read_only";
   sender_domain?: string | null;
   gmail_message_id: string;
@@ -355,6 +356,7 @@ export interface GmailReceiptSourceEvidence {
 }
 
 export interface GmailLiveReceiptDetailResponse {
+  invoice_pdf?: { index: number; base64: string };
   item: GmailLiveReceiptItem;
   email_excerpt: GmailReceiptEmailExcerpt | null;
   source_evidence: GmailReceiptSourceEvidence[];
@@ -647,6 +649,8 @@ function parseLiveReceiptItem(value: unknown): GmailLiveReceiptItem {
     value.source_id.length > 340 ||
     value.receipt_key !== value.source_id ||
     value.source_kind !== "gmail_live" ||
+    "invoice_pdf" in value ||
+    (value.invoice_pdf_count !== undefined && !isIntegerInRange(value.invoice_pdf_count, 0, 2)) ||
     typeof value.gmail_message_id !== "string" ||
     value.gmail_message_id.trim().length === 0 ||
     !isNullableString(value.gmail_thread_id) ||
@@ -808,10 +812,23 @@ async function extractLiveReceiptError(
 function parseLiveReceiptDetailResponse(
   payload: unknown,
   expectedSourceId: string,
+  invoiceIndex?: number,
 ): GmailLiveReceiptDetailResponse {
   if (!isRecord(payload)) throw invalidLiveReceiptResponse();
   const item = parseLiveReceiptItem(payload.item);
   if (item.source_id !== expectedSourceId) throw invalidLiveReceiptResponse();
+  const invoice = payload.invoice_pdf;
+  let attachment: GmailLiveReceiptDetailResponse["invoice_pdf"];
+  if (invoice != null) {
+    if (
+      !isRecord(invoice) || invoiceIndex === undefined || invoice.index !== invoiceIndex ||
+      invoiceIndex >= (item.invoice_pdf_count ?? 0) ||
+      typeof invoice.base64 !== "string" || invoice.base64.length > 2_796_204 ||
+      invoice.base64.length % 4 !== 0 || (invoice.base64.length === 2_796_204 && !invoice.base64.endsWith("=")) ||
+      !invoice.base64.startsWith("JVBERi0") || !/^[A-Za-z0-9+/]+={0,2}$/.test(invoice.base64)
+    ) throw invalidLiveReceiptResponse();
+    attachment = { index: invoiceIndex, base64: invoice.base64 };
+  }
   const sourceEvidence = payload.source_evidence ?? [];
   if (!isSourceEvidenceList(sourceEvidence)) {
     throw invalidLiveReceiptResponse();
@@ -820,6 +837,7 @@ function parseLiveReceiptDetailResponse(
   if (excerpt === null) {
     return {
       item,
+      ...(attachment ? { invoice_pdf: attachment } : {}),
       email_excerpt: null,
       source_evidence: sourceEvidence,
     };
@@ -836,6 +854,7 @@ function parseLiveReceiptDetailResponse(
   }
   return {
     item,
+    ...(attachment ? { invoice_pdf: attachment } : {}),
     email_excerpt: excerpt as unknown as GmailReceiptEmailExcerpt,
     source_evidence: sourceEvidence,
   };
@@ -1589,9 +1608,17 @@ export class GmailReceiptsService {
     accountId?: string;
     privateMailbox?: PrivateReceiptMailbox;
     sourceId: string;
+    invoiceIndex?: number;
     signal?: AbortSignal;
   }): Promise<GmailLiveReceiptDetailResponse> {
-    if (params.privateMailbox) return parseLiveReceiptDetailResponse(await privateReceiptRead(params.privateMailbox, params.userId, "detail", { source_id: params.sourceId }, params.signal), params.sourceId);
+    if (params.invoiceIndex !== undefined && !isIntegerInRange(params.invoiceIndex, 0, 1))
+      throw invalidLiveReceiptResponse();
+    const invoice = params.invoiceIndex === undefined ? {} : { invoice_index: params.invoiceIndex };
+    if (params.privateMailbox)
+      return parseLiveReceiptDetailResponse(
+        await privateReceiptRead(params.privateMailbox, params.userId, "detail", { source_id: params.sourceId, ...invoice }, params.signal),
+        params.sourceId, params.invoiceIndex,
+      );
     if (await ownerUsesPrivateConnectorCustody()) throw new PrivateGoogleUnsupportedError('Mail receipt details');
     const sourceId = params.sourceId.trim();
     if (!sourceId || sourceId.length > 340) {
@@ -1611,6 +1638,7 @@ export class GmailReceiptsService {
           user_id: params.userId,
           ...(params.accountId ? { account_id: params.accountId } : {}),
           source_id: sourceId,
+          ...invoice,
         }),
       },
     );
@@ -1623,7 +1651,7 @@ export class GmailReceiptsService {
       );
     }
     const payload: unknown = await response.json();
-    return parseLiveReceiptDetailResponse(payload, sourceId);
+    return parseLiveReceiptDetailResponse(payload, sourceId, params.invoiceIndex);
   }
 
   /**

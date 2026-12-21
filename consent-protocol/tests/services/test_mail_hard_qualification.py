@@ -199,3 +199,92 @@ async def test_shared_allowance_recovers_buried_action_in_overview():
     assert rows[0]["text"].endswith(ask)
     assert not rows[0]["text_cut"]
     assert sum(len(row["text"].encode()) for row in rows) <= 2800
+
+
+def test_overview_contract_always_requests_the_qualification_decision():
+    from hushh_mcp.agents.email.runtime import EMAIL_OVERVIEW_BRIEF_SCHEMA
+
+    schema = EMAIL_OVERVIEW_BRIEF_SCHEMA["properties"]["attention"]["items"]
+    assert {"commitment", "commitment_confidence"} <= set(schema["required"])
+
+
+async def test_cached_open_card_gets_one_qualification_pass_without_resetting_history():
+    from hushh_mcp.services.pod_mail_sync_state import MailboxLedger
+
+    packet = build_packet(await read(_gmail_message("a", text="Please send the permit.")), now=NOW)
+    [card] = verify(packet, decision(packet.messages[0]))
+    legacy = MailboxLedger("slot", "subject", "rules")
+    legacy.settle_scan(state="ready")
+    legacy.settle_history(id="position")
+    legacy.put("quiet", "q", 1, [], [])
+    legacy.put("open", "s", 1, [], [])
+    card["obligations"][0].pop("auto_track")
+    legacy.threads["open"][2] = [card]  # persisted before commitment classification existed
+    ledger = MailboxLedger.restore(legacy.dump(), "slot", "subject", "rules", 2)
+    assert ledger.due_again(2) == ["open"]
+    assert not ledger.fresh("open", "s", 2)
+    assert ledger.fresh("quiet", "q", 2)
+    assert ledger.scan["state"] == "ready" and ledger.history["id"] == "position"
+    # A re-read that declines tracking is final too. Never poll a rejected item indefinitely.
+    ledger.put("open", "s", 3, [card], [])
+    restored = MailboxLedger.restore(ledger.dump(), "slot", "subject", "rules", 4)
+    assert restored.due_again(4) == [] and restored.fresh("open", "s", 4)
+    assert restored.view(4)[0] == [card]
+
+
+async def test_partial_mailbox_exports_tracking_only_for_verified_threads():
+    from hushh_mcp.services.pod_mail_sync_state import UNVERIFIED_RECOVERY_ATTEMPTS, MailboxLedger
+
+    ledger = MailboxLedger("slot", "subject", "rules")
+    for thread in ("good", "partial"):
+        packet = build_packet(
+            await read(
+                _gmail_message(thread, thread=thread, text=f"Please send the {thread} permit.")
+            ),
+            now=NOW,
+        )
+        [card] = verify(packet, decision(packet.messages[0], title=f"Send {thread} permit"))
+        for n in range(UNVERIFIED_RECOVERY_ATTEMPTS):
+            ledger.put(
+                thread, "s", n, [card], [], unverified=("attention",) if thread == "partial" else ()
+            )
+    cards, _, incomplete = ledger.view(50)
+    assert incomplete == {"attention"}
+    assert {c["title"]: bool(c["obligations"][0].get("auto_track")) for c in cards} == {
+        "Send good permit": True,
+        "Send partial permit": False,
+    }
+
+
+async def test_line_wrapping_preserves_the_exact_watch_source_but_never_disambiguates_a_repeat():
+    body = "Please send the\n  shipment permit."
+    packet = build_packet(await read(_gmail_message("a", text=body)), now=NOW)
+    message = packet.messages[0]
+    quote = "Please send the shipment permit."
+    choice = decision(message, evidence=[{"ref": message.ref, "quote": quote}])
+    [card] = verify(packet, choice)
+    obligation = card["obligations"][0]
+    assert obligation["auto_track"] is True
+    assert "\n" in message.text
+    assert obligation["evidence"][0]["quote"] == message.text
+    message.text += "\n" + quote
+    [duplicate] = verify(packet, choice)
+    assert "auto_track" not in duplicate["obligations"][0]
+
+
+@pytest.mark.parametrize("history", ["> Old permit price $9,000.", "--\nPricing tier $9,000."])
+async def test_current_summary_cannot_inherit_an_uncited_amount_from_a_signature_or_past_reply(
+    history,
+):
+    quote = "Please submit the revised shipment permit."
+    packet = build_packet(await read(_gmail_message("a", text=f"{quote}\n{history}")), now=NOW)
+    message = packet.messages[0]
+    choice = decision(
+        message,
+        evidence=[{"ref": message.ref, "quote": quote}],
+        summary="You need to submit the $9,000 permit.",
+    )
+    [card] = verify(packet, choice)
+    assert "9,000" not in card["summary"]
+    assert "permit" in card["summary"].lower()
+    assert card["obligations"][0]["auto_track"] is True
