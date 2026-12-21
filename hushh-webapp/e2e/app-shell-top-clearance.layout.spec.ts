@@ -16,6 +16,7 @@ import {
 } from "../components/app-ui/signed-in-shell-content-offset";
 import { SECTION_TOC_RAIL_CLASSNAME } from "../components/app-ui/section-toc-constants";
 import { publishOneHeaderPillGeometry } from "../components/agent/one-header-pill-geometry";
+import { ONE_TURN_PHASE_LABELS } from "../components/agent/one-thinking-indicator";
 
 /**
  * Nothing a route paints may sit under the fixed top shell.
@@ -729,5 +730,51 @@ test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
       expect(belowDimRgb[1]).toBeLessThan(15);
       expect(belowDimRgb[2]).toBeGreaterThan(160);
     });
+  }
+});
+
+test.describe("chat header pill width", () => {
+  // The statuses of an ordinary reply. Working ones carry the 12px spinner.
+  const STATUSES = [
+    { text: "Ready", working: false },
+    { text: ONE_TURN_PHASE_LABELS.waking, working: true },
+    { text: ONE_TURN_PHASE_LABELS.thinking, working: true },
+    { text: "Writing…", working: true },
+    { text: "Finishing…", working: false },
+    { text: "Done", working: false },
+  ];
+  const HEADER = "agent-chat-header relative flex items-center justify-between gap-3 px-4";
+  const IDENTITY = "flex min-w-0 flex-1 items-center gap-3 overflow-x-clip";
+  const LABEL = "truncate text-base font-semibold leading-5";
+  const STATUS = "flex max-w-[260px] items-center gap-1.5 truncate text-xs sm:max-w-[340px]";
+
+  for (const layout of ["portrait", "compact"] as const) {
+    for (const width of [390, 1280]) {
+      test(`holds one width through a reply (${layout}, ${width}px)`, async ({ page }) => {
+        const css = await buildStylesheet(
+          [HEADER, IDENTITY, LABEL, STATUS, "min-w-0 h-11 w-11 size-3 shrink-0"].join(" ").split(/\s+/),
+        );
+        await page.setViewportSize({ width, height: 844 });
+        await page.setContent(`<!doctype html><html><head><meta charset="utf-8"><style>${css}</style><style>${productFontStyle()}</style></head><body>
+          ${STATUSES.map(
+            ({ text, working }) => `<div class="${HEADER}" data-agent-header-layout="${layout}"${layout === "portrait" ? ' data-one-centered-header="true"' : ""}>
+              <div data-agent-chat-header-region="identity" class="${IDENTITY}">
+                <div data-agent-chat-brand-tile class="h-11 w-11 shrink-0"></div>
+                <div data-agent-chat-identity-pill="true" class="min-w-0">
+                  <div class="${LABEL}">One</div>
+                  <p class="${STATUS}"><span class="flex min-w-0 items-center gap-1.5">${working ? '<svg class="size-3 shrink-0"></svg>' : ""}<span class="truncate">${text}</span></span></p>
+                </div>
+              </div>
+            </div>`,
+          ).join("")}
+        </body></html>`);
+        await awaitProductFont(page);
+        const widths = await page
+          .locator("[data-agent-chat-identity-pill]")
+          .evaluateAll((pills) => pills.map((pill) => pill.getBoundingClientRect().width));
+        expect(widths).toHaveLength(STATUSES.length);
+        expect(Math.max(...widths) - Math.min(...widths), widths.join(", ")).toBeLessThan(0.5);
+      });
+    }
   }
 });
