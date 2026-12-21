@@ -10,6 +10,7 @@ import { KaiFinancialResourceService } from "@/lib/finance/finance-financial-res
 import { formatSavedPortfolioMoney, resolvePortfolioCurrency } from "@/lib/finance/market-value-format";
 import { rankMovers, sinceBought } from "@/lib/finance/portfolio-performance";
 import {
+  isLiveQuotableHolding,
   repricePortfolioWithLiveQuotes,
   usePortfolioLiveQuotes,
 } from "@/lib/finance/use-portfolio-live-quotes";
@@ -122,6 +123,13 @@ export function FinanceMoneySummaryCard({
     loadedPortfolio?.holdings,
     Boolean(loadedPortfolio?.holdings?.length),
   );
+  const hasQuotableHoldings = useMemo(
+    () =>
+      Boolean(
+        loadedPortfolio?.holdings?.some((row) => isLiveQuotableHolding(row)),
+      ),
+    [loadedPortfolio?.holdings],
+  );
 
   const summary = useMemo(() => {
     if (!loadedPortfolio || !Array.isArray(loadedPortfolio.holdings) || loadedPortfolio.holdings.length === 0) {
@@ -151,8 +159,35 @@ export function FinanceMoneySummaryCard({
     };
   }, [liveQuotes, loadedPortfolio]);
 
+  const [quoteWaitExpired, setQuoteWaitExpired] = useState(false);
+  const summaryHasLivePricing = Boolean(summary?.hasLivePricing);
+  const needsLiveQuoteWait =
+    portfolioOverride === undefined &&
+    Boolean(summary) &&
+    hasQuotableHoldings &&
+    !summaryHasLivePricing;
+
+  useEffect(() => {
+    if (!needsLiveQuoteWait || quoteWaitExpired) return;
+    const timer = window.setTimeout(() => setQuoteWaitExpired(true), 1200);
+    return () => window.clearTimeout(timer);
+  }, [needsLiveQuoteWait, quoteWaitExpired]);
+
   if (!userId && portfolioOverride === undefined) {
     return null;
+  }
+
+  if (needsLiveQuoteWait && !quoteWaitExpired) {
+    return (
+      <SurfaceCard className="mb-4" data-testid="finance-home-money-summary-loading">
+        <SurfaceCardContent className="space-y-2 p-4">
+          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            Your money
+          </p>
+          <p className="text-sm text-muted-foreground">Updating live prices…</p>
+        </SurfaceCardContent>
+      </SurfaceCard>
+    );
   }
 
   if (summary) {
