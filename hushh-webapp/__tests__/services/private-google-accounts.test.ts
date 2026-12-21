@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiService } from "@/lib/services/api-service";
 import {
+  PrivateMailCustodyUpgradeRequiredError,
   confirmPrivateGoogleAction, disconnectPrivateGoogleAccount, privateGoogleAccounts, privateMailAccounts,
 } from "@/lib/services/private-google-connections";
 
@@ -44,7 +45,14 @@ describe("owner Google account inventory", () => {
       custody: "hub", credentialId: null, capabilities: { read: false, manage: false },
     }]);
     serve(hub);
-    await expect(privateMailAccounts()).rejects.toThrow("private agent");
+    const upgradeError = await privateMailAccounts().catch((err: unknown) => err);
+    expect(upgradeError).toBeInstanceOf(PrivateMailCustodyUpgradeRequiredError);
+    expect(upgradeError).toMatchObject({
+      code: "MAIL_PRIVATE_CUSTODY_REQUIRED",
+      email: "primary@example.test",
+      message: "Reconnect Gmail to move your mailbox onto your private agent.",
+    });
+    expect((upgradeError as PrivateMailCustodyUpgradeRequiredError).accounts).toMatchObject([hub]);
     serve(local);
     expect(await privateMailAccounts()).toMatchObject([local]);
   });

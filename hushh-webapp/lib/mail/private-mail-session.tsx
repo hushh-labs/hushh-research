@@ -12,7 +12,12 @@ import { parseMailBrief, type MailBrief } from "./mail-brief-client";
 import { promoteBrief } from "./mail-auto-track";
 import { visibleAttention } from "./mail-reminder-model";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
-import { PRIVATE_MAIL_GRANTS_CHANGED, privateMailAccounts, type PrivateMailAccount } from "@/lib/services/private-google-connections";
+import {
+  PRIVATE_MAIL_GRANTS_CHANGED,
+  PrivateMailCustodyUpgradeRequiredError,
+  privateMailAccounts,
+  type PrivateMailAccount,
+} from "@/lib/services/private-google-connections";
 import { useVault } from "@/lib/vault/vault-context";
 import { snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
@@ -47,7 +52,24 @@ const MAX_AUTO_RECHECKS = 2;
 const BRIEF_PREFIX = "mail.brief.v1/";
 const briefNamespace = (account: string, credential: string) => `${BRIEF_PREFIX}${account}/${credential}/`;
 
-type Inventory = { scope: string; mode: "private" | "shared"; accounts: PrivateMailAccount[]; failed?: boolean };
+type Inventory = {
+  scope: string;
+  mode: "private" | "shared";
+  accounts: PrivateMailAccount[];
+  failed?: boolean;
+  custodyUpgradeRequired?: boolean;
+  custodyUpgradeEmail?: string | null;
+};
+
+function isCustodyUpgradeRequiredError(error: unknown): error is PrivateMailCustodyUpgradeRequiredError {
+  if (typeof PrivateMailCustodyUpgradeRequiredError === "function" && error instanceof PrivateMailCustodyUpgradeRequiredError) {
+    return true;
+  }
+  return (
+    error instanceof Error &&
+    (error as { code?: unknown }).code === "MAIL_PRIVATE_CUSTODY_REQUIRED"
+  );
+}
 type RecentRows = Awaited<ReturnType<typeof MailFollowupsService.recent>>["items"];
 /** One mailbox as All Mail sees it: what was read from it, and whether it is being checked or could not be. */
 export type MailLane = { mailbox: PrivateMailAccount; brief?: MailBrief; updating: boolean; error: boolean };
@@ -59,7 +81,7 @@ type Session = {
   recentRows?: RecentRows;
   recentScope?: string;
   rememberRecent: (key: string, rows: RecentRows) => void;
-  inventoryFailed: boolean; resolving: boolean; revalidating: boolean; private: boolean; accounts: PrivateMailAccount[]; selected: PrivateMailAccount | null;
+  inventoryFailed: boolean; custodyUpgradeRequired: boolean; custodyUpgradeEmail: string | null; resolving: boolean; revalidating: boolean; private: boolean; accounts: PrivateMailAccount[]; selected: PrivateMailAccount | null;
   /** Mailboxes whose Google permission lapsed. Mail cannot be read from them until the owner reconnects. */
   expired: PrivateMailAccount[]; reconnectMailbox: PrivateMailAccount | null;
   savedTasks?: Promise<TodoListState>;
@@ -188,6 +210,7 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
           previous?.scope === scope &&
           previous.mode === "private" &&
           !previous.failed &&
+          !previous.custodyUpgradeRequired &&
           JSON.stringify(previous.accounts) === JSON.stringify(merged)
         ) {
           return previous;
@@ -209,13 +232,25 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
         setInventory(previous => {
           // Keep subscribers and their background reads stable when the grant check agrees.
           if (previous?.scope === scope && previous.mode === "private" && !previous.failed &&
+              !previous.custodyUpgradeRequired &&
               JSON.stringify(previous.accounts) === JSON.stringify(accounts)) return previous;
           return { scope, mode: "private", accounts };
         });
       }
     }
-    void load().catch(() => {
+    void load().catch((error) => {
       if (valid()) {
+        if (isCustodyUpgradeRequiredError(error)) {
+          setInventory({
+            scope,
+            mode: "private",
+            accounts: [],
+            failed: false,
+            custodyUpgradeRequired: true,
+            custodyUpgradeEmail: error.email ?? null,
+          });
+          return;
+        }
         setInventory(previous =>
           previous?.scope === scope && previous.accounts.length > 0
             ? previous
@@ -376,7 +411,7 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
         lastSyncedAt: latest.lastSyncedAt ?? null,
       }
     : snapshot?.overviewBanner;
-  return <Context.Provider value={{ overviewBanner, extendHistory: selected && !viewAll ? extendHistory : undefined, enterMail, recentScope: selected ? briefScope : undefined, recentRows: selected ? saved[briefScope]?.rows : undefined, rememberRecent, inventoryFailed: current?.failed === true, resolving: Boolean(isAuthenticated && !current), revalidating, private: current?.mode === "private", accounts, selected, expired, reconnectMailbox, choose, focusMailbox, handoff, viewAll, lanes, refresh: retryNow,
+  return <Context.Provider value={{ overviewBanner, extendHistory: selected && !viewAll ? extendHistory : undefined, enterMail, recentScope: selected ? briefScope : undefined, recentRows: selected ? saved[briefScope]?.rows : undefined, rememberRecent, inventoryFailed: current?.failed === true, custodyUpgradeRequired: current?.custodyUpgradeRequired === true, custodyUpgradeEmail: current?.custodyUpgradeEmail ?? null, resolving: Boolean(isAuthenticated && !current), revalidating, private: current?.mode === "private", accounts, selected, expired, reconnectMailbox, choose, focusMailbox, handoff, viewAll, lanes, refresh: retryNow,
     attentionCounts, savedTasks: tasks?.scope === briefScope ? tasks.value : undefined,
     mailItems: decided, brief: selected ? saved[briefScope]?.brief : undefined, briefUpdating: visible?.updating ?? true, briefError: visible?.error ?? false, retryBrief }}>
     {owner && vaultKey ? readable.map(row => (
