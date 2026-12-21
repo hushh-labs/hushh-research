@@ -8,6 +8,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import signal
@@ -70,6 +71,9 @@ def _derive_public_descriptor(raw_priv: bytes) -> tuple[str, str]:
     return pub_b64, kid
 
 
+logger = logging.getLogger(__name__)
+
+
 def prewarm_runtime_imports() -> None:
     """Pre-import pod_server and provider-free ADK turn path during idle warm-pool standby."""
     os.environ.setdefault("HUSSH_POD_MODE", "1")
@@ -103,6 +107,19 @@ def prewarm_runtime_imports() -> None:
     from hushh_mcp.one_adk.turn_warmup import prewarm_standby_turn_path  # noqa: PLC0415
 
     prewarm_standby_turn_path()
+    _prewarm_market_calendar()
+
+
+def _prewarm_market_calendar() -> None:
+    """Build the market calendar while idle; a failure only means the first use builds it."""
+    try:
+        from hushh_mcp.services.market_refresh_policy import (  # noqa: PLC0415
+            prewarm_market_calendar,
+        )
+
+        prewarm_market_calendar()
+    except Exception as exc:  # noqa: BLE001 - warm-up is best effort, never blocks standby
+        logger.warning("virgin_standby.market_calendar_prewarm_failed error=%s", type(exc).__name__)
 
 
 def _refresh_pod_server_cors(pod_server_mod: Any) -> None:
