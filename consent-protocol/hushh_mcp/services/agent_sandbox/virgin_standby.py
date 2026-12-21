@@ -125,9 +125,11 @@ def _default_asgi_launcher(bind_host: str, port: int, expected_key_id: str) -> N
     from hushh_mcp.runtime_settings import (  # noqa: PLC0415
         clear_runtime_settings_caches,
     )
+    from hushh_mcp.services.pod_custody_port import clear_pod_log_key_cache  # noqa: PLC0415
 
     reset_token_caches()
     clear_runtime_settings_caches()
+    clear_pod_log_key_cache()
 
     import pod_server  # noqa: PLC0415
     from hushh_mcp.services.pod_self_registration import (  # noqa: PLC0415
@@ -398,6 +400,13 @@ class VirginStandbyRuntime:
 
                     reset_token_caches()
                     clear_runtime_settings_caches()
+                    from hushh_mcp.services.pod_custody_port import (  # noqa: PLC0415
+                        clear_pod_log_key_cache,
+                    )
+
+                    # The claimed owner's key is a new custody identity; never serve
+                    # anything unwrapped before the claim.
+                    clear_pod_log_key_cache()
 
                     runtime._activated = True
                     runtime.activation_info = {
