@@ -120,6 +120,43 @@ def _first_stale_temp_report(key: tuple[str, str, str]) -> bool:
         return True
 
 
+# Event fields that only identify or place an event. An event with nothing beyond
+# these (and no actions) changes nothing that is stored.
+_EVENT_IDENTITY_FIELDS = frozenset(
+    {"id", "timestamp", "invocation_id", "author", "branch", "node_info", "actions"}
+)
+
+
+def _only_invocation_state(event: Event) -> bool:
+    """True when the event's whole state change is ``temp:`` values (never stored)."""
+    delta = event.actions.state_delta if event.actions else None
+    if not delta:
+        return False
+    return all(str(key).startswith(State.TEMP_PREFIX) for key in delta)
+
+
+def _carries_nothing_durable(event: Event) -> bool:
+    """True for an event with no content, no stored state change and no other action.
+
+    Call after ADK has trimmed ``temp:`` keys from the event's state delta.
+    Anything unknown counts as durable, so new ADK fields are always saved.
+    """
+    if event.partial or event.content is not None:
+        return False
+    if _set_fields(event.actions.model_dump(exclude_defaults=True)):
+        return False
+    return not (_set_fields(event.model_dump(exclude_defaults=True)) - _EVENT_IDENTITY_FIELDS)
+
+
+def _set_fields(dumped: dict[str, Any]) -> set[str]:
+    """Field names holding a value; ``None`` and empty collections hold nothing."""
+    return {
+        name
+        for name, value in dumped.items()
+        if value is not None and not (isinstance(value, (dict, list, set, tuple)) and not value)
+    }
+
+
 def _invocation_state(state: dict[str, Any]) -> dict[str, Any]:
     """The ``temp:`` values of the running invocation.
 
@@ -1321,6 +1358,8 @@ class EncryptedAdkSessionService(BaseSessionService):
         if event.partial:
             return event
         self._end_turn_reuse(session.app_name, session.user_id, session.id)
+        # Read before ADK trims ``temp:`` keys from the event in place below.
+        invocation_state_only = _only_invocation_state(event)
         # Only creation sets a role. Manual titles and their receipts belong
         # to the encrypted metadata writer, including on event CAS retries.
         if session.app_name == "hussh_one":
@@ -1356,6 +1395,17 @@ class EncryptedAdkSessionService(BaseSessionService):
             finally:
                 self._record_phase("append", append_started_at)
         session.last_update_time = time.time()
+        if (
+            invocation_state_only
+            and getattr(session, "_hushh_unsaved", False) is not True
+            and _carries_nothing_durable(persisted_event)
+        ):
+            # Nothing to store: ADK made this event only for ``temp:`` state (for
+            # example the turn-start connected-apps check), which never reaches
+            # storage. It stays in memory and is sealed by the next real save.
+            # Live Dev 2026-12-21: this save held every first model call 0.3 to 0.5 s.
+            self._record_phase("write_skipped", time.perf_counter())
+            return persisted_event
         from hushh_mcp.one_adk.pod_adk_session_repository import (
             PodAdkMainChatExists,
             PodAdkSessionCapacityReached,
