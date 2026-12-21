@@ -221,6 +221,14 @@ async def _load_delta_backed_quotes(
     return {"quotes": merged}
 
 
+def _sanitize_public_quote_source(raw: Any) -> str:
+    text = str(raw or "Unknown").strip()
+    lowered = text.lower()
+    if lowered.startswith("yahoo") or lowered == "yfinance":
+        return "Market Data"
+    return text or "Unknown"
+
+
 @router.get("/quotes")
 async def public_market_quotes(
     symbols: str = Query(
@@ -333,7 +341,7 @@ async def public_market_quotes(
             "change_pct": finite_number(resolved[symbol].get("change_percent")),
             **quote_observation_fields(resolved[symbol], stale=stale),
             "company_name": resolved[symbol].get("company_name") or symbol,
-            "source": resolved[symbol].get("source") or "Unknown",
+            "source": _sanitize_public_quote_source(resolved[symbol].get("source")),
             **(
                 {"currency": str(resolved[symbol]["currency"]).strip().upper()[:12]}
                 if isinstance(resolved[symbol].get("currency"), str)

@@ -89,6 +89,40 @@ async def test_public_market_quotes_serves_nse_symbols_when_us_market_is_closed(
     assert result["success"] is True
     assert [row["symbol"] for row in result["quotes"]] == ["RELIANCE.NS", "TCS.NS"]
     assert all(row["currency"] == "INR" for row in result["quotes"])
+    assert all(row["source"] == "Market Data" for row in result["quotes"])
+
+
+def test_build_market_quotes_surface_formats_inr_and_sanitizes_yahoo() -> None:
+    from hushh_mcp.one_adk.morphy_a2ui import build_market_quotes_surface
+
+    surface = build_market_quotes_surface(
+        quotes=[
+            {
+                "ticker": "RELIANCE.NS",
+                "name": "Reliance Industries",
+                "price": 1246.0,
+                "currency": "INR",
+                "change_percent_today": 0.16,
+                "source": "Yahoo Chart (Batch)",
+            },
+            {
+                "ticker": "NVDA",
+                "name": "NVIDIA",
+                "price": 137.25,
+                "currency": "USD",
+                "change_percent_today": -0.37,
+                "source": "Market Data",
+            },
+        ]
+    )
+    surface_components = surface["createSurface"]["components"]
+    metric_strip = next(c for c in surface_components if c["component"] == "MetricStrip")
+    table = next(c for c in surface_components if c["component"] == "DataTable")
+    assert metric_strip["items"][0]["value"] == "₹1,246.00"
+    assert metric_strip["items"][1]["value"] == "$137.25"
+    assert table["rows"][0][2] == "₹1,246.00"
+    assert table["rows"][0][4] == "Market Data"
+    assert table["rows"][1][2] == "$137.25"
 
 
 def test_finance_market_tools_quote_row_sanitizes_yahoo_and_infers_inr() -> None:

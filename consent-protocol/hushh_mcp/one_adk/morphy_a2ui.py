@@ -2101,6 +2101,30 @@ def build_stock_preview_surface(
     )
 
 
+def _market_quote_currency_symbol(currency: Any, symbol: str) -> str:
+    code = str(currency or "").strip().upper()
+    upper = symbol.strip().upper()
+    if code == "INR" or upper.endswith((".NS", ".BO")):
+        return "₹"
+    if code == "GBP" or upper.endswith(".L"):
+        return "£"
+    if code == "EUR" or upper.endswith((".PA", ".DE", ".AS", ".MI", ".MC")):
+        return "€"
+    if code == "JPY" or upper.endswith(".T"):
+        return "¥"
+    if code == "HKD" or upper.endswith(".HK"):
+        return "HK$"
+    return "$"
+
+
+def _clean_market_quote_source(raw: Any) -> str:
+    text = str(raw or "live").strip()[:28]
+    lowered = text.lower()
+    if lowered.startswith("yahoo") or lowered == "yfinance":
+        return "Market Data"
+    return text or "live"
+
+
 def build_market_quotes_surface(
     *,
     quotes: list[dict[str, Any]],
@@ -2123,7 +2147,12 @@ def build_market_quotes_surface(
         sym = str(row.get("ticker") or "").strip().upper()[:16]
         name = str(row.get("name") or sym).strip()[:64]
         raw_price = _finite_number(row.get("price"))
-        price_str = f"${raw_price:,.2f}" if raw_price is not None and raw_price > 0 else "N/A"
+        currency_symbol = _market_quote_currency_symbol(row.get("currency"), sym)
+        price_str = (
+            f"{currency_symbol}{raw_price:,.2f}"
+            if raw_price is not None and raw_price > 0
+            else "N/A"
+        )
         raw_chg = _finite_number(row.get("change_percent_today"))
         if raw_chg is not None:
             chg_str = f"{'+' if raw_chg > 0 else ''}{raw_chg:.2f}%"
@@ -2131,7 +2160,7 @@ def build_market_quotes_surface(
         else:
             chg_str = "--"
             role = None
-        source = str(row.get("source") or "live").strip()[:28]
+        source = _clean_market_quote_source(row.get("source"))
         as_of = str(row.get("as_of") or "").strip()[:32]
         if as_of and not as_of_seen:
             as_of_seen = as_of
