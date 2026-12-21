@@ -113,7 +113,7 @@
   height: 44px;
   padding-inline: 15px;
   border: 1px solid color-mix(in srgb, var(--app-accent) 32%, var(--app-card-surface-default-solid));
-  border-radius: 999px;
+  border-radius: var(--app-radius-pill, 9999px);
   background: var(--app-card-surface-default-solid);
   font: inherit;
 }

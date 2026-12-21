@@ -106,6 +106,7 @@ for (const width of [360, 390, 744, 760, 768, 812, 1280]) {
           titleSize: getComputedStyle(summary).fontSize,
           actionSize: Math.min(...buttons.map(button => Math.min(button.height, button.width))),
           pillHeight: pill.getBoundingClientRect().height,
+          radius: getComputedStyle(pill).borderRadius,
           overlap: text.right > action.left + 1 && text.bottom > action.top + 1,
           clipped: pill.scrollWidth > pill.clientWidth + 1 || Array.from(element.querySelectorAll("h4,p,small,button"))
             .some(node => node.getBoundingClientRect().right > row.right + 1 || node.getBoundingClientRect().left < row.left - 1),
@@ -113,6 +114,7 @@ for (const width of [360, 390, 744, 760, 768, 812, 1280]) {
       }));
       expect(rows.length).toBeGreaterThan(1);
       for (const [index, row] of rows.entries()) {
+        expect(row.radius).toBe("9999px");
         expect(row.left).toBe(rows[0].left);
         expect(row.width).toBe(rows[0].width);
         if (index) expect(row.top).toBeCloseTo(rows[index - 1]!.bottom, 1);
