@@ -102,6 +102,106 @@ const API_TEMPLATE_RULES: Array<{ regex: RegExp; template: string }> = [
     template: "/api/one/agent-chat/runs/{conversation_id}/stop",
   },
   {
+    regex: /^\/api\/one\/messages\/route-token(?:\?.*)?$/i,
+    template: "/api/one/messages/route-token",
+  },
+  {
+    regex: /^\/api\/one\/messages\/unread-count(?:\?.*)?$/i,
+    template: "/api/one/messages/unread-count",
+  },
+  {
+    regex: /^\/api\/one\/messages\/events(?:\?.*)?$/i,
+    template: "/api/one/messages/events",
+  },
+  {
+    regex: /^\/api\/one\/messages\/with\/person\/[^/?]+(?:\?.*)?$/i,
+    template: "/api/one/messages/with/person/{person_ref}",
+  },
+  {
+    regex: /^\/api\/one\/messages\/conversations\/[^/?]+\/messages\/[^/?]+\/attachment(?:\?.*)?$/i,
+    template: "/api/one/messages/conversations/{conversation_id}/messages/{message_id}/attachment",
+  },
+  {
+    regex: /^\/api\/one\/messages\/conversations\/[^/?]+\/messages\/[^/?]+\/reaction(?:\?.*)?$/i,
+    template: "/api/one/messages/conversations/{conversation_id}/messages/{message_id}/reaction",
+  },
+  {
+    regex: /^\/api\/one\/messages\/conversations\/[^/?]+\/messages\/[^/?]+(?:\?.*)?$/i,
+    template: "/api/one/messages/conversations/{conversation_id}/messages/{message_id}",
+  },
+  {
+    regex: /^\/api\/one\/messages\/conversations\/[^/?]+\/messages(?:\?.*)?$/i,
+    template: "/api/one/messages/conversations/{conversation_id}/messages",
+  },
+  {
+    regex: /^\/api\/one\/messages\/conversations\/[^/?]+\/delivered(?:\?.*)?$/i,
+    template: "/api/one/messages/conversations/{conversation_id}/delivered",
+  },
+  {
+    regex: /^\/api\/one\/messages\/conversations\/[^/?]+\/read(?:\?.*)?$/i,
+    template: "/api/one/messages/conversations/{conversation_id}/read",
+  },
+  {
+    regex: /^\/api\/one\/messages\/conversations\/[^/?]+\/preferences(?:\?.*)?$/i,
+    template: "/api/one/messages/conversations/{conversation_id}/preferences",
+  },
+  {
+    regex: /^\/api\/one\/messages\/conversations\/[^/?]+(?:\?.*)?$/i,
+    template: "/api/one/messages/conversations/{conversation_id}",
+  },
+  {
+    regex: /^\/api\/one\/messages\/conversations(?:\?.*)?$/i,
+    template: "/api/one/messages/conversations",
+  },
+  {
+    regex: /^\/api\/one\/messages(?:\?.*)?$/i,
+    template: "/api/one/messages",
+  },
+  {
+    regex: /^\/api\/one\/circles\/[^/?]+\/chat\/messages\/resolve(?:\?.*)?$/i,
+    template: "/api/one/circles/{circle_id}/chat/messages/resolve",
+  },
+  {
+    regex: /^\/api\/one\/circles\/[^/?]+\/chat\/messages\/updates(?:\?.*)?$/i,
+    template: "/api/one/circles/{circle_id}/chat/messages/updates",
+  },
+  {
+    regex: /^\/api\/one\/circles\/[^/?]+\/chat\/messages\/[^/?]+\/reactions\/[^/?]+(?:\?.*)?$/i,
+    template: "/api/one/circles/{circle_id}/chat/messages/{message_id}/reactions/{emoji}",
+  },
+  {
+    regex: /^\/api\/one\/circles\/[^/?]+\/chat\/messages\/[^/?]+\/image(?:\?.*)?$/i,
+    template: "/api/one/circles/{circle_id}/chat/messages/{message_id}/image",
+  },
+  {
+    regex: /^\/api\/one\/circles\/[^/?]+\/chat\/messages\/[^/?]+(?:\?.*)?$/i,
+    template: "/api/one/circles/{circle_id}/chat/messages/{message_id}",
+  },
+  {
+    regex: /^\/api\/one\/circles\/[^/?]+\/chat\/messages(?:\?.*)?$/i,
+    template: "/api/one/circles/{circle_id}/chat/messages",
+  },
+  {
+    regex: /^\/api\/one\/circles\/[^/?]+\/chat\/keys\/[^/?]+(?:\?.*)?$/i,
+    template: "/api/one/circles/{circle_id}/chat/keys/{key_id}",
+  },
+  {
+    regex: /^\/api\/one\/circles\/[^/?]+\/chat\/wait(?:\?.*)?$/i,
+    template: "/api/one/circles/{circle_id}/chat/wait",
+  },
+  {
+    regex: /^\/api\/one\/circles\/[^/?]+\/chat\/read(?:\?.*)?$/i,
+    template: "/api/one/circles/{circle_id}/chat/read",
+  },
+  {
+    regex: /^\/api\/one\/circles\/[^/?]+\/chat\/preferences(?:\?.*)?$/i,
+    template: "/api/one/circles/{circle_id}/chat/preferences",
+  },
+  {
+    regex: /^\/api\/one\/circles\/[^/?]+\/chat(?:\?.*)?$/i,
+    template: "/api/one/circles/{circle_id}/chat",
+  },
+  {
     regex: /^\/api\/finance\/market\/insights\/baseline\/[^/?]+(?:\?.*)?$/i,
     template: "/api/finance/market/insights/baseline/{user_id}",
   },
