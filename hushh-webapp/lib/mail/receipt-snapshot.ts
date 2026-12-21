@@ -3,7 +3,7 @@ import { buildRecentReceiptRows, receiptDocumentLabel, receiptAttentionLabel, re
 import { DurableResourceError } from "@/lib/services/durable-resource-error";
 import { formatLocalDateTime } from "@/lib/utils/local-date-time";
 import type {
-  ReceiptAmountProvenance,
+  SavedReceiptAmountProvenance,
   ReceiptEnrichmentState,
   ReceiptExtractionTier,
   ReceiptLineItem,
@@ -42,7 +42,7 @@ export type SnapshotRow = {
   confidence: number | null; events: Event[];
   line_items?: ReceiptLineItem[];
   extraction_tier?: ReceiptExtractionTier | null;
-  amount_provenance?: ReceiptAmountProvenance | null;
+  amount_provenance?: SavedReceiptAmountProvenance | null;
   icon_hint?: ReceiptIconHint | null;
   resolvable_signals?: ReceiptResolvableSignal[];
   enrichment_state?: ReceiptEnrichmentState;
@@ -383,7 +383,10 @@ export async function buildSnapshotRows(
     if (options?.includeV3Fields) {
       baseRow.line_items = sanitizeLineItems(row.lineItems);
       baseRow.extraction_tier = row.extractionTier ?? null;
-      baseRow.amount_provenance = row.amountProvenance ?? null;
+      // Keep the verified payment on the event without expanding the v3 source enum.
+      const source = row.amountProvenance;
+      baseRow.amount_provenance = source === "docx_attachment" || source === "txt_attachment"
+        ? null : source ?? null;
       baseRow.icon_hint = row.iconHint ?? resolveReceiptIconHint(null, row.category);
       const signals = sanitizeResolvableSignals(row.resolvableSignals);
       if (signals.length) baseRow.resolvable_signals = signals;

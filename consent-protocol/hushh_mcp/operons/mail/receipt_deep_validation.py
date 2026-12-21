@@ -10,7 +10,7 @@ import os
 import re
 import uuid
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, get_args
 
 from google.adk.agents import LlmAgent, SequentialAgent
 from google.adk.agents.run_config import RunConfig, StreamingMode
@@ -39,6 +39,7 @@ from hushh_mcp.operons.mail.merchant_domain import (
 )
 from hushh_mcp.operons.mail.receipt_grounding_plugin import (
     AmountProvenance,
+    amount_source_fields,
     verify_grounded_money,
 )
 from hushh_mcp.operons.mail.receipt_resolver_tools import (
@@ -57,9 +58,7 @@ from hushh_mcp.runtime_providers.json_schema import bind_validated_output_schema
 from hushh_mcp.services.gmail_receipt_settlement import owner_settlement
 
 DEFAULT_OCR_TIMEOUT_SECONDS = 8.0
-_VALID_PROVENANCES: frozenset[str] = frozenset(
-    {"structured_jsonld", "pdf_attachment", "email_body", "subject", "thread", "attachment_ocr"}
-)
+_VALID_PROVENANCES: frozenset[str] = frozenset(get_args(AmountProvenance))
 _THREAD_FOLLOWUP_STATUSES: frozenset[str] = frozenset({"refunded", "cancelled", "delivered"})
 
 
@@ -310,7 +309,8 @@ def _apply_money(
         updated["amount"] = money.amount
         updated["amount_decimal"] = money.amount_decimal
         updated["currency"] = money.currency
-        updated["amount_provenance"] = _normalize_provenance(money.amount_provenance)
+        updated.pop("amount_document_format", None)
+        updated.update(amount_source_fields(_normalize_provenance(money.amount_provenance)))
         _replace_source_quote(updated, "amount", money.amount_quote)
     if lines_changed:
         updated["line_items"] = new_lines
@@ -431,6 +431,9 @@ def apply_verified_resolution(
         updated["owner_settlement"] = None
         _replace_source_quote(updated, "status", status_quote)
         changed = True
+    source = updated.get("amount_provenance")
+    if updated.get("amount_document_format") in ("docx", "txt"):
+        source = f"{updated['amount_document_format']}_attachment"
     if changed and not updated.get("owner_settlement"):
         updated["owner_settlement"] = owner_settlement(
             raw_output,
@@ -444,15 +447,12 @@ def apply_verified_resolution(
                 ),
                 None,
             ),
-            provenance=updated.get("amount_provenance"),
+            provenance=source,
             needs_review=updated.get("attention_state") == "needs_review",
         )
     if changed:
         updated["extraction_tier"] = "tier2_adk_deep"
-        if (
-            updated.get("amount") is not None
-            and updated.get("amount_provenance") not in _VALID_PROVENANCES
-        ):
+        if updated.get("amount") is not None and source not in _VALID_PROVENANCES:
             updated["amount_provenance"] = "email_body"
         updated["resolvable_signals"] = compute_resolvable_signals(
             amount=updated.get("amount"),
