@@ -1,41 +1,26 @@
-/**
- * The three Calendar hero illustrations (Schedule, Invitations, Insights).
- *
- * Inline vectors: no network fetch, no decode step, so they paint in the same frame as the
- * banner they sit in. They share one backdrop (sage aura, sun, dashed paper-plane trail,
- * sparkles) and differ only in the object in front: a calendar and clock, an open envelope
- * with a checkmark, or a spiral notepad with an audio waveform.
- */
-
 type Props = { className?: string };
 
 const SIZE = { width: 168, height: 92, viewBox: "0 0 180 100", fill: "none", xmlns: "http://www.w3.org/2000/svg", "aria-hidden": true, focusable: false } as const;
 
-/** Sun, dashed trail, paper plane and sparkles, shared by all three. `sunX` follows the artwork each tab was drawn with. */
-function Backdrop({ auraX, sunX }: { auraX: number; sunX: number }) {
+function Backdrop() {
   return <>
-    <circle cx={auraX} cy="48" r="46" fill="#C0E4C9" fillOpacity="0.72" />
-    <circle cx="106" cy="42" r="24" fill="#CBEAD1" fillOpacity="0.65" />
-    <circle cx={sunX} cy="30" r="13.5" fill="#F8C87A" />
-    <path d="M8 31C22 18 46 14 68 25C86 34 106 34 123 23" stroke="#2D7D63" strokeWidth="1.6" strokeLinecap="round" strokeDasharray="3.5 4" />
-    <g transform="translate(118 8) rotate(-4)">
-      <path d="M0 12L28 0L18 25L12 16L0 12Z" fill="#1C6CE6" />
-      <path d="M28 0L12 16L13.5 23.5L18 19L28 0Z" fill="#0F4DB5" />
-      <path d="M28 0L8 14.5L12 16L28 0Z" fill="#5A9CF8" />
-    </g>
-    <path d="M16 38L17.4 41.6L21 43L17.4 44.4L16 48L14.6 44.4L11 43L14.6 41.6L16 38Z" fill="#FFFFFF" />
-    <path d="M153 45L154.5 49L158.5 50.5L154.5 52L153 56L151.5 52L147.5 50.5L151.5 49L153 45Z" fill="#FFFFFF" />
+    <ellipse cx="88" cy="89" rx="51" ry="4" fill="#417c7d" opacity=".12" />
+    <circle cx="124" cy="27" r="14" fill="#ffd481" />
+    <path d="M24 28Q34 11 61 17T127 21" stroke="#37867f" strokeDasharray="2 4" strokeLinecap="round" />
+    <path d="M124 20L154 9L139 21L134 29L133 23Z" fill="#70b9fc" />
+    <path d="M154 9L144 29L136 23L134 29L134 21Z" fill="#175fc1" />
   </>;
 }
 
 /** Tilted calendar and an overlapping round clock. */
 export function ScheduleBannerIllustration({ className }: Props) {
   return <svg {...SIZE} className={className} data-calendar-banner-art="schedule">
-    <Backdrop auraX={52} sunX={108} />
+    <Backdrop />
+    <g transform="translate(12 -1) scale(1.12)">
     <g transform="rotate(-11 58 56)">
       <rect x="27" y="30" width="58" height="54" rx="8" fill="#8FB8A4" />
       <rect x="25" y="26" width="58" height="54" rx="8" fill="#FFFFFF" />
-      <path d="M25 34C25 29.58 28.58 26 33 26H75C79.42 26 83 29.58 83 34V40H25V34Z" fill="#1866E6" />
+      <path d="M25 34C25 29.58 28.58 26 33 26H75C79.42 26 83 29.58 83 34V40H25V34Z" fill="#337fcf" />
       <rect x="37" y="20" width="5.5" height="12" rx="2.75" fill="#1E3C72" />
       <rect x="65" y="20" width="5.5" height="12" rx="2.75" fill="#1E3C72" />
       <rect x="33" y="46" width="8.5" height="8.5" rx="2" fill="#A6C4B8" />
@@ -60,38 +45,35 @@ export function ScheduleBannerIllustration({ className }: Props) {
       <path d="M-5.5 -4.5L0 0L6.5 -6" stroke="#2E448E" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
       <circle cx="0" cy="0" r="2.2" fill="#F5A65B" />
     </g>
+    </g>
   </svg>;
 }
 
-/** Tilted open envelope with an invitation, and an emerald checkmark badge. */
 export function InvitationsBannerIllustration({ className }: Props) {
   return <svg {...SIZE} className={className} data-calendar-banner-art="invitations">
-    <Backdrop auraX={54} sunX={109} />
-    <g transform="rotate(-11 58 58)">
-      <path d="M24 44L54 22L84 44V82H24V44Z" fill="#1C3F7A" />
-      <rect x="31" y="31" width="46" height="36" rx="4" fill="#FFFFFF" />
-      <rect x="37" y="38" width="16" height="4.2" rx="2.1" fill="#F5A65B" />
-      <rect x="37" y="46" width="33" height="3.2" rx="1.6" fill="#A9C3D8" />
-      <rect x="37" y="52.5" width="26" height="3.2" rx="1.6" fill="#C3D6E5" />
-      <path d="M24 44L54 65L24 82V44Z" fill="#7FB2F7" />
-      <path d="M84 44L54 65L84 82V44Z" fill="#639FF4" />
-      <path d="M24 82L54 57L84 82H24Z" fill="#1B6BE6" />
-      <rect x="24" y="80" width="60" height="3" rx="1.5" fill="#134DB0" fillOpacity="0.45" />
+    <ellipse cx="88" cy="87" rx="51" ry="4" fill="#417c7d" opacity=".12" />
+    <circle cx="128" cy="32" r="14" fill="#ffd481" />
+    <path d="M26 35h10m-5-5v10m108 6h7m-3.5-3.5v7" stroke="white" strokeWidth="3" strokeLinecap="round" />
+    <g transform="rotate(-8 80 52)">
+      <rect x="44" y="25" width="76" height="60" rx="8" fill="#72ada6" />
+      <rect x="44" y="20" width="76" height="60" rx="8" fill="#fffdf6" />
+      <path d="M44 40V28Q44 20 52 20H112Q120 20 120 28V40Z" fill="#337fcf" />
+      <path d="M59 15v10m44-10v10" stroke="#345586" strokeWidth="4" strokeLinecap="round" />
+      <circle cx="73" cy="53" r="7.5" fill="#579cd9" /><circle cx="93" cy="53" r="7" fill="#77b4ee" />
+      <path d="M59 72Q60 62 73 62T87 72Z" fill="#579cd9" /><path d="M84 64Q97 57 106 72H90Z" fill="#77b4ee" />
     </g>
-    <g transform="translate(89 65)">
-      <circle cx="0" cy="0" r="17.5" fill="#FFFFFF" />
-      <circle cx="0" cy="0" r="14" fill="#0F8B63" />
-      <path d="M-5.5 0.5L-1.5 4.5L6.5 -4.5" stroke="#FFFFFF" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
-    </g>
+    <circle cx="119" cy="67" r="19" stroke="white" strokeWidth="3" fill="#339e88" />
+    <path d="M111 67l6 6 11-12" stroke="white" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
   </svg>;
 }
 
 /** Tilted spiral notepad and a blue audio waveform. */
 export function InsightsBannerIllustration({ className }: Props) {
   return <svg {...SIZE} className={className} data-calendar-banner-art="insights">
-    <Backdrop auraX={54} sunX={109} />
+    <Backdrop />
+    <g transform="translate(7 -4) scale(1.15)">
     <g transform="rotate(-10 56 54)">
-      <rect x="28" y="25" width="52" height="60" rx="8" fill="#23407B" />
+      <rect x="28" y="25" width="52" height="60" rx="8" fill="#579c9c" />
       <rect x="31" y="22" width="52" height="60" rx="8" fill="#FFFFFF" />
       <rect x="36" y="16" width="4.2" height="11" rx="2.1" fill="#23407B" />
       <rect x="44.5" y="16" width="4.2" height="11" rx="2.1" fill="#23407B" />
@@ -106,8 +88,9 @@ export function InsightsBannerIllustration({ className }: Props) {
     </g>
     <g transform="translate(92 64) rotate(8)">
       <rect x="-24" y="-14" width="48" height="32" rx="9" fill="#134DB0" />
-      <rect x="-24" y="-16" width="48" height="31" rx="9" fill="#1C6CE6" />
+      <rect x="-24" y="-16" width="48" height="31" rx="9" fill="#337fcf" />
       <path d="M-15 -3V2M-10 -8V7M-5 -5V4M0 -10V9M5 -6V5M10 -8V7M15 -3V2" stroke="#FFFFFF" strokeWidth="2.6" strokeLinecap="round" />
+    </g>
     </g>
   </svg>;
 }

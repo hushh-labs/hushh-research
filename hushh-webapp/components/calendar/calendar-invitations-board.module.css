@@ -201,12 +201,13 @@
 .card {
   --iv-card: #ffffff;
   --iv-card-line: rgb(230 234 240 / 0.85);
-  border: 1px solid var(--iv-card-line);
-  border-radius: 20px;
+  border: 0;
+  border-radius: 18px;
   background: var(--iv-card);
-  box-shadow: 0 2px 10px rgb(15 23 42 / 0.035);
+  box-shadow: none;
 }
 :global(.dark) .card {
+  border: 1px solid var(--iv-card-line);
   --iv-card: var(--app-card-surface-default-solid, #1c1c1f);
   --iv-card-line: rgb(255 255 255 / 0.1);
   box-shadow: none;
@@ -425,7 +426,7 @@
 .card .rsvp .decline { background: #feecee; color: #c81e3a; }
 .card .rsvp .decline:hover:not(:disabled) { background: #fdd9df; }
 :global(.dark) .card .rsvp .decline { background: rgb(244 63 94 / 0.18); color: #fda4af; }
-.card .rsvp .accept { background: var(--app-accent); color: var(--app-accent-fg); }
+.card .rsvp .accept { background: #0864be; color: #fff; }
 .card .rsvp .accept:hover:not(:disabled) { background: #0062c4; }
 .card .rsvp button:disabled { opacity: 0.55; cursor: not-allowed; }
 

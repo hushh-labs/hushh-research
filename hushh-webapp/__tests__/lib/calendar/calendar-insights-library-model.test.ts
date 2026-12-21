@@ -49,6 +49,17 @@ describe("past meetings", () => {
     expect(buildPastRows([twin, copy], { now, zone })).toHaveLength(1);
   });
 
+  it("opens each file through the account that can see it without counting a shared meeting twice", () => {
+    const work = { ...standup[0]!, ical_uid: "shared" };
+    const team = { ...work, account_id: "team" };
+    const shared = buildPastRows([work, team, work], {
+      now, zone, files: files([[work, ["notes"]], [team, ["recording"]]]),
+    });
+    expect(shared).toHaveLength(1);
+    expect(rowsWith(shared, "notes").map(row => row.event.account_id)).toEqual(["default"]);
+    expect(rowsWith(shared, "recording").map(row => row.event.account_id)).toEqual(["team"]);
+  });
+
   it("groups by Yesterday, Earlier this month and month headings", () => {
     expect(dayGroupLabel("2026-12-18", today)).toBe("Today");
     expect(groupByDay(rows, today).map(group => group.label)).toEqual(["Yesterday", "Earlier this month", "November 2026"]);

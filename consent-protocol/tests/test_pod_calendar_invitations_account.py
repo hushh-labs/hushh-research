@@ -222,3 +222,38 @@ def test_private_invitations_keep_default_and_named_google_accounts_separate(mon
         )
     finally:
         h.uninstall()
+
+
+@pytest.mark.parametrize("matching", [True, False])
+async def test_meeting_drive_uses_its_own_slot_and_preserves_calendar_login(matching):
+    from dataclasses import replace
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.services.google_calendar_meeting_grant import CalendarGrantIdentity
+    from tests.pod_connector_harness import credential
+
+    calendar = credential("calendar", (SCOPE,), account_id="second")
+    drive = replace(
+        calendar,
+        credential_id="drive-login",
+        connector_id="drive",
+        account_id="drive-slot",
+        account_subject=calendar.account_subject if matching else "other",
+        granted_scopes=("https://www.googleapis.com/auth/drive.readonly",),
+    )
+    store.set_active_connector_credentials({"calendar:second": calendar, "drive:drive-slot": drive})
+    token_source = SimpleNamespace(access_token=AsyncMock(return_value="matched"))
+    connections = PodGoogleConnections(
+        token_source=token_source, owner_user_id=OWNER, account_id="second", local_only=True
+    )
+    connections.require_current()
+    grant = CalendarGrantIdentity(OWNER, "second", calendar.account_subject, ("selected",))
+    result = await connections.meeting_drive_token(user_id=OWNER, grant=grant)
+    assert result == ("matched" if matching else None)
+    if matching:
+        token_source.access_token.assert_awaited_once_with(
+            "drive", "read", account_id="drive-slot", local_only=True
+        )
+    else:
+        token_source.access_token.assert_not_awaited()
+    assert connections.require_current().credential_id == calendar.credential_id

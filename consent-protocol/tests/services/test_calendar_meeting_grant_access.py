@@ -30,6 +30,28 @@ def meeting_clock(monkeypatch):
     freeze_meeting_clock(monkeypatch)
 
 
+@pytest.mark.parametrize("subject", ["same", "different", "changed"])
+def test_additional_calendar_only_reuses_its_matching_live_drive_grant(subject):
+    from types import SimpleNamespace
+
+    from hushh_mcp.services.google_calendar_connection_view import CalendarAccountConnectionView
+    from hushh_mcp.services.google_calendar_meeting_grant import CalendarGrantIdentity
+
+    grant = CalendarGrantIdentity("owner", "second", "same", ("selected",))
+    before = ("owner", "drive", "different" if subject == "different" else "same", "generation")
+    owner = SimpleNamespace(
+        read_grant_binding=AsyncMock(
+            side_effect=[before, None if subject == "changed" else before]
+        ),
+        access_token=AsyncMock(return_value="matched"),
+    )
+    view = CalendarAccountConnectionView(owner, "second")
+    result = run(view.meeting_drive_token(user_id="owner", grant=grant))
+    assert result == ("matched" if subject == "same" else None)
+    if subject == "different":
+        owner.access_token.assert_not_awaited()
+
+
 def test_missing_meet_or_drive_scope_keeps_calendar_meetings_visible(monkeypatch):
     insights, svc, _ = setup()
     insights.calendar.list_events.return_value = {
