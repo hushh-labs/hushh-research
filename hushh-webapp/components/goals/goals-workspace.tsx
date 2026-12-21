@@ -8,7 +8,7 @@ import { customNativePresentationEnabled } from "@/lib/capacitor/native-presenta
 import { NativeWorkspaceRoute, type NativeWorkspaceSurfaceSection } from "@/lib/capacitor/native-workspace-surface";
 import { AppPageContentRegion, AppPageHeaderRegion, AppPageShell } from "@/components/app-ui/app-page-shell";
 import { PageHeader } from "@/components/app-ui/page-sections";
-import { Calendar, ChevronRight, ClipboardList } from "@/components/icons";
+import { Calendar, Check, ChevronRight, ClipboardList, Pencil, Trash2 } from "@/components/icons";
 import { SurfaceCard } from "@/components/app-ui/surfaces";
 import { HelperText } from "@/components/app-ui/typography";
 import { cn } from "@/lib/utils";
@@ -682,40 +682,46 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
               <GoalScheduledRuns {...goalRuns} />
             </SurfaceCard>
           ) : null}
-          <SurfaceCard>
-            <div className="grid min-w-0 gap-5 p-4 sm:gap-6 sm:p-6">
-              {error && !readbackPending ? <HelperText as="p" role="alert">{error}</HelperText> : null}
-              <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-border pt-4">
-                <div className="flex flex-wrap items-center gap-2">
-                  <ActionButton
-                    variant={selected.status === "active" ? "default" : "secondary"}
-                    size="action"
-                    disabled={saving || loadError || readbackPending}
-                    onClick={() => selected.status === "active" ? setConfirm("complete") : setStatus(selected, "active")}
-                  >
-                    {changeStatusLabel}
-                  </ActionButton>
-                  <ActionButton
-                    variant="secondary"
-                    size="action"
-                    disabled={saving || loadError || readbackPending}
-                    onClick={() => openEditor(selected)}
-                  >
-                    {editLabel}
-                  </ActionButton>
-                </div>
-                <ActionButton
-                  variant="ghost"
-                  size="action"
-                  className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                  disabled={saving || loadError || readbackPending}
-                  onClick={() => setConfirm("delete")}
-                >
-                  Delete
-                </ActionButton>
-              </div>
+          {error && !readbackPending ? (
+            <SurfaceCard className="p-4">
+              <HelperText as="p" role="alert" className="text-destructive">{error}</HelperText>
+            </SurfaceCard>
+          ) : null}
+          <div className="space-y-3 pt-1">
+            <div className="grid grid-cols-2 gap-3">
+              <ActionButton
+                variant="secondary"
+                size="flow"
+                className="w-full justify-center bg-[color:var(--app-card-surface-default-solid)]"
+                disabled={saving || loadError || readbackPending}
+                onClick={() => openEditor(selected)}
+              >
+                <Pencil className="size-4 shrink-0" aria-hidden="true" />
+                {editLabel}
+              </ActionButton>
+              <ActionButton
+                variant={selected.status === "active" ? "default" : "secondary"}
+                size="flow"
+                className="w-full justify-center"
+                disabled={saving || loadError || readbackPending}
+                onClick={() => selected.status === "active" ? setConfirm("complete") : setStatus(selected, "active")}
+              >
+                <Check className="size-4 shrink-0" aria-hidden="true" />
+                {changeStatusLabel}
+              </ActionButton>
             </div>
-          </SurfaceCard>
+            <SurfaceCard className="overflow-hidden p-0">
+              <button
+                type="button"
+                disabled={saving || loadError || readbackPending}
+                onClick={() => setConfirm("delete")}
+                className="inline-flex min-h-12 w-full items-center justify-center gap-2 px-4 text-[15px] font-semibold text-destructive transition-colors hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-destructive/40 disabled:pointer-events-none disabled:opacity-50"
+              >
+                <Trash2 className="size-4 shrink-0" aria-hidden="true" />
+                Delete
+              </button>
+            </SurfaceCard>
+          </div>
         </div>
       ) : selectedId && (workspace || loadError) ? (
         <SurfaceCard className="space-y-2 p-4">
