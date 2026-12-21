@@ -60,6 +60,12 @@ function scrubInternalTierJargon(text: string): string {
     .replace(INTERNAL_TIER_JARGON_RE, (match) =>
       /strong[_ ]buy/i.test(match) ? "Strong Buy" : "quantitative screen",
     )
+    .replace(/\bquantitative\s+CAUTION\s+bias\b/g, "neutral baseline")
+    .replace(/\bCAUTION\s+bias\b/g, "cautious baseline")
+    .replace(/\bCAUTION\b/g, "cautious")
+    .replace(/\bcommittee\s+debate\b/gi, "full analysis")
+    .replace(/\bspecialist\s+desks?\b/gi, "review")
+    .replace(/\bstaged\s+(?:adds?|entry(?:\s+level)?|buys?|tranches?)\b/gi, "buying gradually")
     .replace(/\s{2,}/g, " ")
     .trim();
 }
@@ -873,7 +879,7 @@ export function DecisionCard({ result }: { result: DecisionResult }) {
                     <Icon icon={Zap} size="sm" className="text-primary" />
                     <span className={DETAIL_LABEL_CLASSNAME}>Key Takeaway</span>
                     </div>
-                    <p className="text-sm font-semibold leading-relaxed text-foreground/90">{rawCard.fundamental_insight.summary}</p>
+                    <p className="text-sm font-semibold leading-relaxed text-foreground/90">{scrubInternalTierJargon(rawCard.fundamental_insight.summary)}</p>
                 </div>
             </div>
             )}
@@ -890,7 +896,7 @@ export function DecisionCard({ result }: { result: DecisionResult }) {
                 <Icon icon={Shield} size="sm" className="text-primary" />
                 <span className={DETAIL_LABEL_CLASSNAME}>Risk Alignment</span>
                 </div>
-                <p className="text-sm text-muted-foreground leading-relaxed">{rawCard.risk_persona_alignment}</p>
+                <p className="text-sm text-muted-foreground leading-relaxed">{scrubInternalTierJargon(rawCard.risk_persona_alignment)}</p>
             </div>
             )}
 
@@ -904,7 +910,7 @@ export function DecisionCard({ result }: { result: DecisionResult }) {
                 <Icon icon={Shield} size="xs" className="text-accent-strong" />
                 <span className={DETAIL_LABEL_CLASSNAME}>Moat</span>
                 </div>
-                <p className="text-xs text-muted-foreground">{rawCard.fundamental_insight.business_moat}</p>
+                <p className="text-xs text-muted-foreground">{scrubInternalTierJargon(rawCard.fundamental_insight.business_moat)}</p>
             </div>
             )}
             
@@ -949,7 +955,7 @@ export function DecisionCard({ result }: { result: DecisionResult }) {
                     <Icon icon={TrendingUp} size="xs" className="text-emerald-600 dark:text-emerald-400" />
                     <span className="text-one-action font-semibold uppercase tracking-widest text-emerald-700 dark:text-emerald-300">Bull Case</span>
                 </div>
-                <p className="text-xs text-muted-foreground leading-relaxed">{rawCard.fundamental_insight.bull_case}</p>
+                <p className="text-xs text-muted-foreground leading-relaxed">{scrubInternalTierJargon(rawCard.fundamental_insight.bull_case)}</p>
                 </div>
             )}
             {rawCard.fundamental_insight.bear_case && (
@@ -958,7 +964,7 @@ export function DecisionCard({ result }: { result: DecisionResult }) {
                     <Icon icon={TrendingDown} size="xs" className="text-rose-600 dark:text-rose-400" />
                     <span className="text-one-action font-semibold uppercase tracking-widest text-rose-700 dark:text-rose-300">Bear Case</span>
                 </div>
-                <p className="text-xs text-muted-foreground leading-relaxed">{rawCard.fundamental_insight.bear_case}</p>
+                <p className="text-xs text-muted-foreground leading-relaxed">{scrubInternalTierJargon(rawCard.fundamental_insight.bear_case)}</p>
                 </div>
             )}
             </div>
@@ -970,13 +976,13 @@ export function DecisionCard({ result }: { result: DecisionResult }) {
             {rawCard.fundamental_insight.financial_resilience && (
               <div className={DETAIL_PANEL_COMPACT_CLASSNAME}>
                 <p className="mb-1 text-one-action font-semibold uppercase tracking-widest text-foreground/68 dark:text-foreground/72">Resilience</p>
-                <p className="text-xs font-medium">{rawCard.fundamental_insight.financial_resilience}</p>
+                <p className="text-xs font-medium">{scrubInternalTierJargon(rawCard.fundamental_insight.financial_resilience)}</p>
               </div>
             )}
             {rawCard.fundamental_insight.growth_efficiency && (
               <div className={DETAIL_PANEL_COMPACT_CLASSNAME}>
                 <p className="mb-1 text-one-action font-semibold uppercase tracking-widest text-foreground/68 dark:text-foreground/72">Growth Eff.</p>
-                <p className="text-xs font-medium">{rawCard.fundamental_insight.growth_efficiency}</p>
+                <p className="text-xs font-medium">{scrubInternalTierJargon(rawCard.fundamental_insight.growth_efficiency)}</p>
               </div>
             )}
           </div>
