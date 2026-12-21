@@ -451,7 +451,6 @@ class PersonProfileService:
             SELECT id, created_at
             FROM connections
             WHERE status = 'active'
-              AND COALESCE(source, 'request') <> 'named_circle'
               AND user_a_id = LEAST(:viewer, :subject)
               AND user_b_id = GREATEST(:viewer, :subject)
             LIMIT 1
@@ -1051,7 +1050,6 @@ class PersonProfileService:
                 FROM connections edge
                 JOIN actor_identity_cache identity ON identity.user_id = :subject
                 WHERE edge.status = 'active'
-                  AND COALESCE(edge.source, 'request') <> 'named_circle'
                   AND edge.user_a_id = LEAST(:viewer, :subject)
                   AND edge.user_b_id = GREATEST(:viewer, :subject)
                   AND NOT EXISTS (
