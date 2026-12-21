@@ -480,10 +480,12 @@ async def search_verified_advisors(
                     isinstance(alloc, dict)
                     and "equit" in str(alloc.get("bucket") or alloc.get("name") or "").lower()
                 ):
-                    try:
-                        equity_pct = float(alloc.get("percent"))
-                    except (TypeError, ValueError):
-                        pass
+                    raw_pct = alloc.get("percent")
+                    if raw_pct is not None:
+                        try:
+                            equity_pct = float(raw_pct)
+                        except (TypeError, ValueError):
+                            pass
                     break
         if equity_pct is None:
             total_val = float(norm_mirror.get("total_value") or 0.0)
@@ -492,10 +494,12 @@ async def search_verified_advisors(
                 equity_pct = max(0.0, min(100.0, ((total_val - cash_val) / total_val) * 100.0))
         top_positions = analytics.get("top_positions") or []
         if top_positions and isinstance(top_positions[0], dict):
-            try:
-                largest_weight_pct = float(top_positions[0].get("weight_pct"))
-            except (TypeError, ValueError):
-                largest_weight_pct = None
+            raw_weight = top_positions[0].get("weight_pct")
+            if raw_weight is not None:
+                try:
+                    largest_weight_pct = float(raw_weight)
+                except (TypeError, ValueError):
+                    largest_weight_pct = None
         if not eff_focus:
             if top_losses and isinstance(top_losses[0], dict):
                 eff_focus = str(top_losses[0].get("symbol") or "").strip().upper()
