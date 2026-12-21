@@ -75,6 +75,7 @@ from .pod_capability_broker import router as pod_capability_broker_router
 from .pod_consent import router as pod_consent_router
 from .pod_heartbeat import router as pod_heartbeat_router
 from .pod_lifecycle import router as pod_lifecycle_router
+from .pod_market_screening import router as pod_market_screening_router
 from .pod_mcp_approval import router as pod_mcp_approval_router
 from .pod_owner_feed import router as pod_owner_feed_router
 from .pod_prefix_storage_gateway import router as pod_prefix_storage_gateway_router
@@ -111,6 +112,7 @@ router.include_router(advisors_router)
 router.include_router(advisor_reviews_router)
 router.include_router(agent_chat_router)
 router.include_router(agent_prompt_router)
+router.include_router(pod_market_screening_router)
 router.include_router(connections_router)
 router.include_router(connection_presence_router)
 router.include_router(area_discovery_router)
