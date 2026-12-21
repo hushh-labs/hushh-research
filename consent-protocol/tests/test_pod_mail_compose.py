@@ -198,3 +198,76 @@ def test_pod_gmail_draft_route_validates_payload_and_maps_compose_errors(
     )
     assert failed.status_code == 502
     assert failed.json()["detail"]["code"] == "DRAFT_INVALID"
+
+
+def _held_code(owner: str) -> str:
+    from hushh_mcp.services import gmail_sensitive_content as guard
+
+    return guard._store_ephemeral(
+        owner_user_id=owner,
+        conversation_id="conversation-1",
+        kind="otp",
+        codes=["482913"],
+        sender="Bank",
+        subject="Your sign-in code",
+        received_at="2026-12-20T10:00:00Z",
+        now=None,
+    )
+
+
+def test_the_agent_reveals_its_own_held_code_once(monkeypatch: pytest.MonkeyPatch):
+    from hushh_mcp.services import gmail_sensitive_content as guard
+
+    guard.clear_ephemeral_store_for_tests()
+    client = _pod_client(monkeypatch)
+    reveal_ref = _held_code("owner-1")
+
+    first = client.post(
+        "/api/one/pod/gmail/reveal-ephemeral",
+        json={"reveal_ref": reveal_ref},
+        headers={"Authorization": "Bearer pst1.owner"},
+    )
+    again = client.post(
+        "/api/one/pod/gmail/reveal-ephemeral",
+        json={"reveal_ref": reveal_ref},
+        headers={"Authorization": "Bearer pst1.owner"},
+    )
+
+    assert first.status_code == 200
+    assert first.headers["cache-control"] == "private, no-store"
+    assert first.json()["codes"] == ["482913"]
+    assert again.status_code == 404
+    assert again.json()["detail"]["code"] == "EPHEMERAL_CODE_UNAVAILABLE"
+
+
+def test_a_code_held_for_another_owner_is_not_revealed(monkeypatch: pytest.MonkeyPatch):
+    from hushh_mcp.services import gmail_sensitive_content as guard
+
+    guard.clear_ephemeral_store_for_tests()
+    client = _pod_client(monkeypatch)
+    reveal_ref = _held_code("someone-else")
+
+    response = client.post(
+        "/api/one/pod/gmail/reveal-ephemeral",
+        json={"reveal_ref": reveal_ref},
+        headers={"Authorization": "Bearer pst1.owner"},
+    )
+
+    assert response.status_code == 404
+    assert "482913" not in response.text
+
+
+def test_a_malformed_reveal_request_is_refused(monkeypatch: pytest.MonkeyPatch):
+    client = _pod_client(monkeypatch)
+
+    for body in (
+        {"reveal_ref": "not-a-reference"},
+        {"reveal_ref": "otp1.abcdefghijklmnop", "x": 1},
+    ):
+        response = client.post(
+            "/api/one/pod/gmail/reveal-ephemeral",
+            json=body,
+            headers={"Authorization": "Bearer pst1.owner"},
+        )
+        assert response.status_code == 422
+        assert response.json()["detail"]["code"] == "INVALID_EPHEMERAL_CODE_REQUEST"
