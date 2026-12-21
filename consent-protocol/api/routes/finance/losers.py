@@ -31,6 +31,10 @@ from api.routes.finance._streaming import (
 )
 from hushh_mcp.agents.finance.runtime import run_kai_portfolio_optimizer
 from hushh_mcp.constants import KAI_OPTIMIZE_STREAM_TIMEOUT_SECONDS
+from hushh_mcp.one_adk.live_portfolio_valuation import (
+    apply_live_quote_to_holding,
+    plain_loser_action,
+)
 from hushh_mcp.operons.finance.fetchers import (
     RealtimeDataUnavailable,
     fetch_market_data,
@@ -157,6 +161,9 @@ class PortfolioLoser(BaseModel):
     )
     gain_loss: Optional[float] = Field(default=None, description="Unrealized P/L amount")
     market_value: Optional[float] = None
+    quantity: Optional[float] = Field(default=None, description="Share count for live repricing")
+    unit_price: Optional[float] = Field(default=None, description="Statement unit price")
+    cost_basis: Optional[float] = Field(default=None, description="Total cost basis")
 
 
 class PortfolioHolding(BaseModel):
@@ -169,6 +176,9 @@ class PortfolioHolding(BaseModel):
     market_value: Optional[float] = Field(
         default=None, description="Current market value of the position"
     )
+    quantity: Optional[float] = Field(default=None, description="Share count for live repricing")
+    unit_price: Optional[float] = Field(default=None, description="Statement unit price")
+    cost_basis: Optional[float] = Field(default=None, description="Total cost basis")
     sector: Optional[str] = Field(
         None, description="Sector or industry label if available", max_length=128
     )
@@ -704,12 +714,45 @@ async def _build_optimization_context(
             change_pct = market_ctx.get("change_pct") or market_ctx.get("change_percent")
 
         weight_pct = (loser.market_value or 0.0) / total_mv * 100.0 if total_mv > 0 else None
+        repriced = apply_live_quote_to_holding(
+            {
+                "symbol": ticker,
+                "name": loser.name,
+                "market_value": loser.market_value,
+                "quantity": loser.quantity,
+                "unit_price": loser.unit_price,
+                "cost_basis": loser.cost_basis,
+                "unrealized_gain_loss": loser.gain_loss,
+                "unrealized_gain_loss_pct": loser.gain_loss_pct,
+            },
+            {"price": price, "change_pct": change_pct} if price is not None else None,
+        )
+        effective_mv = repriced.get("market_value")
+        effective_gl = repriced.get("unrealized_gain_loss")
+        effective_gl_pct = repriced.get("unrealized_gain_loss_pct")
+        action_guide = plain_loser_action(
+            {
+                "symbol": ticker,
+                "unrealized_gain_loss_pct": effective_gl_pct,
+                "weight_pct": weight_pct,
+                "price_basis": repriced.get("price_basis"),
+            },
+            is_investable=bool(ren_ctx.get("is_investable", False)),
+            is_avoid=bool(ren_ctx.get("is_avoid", False)),
+        )
         return {
             "symbol": ticker,
             "name": loser.name,
-            "gain_loss_pct": loser.gain_loss_pct,
-            "gain_loss": loser.gain_loss,
-            "market_value": loser.market_value,
+            "gain_loss_pct": effective_gl_pct
+            if effective_gl_pct is not None
+            else loser.gain_loss_pct,
+            "gain_loss": effective_gl if effective_gl is not None else loser.gain_loss,
+            "market_value": effective_mv if effective_mv is not None else loser.market_value,
+            "price_basis": repriced.get("price_basis") or "statement",
+            "statement_gain_loss_pct": repriced.get("statement_unrealized_gain_loss_pct"),
+            "statement_gain_loss": repriced.get("statement_unrealized_gain_loss"),
+            "plain_action": action_guide["action"],
+            "plain_action_reason": action_guide["reason"],
             "weight_pct": weight_pct,
             "realtime": {
                 "source": (

@@ -33,6 +33,8 @@ const localCompanyMarks = new Map([
   ["ORCL", "/brand/email-domains/oracle.png"],
   ["PYPL", "/brand/email-domains/paypal.png"],
   ["QCOM", "/brand/email-domains/qualcomm.png"],
+  ["QQQ", "/brand/holdings/qqq.svg"],
+  ["QQQM", "/brand/holdings/qqq.svg"],
   ["SAP", "/brand/email-domains/sap.png"],
   ["SONY", "/brand/email-domains/sony.png"],
   ["SPOT", "/brand/email-domains/spotify.png"],
@@ -52,6 +54,7 @@ const ISSUER_ALIASES: Record<string, string[]> = {
   amex: ["amex", "american express"],
   "chase logo": ["chase", "jpmorgan", "jp morgan"],
   "macys logo": ["macys", "macy"],
+  qqq: ["qqq", "invesco", "nasdaq"],
   spdr: ["spdr", "s&p 500"],
 };
 

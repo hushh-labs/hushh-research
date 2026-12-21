@@ -35,6 +35,7 @@ import financeStyles from "@/components/finance/shared/finance-workspace.module.
 import marketBriefingStyles from "@/components/finance/shared/market-briefing.module.css";
 import { KaiWorkspaceHeader } from "@/components/finance/finance-workspace-header";
 import { ConnectPortfolioCta } from "@/components/finance/cards/connect-portfolio-cta";
+import { FinanceMoneySummaryCard } from "@/components/finance/cards/finance-money-summary-card";
 import { SectorRotationChart, useSectorRotationModel, getMarketSectorPeriodVoiceInventory } from "@/components/finance/cards/sector-rotation-chart";
 export { SectorRotationChart, getMarketSectorPeriodVoiceInventory, sectorRowsForPeriod } from "@/components/finance/cards/sector-rotation-chart";
 import { OneMarketNewsBriefing } from "@/components/finance/cards/market-news-briefing";
@@ -1173,6 +1174,7 @@ export function KaiMarketPreviewView() {
         <div className="sr-only"><KaiWorkspaceHeader workspace="market" title="Market" /></div>
 
         <AppPageContentRegion>
+          {!localPreviewPayload ? <FinanceMoneySummaryCard /> : null}
           <SurfaceCard>
           <SurfaceCardContent className={marketBriefingStyles.cardBody}>
           <OneMarketSectionHeader title={inIndia ? "India markets" : "US markets"} className={marketBriefingStyles.overviewHeader} actions={

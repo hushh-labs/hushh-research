@@ -63,6 +63,11 @@ import { PortfolioAllocationBreakdown } from "@/components/finance/charts/portfo
 import { SectorAllocationChart } from "@/components/finance/charts/sector-allocation-chart";
 import { HoldingDetailsDrawer } from "@/components/finance/holdings/holding-details-drawer";
 import { savedDecisionForSymbol, useSavedStockDecisions } from "@/lib/finance/use-saved-stock-decisions";
+import {
+  repriceHoldingWithLiveQuote,
+  repricePortfolioWithLiveQuotes,
+  usePortfolioLiveQuotes,
+} from "@/lib/finance/use-portfolio-live-quotes";
 import { finiteNumber, holdingsTotalForWeights, toHoldingViewModel } from "@/components/finance/holdings/holding-view-model";
 import { HoldingGainLoss } from "@/components/finance/holdings/holding-gain-loss";
 import { holdingTableColumns } from "@/components/finance/holdings/holding-table-columns";
@@ -766,9 +771,43 @@ export function DashboardMasterView({
     statementEditablePortfolio,
   ]);
 
+  const portfolioLiveQuotes = usePortfolioLiveQuotes(
+    workingPortfolioData.holdings,
+    !isHoldingsEditing,
+  );
+  const livePortfolioValuation = useMemo(
+    () =>
+      isHoldingsEditing
+        ? {
+            portfolio: workingPortfolioData,
+            livePricedCount: 0,
+            statementPricedCount: workingPortfolioData.holdings?.length ?? 0,
+            hasLivePricing: false,
+          }
+        : repricePortfolioWithLiveQuotes(workingPortfolioData, portfolioLiveQuotes),
+    [isHoldingsEditing, portfolioLiveQuotes, workingPortfolioData],
+  );
+  const livePortfolioData = livePortfolioValuation.portfolio;
+
+  const statementDateShort = useMemo(() => {
+    const rawDate = displayedPortfolio?.account_info?.statement_period_end;
+    if (!rawDate || !Number.isFinite(Date.parse(rawDate))) return null;
+    return new Intl.DateTimeFormat("en-US", {
+      month: "short",
+      day: "numeric",
+      timeZone: rawDate.length === 10 ? "UTC" : undefined,
+    }).format(new Date(rawDate));
+  }, [displayedPortfolio?.account_info?.statement_period_end]);
+
+  const pricingBasisLabel = livePortfolioValuation.hasLivePricing
+    ? "Live prices"
+    : statementDateShort
+      ? `Statement · ${statementDateShort}`
+      : "Saved statement";
+
   const model = useMemo(
-    () => mapPortfolioToDashboardViewModel(workingPortfolioData),
-    [workingPortfolioData],
+    () => mapPortfolioToDashboardViewModel(livePortfolioData),
+    [livePortfolioData],
   );
   const portfolioSharePayload = useMemo(
     () => buildPortfolioSharePayloadFromDashboardModel(model),
@@ -931,18 +970,24 @@ export function DashboardMasterView({
   );
 
   const sourceHoldingRows = useMemo<ManagedHolding[]>(() => {
-    if (activeSource === "statement") {
-      return sortedHoldingsDraft;
-    }
-    const holdings = (displayedPortfolio?.holdings || []) as PortfolioHolding[];
-    return [...holdings]
-      .sort(compareHoldingsByMarketValueDesc)
-      .map((holding, index) => ({
-        ...holding,
-        pending_delete: false,
-        client_id: `readonly-${activeSource}-${index}`,
-      }));
-  }, [activeSource, displayedPortfolio, sortedHoldingsDraft]);
+    const baseRows: ManagedHolding[] =
+      activeSource === "statement"
+        ? sortedHoldingsDraft
+        : [...((displayedPortfolio?.holdings || []) as PortfolioHolding[])]
+            .sort(compareHoldingsByMarketValueDesc)
+            .map((holding, index) => ({
+              ...holding,
+              pending_delete: false,
+              client_id: `readonly-${activeSource}-${index}`,
+            }));
+    if (isHoldingsEditing) return baseRows;
+    return baseRows
+      .map((holding) => {
+        const sym = String(holding.symbol || "").trim().toUpperCase();
+        return repriceHoldingWithLiveQuote(holding, sym ? portfolioLiveQuotes[sym] : undefined);
+      })
+      .sort(compareHoldingsByMarketValueDesc);
+  }, [activeSource, displayedPortfolio, isHoldingsEditing, portfolioLiveQuotes, sortedHoldingsDraft]);
 
   const syntheticCashPosition = useMemo(() => {
     if (isHoldingsEditing) return null;
@@ -1708,12 +1753,16 @@ export function DashboardMasterView({
   }, []);
   const showManageEntries = canEditStatement && isHoldingsEditing;
   const holdingsTableColumns = useMemo<ColumnDef<ManagedHolding>[]>(() => {
-    return holdingTableColumns(holdingsTableDenominator,
-      showManageEntries ? openHoldingEntries : undefined);
+    return holdingTableColumns(
+      holdingsTableDenominator,
+      showManageEntries ? openHoldingEntries : undefined,
+      statementDateShort,
+    );
   }, [
     holdingsTableDenominator,
     openHoldingEntries,
     showManageEntries,
+    statementDateShort,
   ]);
 
   const handleSharePortfolioPdf = useCallback(async () => {
@@ -2192,7 +2241,7 @@ export function DashboardMasterView({
         <AppPageContentRegion className="min-w-0 max-w-full space-y-4">
           <PortfolioOverview
             model={model}
-            portfolio={workingPortfolioData}
+            portfolio={livePortfolioData}
             source={sourceDisplayLabel}
             importLabel={portfolioImportLabel(activeSource, statementSnapshots, activeStatementSnapshotId)}
             onImport={onReupload}
@@ -2559,6 +2608,18 @@ export function DashboardMasterView({
                               </span>
                               <span className="block text-one-caption tabular-nums text-muted-foreground">
                                 {formatPercent(view.portfolioWeightPct)}
+                                {!view.isCash && view.priceBasis ? (
+                                  <span
+                                    className={cn(
+                                      "ml-1.5 font-medium",
+                                      view.priceBasis === "live"
+                                        ? "text-emerald-600 dark:text-emerald-400"
+                                        : "text-muted-foreground",
+                                    )}
+                                  >
+                                    · {view.priceBasis === "live" ? "Live" : statementDateShort ? `Stmt ${statementDateShort}` : "Statement"}
+                                  </span>
+                                ) : null}
                               </span>
                               {!view.isCash && <HoldingGainLoss holding={view} className="block text-[12px] font-medium leading-4 tabular-nums" />}
                             </span>
@@ -2667,6 +2728,7 @@ export function DashboardMasterView({
                 metrics={model.summaryMetrics}
                 showStatementMetrics={activeSource === "statement" && statementSnapshotRows.length > 0}
                 currency={portfolioCurrency}
+                pricingBasisLabel={pricingBasisLabel}
                 onOpenHolding={setSelectedHoldingId}
               />
               <HoldingDetailsDrawer

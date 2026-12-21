@@ -236,10 +236,19 @@ describe("Wave 3 Muse-grade Finance follow-ups, RIA review, consent, vault isola
     expect(screen.queryByRole("button", { name: /30 days/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /Single review session/i })).toBeNull();
 
-    // Uncheck cost basis, allocation, and historical observations.
-    fireEvent.click(screen.getByLabelText(/Cost basis per holding/i));
-    fireEvent.click(screen.getByLabelText(/Sector & asset allocation/i));
-    fireEvent.click(screen.getByLabelText(/Historical balance observations/i));
+    // N9: All optional sharing checkboxes arrive unticked so the user explicitly opts in.
+    const holdingsBox = screen.getByLabelText(/Itemized holdings/i);
+    const costBasisBox = screen.getByLabelText(/Cost basis per holding/i);
+    const allocationBox = screen.getByLabelText(/Sector & asset allocation/i);
+    const historyBox = screen.getByLabelText(/Historical balance observations/i);
+    expect(holdingsBox).not.toBeChecked();
+    expect(costBasisBox).not.toBeChecked();
+    expect(allocationBox).not.toBeChecked();
+    expect(historyBox).not.toBeChecked();
+
+    // Opt in ONLY to itemized holdings (leaving cost basis, allocation, and history unticked).
+    fireEvent.click(holdingsBox);
+    expect(holdingsBox).toBeChecked();
 
     // Preview reflects redacted history ("No dated history in this source.")
     expect(screen.getByText(/No dated history in this source\./i)).toBeInTheDocument();
