@@ -58,6 +58,20 @@ export function normalizeDisplayName(value: string): string {
     .join(" ");
 }
 
+/** Reject synthetic internal account IDs (e.g. "email_1x0sh0...") from display fields. */
+export function sanitizeDisplayName(
+  value: unknown,
+  ownerId?: string | null,
+): string {
+  const cleaned = String(value ?? "").trim();
+  if (!cleaned) return "";
+  if (ownerId && cleaned === ownerId) return "";
+  if (/^(?:email|phone|anon|acct)_[A-Za-z0-9_-]{8,}$/i.test(cleaned)) {
+    return "";
+  }
+  return cleaned;
+}
+
 /**
  * Client-side mirror of the server rule. Returns the message to show, or
  * null when the name would be accepted. Messages match the server's so the
@@ -152,9 +166,9 @@ function initialName(
       ? null
       : storedDisplayName(identity);
   return (
-    String(provided ?? "").trim() ||
-    cached ||
-    String(user.displayName ?? "").trim()
+    sanitizeDisplayName(provided, ownerId) ||
+    sanitizeDisplayName(cached, ownerId) ||
+    sanitizeDisplayName(user.displayName, ownerId)
   );
 }
 
