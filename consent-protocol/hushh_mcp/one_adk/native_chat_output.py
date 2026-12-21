@@ -676,6 +676,13 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
             "owner_cloud_required",
             "unsupported_custody",
         }:
+            if (
+                tool_name == "read_plaid_financial_posture"
+                and status == "not_connected"
+                and isinstance(payload.get("first_step"), dict)
+                and payload.get("explicit_connect_prompt") is False
+            ):
+                return []
             provider = _infer_provider_for_tool(tool_name, payload)
             if provider:
                 normalized_status = (

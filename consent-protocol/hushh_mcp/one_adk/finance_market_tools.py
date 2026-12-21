@@ -595,8 +595,16 @@ def screening_view(ctx: Any) -> dict[str, Any] | None:
     quality_verdict = (
         "avoid" if is_avoid else "investable" if is_investable else "unrated_public_equity"
     )
+    quality_label = (
+        "Flagged for business or balance-sheet risk"
+        if is_avoid
+        else "Strong business and cash-flow quality"
+        if is_investable
+        else "Not yet rated in our quality list"
+    )
     return {
         "quality_verdict": quality_verdict,
+        "quality_label": quality_label,
         "is_investable": is_investable,
         "is_avoid": is_avoid,
         "tier": ctx.get("tier") if is_investable else None,
@@ -742,10 +750,16 @@ def _build_preliminary_decision(
         "action_headline": headline,
         "pct_from_52w_high": pct_from_52w_high,
         "implied_target_upside_pct": implied_upside_pct,
+        "pullback_entry_price": staged_pullback_level,
         "staged_pullback_level": staged_pullback_level,
         "key_positives": positives[:3],
         "key_risks": risks[:3],
         "basis": "preliminary_public_research",
+        "plain_wording_rule": (
+            "Explain the view using only plain Buy, Hold, or Sell language and a plain pullback "
+            "price to watch. Never use phrases like staged adds, staged entry level, staged level, "
+            "Reduce, Trimming, conviction, or internal ACE/KING/QUEEN/JACK/CAUTION tier names."
+        ),
         "disclaimer": (
             "Preliminary research view based on your portfolio and public market data "
             "(not a full stock analysis or personal financial advice)."
