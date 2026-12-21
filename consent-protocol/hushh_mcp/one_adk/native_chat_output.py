@@ -45,6 +45,7 @@ from hushh_mcp.one_adk.morphy_a2ui import (
     build_mail_brief_surface,
     build_market_movers_surface,
     build_market_quotes_surface,
+    build_payment_preparation_surface,
     build_plaid_cashflow_surface,
     build_portfolio_optimizer_surface,
     build_portfolio_picker_surface,
@@ -485,6 +486,8 @@ def _infer_provider_for_tool(tool_name: str, payload: dict[str, Any]) -> str | N
     explicit = str(payload.get("provider") or payload.get("connector") or "").strip().lower()
     if explicit == "mail":
         return "gmail"
+    if explicit == "stripe" and str(payload.get("purpose") or "").strip().lower() == "paying":
+        return "stripe_paying"
     if explicit in {
         "gmail",
         "calendar",
@@ -492,6 +495,7 @@ def _infer_provider_for_tool(tool_name: str, payload: dict[str, Any]) -> str | N
         "contacts",
         "plaid",
         "stripe",
+        "stripe_paying",
         "location",
         "custom",
     }:
@@ -938,12 +942,24 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                 or payload.get("audience")
                 or "Trusted recipient"
             )
+            raw_drive_proposal = payload.get("proposal")
+            drive_proposal: dict[str, Any] = (
+                raw_drive_proposal if isinstance(raw_drive_proposal, dict) else {}
+            )
+            drive_proposal_id = str(
+                payload.get("proposal_id")
+                or payload.get("proposalId")
+                or drive_proposal.get("proposal_id")
+                or drive_proposal.get("id")
+                or ""
+            ).strip()
             return [
                 build_drive_share_review_surface(
                     file_name=first_name,
                     recipient_label=recipient,
                     role_label=str(payload.get("role") or "Viewer").capitalize(),
                     file_count=max(1, len(files) if files else int(payload.get("file_count") or 1)),
+                    proposal_id=drive_proposal_id or None,
                 )
             ]
 
@@ -1085,6 +1101,54 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                         ),
                         institution_name=str(payload.get("institution_name") or "Your records"),
                         offered_amount_cents=max(0, int(payload.get("offered_amount_cents") or 0)),
+                    )
+                ]
+
+        if tool_name == "prepare_bill_payment" and status in {
+            "ok",
+            "confirmation_required",
+            "review_required",
+            "proposal_ready",
+            "staged",
+        }:
+            raw_amount = payload.get("amount")
+            if raw_amount is None and payload.get("amount_cents") is not None:
+                try:
+                    raw_amount = float(payload["amount_cents"]) / 100.0
+                except (TypeError, ValueError):
+                    raw_amount = None
+            try:
+                amount_val = float(raw_amount) if raw_amount is not None else math.nan
+            except (TypeError, ValueError):
+                amount_val = math.nan
+            merchant_val = str(
+                payload.get("merchant") or payload.get("vendor") or payload.get("biller") or ""
+            ).strip()
+            if merchant_val and math.isfinite(amount_val) and amount_val > 0:
+                raw_pm = payload.get("paying_method")
+                paying_method = raw_pm if isinstance(raw_pm, dict) else None
+                if paying_method is None and "requires_paying_method" in payload:
+                    paying_method = {"connected": payload.get("requires_paying_method") is not True}
+                payment_proposal_id = str(
+                    payload.get("proposal_id") or payload.get("proposalId") or ""
+                ).strip()
+                return [
+                    build_payment_preparation_surface(
+                        merchant=merchant_val,
+                        amount=amount_val,
+                        currency=str(payload.get("currency") or "USD"),
+                        due_date=str(payload.get("due_date") or payload.get("dueDate") or ""),
+                        billing_cycle=str(
+                            payload.get("billing_cycle")
+                            or payload.get("billingCycle")
+                            or "one_time"
+                        ),
+                        paying_method=paying_method,
+                        bill_url=str(
+                            payload.get("bill_url") or payload.get("billUrl") or ""
+                        ).strip()
+                        or None,
+                        proposal_id=payment_proposal_id or None,
                     )
                 ]
 

@@ -353,6 +353,12 @@ class PodChatContext:
 
         return PodCommitLogCoreFilesStore(self.log, self.require_access)
 
+    @cached_property
+    def _personal_ledger(self):
+        from hushh_mcp.one_adk.pod_personal_ledger import PodCommitLogPersonalLedgerStore
+
+        return PodCommitLogPersonalLedgerStore(self.log, self.require_access)
+
     @contextmanager
     def runtime_scope(self):
         from hushh_mcp.adk_bridge.dispatch import bind_specialist_runtime
@@ -363,6 +369,7 @@ class PodChatContext:
             PodChatSessionAccess,
             pod_chat_session_scope,
         )
+        from hushh_mcp.one_adk.pod_personal_ledger import pod_personal_ledger_scope
         from hushh_mcp.one_adk.tasks_feed_tools import (
             OwnerFeedPodFeedPort,
             PodCommitLogTasksStore,
@@ -389,6 +396,7 @@ class PodChatContext:
                 feed_port=OwnerFeedPodFeedPort(),
             ),
             pod_core_files_scope(self._core_files),
+            pod_personal_ledger_scope(self._personal_ledger),
             files_access(self._files_access, manage=self._files_manage),
             self._browser_scope(),
             self._terminal_scope(),
