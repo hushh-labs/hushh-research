@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 from collections.abc import Awaitable, Callable
 from secrets import compare_digest, token_hex
@@ -26,6 +27,8 @@ from hushh_mcp.one_adk.portfolio_context_contract import (
 from hushh_mcp.one_adk.queued_input import registry
 from hushh_mcp.one_adk.receipt_client_tools import STATE_RECEIPT_RESULT
 from hushh_mcp.one_adk.request_secrets import consume_request_secret, store_request_secret
+
+logger = logging.getLogger(__name__)
 
 PORTFOLIO_READ_TIMEOUT = 20
 STATE_IN_POD_PORTFOLIO_MIRROR = "temp:one_in_pod_portfolio_mirror"
@@ -155,21 +158,27 @@ class NativePortfolioContext:
         return self._prefetched_mirror is not None or self._mirror_reader is not None
 
     def _can_serve_in_pod(self, request: dict[str, Any]) -> bool:
-        if not self.has_in_pod_mirror_path or request.get("source") != "active":
-            return False
+        return self._in_pod_skip_reason(request) is None
+
+    def _in_pod_skip_reason(self, request: dict[str, Any]) -> str | None:
+        """Why the in-pod mirror cannot answer this read, as a content-free code."""
+        if not self.has_in_pod_mirror_path:
+            return "no_mirror_path"
+        if request.get("source") != "active":
+            return "source_not_active"
         if self._prefetched_mirror is not None:
             snapshot = self._prefetched_mirror.get("portfolio_snapshot")
             if not isinstance(snapshot, dict):
-                return False
+                return "no_snapshot"
             section = request["section"]
             section_data = snapshot.get(section)
             if section_data is None:
-                return False
+                return "section_missing"
             if section == "holdings" and (
                 not isinstance(section_data, dict) or not section_data.get("positions")
             ):
-                return False
-        return True
+                return "holdings_empty"
+        return None
 
     def offer(self, event: Event) -> bytes | None:
         if event.author != "one" or event.partial:
@@ -206,6 +215,13 @@ class NativePortfolioContext:
         request_id = token_hex(24)
         self._request_id, self._call_id, self._request = request_id, call.id, request
         self._bounce_started_at = time.perf_counter()
+        # Live Dev 2026-12-21: a device read took 11.9 s with no record of why the
+        # in-pod mirror was skipped. Codes and the section name only, no values.
+        logger.info(
+            "finance.portfolio_read_route route=device section=%s reason=%s",
+            request["section"],
+            self._in_pod_skip_reason(request) or "not_offered_in_pod",
+        )
         loop = asyncio.get_running_loop()
         self._result = loop.create_future()
         self._expiry = loop.call_later(PORTFOLIO_READ_TIMEOUT, self.close)
