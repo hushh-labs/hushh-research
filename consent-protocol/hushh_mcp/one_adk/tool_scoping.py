@@ -576,12 +576,17 @@ def _history_families(contents: Iterable[Any]) -> list[str]:
 
 
 def _continuation_family(state: Any) -> list[str]:
+    families: list[str] = []
     marker = state.get(_STATE_CONNECTOR_CONTINUATION) if state is not None else None
-    if not isinstance(marker, Mapping):
-        return []
-    provider = str(marker.get("provider") or "").strip().lower()
-    family = CONNECTOR_PROVIDER_FAMILIES.get(provider)
-    return [family] if family else []
+    if isinstance(marker, Mapping):
+        provider = str(marker.get("provider") or "").strip().lower()
+        family = CONNECTOR_PROVIDER_FAMILIES.get(provider)
+        if family:
+            families.append(family)
+    prepared_mail = state.get("hussh:mail_prepared_draft_proposals") if state is not None else None
+    if isinstance(prepared_mail, Mapping) and prepared_mail:
+        families.append("mail_write")
+    return families
 
 
 def active_tool_families(state: Any, contents: Iterable[Any] = ()) -> list[str]:

@@ -1951,6 +1951,44 @@ async def open_gmail_email_draft(
             f"An editable draft is ready to schedule for {scheduled_display}. "
             "Nothing schedules or sends until the person reviews it and taps Schedule."
         )
+    if (
+        not file_id
+        and action_mode in {"send", "save_draft"}
+        and not scheduled_iso
+        and result.get("gmail_send") in {"ready", "unknown"}
+        and result["draft"]["to"]
+        and (result["draft"]["subject"] or result["draft"]["body"])
+    ):
+        from hushh_mcp.agents.email.workspace_tools import (  # noqa: PLC0415
+            _attach_prepared_draft_proposal,
+        )
+
+        result = await _attach_prepared_draft_proposal(
+            tool_context=tool_context,
+            user_id=user_id,
+            draft_result=result,
+            to=result["draft"]["to"],
+            cc=result["draft"]["cc"],
+            bcc=result["draft"]["bcc"],
+            subject=result["draft"]["subject"],
+            body=result["draft"]["body"],
+            thread_id="",
+        )
+        sealed_pid = str(result.get("proposal_id") or "").strip()
+        if sealed_pid:
+            result["draft"]["proposalId"] = sealed_pid
+            if action_mode == "save_draft":
+                result["message"] = (
+                    "An editable draft is open (draft only, nothing saved or sent yet). "
+                    "The person can tap Save draft or Send on the card, or reply "
+                    "'Confirm and send' to send it directly."
+                )
+            else:
+                result["message"] = (
+                    "An editable draft is open (draft only, nothing sent yet). "
+                    "The person can tap Send on the card, or reply 'Confirm and send' "
+                    "to send it directly."
+                )
     cred_categories = detect_outbound_credentials(f"{subject}\n{body}")
     if cred_categories:
         result["credential_warning"] = True
