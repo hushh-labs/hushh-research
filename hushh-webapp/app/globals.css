@@ -12696,8 +12696,16 @@ html[data-workspace-fullscreen="true"] [data-slot="sheet-content"]:has([data-wor
   width: var(--one-header-artwork-size);
   height: var(--one-header-artwork-size);
 }
-.agent-chat-header[data-one-centered-header="true"] [data-agent-chat-header-region="identity"] p {
+.agent-chat-header[data-one-centered-header="true"] [data-agent-chat-header-region="identity"] p,
+.agent-chat-header[data-agent-header-layout="compact"] [data-agent-chat-identity-pill] > p {
   justify-content: center;
+}
+/* Room for every turn status ("Ready" to "Starting up…"), so the pill holds one
+   size through a reply. 232px is the compact row's portrait, buttons and gutters.
+   Puppy One shows no status line and keeps its own width. */
+.agent-chat-header [data-agent-chat-identity-pill]:has(> p) {
+  min-width: min(100vw - 232px, 7.75rem);
+  text-align: center;
 }
 /* One pill for both headers: the centered web portrait and the native compact
    row (which omits data-one-centered-header). 3px + 1px insets keep the 31px
