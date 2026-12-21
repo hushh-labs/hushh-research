@@ -214,6 +214,7 @@ import type { InformationRequestBundle } from "@/lib/services/person-profile-ser
 import { FEED_ATTENTION_LABEL } from "@/lib/agent/feed-attention";
 import { useFeedAttentionTurn } from "@/lib/agent/use-feed-attention-turn";
 import {
+  ArrowBendUpLeft,
   AudioLines,
   ChevronDown,
   ChevronLeft,
@@ -224,8 +225,22 @@ import {
   Send,
   StopSquare,
   User,
+  X,
   Zap,
 } from "@/components/icons";
+import {
+  ONE_CHAT_REPLY_MESSAGE_EVENT,
+  type OneChatReplyMessageDetail,
+} from "./workspace/message-action-bar";
+import {
+  buildReplyExcerpt,
+  deleteAgentChatMessage,
+  formatReplyDraftText,
+} from "@/lib/services/agent-chat-message-actions";
+import {
+  hasPrivateConnectorCustody,
+  ownerUsesPrivateConnectorCustody,
+} from "@/lib/one/connector-custody";
 
 import { usePuppyConversations } from "@/lib/agent/puppy-conversations";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -2403,6 +2418,7 @@ export function AgentChatWorkspace({
   const [gmailKycEmailDraftEnvelope, setGmailKycEmailDraftEnvelope] = useState<
     { to: string; subject: string } | null
   >(null);
+  const [replyTarget, setReplyTarget] = useState<OneChatReplyMessageDetail | null>(null);
   // True only while a draft that Mail's Overview opened is on screen: it is
   // what offers the way back to the Overview.
   const [mailReturn, setMailReturn] = useState(false);
@@ -4544,6 +4560,7 @@ export function AgentChatWorkspace({
     setGmailKycReplyRequest(null);
     setGmailKycEmailDraftWorkflowId(null);
     setGmailKycEmailDraftEnvelope(null);
+    setReplyTarget(null);
     setEmailDeliveryHistory([]);
     setSpecialistBusy(false);
     operationQueueRef.current.replace([]);
@@ -4753,10 +4770,17 @@ export function AgentChatWorkspace({
     setGmailKycReplyRequest(null);
     setGmailKycEmailDraftWorkflowId(null);
     setGmailKycEmailDraftEnvelope(null);
+    setReplyTarget(null);
   };
 
   const loadGmailInformationRequestPreview = useCallback(
     async (workflowId: string): Promise<GmailInformationRequestSourcePreview> => {
+      if (
+        (applicationOwnerId && hasPrivateConnectorCustody(applicationOwnerId)) ||
+        (await ownerUsesPrivateConnectorCustody(applicationOwnerId ?? undefined))
+      ) {
+        return { from: "", subject: "", body: "" };
+      }
       const token = getVaultOwnerToken();
       if (!user || !applicationOwnerId || !token) {
         throw new Error("Vault access expired.");
@@ -4780,9 +4804,14 @@ export function AgentChatWorkspace({
     void loadGmailInformationRequestPreview(workflowId)
       .then((source) => {
         if (!active) return;
+        const to = source.reply_to?.trim() || source.from.trim();
         const subject = source.subject.trim();
+        if (!to && !subject) {
+          setGmailKycEmailDraftEnvelope(null);
+          return;
+        }
         setGmailKycEmailDraftEnvelope({
-          to: source.reply_to?.trim() || source.from.trim(),
+          to,
           subject: /^re:/i.test(subject) ? subject : `Re: ${subject}`,
         });
       })
@@ -7867,6 +7896,85 @@ export function AgentChatWorkspace({
       toast.success("Thanks. The Hussh team reviews every report.");
     },
     [conversationId, getVaultOwnerToken],
+  );
+
+  const handleReplyMessage = useCallback((detail: OneChatReplyMessageDetail) => {
+    if (!detail.text.trim()) return;
+    setReplyTarget(detail);
+    requestAnimationFrame(() => {
+      const field = composerTextareaRef.current;
+      if (field && !field.disabled) {
+        field.focus({ preventScroll: true });
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const listener = (event: Event) => {
+      const detail = (event as CustomEvent<OneChatReplyMessageDetail>).detail;
+      if (!detail || typeof detail.text !== "string") return;
+      if (
+        detail.conversationId &&
+        conversationIdRef.current &&
+        detail.conversationId !== conversationIdRef.current
+      ) {
+        return;
+      }
+      handleReplyMessage(detail);
+    };
+    window.addEventListener(ONE_CHAT_REPLY_MESSAGE_EVENT, listener);
+    return () => window.removeEventListener(ONE_CHAT_REPLY_MESSAGE_EVENT, listener);
+  }, [handleReplyMessage]);
+
+  const handleDeleteMessage = useCallback(
+    (messageId: string) => {
+      const snapshot = messagesRef.current;
+      const targetIndex = snapshot.findIndex(
+        (item) => item.id === messageId || item.serverMessageId === messageId,
+      );
+      if (targetIndex < 0) return;
+      const target = snapshot[targetIndex]!;
+      const isLatestAssistant =
+        target.role === "assistant" && snapshot[snapshot.length - 1]?.id === target.id;
+      if (
+        target.role === "assistant" &&
+        (target.status === "streaming" || (isStreaming && isLatestAssistant))
+      ) {
+        return;
+      }
+      setMessages((current) => current.filter((item) => item.id !== target.id));
+      setReplyTarget((current) =>
+        current &&
+        (current.messageId === target.id ||
+          (target.serverMessageId && current.messageId === target.serverMessageId))
+          ? null
+          : current,
+      );
+      const activeConversationId = conversationIdRef.current;
+      const persistedMessageId = target.serverMessageId ?? target.id;
+      if (!activeConversationId || !persistedMessageId || target.id === "agent-greeting") {
+        return;
+      }
+      const ownerUid = applicationOwnerId;
+      void (async () => {
+        try {
+          await deleteAgentChatMessage(activeConversationId, persistedMessageId);
+          if (ownerUid) {
+            clearAgentChatHistoryCache(ownerUid, { includeDevice: false });
+          }
+        } catch {
+          setMessages((current) => {
+            if (current.some((item) => item.id === target.id)) return current;
+            const next = [...current];
+            next.splice(Math.min(targetIndex, next.length), 0, target);
+            return next;
+          });
+          toast.error("Could not delete message. Please try again.");
+        }
+      })();
+    },
+    [applicationOwnerId, isStreaming],
   );
 
   // Capture belongs to the unlocked owner session. Changing screens or chats
@@ -13377,7 +13485,13 @@ export function AgentChatWorkspace({
       isVaultSessionEpochCurrent(selectedDriveFile.vaultEpoch)
       ? { jobId: selectedDriveFile.jobId, position: selectedDriveFile.position }
       : undefined;
+    const activeReply = replyTarget;
+    const composedTypedText =
+      activeReply && typedText.trim()
+        ? formatReplyDraftText(activeReply, typedText)
+        : typedText;
     setInput("");
+    setReplyTarget(null);
     pendingDriveSearchSelectionRef.current = null;
     setPendingDriveSearchSelection(null);
     setLongPromptAttachment(null);
@@ -13385,7 +13499,7 @@ export function AgentChatWorkspace({
     setComposerExpanded(false);
     const clearedGeneration = composerEditGeneration.current;
     const guard = enqueueGuardedTurn({
-      typedText,
+      typedText: composedTypedText,
       directLocationComposer: Boolean(submitOptions?.trustedComposer && !attachment && !driveSearchSelection && mediaToSend.length === 0),
       locationShareSubmission,
       // The paste leaves as its own attachment part: a chip in the transcript
@@ -13402,6 +13516,9 @@ export function AgentChatWorkspace({
         // A queued Calendar turn may expire after the user has moved on.
         if (pendingSlot && (!mediaEditorCurrent() || composerEditGeneration.current !== clearedGeneration)) return;
         setInput((current) => current || typedText);
+        if (activeReply) {
+          setReplyTarget((current) => current ?? activeReply);
+        }
         if (attachmentText?.trim()) {
           setLongPromptAttachment((current) => current ?? createPendingTextAttachment(attachmentText));
         }
@@ -17242,6 +17359,27 @@ export function AgentChatWorkspace({
                       onReport={(reason) =>
                         handleReportMessage(message.serverMessageId ?? message.id, reason)
                       }
+                      onReplyMessage={
+                        message.id !== "agent-greeting" &&
+                        !(
+                          message.role === "assistant" &&
+                          message.status === "streaming" &&
+                          message.id === latestVisibleMessage?.id &&
+                          isStreaming
+                        )
+                          ? handleReplyMessage
+                          : undefined
+                      }
+                      onDeleteMessage={
+                        message.id !== "agent-greeting" &&
+                        !(
+                          message.role === "assistant" &&
+                          (message.status === "streaming" ||
+                            (isStreaming && message.id === latestVisibleMessage?.id))
+                        )
+                          ? handleDeleteMessage
+                          : undefined
+                      }
                       onRetry={
                         message.id === latestRetryableAssistantId && activeConnectorActionId === null && !hasConnectorDirective
                           ? () => handleRetryAssistantResponse(message.id)
@@ -18618,7 +18756,7 @@ export function AgentChatWorkspace({
               ) : null}
               </ChatAuxiliarySectionErrorBoundary>
               </BrowserTasksTimelineProvider>
-              <div ref={messagesEndRef} className="h-10 shrink-0" aria-hidden="true" />
+              <div ref={messagesEndRef} className="pointer-events-none h-10 shrink-0" aria-hidden="true" />
             </div>
             </div>
           </div>
@@ -18823,6 +18961,35 @@ export function AgentChatWorkspace({
                     onRemove={removeLongPromptAttachment}
                     onCollapse={collapseComposer}
                   />
+                ) : null}
+                {replyTarget ? (
+                  <div
+                    data-testid="agent-composer-reply-banner"
+                    role="status"
+                    aria-label="Replying to message"
+                    className="mx-auto mb-1.5 flex w-full max-w-3xl items-center justify-between gap-2.5 rounded-[14px] border border-[color:var(--app-separator)]/65 bg-foreground/[0.04] px-3 py-2 text-xs text-foreground dark:bg-white/[0.06]"
+                  >
+                    <div className="flex min-w-0 flex-1 items-center gap-2">
+                      <ArrowBendUpLeft className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                      <div className="min-w-0 flex-1">
+                        <span className="font-medium text-foreground">
+                          Replying to {replyTarget.role === "user" ? "You" : "One"}
+                        </span>
+                        <p className="truncate text-[11px] text-muted-foreground">
+                          {buildReplyExcerpt(replyTarget.text, 140)}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setReplyTarget(null)}
+                      aria-label="Cancel reply"
+                      title="Cancel reply"
+                      className="grid h-6 w-6 shrink-0 place-items-center rounded-[8px] text-muted-foreground transition-colors hover:bg-foreground/[0.08] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
                 ) : null}
                 {composerVoiceStatus && !isPuppySurface && !showVoiceBar ? (
                   <div
