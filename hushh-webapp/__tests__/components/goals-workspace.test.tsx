@@ -839,4 +839,25 @@ describe("Goals workspace", () => {
       podSpy.mockRestore();
     }
   });
+
+  it("renders the iOS Goal Detail summary card, single Add step trigger, Open Tasks row, and balanced actions", async () => {
+    const emptyGoal = { ...goal, id: "goal-empty", title: "dj", outcome: "dj", targetDate: "2222-02-22", taskIds: [] };
+    mocks.loadWorkspace.mockResolvedValue({ goals: [emptyGoal], tasks: [] });
+    render(<GoalsWorkspace />);
+    fireEvent.click(await screen.findByRole("button", { name: /^dj/ }));
+
+    expect(screen.getByRole("heading", { name: "dj" })).toBeVisible();
+    expect(screen.getByText("Active")).toBeVisible();
+    expect(screen.getByText("0%")).toBeVisible();
+    expect(screen.getByText("No steps yet. Add your first step.")).toBeVisible();
+    expect(screen.getByText("Add your first step")).toBeVisible();
+    // Single step-add trigger when idle (no duplicate always-open input alongside Add step).
+    expect(screen.getAllByRole("button", { name: "Add step" })).toHaveLength(1);
+    expect(screen.queryByRole("textbox", { name: "Write the step" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open Tasks" })).toHaveAttribute("href", "/one/tasks?from=goals&goal=goal-empty");
+    expect(screen.getByText("Manage this goal’s steps in Tasks")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Rename", exact: true })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Mark complete", exact: true })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Delete", exact: true })).toBeVisible();
+  });
 });
