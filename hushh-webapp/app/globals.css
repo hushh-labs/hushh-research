@@ -7595,11 +7595,11 @@ html.native-android .ambient-chrome-mask.ambient-chrome-mask--bottom {
   box-shadow: none;
 }
 /* Calendar is one surface from the header to the dock: the page canvas, the header strip, the tab bar,
- * the top spacer, the ambient backdrop and the persistent chrome masks all read #F6F8FB in Light and
+ * the top spacer, the ambient backdrop and the persistent chrome masks all read #f0f4f9 in Light and
  * the unified grouped background in Dark, so the screen never splits into shade bands.
  * The page's own base moves, not the chrome alone: --app-layout-surface must stay the grouped background in every theme. */
 html:not(.dark) [data-app-shell-root="true"]:has([data-calendar-account-board]) {
-  --app-grouped-background: #f6f8fb;
+  --app-grouped-background: #f0f4f9;
   --app-layout-surface: var(--app-grouped-background);
   background-color: var(--app-grouped-background);
 }
@@ -7608,7 +7608,7 @@ html:not(.dark) body:has([data-calendar-account-board]),
 html:not(.dark) body:has([data-calendar-account-board]) .foundation-public-ambient,
 html:not(.dark) [data-app-shell-root="true"]:has([data-calendar-account-board]) [data-app-scroll-root="true"],
 html:not(.dark) [data-app-shell-root="true"]:has([data-calendar-account-board]) [data-app-shell-top-spacer="true"] {
-  --app-grouped-background: #f6f8fb;
+  --app-grouped-background: #f0f4f9;
   background-color: var(--app-grouped-background);
 }
 html.dark [data-app-shell-root="true"]:has([data-calendar-account-board]),
@@ -11302,6 +11302,16 @@ body[data-persona-surface="ria"] {
     font-size: var(--one-type-heading-size) !important;
     font-weight: var(--one-type-heading-weight) !important;
   }
+}
+
+[data-top-shell-tab-set="calendar"] [role="tab"] [data-ui-role="agent-tab-label"] {
+  font-size: 14px !important;
+}
+[data-top-shell-tab-set="calendar"] [role="tab"][aria-selected="true"] [data-ui-role="agent-tab-label"] {
+  color: #0755a8 !important;
+}
+html.dark [data-top-shell-tab-set="calendar"] [role="tab"][aria-selected="true"] [data-ui-role="agent-tab-label"] {
+  color: #91c9ff !important;
 }
 
 [data-ui-role="segmented-tabs"]

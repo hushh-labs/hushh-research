@@ -1,15 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useRef } from "react";
-import { CalendarMeetingIcon, calendarResponse, meetingProvider } from "./calendar-schedule-presentation";
+import { useLayoutEffect, useMemo, useRef } from "react";
+import { calendarResponse, meetingProvider } from "./calendar-schedule-presentation";
 import { declineLabel } from "@/lib/calendar/calendar-decline-label";
 import { meetingPhase, occurrenceKey, overlappingEvents, rangeLabel, type MeetingPhase } from "@/lib/calendar/calendar-schedule-model";
 import { ACCOUNT_DOTS, accountSlot, hourLabel, timelineFocusMinute, timelineScrollTop, type TimelineBlock, type TimelineLayout, type TimelineVariant } from "@/lib/calendar/calendar-timeline-model";
 import type { CalendarBoardAccount, CalendarEventSummary } from "@/lib/services/google-calendar-service";
 import styles from "./calendar-day-timeline.module.css";
-
-/** A block tall enough to hold a second line (the time range) without crowding the title. */
-const TALL_BLOCK_MINUTES = 30;
 
 /**
  * What a block says: the label a screen reader hears and the short status a sighted owner reads on it
@@ -46,23 +43,22 @@ function Block({ block, startHour, hours, events, accounts, accountIds, now, zon
   const response = calendarResponse(event, email) ?? (event as { self_response?: string }).self_response;
   const dimmed = Boolean(event.decline_view) || response === "declined" || event.status === "cancelled";
   const variant: TimelineVariant = selected || phase === "live" ? "solid" : block.variant;
-  const provider = meetingProvider(event);
   const range = rangeLabel(Date.parse(event.start!.dateTime!), Date.parse(event.end!.dateTime!), zone);
   const width = 100 / block.lanes;
   const { label, status } = blockFacts({ event, events, account, now, zone, nextKey, multiAccount, phase });
-  return <li className={styles.item} data-event={occurrenceKey(event)} data-phase={phase} data-variant={variant} data-selected={selected || undefined}
+  return <li className={styles.item} data-stack={block.lanes > 1 && block.minutes >= 55 || undefined} data-event={occurrenceKey(event)} data-phase={phase} data-variant={variant} data-selected={selected || undefined}
     data-ended={phase === "ended" || undefined} data-declined={dimmed || undefined}
     style={{
       top: `${(block.startMinute - startHour * 60) / (hours * 60) * 100}%`, height: `${block.minutes / (hours * 60) * 100}%`,
       left: `calc(${block.lane * width}% + var(--tl-gutter))`, width: `calc(${width}% - var(--tl-gutter) - 2px)`,
       "--dot": ACCOUNT_DOTS[accountSlot(accountIds, event.account_id)],
     } as React.CSSProperties}>
-    <button type="button" className={styles.block} aria-haspopup="dialog" aria-pressed={selected} title={[multiAccount ? event.account_email : "", block.minutes < TALL_BLOCK_MINUTES ? status : ""].filter(Boolean).join(" · ") || undefined}
+    <button type="button" className={styles.block} aria-haspopup="dialog" aria-pressed={selected} title={[multiAccount ? event.account_email : "", status].filter(Boolean).join(" · ") || undefined}
       aria-label={label} onClick={click => onOpen(event, click.currentTarget)}>
       <strong className={styles.title}>{event.title?.trim() || "Untitled meeting"}</strong>
-      {block.minutes >= TALL_BLOCK_MINUTES ? <span className={styles.meta}>{provider ? <CalendarMeetingIcon provider={provider} /> : null}<span className={styles.range}>{range}</span>{status ? <span className={styles.status}>{status}</span> : null}</span> : null}
+      <span className={styles.meta}><span className={styles.range}>{range}</span>{status ? <span className={styles.status}>{status}</span> : null}</span>
     </button>
-    <i className={styles.dot} aria-hidden="true" />
+    {multiAccount && <i className={styles.dot} aria-hidden="true" />}
   </li>;
 }
 
@@ -102,14 +98,12 @@ export function CalendarDayTimeline({ layout, accounts, accountIds, now, zone, d
   const firstMinute = blocks.length ? Math.min(...blocks.map(block => block.startMinute)) : "none";
   const scopeSig = accounts.map(account => account.account_id).join(",");
   const focusKey = `${date}|${zone}|${scopeSig}|${blocks.length}|${firstMinute}`;
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = scroller.current;
     if (!node || opened.current === focusKey) return;
     opened.current = focusKey;
     const top = timelineScrollTop(layout, timelineFocusMinute(layout, { date, today, now, zone }));
-    const calm = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (typeof node.scrollTo === "function") node.scrollTo({ top, behavior: calm ? "auto" : "smooth" });
-    else node.scrollTop = top;
+    node.scrollTop = top;
   }, [focusKey, layout, date, today, now, zone]);
   return <div className={styles.card} data-calendar-timeline>
     {/* The frame is fixed and rounded; the section inside scrolls. A keyboard reaches it with Tab and moves it with the arrow keys. */}

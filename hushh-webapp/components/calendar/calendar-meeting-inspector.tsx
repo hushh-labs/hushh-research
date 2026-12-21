@@ -17,6 +17,7 @@ import { calendarDate, calendarResponse, meetingProvider } from "./calendar-sche
 import { CalendarJoinLink } from "./calendar-join-link";
 import { bookingInstant, bookingLocalFields } from "@/lib/calendar/calendar-booking-time";
 import { isCalendarEventEnded } from "@/lib/calendar/calendar-event-status";
+import { upperMeridiem, zoneAbbreviation } from "@/lib/calendar/calendar-insights-library-model";
 import { friendlyName } from "@/lib/calendar/calendar-invitation-model";
 import { calendarAccountKind } from "@/lib/calendar/calendar-account-kind";
 import { calendarHusshPerson, type CalendarHusshPeople } from "@/lib/calendar/calendar-hussh-people";
@@ -116,10 +117,8 @@ function fullDateTimeLine(interval: ScheduleInterval, zone: string): string {
   const day = new Intl.DateTimeFormat("en-US", {
     timeZone: zone, weekday: "long", month: "long", day: "numeric",
   }).format(new Date(interval.start));
-  const tzName = new Intl.DateTimeFormat("en-US", {
-    timeZone: zone, timeZoneName: "short",
-  }).formatToParts(new Date(interval.start)).find(part => part.type === "timeZoneName")?.value ?? "";
-  const range = rangeLabel(interval.start, interval.end, zone).replace(/\b(am|pm)\b/gi, m => m.toUpperCase());
+  const tzName = zoneAbbreviation(zone, interval.start);
+  const range = upperMeridiem(rangeLabel(interval.start, interval.end, zone));
   return `${day} · ${range}${tzName ? ` ${tzName}` : ""}`;
 }
 
@@ -308,10 +307,11 @@ export function CalendarMeetingInspector({
     return sortByStart([...new Map(matches.map(item => [occurrenceKey(item), item])).values()]);
   }, [event, series, range, instances, accountId]);
   const cadence = isRecurring ? cadenceLabel(family, zone) : null;
-  const seriesDates = [...new Set(family.flatMap(item => {
+  const seriesDates = family.flatMap(item => {
     const time = eventInterval(item);
-    return time ? [calendarDate(time.start, zone)] : [];
-  }))];
+    return time ? [{ key: occurrenceKey(item), day: calendarDate(time.start, zone),
+      time: upperMeridiem(new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(time.start)) }] : [];
+  });
   const briefSource = ended ? event : family.filter(item =>
     isBusyMeeting(item, email) && (eventInterval(item)?.end ?? Infinity) <= now).at(-1);
   const openFollowups = followups.filter(task => {
@@ -618,8 +618,8 @@ export function CalendarMeetingInspector({
             </button>
             {seriesOpen ? (
               <ul className={styles.seriesList}>
-                {(seriesDates.length ? seriesDates : local?.date ? [local.date] : []).map(day => (
-                  <li key={day}>{shortDateFormat(day)}</li>
+                {seriesDates.map(instance => (
+                  <li key={instance.key} aria-current={instance.key === key ? "date" : undefined}>{shortDateFormat(instance.day)} · {instance.time}</li>
                 ))}
               </ul>
             ) : null}
