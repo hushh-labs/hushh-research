@@ -51,6 +51,7 @@ import type { ReceiptInsight } from "@/lib/mail/receipt-insights";
 import { summarizeMonth } from "@/lib/mail/receipt-month-summary";
 import { calendarDatePattern, parseReceiptDate } from "@/lib/mail/receipt-date";
 import { InsightCard, InsightReviewSheet, InsightsSheet, useCancellationConfirmation, useNoticeInsights } from "./receipts/receipt-insights-ui";
+import { ReceiptInvoice } from "./receipts/receipt-invoice";
 import { MonthHeader, ReceiptControls, ReceiptRowButton } from "./receipts/receipt-list-ui";
 import {
   useReceiptAutoEnrich,
@@ -397,6 +398,7 @@ export function GmailRecentReceipts({
   savedRows,
   sourceKeyAliases,
   loadReceiptDetail,
+  mailboxEmail,
   onReceiptDetailLoaded,
   title = "Recent receipts",
   showOverview = false,
@@ -442,10 +444,13 @@ export function GmailRecentReceipts({
   receipts: readonly ReceiptListItem[];
   savedRows?: readonly RecentReceiptRow[];
   sourceKeyAliases?: Readonly<Record<string, string>>;
+  mailboxEmail?: string | null;
   loadReceiptDetail: (
     sourceId: string,
     signal: AbortSignal,
+    invoiceIndex?: number,
   ) => Promise<{
+    invoice_pdf?: { index: number; base64: string };
     item: ReceiptListItem;
     email_excerpt?: {
       kind?: string;
@@ -995,12 +1000,21 @@ export function GmailRecentReceipts({
       (resolvingSet.has(selectedReceiptKey) || (selectedRow && isRowResolving(selectedRow))),
   );
 
+  const openRow = (row: RecentReceiptRow, trigger: HTMLButtonElement) => {
+    selectedRowTriggerRef.current = trigger;
+    setSelectedRowId(row.id);
+    setSelectedReceiptKey(row.primaryReceiptKey);
+  };
+
   const fallback = (
     <ReceiptScrollContinuity scope={scope}>
       {showOverview ? <ReceiptCollectionOverview rows={rows} /> : null}
       {headingId ? <SectionHeader id={headingId} title={title} /> : null}
       {showInsights && (insights[0] || waiting.length) ? (
         <InsightCard
+          key={insights[0]?.id}
+          rows={rows}
+          onOpenReceipt={openRow}
           insight={insights[0] ?? null}
           total={insights.length}
           onSeeAll={() => setInsightsOpen(true)}
@@ -1014,6 +1028,7 @@ export function GmailRecentReceipts({
         />
       ) : null}
       <ReceiptControls
+        compact={showInsights && Boolean(tracking)}
         search={search}
         onSearch={(value) => { setSearch(value); setDisplayPage(1); }}
         selection={selection}
@@ -1038,17 +1053,13 @@ export function GmailRecentReceipts({
                 key={group.key}
               >
                 <MonthHeader headingId={headingId} label={group.label} summary={monthSummaries.get(group.key) ?? summarizeMonth(group.rows)} />
-                <ul className="w-full min-w-0 max-w-full border-t border-border/60">
+                <ul className="mx-5 min-w-0 border-t border-border/60">
                   {group.rows.map((row) => (
                     <ReceiptRowButton
                       key={row.id}
                       resolving={isRowResolving(row)}
                       filed={row.sourceReceiptKeys.some(key => filed.has(key))}
-                      onSelect={(selected, trigger) => {
-                        selectedRowTriggerRef.current = trigger;
-                        setSelectedRowId(selected.id);
-                        setSelectedReceiptKey(selected.primaryReceiptKey);
-                      }}
+                      onSelect={openRow}
                       row={row}
                     />
                   ))}
@@ -1144,6 +1155,15 @@ export function GmailRecentReceipts({
         ) : null}
         {receiptDetail && !detailLoading ? (
           <div className="space-y-4" data-testid="receipt-detail">
+            {selectedReceiptKey && receiptDetail.source_kind === "gmail_live" ? (
+              <ReceiptInvoice
+                key={`${accountKey}:${selectedReceiptKey}:${receiptDetail.gmail_message_id}`}
+                receipt={receiptDetail}
+                mailboxEmail={mailboxEmail}
+                loadDetail={loadReceiptDetail}
+                sourceId={selectedReceiptKey}
+              />
+            ) : null}
             <dl className="divide-y divide-border/60 rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] px-4">
               <ReceiptDetailRow
                 label="Amount"

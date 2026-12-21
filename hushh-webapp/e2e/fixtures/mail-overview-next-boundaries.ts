@@ -37,6 +37,12 @@ export const TodoListPkmService = {
 };
 
 export const MailFollowupsService = {
+  folderCounts: async () => ({ inbox: 14, drafts: 3 }),
+  search: async (_box: unknown, query: string) => ({
+    items: query === "shelving"
+      ? [{ subject: "Estimate for shelving", source: "ms1.abcdefghijklmnop", sender: "Maya Rao" }]
+      : [],
+  }),
   open: async () => ({
     subject: "Estimate for shelving",
     sender: "Maya Rao",

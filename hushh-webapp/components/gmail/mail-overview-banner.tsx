@@ -2,8 +2,9 @@
 
 import { useState } from "react";
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
-import { ChevronRight, ChevronDown } from "@/components/icons";
-import type { MailBrief } from "@/lib/mail/mail-brief-client";
+import { Check, ChevronRight, ChevronDown } from "@/components/icons";
+import { mailSyncComplete } from "@/lib/mail/mail-all-mail";
+import type { MailBrief, MailHistoryChoice, SharedMailHistoryDays } from "@/lib/mail/mail-brief-client";
 import { MailHero } from "./mail-hero";
 import styles from "./mail-hero.module.css";
 
@@ -15,37 +16,34 @@ export type OverviewBannerProps = {
     coveredSince: number | null;
     lastSyncedAt?: number | null;
   };
-  extendHistory?: (since: number) => void;
+  extendHistory?: (choice: MailHistoryChoice) => void;
+  changeHistory?: (days: SharedMailHistoryDays) => void;
+  mailboxCount?: number;
+  checkingMailbox?: boolean;
+  mailboxFailed?: boolean;
 };
 
 const windows = [
-  ["7 days", 0],
-  ["1 month", 1],
-  ["3 months", 3],
-  ["6 months", 6],
-  ["1 year", 12],
+  ["7 days", 7],
+  ["1 month", 30],
+  ["3 months", 90],
+  ["6 months", 180],
+  ["1 year", 365],
 ] as const;
 
-export function historyStart(today: Date, months: number) {
-  const date = new Date(today);
-  date.setUTCHours(0, 0, 0, 0);
-  if (!months) date.setUTCDate(date.getUTCDate() - 7);
-  else {
-    const day = date.getUTCDate();
-    date.setUTCDate(1);
-    date.setUTCMonth(date.getUTCMonth() - months);
-    const end = new Date(date);
-    end.setUTCMonth(end.getUTCMonth() + 1, 0);
-    date.setUTCDate(Math.min(day, end.getUTCDate()));
-  }
-  return date.getTime() / 1000;
-}
+const dateLabel = (epoch: number) => new Date(epoch * 1000).toLocaleDateString(undefined, {
+  month: "short", day: "numeric", year: "numeric", timeZone: "UTC",
+});
 
 export function MailOverviewBanner({
   brief,
   name,
   snapshot,
   extendHistory,
+  changeHistory,
+  mailboxCount = 1,
+  checkingMailbox,
+  mailboxFailed,
   needsInput,
   review,
   failed,
@@ -59,47 +57,35 @@ export function MailOverviewBanner({
   const [custom, setCustom] = useState("");
   const coverage = brief?.coverage;
   const count = brief ? needsInput : snapshot?.needsInput;
-  const since = coverage?.coveredSince ?? snapshot?.coveredSince;
   const synced = brief?.lastSyncedAt ?? snapshot?.lastSyncedAt;
   const gaps = coverage?.uncoveredGaps ?? [];
-  const partial = failed || coverage?.mayBePartial || gaps.length > 0 || !!brief?.incomplete?.length;
   const initial = (coverage?.initialBootstrapCompleted ?? snapshot?.initialBootstrapCompleted) === false;
-  const today = new Date();
-  const history = since
-    ? Math.max(1, Math.round((today.getTime() / 1000 - since) / 86400))
-    : coverage?.windowDays;
+  const syncing = checkingMailbox || brief?.scanInProgress;
+  const unavailable = failed || mailboxFailed;
+  const complete = !!brief && !unavailable && !checkingMailbox && mailSyncComplete(brief);
+  const analysisPending = !!brief?.incomplete?.length || (complete && coverage?.mayBePartial);
+  const partial = unavailable || !!gaps.length || analysisPending || (!syncing && coverage?.mayBePartial);
   const customEpoch = Date.parse(custom) / 1000;
-  const canExtend = (epoch: number) => !since || epoch < since || gaps.some((g) => g.to > epoch);
-  const request = (epoch: number) => {
-    if (epoch > 0 && epoch < today.getTime() / 1000 && canExtend(epoch)) {
-      extendHistory?.(epoch);
-      setOpen(false);
-    }
-  };
+  const selectedDate = coverage?.historySince;
+  const days = coverage?.windowDays ?? 7;
+  const range = coverage?.mixedWindows ? "Mailboxes" : selectedDate
+    ? "Since " + dateLabel(selectedDate) : "Last " + days + (days === 1 ? " day" : " days");
+  const state = unavailable ? "Sync incomplete"
+    : coverage?.extendingSince ? "Syncing older mail"
+    : initial ? "Setting up Mail"
+    : gaps.length ? "Sync incomplete"
+    : complete ? range + " synced"
+    : syncing ? "Checking mail"
+    : coverage?.mayBePartial ? "Sync incomplete"
+    : "Mail history";
   const first = name?.trim().split(/\s+/)[0];
-  const state = partial
-    ? "Partial"
-    : coverage?.extendingSince
-      ? "Extending"
-      : initial
-        ? "Setting up"
-        : synced
-          ? "Synced"
-          : history
-            ? ""
-            : "History";
+  const canChoose = !!(extendHistory || changeHistory);
   return (
     <>
       <MailHero variant="overview">
         <h2>
-          {count === undefined || (!count && (partial || initial || brief?.scanInProgress)) ? (
-            failed ? (
-              "Mail needs another check"
-            ) : initial ? (
-              "Setting up your mailbox"
-            ) : (
-              "Your mail"
-            )
+          {count === undefined || (!count && (partial || initial || syncing)) ? (
+            failed ? "Mail needs another check" : initial ? "Setting up your mailbox" : "Your mail"
           ) : (
             <>
               {first && !first.includes("@") ? first + ", " : ""}
@@ -107,18 +93,21 @@ export function MailOverviewBanner({
             </>
           )}
         </h2>
-        <div className={styles.links}>
-          <button type="button" disabled={!needsInput} onClick={review}>
-            Review emails <ChevronRight aria-hidden="true" className="size-4" />
-          </button>
-          <button type="button" className={styles.chip} onClick={() => setOpen(true)}>
-            <span>
-              {state}
-              {history ? (state ? " · " : "") + history + "d history" : ""}
-              <ChevronDown aria-hidden="true" className="size-4" />
-            </span>
-          </button>
-        </div>
+        <button type="button" className={styles.review} disabled={!needsInput} onClick={review}>
+          Review emails <ChevronRight aria-hidden="true" className="size-4" />
+        </button>
+        <button
+          type="button"
+          aria-label={state === "Mail history" ? state : "Mail history, " + state}
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          className={styles.chip}
+          onClick={() => setOpen(true)}
+        >
+          <span data-synced={complete}>
+            <i aria-hidden="true" />{state}<ChevronDown aria-hidden="true" className="size-4" />
+          </span>
+        </button>
       </MailHero>
       {open && (
         <AdaptiveDetailSurface
@@ -129,58 +118,66 @@ export function MailOverviewBanner({
           desktopMaxWidthClassName="sm:!max-w-[480px]"
         >
           <div className="grid gap-3 p-4 text-xs">
-            {synced ? <p>Last checked {new Date(synced * 1000).toLocaleString()}</p> : null}
-            {since ? <p>History from {new Date(since * 1000).toLocaleDateString()}</p> : null}
-            {partial && <p role="status">Some mail could not be checked. Other requests may be missing.</p>}
-            {gaps.map((gap) => (
-              <p key={gap.from}>
-                Missing from {new Date(gap.from * 1000).toLocaleDateString()} to{" "}
-                {new Date(gap.to * 1000).toLocaleDateString()}
-              </p>
-            ))}
-            {extendHistory && !initial ? (
+            {canChoose && (
               <>
-                <h3 className="text-sm font-semibold">Extend history</h3>
-                <p>Check older mail once in the background. New messages will keep arriving.</p>
-                {windows.map(([label, months]) => (
-                  <button
-                    type="button"
-                    className="min-h-11 rounded-xl bg-[var(--app-accent-tint)] text-sm disabled:opacity-50"
-                    key={label}
-                    disabled={!canExtend(historyStart(today, months))}
-                    onClick={() => request(historyStart(today, months))}
-                  >
-                    {label}
-                  </button>
-                ))}
-                <label>
-                  Custom date
-                  <input
-                    type="date"
-                    className="block min-h-11 w-full"
-                    max={today.toISOString().slice(0, 10)}
-                    value={custom}
-                    onChange={(e) => setCustom(e.target.value)}
-                  />
-                </label>
-                <button
-                  type="button"
-                  className="min-h-11 rounded-full bg-[var(--app-accent)] text-sm text-white disabled:opacity-50"
-                  disabled={
-                    !(customEpoch > 0 && customEpoch < today.getTime() / 1000 && canExtend(customEpoch))
-                  }
-                  onClick={() => request(customEpoch)}
-                >
-                  Extend history
-                </button>
+                <h3 className={styles.historyPrompt}>How far back should One look for updates?</h3>
+                {mailboxCount > 1 && <p>Applies to all {mailboxCount} connected mailboxes.</p>}
+                <div className={styles.historyChoices}>
+                  {windows.map(([label, value]) => {
+                    if (!extendHistory && (value === 180 || value === 365)) return null;
+                    const selected = !coverage?.mixedWindows && !selectedDate && days === value;
+                    return (
+                      <button
+                        key={label}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => {
+                          if (extendHistory) extendHistory({ days: value });
+                          else if (value === 7 || value === 30 || value === 90) changeHistory?.(value);
+                          setOpen(false);
+                        }}
+                      >
+                        {label}
+                        {selected && <Check aria-hidden="true" className="size-4" />}
+                      </button>
+                    );
+                  })}
+                </div>
+                {extendHistory && (
+                  <div className="flex items-end gap-2">
+                    <label className="min-w-0 flex-1">
+                      Custom date
+                      <input
+                        type="date"
+                        className="block min-h-11 w-full rounded-xl border px-3 text-sm"
+                        max={new Date().toISOString().slice(0, 10)}
+                        value={custom}
+                        onChange={(event) => setCustom(event.target.value)}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      className="min-h-11 rounded-full bg-[var(--app-accent)] px-4 text-sm text-white disabled:opacity-50"
+                      disabled={!(customEpoch > 0 && customEpoch < Date.now() / 1000)}
+                      onClick={() => {
+                        extendHistory({ since: customEpoch });
+                        setOpen(false);
+                      }}
+                    >
+                      Use date
+                    </button>
+                  </div>
+                )}
               </>
-            ) : (
-              <p>
-                {initial
-                  ? "You can extend history after setup."
-                  : "Select a supported private mailbox to extend its history."}
-              </p>
             )}
+            {synced ? <p>Last checked {new Date(synced * 1000).toLocaleString()}</p> : null}
+            {unavailable && <p role="status">Mail could not finish syncing. Try again.</p>}
+            {coverage?.extendingSince && <p role="status">Checking older mail from {dateLabel(coverage.extendingSince)}.</p>}
+            {analysisPending && <p role="status">Some messages still need review. Other requests may be missing.</p>}
+            {gaps.map((gap, index) => (
+              <p key={gap.from + "-" + index}>Missing from {dateLabel(gap.from)} to {dateLabel(gap.to)}</p>
+            ))}
+            {!canChoose && !synced && <p>Mail history is unavailable until this mailbox is connected.</p>}
           </div>
         </AdaptiveDetailSurface>
       )}

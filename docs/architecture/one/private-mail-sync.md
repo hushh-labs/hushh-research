@@ -62,12 +62,19 @@ It checks the account and current grant and returns the precomputed Overview cou
 last sync time from the sealed projection. This read does not call Gmail or the model. The local
 encrypted copy and the live stream can each render without waiting for the summary.
 
-The owner can choose 7 days, 1 month, 3 months, 6 months, 1 year or a custom date. The streaming
-`brief` accepts `extend_since` as a UTC epoch second. A separate checkpoint holds a fixed older
-interval and a page token. Each continuation checks live history first, then consumes at most one
-older page. A repeated request skips ranges already covered. The recovery window stays unchanged.
-`covered_since` identifies the earliest covered boundary, `extending_since` the pending target.
-Gaps and unverified findings remain visible even when the current scan is complete.
+New mailboxes start with 7 days. After setup the owner can change the lookback from Overview.
+The private streaming `brief` accepts `history_days` (7, 30, 90, 180 or 365) or a custom
+`history_since` in UTC epoch seconds. All Mail sends the choice separately to each readable
+connected mailbox. Each grant is checked independently. Narrowing the range stops pending older
+reads and preserves previous findings. The new range also bounds recovery after a lost history cursor.
+Earlier clients can still use `extend_since` for one backfill without changing the recovery window.
+
+A separate checkpoint holds the older interval and page token. Each continuation checks live
+history first and consumes at most one older page. A repeated request skips ranges already covered.
+`covered_since` identifies the earliest covered boundary and `extending_since` the pending target.
+The sync indicator requires a confirmed check for every displayed mailbox. An unfinished page,
+a failed save or a gap prevents `coverage.sync_complete`. An unverified finding keeps
+`coverage.may_be_partial` true even when Gmail synchronization has finished.
 
 Confirmed Gmail connections arm a watch for their own account slot. Background notification work
 carries only identifiers tied to the current grant. An authorized read can settle IDs it received
@@ -122,9 +129,10 @@ obligation key and the source stay bound to the mailbox, so another mailbox cann
 - **Context caching and pooled runners.** Every Email gene call builds its own session and runner. A shared
   pool and a prompt cache belong to the ADK runtime that Receipts also uses, so they are not changed here.
   The ledger removes the repeated calls instead.
-- **Shared hosting.** No Shared Hub content route exists or is added for these, so a shared owner's
-  Overview still comes from the hub's short window and tracked follow-ups still need a private agent.
-  Their screens use the same header placement and sections, with nothing added.
+- **Shared hosting.** The shared Overview reads a bounded list through its own hub route. Its
+  owner may change `history_days` to 7, 30 or 90 for the verified connected account. The connection
+  row holds that preference. A listing with more messages stays incomplete. Tracked follow-ups
+  still need a private agent.
 
 Code: `consent-protocol/hushh_mcp/services/private_mail_brief_batches.py` (the run),
 `pod_mail_sync_state.py` (the sealed state), `mail_overview.py` (`scan_page`, `thread_states`,
