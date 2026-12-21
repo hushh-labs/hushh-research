@@ -25,7 +25,7 @@ export function CalendarBannerLink({ children, ...rest }: Omit<ButtonHTMLAttribu
 export function CalendarBannerSummary({ headline, detail, busy = false }: { headline: ReactNode; detail: ReactNode; busy?: boolean }) {
   return <div className={styles.summary} data-calendar-summary aria-busy={busy || undefined}>
     <h2>{headline}</h2>
-    <p>{detail}</p>
+    {detail && <p>{detail}</p>}
   </div>;
 }
 
