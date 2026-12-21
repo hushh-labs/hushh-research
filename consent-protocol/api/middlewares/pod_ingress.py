@@ -173,6 +173,7 @@ APP_SURFACE_EXACT: frozenset[str] = frozenset(
         "/api/one/pod/calendar/meetings/workspace",
         "/api/one/pod/calendar/sync",
         "/api/one/pod/gmail/draft",
+        "/api/one/pod/gmail/reveal-ephemeral",
         "/api/one/pod/gmail/todos",
         "/api/one/pod/gmail/followups/account",
         "/api/one/pod/gmail/followups/recent",

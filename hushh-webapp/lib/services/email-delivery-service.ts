@@ -496,16 +496,23 @@ export class EmailDeliveryService {
   static async revealEphemeralCode(
     input: EmailDeliveryAuth & { revealRef: string },
   ): Promise<RevealedEphemeralCode> {
+    // The code was held back by whichever runtime read the mail, and lives only in
+    // that runtime's memory: a private agent answers for its own codes.
+    let payload: unknown;
     if (await ownerUsesPrivateConnectorCustody()) {
-      throw new EmailDeliveryError(
-        "One-time code reveal is not available on your private agent yet. Open the email in Gmail to view your code.",
-        422,
-        "EPHEMERAL_CODE_UNAVAILABLE_ON_PRIVATE_AGENT",
-      );
+      const response = await ApiService.ownerPodRequest("gmail/reveal-ephemeral", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reveal_ref: input.revealRef }),
+        cache: "no-store",
+      });
+      if (!response.ok) throw await readFailure(response);
+      payload = await response.json();
+    } else {
+      payload = await postJson<unknown>("/api/one/email/reveal-ephemeral", input, {
+        reveal_ref: input.revealRef,
+      });
     }
-    const payload = await postJson<unknown>("/api/one/email/reveal-ephemeral", input, {
-      reveal_ref: input.revealRef,
-    });
     const record = asRecord(payload);
     const codes = stringList(record, "codes");
     if (!record || !codes.length) {
