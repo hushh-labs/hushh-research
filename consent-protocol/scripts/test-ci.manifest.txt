@@ -686,6 +686,7 @@ tests/services/test_location_chat_plans_postgres.py
 # Agent Chat measurement instruments: AG-UI turn timing, the first-tool harness
 # and latency driver (offline math only), ADK EvalSet shape, conformance replay.
 tests/test_agui_turn_timing.py
+tests/test_premodel_session_writes.py
 tests/test_pod_agui_lifetime.py
 # Startup warmup: a worker's first chat turn imports nothing before its model call.
 tests/test_one_turn_warmup.py
@@ -694,7 +695,6 @@ tests/test_one_follow_up_suggestions.py
 # Shutdown drain: a stream cut by SIGTERM still ends with a terminal RUN_ERROR.
 tests/test_agent_chat_drain.py
 tests/test_encrypted_adk_session_service.py
-tests/test_premodel_session_writes.py
 # A sealed pod config naming a retired model resolves to the lane default.
 tests/test_retired_model_normalization.py
 # The owner's model choice lives in the agent's own record and decides every turn.
