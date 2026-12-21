@@ -21,6 +21,7 @@ import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 import { usePkmDomainChangeRevision } from "@/lib/pkm/use-pkm-domain-change-revision";
 import { GoalsPkmService, type GoalPlanInput } from "@/lib/services/goals-pkm-service";
+import { trackRouteReadinessCompleted } from "@/lib/observability/client";
 import { readGoalsPlanFromPodCustody } from "@/lib/services/pod-goals-plan-sync";
 import { TODO_LIST_PKM_DOMAIN, type TodoItem, type TodoWriteParams } from "@/lib/services/todo-list-pkm-service";
 import { useVault } from "@/lib/vault/vault-context";
@@ -328,12 +329,38 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
     const version = ++readVersion.current;
     const epoch = snapshotVaultSessionEpoch();
     const current = () => alive.current && version === readVersion.current && isVaultSessionEpochCurrent(epoch);
+    const startedAt = performance.now();
     setLoadError(false);
     try {
       const result = await GoalsPkmService.loadWorkspace(credentials);
-      if (current()) { setWorkspace(result); return result; }
+      if (current()) {
+        setWorkspace(result);
+        trackRouteReadinessCompleted({
+          routeId: "one_goals",
+          result: "success",
+          renderPath: "cold_loader",
+          cacheTier: "secure_device",
+          resourceClass: "pkm_projection",
+          durationMs: Math.max(0, performance.now() - startedAt),
+          blockingLoaderShown: false,
+          staleRendered: false,
+        });
+        return result;
+      }
     } catch {
-      if (current()) setLoadError(true);
+      if (current()) {
+        setLoadError(true);
+        trackRouteReadinessCompleted({
+          routeId: "one_goals",
+          result: "error",
+          renderPath: "cold_loader",
+          cacheTier: "secure_device",
+          resourceClass: "pkm_projection",
+          durationMs: Math.max(0, performance.now() - startedAt),
+          blockingLoaderShown: false,
+          staleRendered: false,
+        });
+      }
     }
     return null;
   }, [credentials]);
