@@ -269,6 +269,10 @@ tools:
     description: Prepare event cancellation for explicit owner confirmation.
     py_func: hushh_mcp.agents.calendar.tools.propose_calendar_cancellation
     required_scope: cap.one.invoke
+  - name: confirm_prepared_calendar_proposal
+    description: Execute a previously staged server-sealed Calendar proposal after explicit owner confirmation in chat (refused during scheduled runs or after untrusted external reads in the same turn).
+    py_func: hushh_mcp.agents.calendar.tools.confirm_prepared_calendar_proposal
+    required_scope: cap.one.invoke
 authorities:
   invocation:
     - cap.one.invoke

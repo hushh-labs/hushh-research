@@ -105,6 +105,8 @@ _CLIENT_DIRECTIVE_EXACT_IDS = frozenset(
         "pkm.add",
         "gmail.connect",
         "calendar.connect",
+        "calendar.execute_proposal",
+        "calendar.invitations",
         "calendar.review_booking",
         "calendar.booking_requests",
         "drive.connect",
@@ -114,6 +116,10 @@ _CLIENT_DIRECTIVE_EXACT_IDS = frozenset(
         "finance.commit_portfolio_artifact",
     }
 )
+_CALENDAR_STATE_PROVENANCE_DIRECTIVES: dict[str, str] = {
+    "calendar.execute_proposal": f"{STATE_PENDING_DIRECTIVE}:calendar",
+    "calendar.invitations": f"{STATE_PENDING_DIRECTIVE}:calendar_invitations",
+}
 _STATE_PROVENANCE_DIRECTIVE_ACTIONS = frozenset(
     {
         "finance.review_portfolio_import",
@@ -223,6 +229,12 @@ def _validate_client_directive(
     # Mail metadata belongs only to the private review staged by the tool. Never
     # accept this capability from an inline model result or a generic action.
     mail_review = payload.get("type") == "gmail.create_todos"
+    raw_type = payload.get("type")
+    calendar_state_type = (
+        raw_type
+        if isinstance(raw_type, str) and raw_type in _CALENDAR_STATE_PROVENANCE_DIRECTIVES
+        else None
+    )
     action_key: str | None = None
     if mail_review:
         if (
@@ -232,9 +244,21 @@ def _validate_client_directive(
             or "actionId" in payload
         ):
             return None
+    elif calendar_state_type is not None:
+        # Calendar proposal execution and invitation directives must originate
+        # strictly from server-authored session state_delta keys, never from
+        # inline tool function_response payloads or arbitrary actionIds.
+        if (
+            state_key != _CALENDAR_STATE_PROVENANCE_DIRECTIVES[calendar_state_type]
+            or raw.get("delegateAgentId") != "agent_calendar"
+            or kind != "action"
+            or "actionId" in payload
+        ):
+            return None
+        action_key = calendar_state_type
     else:
         action_key = _extract_directive_action_key(payload)
-        if action_key is None:
+        if action_key is None or action_key in _CALENDAR_STATE_PROVENANCE_DIRECTIVES:
             return None
         # Finance statement review and commit directives must originate strictly
         # from server-authored session state_delta keys, never from inline MCP
@@ -470,6 +494,7 @@ _PROVIDER_BY_TOOL_PREFIX: tuple[tuple[str, str], ...] = (
     ("calendar_", "calendar"),
     ("open_calendar_", "calendar"),
     ("propose_calendar_", "calendar"),
+    ("confirm_prepared_calendar_", "calendar"),
     ("ask_documents_agent", "drive"),
     ("propose_drive_", "drive"),
     ("create_drive_", "drive"),

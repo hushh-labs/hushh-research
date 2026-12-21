@@ -339,6 +339,7 @@ class CacheService {
       CACHE_KEYS.FEED_PRESENTATION(userId),
       CACHE_KEYS.CONNECTIONS_INCOMING(userId),
       CACHE_KEYS.CONNECTOR_FEATURES(userId),
+      CACHE_KEYS.GOALS_ACTION_COUNT(userId),
     ]);
 
     for (const key of this.cache.keys()) {
@@ -490,6 +491,7 @@ export const CACHE_KEYS = {
   PKM_DOMAIN_RESOURCE: (userId: string, domain: string, segmentSignature: string) =>
     `pkm_domain_resource_${userId}_${domain}_${segmentSignature}`,
   DOMAIN_DATA: (userId: string, domain: string) => `domain_data_${userId}_${domain}`,
+  GOALS_ACTION_COUNT: (userId: string) => `goals_action_count_${userId}`,
   ENCRYPTED_DOMAIN_BLOB: (userId: string, domain: string) => `domain_blob_${userId}_${domain}`,
   PENDING_CONSENTS: (userId: string) => `pending_consents_${userId}`,
   CONSENT_AUDIT_LOG: (userId: string) => `consent_audit_log_${userId}`,
