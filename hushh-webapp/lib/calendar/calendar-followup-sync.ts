@@ -1,4 +1,19 @@
+import { getAuthSessionGeneration } from "@/lib/auth/session-owner";
+import { coalescedInsightsRead, insightsResourceKey } from "./calendar-insights-resource";
 import { CalendarFollowupsService, type FollowupStatus } from "@/lib/services/calendar-followups-service";
+
+export const CATCH_UP_INTERVAL_MS = 5 * 60_000;
+export const lastCatchUp = new Map<string, number>();
+export function catchUpKey(userId: string, accountId: string) {
+  return JSON.stringify([getAuthSessionGeneration(), userId, accountId]);
+}
+
+/** Workspace startup and the visible view often ask at the same time. Share only an in-flight read. */
+export function readMonitor(userId: string, accountId: string, token: string, signal?: AbortSignal) {
+  if (!signal) return CalendarFollowupsService.status(userId, accountId, token);
+  return coalescedInsightsRead(insightsResourceKey(userId, ["monitor", accountId]), signal,
+    shared => CalendarFollowupsService.status(userId, accountId, token, shared));
+}
 
 /**
  * Re-point one account's monitor at the live Mail grant. It keeps the owner's
@@ -60,7 +75,7 @@ export async function initializeFollowupMonitor(
   userId: string, accountId: string, current: FollowupStatus, zone: string,
   idToken: string, signal?: AbortSignal,
 ): Promise<boolean> {
-  if (!current.mail_connected || current.monitoring_enabled) return false;
+  if (!current.mail_connected || (current.monitoring_enabled && current.monitor_current !== false)) return false;
   const result = await CalendarFollowupsService.post<{ monitoring_enabled: boolean }>("preferences", {
     user_id: userId, account_id: accountId, enabled: true, initialize_only: true,
     notifications_enabled: Boolean(current.background_available),

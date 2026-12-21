@@ -262,7 +262,7 @@ describe("Calendar Insights page", () => {
     const onOpenMailRequest = vi.fn();
     mocks.mail.mockResolvedValue({ mail_connected: true, monitoring_enabled: true });
     mocks.list.mockResolvedValue({ conversations: [{ id: "thread", subject: "Partner review", preview_requests: [
-      { id: "one", state: "pending", title: "Send the draft", responsibility: "owner" },
+      { id: "one", state: "needs_review", title: "Send the draft", category: "document_or_information", responsibility: "owner" },
       { id: "two", state: "pending", title: "Read the draft", responsibility: "other" },
     ] }] });
     workspace({ scope: "second", followupsAvailable: true, onOpenMailRequest, followups: [followup()] });

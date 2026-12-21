@@ -17,7 +17,8 @@ import { ACCOUNT_DOTS, accountSlot } from "@/lib/calendar/calendar-timeline-mode
 import { archiveDay } from "@/lib/calendar/calendar-insights-model";
 import { shiftDate } from "@/lib/calendar/calendar-schedule-model";
 import type { FollowupTask, ScheduleTaskActions } from "@/lib/calendar/use-schedule-tasks";
-import { CalendarFollowupsService } from "@/lib/services/calendar-followups-service";
+import type { MailRequest } from "@/lib/calendar/calendar-mail-requests";
+import { readMailActions } from "@/lib/calendar/calendar-mail-actions";
 import { readCalendarActivity, saveCalendarOutcome } from "@/lib/services/calendar-insights-activity-service";
 import { activityPageKey, readActivityPage, rememberedActivityPage, type ActivityPage } from "@/lib/calendar/calendar-warm-reads";
 import type { GoogleCalendarAccount } from "@/lib/services/google-calendar-service";
@@ -67,11 +68,13 @@ const dueWords = (due: string | null, today: string) => !due ? "" : due === toda
  */
 export function CalendarInsightsActivity({
   userId, accounts, scope, today, zone, now, revision, getIdToken, getVaultOwnerToken, recoverVaultOwnerToken,
+  privateRequests, mailChecking, mailIncomplete, onPrivateRequest,
   onReconnect, files, initialFiles = false, followupsAvailable = false, coverageLimited = false,
   followups = [], followupsSettled = true, taskActions = null, privateOwner = false, onChat, onOpenMailRequest,
 }: {
   userId: string; accounts: Account[]; scope: string; today: string; zone: string; now: number; revision?: number;
   getIdToken: () => Promise<string>; getVaultOwnerToken?: () => string | null; recoverVaultOwnerToken?: () => Promise<string | null>;
+  privateRequests?: MailRequest[]; onPrivateRequest?: (id: string) => void; mailChecking?: boolean; mailIncomplete?: boolean;
   onOpenMailRequest?: (accountId: string, requestId: string) => void;
   onReconnect?: (accountId: string) => void; files?: (close: () => void, showFollowups: boolean) => ReactNode; initialFiles?: boolean; followupsAvailable?: boolean; coverageLimited?: boolean;
   followups?: readonly FollowupTask[]; followupsSettled?: boolean; taskActions?: ScheduleTaskActions | null; privateOwner?: boolean;
@@ -97,7 +100,8 @@ export function CalendarInsightsActivity({
   const [showFiles, setShowFiles] = useState<"files" | "followups" | null>(initialFiles ? "files" : null);
   const [reload, setReload] = useState(0);
   const [historyBusy, setHistoryBusy] = useState(false);
-  const [mailByAccount, setMailByAccount] = useState<{ key: string; connected: Record<string, boolean>; actions: MeetingAction[]; titles: Record<string, string> }>({ key: "", connected: {}, actions: [], titles: {} });
+  const [mailRefresh, setMailRefresh] = useState(0);
+  const [mailByAccount, setMailByAccount] = useState<{ partial?: boolean; key: string; connected: Record<string, boolean>; actions: MeetingAction[]; titles: Record<string, string> }>({ key: "", connected: {}, actions: [], titles: {} });
   const [connectorDialog, setConnectorDialog] = useState<CalendarRequiredConnector | null>(null);
   const [pinnedSeries, setPinnedSeries] = useState<ReadonlySet<string>>(new Set());
   // The first page of each account's activity and history is remembered (and warmed in the background), so
@@ -217,80 +221,49 @@ export function CalendarInsightsActivity({
   const weekDays = useMemo(() => insightsWeek(activityEvents, today, zone).week.map(day => ({ date: day.date, meetings: day.meetings, minutes: day.meetingMinutes })), [activityEvents, today, zone]);
 
   // Check Mail follow-ups across ALL selected connected accounts (including secondary accounts & All calendars).
-  const mailScopeKey = identity;
+  useEffect(() => CacheService.getInstance().subscribe(event => {
+    if (event.type === "set" && event.key === "calendar-mail-ready:" + userId) setMailRefresh(value => value + 1);
+  }), [userId]);
   useEffect(() => {
-    if (!followupsAvailable || !connectedIds.length) return;
+    if (!followupsAvailable || privateOwner || !connectedIds.length) return;
     const controller = new AbortController();
-    void (async () => {
-      const connected: Record<string, boolean> = {};
-      const emailActions: MeetingAction[] = [];
-      const emailTitles: Record<string, string> = {};
-      const seenActionIds = new Set<string>();
-      await Promise.all(connectedIds.map(async accountId => {
-        try {
-          const token = await inputs.current.getIdToken();
-          const status = await CalendarFollowupsService.status(userId, accountId, token, controller.signal);
-          connected[accountId] = Boolean(status.mail_connected);
-          if (status.mail_connected && status.monitoring_enabled) {
-            try {
-              const listed = await CalendarFollowupsService.list(userId, accountId, token, controller.signal, 0, "upcoming");
-              for (const conv of listed.conversations ?? []) {
-                for (const req of conv.preview_requests ?? []) {
-                  if (req.state !== "pending") continue;
-                  const id = `mail:${accountId}:${req.id}`;
-                  if (seenActionIds.has(id)) continue;
-                  seenActionIds.add(id);
-                  emailActions.push({
-                    id,
-                    mail: { accountId, requestId: req.id, waiting: req.responsibility === "other" },
-                    title: req.title,
-                    done: false,
-                    series: `mail:${accountId}:${conv.id}`,
-                    occurrenceRef: "",
-                    meetingDate: req.proposed_date || today,
-                    due: req.proposed_date || null,
-                    completedAt: null,
-                  });
-                  emailTitles[id] = conv.subject || "Email follow-up";
-                }
-              }
-            } catch {
-              // Keep status without failing when email follow-up list is temporarily unavailable.
-            }
-          }
-        } catch {
-          connected[accountId] = false;
-        }
-      }));
-      if (!controller.signal.aborted) {
-        setMailByAccount({ key: mailScopeKey, connected, actions: emailActions, titles: emailTitles });
-      }
-    })();
+    void Promise.allSettled(connectedIds.map(async accountId =>
+      readMailActions(userId, accountId, await inputs.current.getIdToken(), today, controller.signal)
+    )).then(results => {
+      if (controller.signal.aborted || current.current !== identity) return;
+      const sources = results.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
+      setMailByAccount({
+        key: identity,
+        partial: sources.length !== connectedIds.length || sources.some(source => source.partial),
+        connected: Object.fromEntries(sources.map(source => [source.accountId, source.connected])),
+        actions: sources.flatMap(source => source.actions),
+        titles: Object.assign({}, ...sources.map(source => source.titles)),
+      });
+    });
     return () => controller.abort();
-  }, [followupsAvailable, connectedIds, mailScopeKey, userId, today]);
-  const mailStateCurrent = followupsAvailable && mailByAccount.key === mailScopeKey;
+  }, [followupsAvailable, privateOwner, connectedIds, identity, userId, today, mailRefresh, showFiles]);
+  const mailStateCurrent = !privateOwner && followupsAvailable && mailByAccount.key === identity;
   const mailConnected = mailStateCurrent && Object.values(mailByAccount.connected).some(Boolean);
-  const emailFollowupActions = useMemo(() => (mailStateCurrent ? mailByAccount.actions : []), [mailStateCurrent, mailByAccount.actions]);
-  const allActions = useMemo(() => {
-    const merged = [...actions];
-    const existingKeys = new Set(actions.map(a => a.title.trim().toLowerCase()));
-    for (const item of emailFollowupActions) {
-      if (!existingKeys.has(item.title.trim().toLowerCase())) merged.push(item);
-    }
-    return merged;
-  }, [actions, emailFollowupActions]);
+  const checking = !followupsSettled || Boolean(mailChecking) ||
+    (!privateOwner && followupsAvailable && connectedIds.length > 0 && !mailStateCurrent);
+  const partialMail = mailIncomplete || (mailStateCurrent && mailByAccount.partial);
+  const allActions = useMemo(() => [
+    ...actions,
+    ...(privateOwner ? privateRequests?.map(item => item.action) ?? [] : mailStateCurrent ? mailByAccount.actions : []),
+  ], [actions, privateOwner, privateRequests, mailStateCurrent, mailByAccount.actions]);
   const waiting = allActions.filter(action => !action.done && action.mail?.waiting);
   const open = useMemo(() => allActions.filter(action => !action.done && !action.mail?.waiting)
     .sort((a, b) => (a.due ?? "9999").localeCompare(b.due ?? "9999") || b.meetingDate.localeCompare(a.meetingDate)), [allActions]);
   const titles = useMemo(() => {
     const map = new Map(rows.flatMap(row => row.actions.map(action => [action.id, row.event.title] as const)));
+    if (privateOwner) for (const item of privateRequests ?? []) map.set(item.action.id, item.person || "Mail");
     if (mailStateCurrent) {
       for (const [id, subject] of Object.entries(mailByAccount.titles)) {
         if (!map.has(id)) map.set(id, subject);
       }
     }
     return map;
-  }, [rows, mailStateCurrent, mailByAccount.titles]);
+  }, [rows, mailStateCurrent, mailByAccount.titles, privateOwner, privateRequests]);
   // Steps due today count with those already past due: both are waiting on the owner now.
   const dueToday = open.filter(action => action.due !== null && action.due <= today).length;
   const top = open[0];
@@ -382,6 +355,7 @@ export function CalendarInsightsActivity({
     const mail = allActions.find(item => item.id === id)?.mail;
     if (mail) {
       setSheet(null);
+      if (privateOwner) { onPrivateRequest?.(id); return; }
       onOpenMailRequest?.(mail.accountId, mail.requestId);
       if (scope === mail.accountId) setShowFiles("followups");
       return;
@@ -419,7 +393,7 @@ export function CalendarInsightsActivity({
   </>;
 
   return <>
-    <CalendarInsightsView zone={zone} next={next} nextBusy={busy === top?.id} followupsChecking={!followupsSettled} openCount={open.length} dueToday={dueToday}
+    <CalendarInsightsView zone={zone} next={next} nextBusy={busy === top?.id} followupsChecking={checking} partialMail={partialMail} openCount={open.length} dueToday={dueToday}
       waitingCount={waiting.length} onOpenWaiting={() => setSheet({ kind: "waiting" })}
       notesCount={notesEntries.length} recordingsCount={recordingEntries.length} filesChecking={fileIndex.state === "loading"}
       week={week} groups={groups} shown={visible.length} total={filtered.length} query={query} expanded={expanded}
@@ -435,7 +409,7 @@ export function CalendarInsightsActivity({
       onClose={close} onOpen={openEntry} /> : null}
     {sheet?.kind === "week" ? <WeekSheet week={week} days={weekDays} scope={scope === "all" ? "All calendars" : label(selected[0] ?? { google_email: "" })} zone={zone} now={now} wide={wide} onClose={close} /> : null}
     {sheet?.kind === "followups" || sheet?.kind === "waiting" ? <FollowupsSheet waiting={sheet.kind === "waiting"}
-      onViewRequest={viewRequest} actions={sheet.kind === "waiting" ? waiting : open} titles={titles} wide={wide} checking={!followupsSettled} busy={busy}
+      onViewRequest={viewRequest} actions={sheet.kind === "waiting" ? waiting : open} titles={titles} wide={wide} checking={checking} busy={busy}
       emailAvailable={mailConnected && Boolean(files)} onMarkDone={id => void markDone(id)} onOpenEmail={() => { close(); setShowFiles("followups"); }} onClose={close} /> : null}
     {sheet?.kind === "meeting" && meetingRow ? <MeetingSheet key={meetingRow.key} row={meetingRow}
       series={meetingRow.series ? sources.filter(row => row.series === meetingRow.series) : [meetingRow]}
