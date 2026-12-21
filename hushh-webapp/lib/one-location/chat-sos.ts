@@ -120,7 +120,7 @@ export async function sendChatSos(session: OwnerSession & {
   try {
     const recentFix =
       typeof LocationBus.getRecentMeasuredFix === "function"
-        ? LocationBus.getRecentMeasuredFix(ownerId, 45_000)
+        ? LocationBus.getRecentMeasuredFix(ownerId, 50_000)
         : null;
     const captureSosPoint = async (): Promise<PlainLocationPoint> => {
       try {
@@ -128,7 +128,7 @@ export async function sendChatSos(session: OwnerSession & {
           fresh: true,
           requireMeasurement: true,
           fastNetworkFallback: true,
-          ...(recentFix ? { maxAgeMs: 45_000 } : {}),
+          ...(recentFix ? { maxAgeMs: 50_000 } : {}),
         });
       } catch (captureError) {
         if (isLocationPermissionDeniedError(captureError)) throw captureError;
