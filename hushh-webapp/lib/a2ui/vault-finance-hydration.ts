@@ -17,6 +17,10 @@ import { toMoverGroups } from "@/lib/finance/market-mover-rows";
 import { normalizeMarketSymbol } from "@/lib/finance/market-symbol";
 import { formatSavedPortfolioMoney } from "@/lib/finance/market-value-format";
 import { activePortfolioChatView, rememberPortfolioCard } from "@/lib/finance/portfolio-chat-context";
+import {
+  repricePortfolioWithLiveQuotes,
+  usePortfolioLiveQuotes,
+} from "@/lib/finance/use-portfolio-live-quotes";
 import { subscribeToPkmDomainChanges } from "@/lib/pkm/pkm-domain-change-events";
 import type { KaiHomeInsightsV2 } from "@/lib/services/api-service";
 import {
@@ -234,9 +238,14 @@ export function buildPortfolioDataModel(data: KaiFinancialResource | null, unloc
         new Date(view.as_of),
       )
     : "Latest snapshot";
+  const hasLivePricing = Boolean(
+    data.activePortfolio?.holdings?.some((holding) => holding.price_basis === "live"),
+  );
 
   return {
-    asOfLabel: `${sourceName} · ${asOfFormatted}`,
+    asOfLabel: hasLivePricing
+      ? `Live market prices · ${sourceName}`
+      : `${sourceName} · ${asOfFormatted}`,
     totalValue: formatMoney(totalVal, currency),
     totalDelta: deltaParts.join(" ") || `${view.positions.length} holdings`,
     investedValue: formatMoney(investedVal, currency),
@@ -510,18 +519,35 @@ export function useA2uiVaultFinanceHydration(
     };
   }, [needsMarket, userId]);
 
+  const portfolioLiveQuotes = usePortfolioLiveQuotes(
+    financialData?.activePortfolio?.holdings,
+    needsVault && isUnlocked && Boolean(financialData?.activePortfolio?.holdings?.length),
+  );
+  const effectiveFinancialData = useMemo<KaiFinancialResource | null | undefined>(() => {
+    if (!financialData || !financialData.activePortfolio) return financialData;
+    const repriced = repricePortfolioWithLiveQuotes(
+      financialData.activePortfolio,
+      portfolioLiveQuotes,
+    );
+    if (!repriced.hasLivePricing) return financialData;
+    return {
+      ...financialData,
+      activePortfolio: repriced.portfolio,
+    };
+  }, [financialData, portfolioLiveQuotes]);
+
   return useMemo(() => {
     if (!needsHydration) return surface;
     const nextDataModel: A2uiJsonObject = { ...surface.dataModel };
     let mutated = false;
 
-    if (needsVault && (financialData !== undefined || (!isUnlocked && !isVaultFlagUnlocked))) {
-      nextDataModel.portfolio = buildPortfolioDataModel(financialData ?? null, isUnlocked);
+    if (needsVault && (effectiveFinancialData !== undefined || (!isUnlocked && !isVaultFlagUnlocked))) {
+      nextDataModel.portfolio = buildPortfolioDataModel(effectiveFinancialData ?? null, isUnlocked);
       if (surfaceKind === "plaid_cashflow") {
-        nextDataModel.plaid = buildPlaidDataModel(financialData ?? null, isUnlocked);
+        nextDataModel.plaid = buildPlaidDataModel(effectiveFinancialData ?? null, isUnlocked);
       }
       mutated = true;
-    } else if (needsVault && isVaultFlagUnlocked && financialData === undefined) {
+    } else if (needsVault && isVaultFlagUnlocked && effectiveFinancialData === undefined) {
       nextDataModel.portfolio = {
         ...(typeof nextDataModel.portfolio === "object" && nextDataModel.portfolio !== null
           ? (nextDataModel.portfolio as A2uiJsonObject)
@@ -545,7 +571,7 @@ export function useA2uiVaultFinanceHydration(
         typeof surface.dataModel.ticker === "string"
           ? normalizeMarketSymbol(surface.dataModel.ticker)
           : "";
-      const view = financialData ? activePortfolioChatView(financialData) : null;
+      const view = effectiveFinancialData ? activePortfolioChatView(effectiveFinancialData) : null;
       const holding = ticker
         ? view?.positions.find(
             ({ position }) => normalizeMarketSymbol(position.symbol) === ticker,
@@ -557,7 +583,7 @@ export function useA2uiVaultFinanceHydration(
             (m) => normalizeMarketSymbol(m.symbol) === ticker,
           )
         : undefined;
-      if (holding || quote || !isUnlocked || financialData !== undefined) {
+      if (holding || quote || !isUnlocked || effectiveFinancialData !== undefined) {
         const prevStock =
           typeof nextDataModel.stock === "object" && nextDataModel.stock !== null
             ? (nextDataModel.stock as A2uiJsonObject)
@@ -594,5 +620,5 @@ export function useA2uiVaultFinanceHydration(
     }
 
     return mutated ? { ...surface, dataModel: nextDataModel } : surface;
-  }, [financialData, isUnlocked, isVaultFlagUnlocked, marketData, needsHydration, needsMarket, needsVault, surface, surfaceKind]);
+  }, [effectiveFinancialData, isUnlocked, isVaultFlagUnlocked, marketData, needsHydration, needsMarket, needsVault, surface, surfaceKind]);
 }

@@ -2246,7 +2246,17 @@ async def _read_advisors(owner_id: str) -> dict[str, Any]:
                     item.get("riaProfileId") or item.get("ria_profile_id")
                 )
                 crd = str(item.get("crd") or "").strip()[:32] or None
-                dedupe_key = (crd or person_ref or str(item.get("name") or "")).lower()
+                firm_val = item.get("firmName") or item.get("firm")
+                clean_name = str(item.get("name") or "").strip()
+                has_real_crd = bool(crd and any(ch.isdigit() for ch in crd))
+                # Exclude dummy/placeholder test profiles with no numeric CRD, no firm, and a single-word lowercase name.
+                if (
+                    not has_real_crd
+                    and not (firm_val and str(firm_val).strip())
+                    and (not clean_name or (len(clean_name.split()) < 2 and clean_name.islower()))
+                ):
+                    continue
+                dedupe_key = (crd or person_ref or clean_name).lower()
                 if not dedupe_key or dedupe_key in seen_keys:
                     continue
                 seen_keys.add(dedupe_key)
@@ -2265,7 +2275,6 @@ async def _read_advisors(owner_id: str) -> dict[str, Any]:
                     if isinstance(raw_services, list)
                     else []
                 )
-                firm_val = item.get("firmName") or item.get("firm")
                 sec_val = item.get("secNumber")
                 advisors.append(
                     {
