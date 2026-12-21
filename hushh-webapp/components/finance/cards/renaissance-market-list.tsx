@@ -6,6 +6,10 @@ import { NativeFinanceLayer, useNativeFinancePaneActive } from "@/components/fin
 import type { NativeWorkspaceSurfaceSection, NativeWorkspaceSurfaceRow } from "@/lib/capacitor/native-workspace-surface";
 import { KaiControlSurface } from "@/components/app-ui/finance-control-surface";
 import { historyRowIntent, useVisibleHistoryPreview } from "@/lib/finance/stock-history-resource";
+import {
+  savedDecisionForSymbol,
+  type SavedStockDecisions,
+} from "@/lib/finance/use-saved-stock-decisions";
 import { StockDetailContent, type StockHistoryLoader } from "@/components/finance/cards/stock-detail-content";
 import styles from "@/components/finance/shared/finance-workspace.module.css";
 import { StockListToolbar } from "@/components/finance/cards/stock-list-toolbar";
@@ -128,8 +132,10 @@ export function RiaPicksList({
   historyOpen = false,
   loadCompanyNews,
   userId,
+  savedDecisions,
 }: {
   userId?: string | null;
+  savedDecisions?: SavedStockDecisions;
   nativeStatus?: NativeWorkspaceSurfaceRow[];
   onHistory?: () => void;
   historyOpen?: boolean;
@@ -738,7 +744,24 @@ export function RiaPicksList({
           onAnalyze(symbol);
         }}>Analyze {selectedRow.symbol}</Button></div> : undefined}
       >
-        {selectedRow ? <StockDetailContent key={selectedRow.symbol} row={selectedRow} facts={selectedFacts} loadHistory={loadHistory} loadQuote={loadQuote} news={news} loadCompanyNews={loadCompanyNews} onLiveQuote={handleDetailLiveQuote} /> : null}
+        {selectedRow ? (
+          <StockDetailContent
+            key={selectedRow.symbol}
+            row={selectedRow}
+            facts={selectedFacts}
+            loadHistory={loadHistory}
+            loadQuote={loadQuote}
+            news={news}
+            loadCompanyNews={loadCompanyNews}
+            onLiveQuote={handleDetailLiveQuote}
+            savedDecision={
+              savedDecisions
+                ? savedDecisionForSymbol(savedDecisions, selectedRow.quote_symbol || selectedRow.symbol) ??
+                  savedDecisionForSymbol(savedDecisions, selectedRow.symbol)
+                : null
+            }
+          />
+        ) : null}
       </KaiControlSurface>
     </div>
   );

@@ -2233,12 +2233,13 @@ export function DashboardMasterView({
       statement,
       displayedPortfolio.account_info?.statement_period_end,
     );
-    const isStatementLiveRepriced =
-      activeSource === "statement" && livePortfolioValuation.hasLivePricing;
-    const overviewSourceLabel = isStatementLiveRepriced ? "Live" : sourceDisplayLabel;
+    const isLiveRepriced = livePortfolioValuation.hasLivePricing;
+    const overviewSourceLabel = isLiveRepriced ? "Live" : sourceDisplayLabel;
     const balanceDate = activeSource === "plaid"
-      ? <PortfolioPlaidSyncDate syncedAt={freshness?.lastSyncedAt ?? null} />
-      : isStatementLiveRepriced
+      ? isLiveRepriced
+        ? <>Live market prices · <PortfolioPlaidSyncDate syncedAt={freshness?.lastSyncedAt ?? null} /></>
+        : <PortfolioPlaidSyncDate syncedAt={freshness?.lastSyncedAt ?? null} />
+      : isLiveRepriced
         ? `Live market prices · Holdings from ${statementBalanceDate}`
         : statementBalanceDate;
     return (
