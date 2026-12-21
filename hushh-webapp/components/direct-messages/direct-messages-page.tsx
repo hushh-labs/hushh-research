@@ -31,6 +31,10 @@ import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vau
 import { dispatchFeedStateChanged } from "@/lib/feed/feed-events";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import {
+  trackRouteReadinessCompleted,
+  trackRouteRefreshCompleted,
+} from "@/lib/observability/client";
+import {
   FormEvent,
   type ReactNode,
   useCallback,
@@ -1137,6 +1141,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       inboxPageLease.current = null;
       setLoadingInboxPage(false);
       const preserveSnapshot = Boolean(options?.preserveItems && successfulInboxOwner.current === userId);
+      const startedAt = performance.now();
       if (!preserveSnapshot) setLoadingInbox(true);
       if (!options?.preserveItems) setInboxError(null);
       try {
@@ -1156,8 +1161,50 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         }));
         if (!preserveSnapshot) setInboxPageError(null);
         setInboxError(null);
+        const durationMs = Math.max(0, performance.now() - startedAt);
+        if (preserveSnapshot) {
+          trackRouteRefreshCompleted({
+            routeId: "one_messages",
+            result: "success",
+            resourceClass: "realtime_stream",
+            refreshTrigger: "manual",
+            durationMs,
+          });
+        } else {
+          trackRouteReadinessCompleted({
+            routeId: "one_messages",
+            result: "success",
+            renderPath: "cold_loader",
+            cacheTier: "network",
+            resourceClass: "realtime_stream",
+            durationMs,
+            blockingLoaderShown: true,
+            staleRendered: false,
+          });
+        }
       } catch {
         if (generation !== inboxLoadGeneration.current) return;
+        const durationMs = Math.max(0, performance.now() - startedAt);
+        if (preserveSnapshot) {
+          trackRouteRefreshCompleted({
+            routeId: "one_messages",
+            result: "error",
+            resourceClass: "realtime_stream",
+            refreshTrigger: "manual",
+            durationMs,
+          });
+        } else {
+          trackRouteReadinessCompleted({
+            routeId: "one_messages",
+            result: "error",
+            renderPath: "cold_loader",
+            cacheTier: "network",
+            resourceClass: "realtime_stream",
+            durationMs,
+            blockingLoaderShown: true,
+            staleRendered: false,
+          });
+        }
         if (!preserveSnapshot) {
           successfulInboxOwner.current = null;
           setInbox({ ownerId: userId, items: [], nextCursor: null });
