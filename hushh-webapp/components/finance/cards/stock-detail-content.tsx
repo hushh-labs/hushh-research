@@ -77,13 +77,7 @@ export function StockDetailContent({ row, facts = row.company_facts, factsLoadin
         ? "Sell"
         : biasRaw.includes("hold") || biasRaw.includes("neutral") || biasRaw.includes("watch")
           ? "Hold"
-          : typeof effectivePrice === "number" && Number.isFinite(effectivePrice) && effectivePrice > 0
-            ? effectiveChangePct !== null && effectiveChangePct <= -4
-              ? "Hold"
-              : effectiveChangePct !== null && effectiveChangePct >= 2.5
-                ? "Hold"
-                : "Hold"
-            : null;
+          : null;
   const peVal = typeof facts?.pe_ratio === "number" && Number.isFinite(facts.pe_ratio) && facts.pe_ratio > 0 ? facts.pe_ratio : null;
   const rawThesisFirstSentence = row.investment_thesis?.trim()
     ? row.investment_thesis.trim().split(/(?<=[.!?])\s+/)[0]
@@ -98,13 +92,20 @@ export function StockDetailContent({ row, facts = row.company_facts, factsLoadin
       ? `${thesisFirstSentence}${effectiveChangePct !== null ? ` Session move: ${effectiveChangePct >= 0 ? "+" : ""}${effectiveChangePct.toFixed(2)}%.` : ""}`
       : effectiveChangePct !== null
         ? effectiveChangePct >= 2
-          ? `${row.company_name || symbol} is up +${effectiveChangePct.toFixed(2)}% today${peVal ? ` at ${peVal.toFixed(1)}x earnings` : ""}; avoid chasing the jump and wait for a calmer entry or run full analysis.`
+          ? `${row.company_name || symbol} is up +${effectiveChangePct.toFixed(2)}% today${peVal ? ` at ${peVal.toFixed(1)}x earnings` : ""}; consider spacing out buys or run full analysis below.`
           : effectiveChangePct <= -2
             ? `${row.company_name || symbol} pulled back ${effectiveChangePct.toFixed(2)}% today${peVal ? ` (${peVal.toFixed(1)}x P/E)` : ""}; review fundamentals before adding.`
             : `${row.company_name || symbol} is trading steady (${effectiveChangePct >= 0 ? "+" : ""}${effectiveChangePct.toFixed(2)}% today${peVal ? `, ${peVal.toFixed(1)}x P/E` : ""}); run full analysis below for a deeper Buy/Sell call.`
-        : `${row.company_name || symbol} is priced at ${formatMoney(effectivePrice, { region: market === "IN" ? "IN" : "US", rate: null }, { source: market === "IN" ? "INR" : "USD" })}; run full analysis below for conviction and fair value.`
-    : null;
-  const showHistoryWithDecision = Boolean(verdictAction && soWhatLine);
+        : `${row.company_name || symbol} is priced at ${formatMoney(effectivePrice, { region: market === "IN" ? "IN" : "US", rate: null }, { source: market === "IN" ? "INR" : "USD" })}; run full analysis below for a full Buy, Hold, or Sell call.`
+    : typeof effectivePrice === "number" && Number.isFinite(effectivePrice) && effectivePrice > 0
+      ? effectiveChangePct !== null
+        ? `${row.company_name || symbol} is ${effectiveChangePct >= 0 ? `up +${effectiveChangePct.toFixed(2)}%` : `down ${effectiveChangePct.toFixed(2)}%`} today${peVal ? ` (${peVal.toFixed(1)}x P/E)` : ""}. Run full analysis below for a Buy, Hold, or Sell call.`
+        : `Run full analysis below to get a Buy, Hold, or Sell call on ${row.company_name || symbol}.`
+      : null;
+  const showHistoryWithDecision = Boolean(
+    (verdictAction && soWhatLine) ||
+      (typeof effectivePrice === "number" && Number.isFinite(effectivePrice) && effectivePrice > 0),
+  );
   const financialFacts = [
     ["Market cap", capDisplay],
     ["P/E (TTM)", positiveRatio(facts?.pe_ratio)],
@@ -123,37 +124,48 @@ export function StockDetailContent({ row, facts = row.company_facts, factsLoadin
     />
     {showHistoryWithDecision ? (
       <div className="space-y-3">
-        <section
-          aria-label="Quick stock decision"
-          data-testid="stock-detail-decision-card"
-          className="rounded-2xl border border-border/70 bg-[color:var(--app-card-surface-compact)] px-4 py-3"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Quick view
+        {soWhatLine ? (
+          <section
+            aria-label="Quick stock decision"
+            data-testid="stock-detail-decision-card"
+            className="rounded-2xl border border-border/70 bg-[color:var(--app-card-surface-compact)] px-4 py-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Quick view
+              </p>
+              <span
+                data-testid="stock-detail-decision-line"
+                className={cn(
+                  "inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-bold tracking-wide",
+                  verdictAction === "Buy" && "border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
+                  verdictAction === "Sell" && "border-rose-500/30 bg-rose-500/15 text-rose-700 dark:text-rose-300",
+                  verdictAction === "Hold" && "border-amber-500/30 bg-amber-500/15 text-amber-800 dark:text-amber-300",
+                  !verdictAction && "border-border/70 bg-muted/60 text-muted-foreground",
+                )}
+              >
+                {verdictAction ?? "Not rated yet"}
+              </span>
+            </div>
+            <p data-testid="stock-detail-sowhat-line" className="mt-1.5 text-sm leading-relaxed text-foreground">
+              {soWhatLine}
             </p>
-            <span
-              data-testid="stock-detail-decision-line"
-              className={cn(
-                "inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-bold tracking-wide",
-                verdictAction === "Buy" && "border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
-                verdictAction === "Sell" && "border-rose-500/30 bg-rose-500/15 text-rose-700 dark:text-rose-300",
-                verdictAction === "Hold" && "border-amber-500/30 bg-amber-500/15 text-amber-800 dark:text-amber-300",
-              )}
-            >
-              {verdictAction}
-            </span>
-          </div>
-          <p data-testid="stock-detail-sowhat-line" className="mt-1.5 text-sm leading-relaxed text-foreground">
-            {soWhatLine}
-          </p>
-        </section>
+          </section>
+        ) : null}
         <StockHistoryPanel
           symbol={symbol}
           loadHistory={loadHistory}
           market={market}
           liveQuote={activeLiveQuote}
           enableLiveIntraday={Boolean(loadQuote)}
+          decision={
+            verdictAction
+              ? {
+                  action: verdictAction,
+                  detail: thesisFirstSentence || soWhatLine || undefined,
+                }
+              : null
+          }
         />
       </div>
     ) : null}

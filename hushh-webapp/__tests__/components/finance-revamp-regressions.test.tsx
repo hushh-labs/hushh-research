@@ -56,7 +56,7 @@ describe("Finance revamp regressions", () => {
     expect(toInvestorDecisionLabel("hold", true).label).toBe("HOLD");
     expect(toInvestorDecisionLabel("reduce", true).label).toBe("SELL");
     expect(toInvestorDecisionLabel("sell", false).label).toBe("SELL");
-    expect(toInvestorDecisionLabel("reduce", null).guidance).toMatch(/^If you own shares.*trimming or selling/);
+    expect(toInvestorDecisionLabel("reduce", null).guidance).toMatch(/^If you own shares.*selling part or all/);
     expect(toInvestorDecisionLabel("sell", null).guidance).toMatch(/^If you own shares.*selling/);
   });
 
@@ -140,7 +140,7 @@ describe("Finance revamp regressions", () => {
     // Clear BUY / HOLD / SELL call (never WATCH)
     expect(screen.getAllByText("HOLD").length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText("WATCH")).toBeNull();
-    expect(screen.getByText("72% conviction")).toBeVisible();
+    expect(screen.getByText("72% confidence")).toBeVisible();
 
     // Committee votes & thesis
     expect(screen.getByText("Fundamentals:")).toBeVisible();

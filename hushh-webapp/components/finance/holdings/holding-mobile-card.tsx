@@ -43,6 +43,11 @@ export interface HoldingMobileCardViewModel {
   sector: string | null;
   isCash: boolean;
   pendingDelete: boolean;
+  priceBasis?: "live" | "statement";
+  statementPrice?: number | null;
+  statementMarketValue?: number | null;
+  statementGainLossValue?: number | null;
+  statementGainLossPct?: number | null;
 }
 
 interface HoldingMobileCardProps {
