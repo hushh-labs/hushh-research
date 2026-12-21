@@ -1924,6 +1924,16 @@ function ConsentEntryDetail({
           </Button>
         </section>
       ) : null}
+      {isPendingDecision && denyConfirm.armed ? (
+        <p
+          role="status"
+          data-testid="consent-decline-armed-hint"
+          className="text-right type-footnote text-[color:var(--app-destructive)]"
+        >
+          Tap Sure? again to confirm{" "}
+          {isConnectionDecision ? "declining this request" : "denying access"}.
+        </p>
+      ) : null}
 
       {canRevokeActive ? (
         // One destructive row: it said "Stop sharing" three times (group,

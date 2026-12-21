@@ -65,8 +65,14 @@ export function cancelPendingPrfAuthentication(): boolean {
 }
 
 async function runExclusiveWebAuthn<T>(
-  run: (signal: AbortSignal) => Promise<T>
+  run: (signal: AbortSignal) => Promise<T>,
+  options?: { signal?: AbortSignal; timeoutMs?: number },
 ): Promise<T> {
+  if (options?.signal?.aborted) {
+    throw Object.assign(new Error("Authentication cancelled"), {
+      name: "AbortError",
+    });
+  }
   if (webAuthnCeremonyPending) {
     throw new WebAuthnCeremonyInProgressError();
   }
@@ -75,19 +81,37 @@ async function runExclusiveWebAuthn<T>(
   webAuthnCeremonyPending = true;
   activeWebAuthnCeremonyController = controller;
   let timedOut = false;
+  let abortedByCaller = false;
+  const onExternalAbort = () => {
+    abortedByCaller = true;
+    controller.abort();
+  };
+  options?.signal?.addEventListener("abort", onExternalAbort, { once: true });
+  const timeoutMs =
+    typeof options?.timeoutMs === "number" && options.timeoutMs > 0
+      ? options.timeoutMs
+      : WEBAUTHN_CEREMONY_TIMEOUT_MS;
   const timeoutId = setTimeout(() => {
     timedOut = true;
     controller.abort();
-  }, WEBAUTHN_CEREMONY_TIMEOUT_MS);
+  }, timeoutMs);
   try {
     return await run(controller.signal);
   } catch (error) {
+    if (abortedByCaller) {
+      throw Object.assign(new Error("Authentication cancelled"), {
+        name: "AbortError",
+      });
+    }
     if (timedOut) {
-      throw new Error("Passkey prompt timed out. Try again.");
+      throw Object.assign(new Error("Passkey prompt timed out. Try again."), {
+        code: "WEBAUTHN_TIMEOUT",
+      });
     }
     throw error;
   } finally {
     clearTimeout(timeoutId);
+    options?.signal?.removeEventListener("abort", onExternalAbort);
     if (activeWebAuthnCeremonyController === controller) {
       activeWebAuthnCeremonyController = null;
     }
@@ -423,6 +447,7 @@ export async function authenticateWithPrf(
   prfSalt: string,
   credentialId?: string,
   rpIdOverride?: string,
+  options?: { signal?: AbortSignal; timeoutMs?: number },
 ): Promise<{
   vaultKeyHex: string;
   credentialId: string;
@@ -435,11 +460,16 @@ export async function authenticateWithPrf(
   console.log("🔓 Authenticating with PRF...");
   console.log("  RP ID:", rpId);
 
+  const publicKeyTimeout =
+    typeof options?.timeoutMs === "number" && options.timeoutMs > 0
+      ? options.timeoutMs
+      : 120000;
+
   const getOptions: PublicKeyCredentialRequestOptions = {
     challenge,
     rpId: rpId,
     userVerification: "required",
-    timeout: 120000, // 2 minutes
+    timeout: publicKeyTimeout,
     allowCredentials: credentialId
       ? [
           {
@@ -458,11 +488,13 @@ export async function authenticateWithPrf(
     },
   };
 
-  const credential = (await runExclusiveWebAuthn((signal) =>
-    navigator.credentials.get({
-      publicKey: getOptions,
-      signal,
-    })
+  const credential = (await runExclusiveWebAuthn(
+    (signal) =>
+      navigator.credentials.get({
+        publicKey: getOptions,
+        signal,
+      }),
+    options,
   )) as PublicKeyCredential;
 
   if (!credential) {

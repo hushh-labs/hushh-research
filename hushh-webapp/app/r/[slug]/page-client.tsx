@@ -92,14 +92,26 @@ export default function ReferralLandingPageClient({ slug }: { slug: string }) {
       </span>
       <CardTitle>Joining One</CardTitle>
       <RowDescription>One moment.</RowDescription>
-      <Button
-        variant="secondary"
-        size="compact"
-        className={presentationStyles.quietAction}
-        onClick={() => router.replace(user ? ROUTES.ONE_HOME : signInHref())}
-      >
-        Continue
-      </Button>
+      <div className="flex flex-wrap items-center justify-center gap-2">
+        {user ? (
+          <Button
+            variant="default"
+            size="compact"
+            onClick={() => router.replace(ROUTES.CONNECT)}
+            data-testid="referral-open-connect"
+          >
+            Open Connect
+          </Button>
+        ) : null}
+        <Button
+          variant="secondary"
+          size="compact"
+          className={presentationStyles.quietAction}
+          onClick={() => router.replace(user ? ROUTES.ONE_HOME : signInHref())}
+        >
+          Continue
+        </Button>
+      </div>
     </div>
   );
 }

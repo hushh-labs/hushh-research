@@ -67,6 +67,7 @@ export type GeneratedVaultUnlockInput = {
   wrapperId?: string | null;
   requestId?: string;
   signal?: AbortSignal;
+  timeoutMs?: number;
   encryptedVaultKey: string;
   salt: string;
   iv: string;
@@ -506,6 +507,7 @@ export class VaultBootstrapService {
       input.passkeyPrfSalt,
       input.passkeyCredentialId ?? undefined,
       input.passkeyRpId ?? undefined,
+      { signal: input.signal, timeoutMs: input.timeoutMs },
     );
     input.signal?.throwIfAborted();
 
