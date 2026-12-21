@@ -52,6 +52,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any, Literal, NotRequired, TypedDict
 
 from hushh_mcp.services.pod_commit_log import ObjectStore, PodCommitLog, object_key_segments
+from hushh_mcp.services.pod_custody_port import clear_pod_log_key_cache
 from hushh_mcp.services.pod_object_version import ABSENT, ObjectVersion
 
 #: Plaintext on purpose: it must stay readable after the key is gone. It holds an
@@ -447,9 +448,15 @@ async def crypto_erase(
     records = bound_record_keys(raw, owner_id=owner_id, attempt_id=attempt_id)
     browser = bound_browser_keys(raw, owner_id=owner_id, attempt_id=attempt_id)
     targets = (*owned_objects(wrapped_key_object), *records, *browser)
+    # The tombstone is down: no reader may get the key from process memory again.
+    # Cleared again after the deletes, so a read racing the first clear cannot keep it.
+    clear_pod_log_key_cache()
     deleted = 0
-    for key in targets:
-        deleted += int(await store.delete(key))
+    try:
+        for key in targets:
+            deleted += int(await store.delete(key))
+    finally:
+        clear_pod_log_key_cache()
     await _close_fences(store)
     return {
         "deleted": deleted,
