@@ -9005,6 +9005,10 @@ def test_the_durations_the_screen_offers_are_accepted() -> None:
     whole = service.create_public_invite(owner_user_id="user_a", duration_hours=1)
     assert whole["invite"]["durationHours"] == 1
 
+    service.revoke_public_invite(owner_user_id="user_a", invite_id=whole["invite"]["id"])
+    three_hours = service.create_public_invite(owner_user_id="user_a", duration_hours=3)
+    assert three_hours["invite"]["durationHours"] == 3
+
 
 def test_sos_reaches_someone_added_through_the_emergency_circle() -> None:
     """The emergency path, for anyone added the way the product now says to.

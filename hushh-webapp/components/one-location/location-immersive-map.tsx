@@ -1286,6 +1286,7 @@ export function LocationImmersiveMap({
       maxAgeMs?: number;
       fresh?: boolean;
       requireMeasurement?: boolean;
+      fastNetworkFallback?: boolean;
     }): Promise<PlainLocationPoint> => {
       // A caller demanding a genuinely fresh fix must not be handed the
       // in-flight one this ref is holding — that is how the check-in anchor
@@ -1321,7 +1322,12 @@ export function LocationImmersiveMap({
   // dropped a caller's `maxAgeMs: 0` — TypeScript accepts the narrower arity, so
   // it compiled clean while the check-in anchor quietly used a cached fix.
   const captureAndRememberCurrentLocation = useCallback(
-    async (options?: { maxAgeMs?: number; fresh?: boolean; requireMeasurement?: boolean }) => {
+    async (options?: {
+      maxAgeMs?: number;
+      fresh?: boolean;
+      requireMeasurement?: boolean;
+      fastNetworkFallback?: boolean;
+    }) => {
       const point = await captureCurrentLocation(options);
       if (auth.userId) {
         const workspace = readLocationWorkspaceMemory(auth.userId);

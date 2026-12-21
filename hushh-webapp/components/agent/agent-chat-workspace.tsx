@@ -10913,6 +10913,13 @@ export function AgentChatWorkspace({
         locationChatContinuation: (() => {
           const current = locationChatContinuation.current;
           if (!locationChatReviewEnabled || !isVaultUnlocked || !current) return undefined;
+          const isExplicitStopAll =
+            /^(?:please\s+)?(?:(?:stop|end|cancel|revoke|turn off)\s+all(?:\s+my)?\s+(?:active\s+)?location\s+shar(?:ing|es)|stop\s+sharing(?:\s+my\s+location)?\s+with\s+everyone)(?:\s+(?:now|right now|immediately))?[.!?]*$/i.test(
+              text.trim(),
+            );
+          if (isExplicitStopAll && current.context?.step === "receipt") {
+            return undefined;
+          }
           const previousAnswer = messagesRef.current.findLast((message) =>
             message.role === "assistant" && message.id !== assistantMessageId &&
             (message.locationChatProposal || message.text.trim()),
@@ -13809,6 +13816,80 @@ export function AgentChatWorkspace({
         setMessages(appendLocationReply);
         return true;
       }
+    }
+    // Deterministic stop-all location sharing fast-path: guarantees explicit
+    // "stop all location sharing" / "stop sharing with everyone" utterances
+    // execute immediately via LocationChatE2eActions (stopping live shares,
+    // public links, check-ins, and SMS alerts together) even right after a
+    // multi-clause compound turn, instead of risking a stale LLM prose recap.
+    const trimmedStopAll = submittedText.trim();
+    if (
+      directLocationComposer &&
+      locationChatReviewEnabled &&
+      isVaultUnlocked &&
+      submittedText === typedText &&
+      !attachments.length &&
+      locationChatScreenActive.current &&
+      !isStreaming &&
+      !isChatLoading &&
+      !pendingSpecialistDirective &&
+      !pendingMcpReviewsRef.current.length &&
+      isVaultSessionEpochCurrent(vaultSessionEpoch) &&
+      workspaceOwnerIdRef.current === applicationOwnerId &&
+      /^(?:please\s+)?(?:(?:stop|end|cancel|revoke|turn off)\s+all(?:\s+my)?\s+(?:active\s+)?location\s+shar(?:ing|es)|stop\s+sharing(?:\s+my\s+location)?\s+with\s+everyone)(?:\s+(?:now|right now|immediately))?[.!?]*$/i.test(
+        trimmedStopAll,
+      )
+    ) {
+      const stopProposalId = crypto.randomUUID();
+      const stopProposal = {
+        id: stopProposalId,
+        action: "stop" as const,
+        stopAll: true as const,
+        autoExecute: true as const,
+        conversation: true as const,
+      };
+      const sameChat = () =>
+        chatSessionRef.current.isCurrent(chatEpoch) &&
+        isVaultSessionEpochCurrent(vaultSessionEpoch) &&
+        workspaceOwnerIdRef.current === applicationOwnerId;
+      locationChatContinuation.current = null;
+      liveLocationOrigin.current = { id: stopProposalId, current: sameChat };
+      const userStopMsg: AgentMessage = {
+        id: crypto.randomUUID(),
+        role: "user",
+        ...stampNow(),
+        text: trimmedStopAll,
+        status: "done",
+      };
+      const assistantStopMsg: AgentMessage = {
+        id: crypto.randomUUID(),
+        role: "assistant",
+        ...stampNow(),
+        text: "Stopping active location sharing…",
+        locationChatProposal: stopProposal,
+        status: "done",
+        renderAsPlainAssistantMessage: true,
+      };
+      const appendStopAll = (current: AgentMessage[]) =>
+        current.some((item) => item.id === userStopMsg.id)
+          ? current
+          : [...current, userStopMsg, assistantStopMsg];
+      const activeSession = applicationOwnerId
+        ? peekActiveAgentTurnSession<AgentMessage>(applicationOwnerId, vaultSessionEpoch)
+        : null;
+      if (
+        activeSession &&
+        applicationOwnerId &&
+        (!conversationIdRef.current || activeSession.conversationId === conversationIdRef.current)
+      ) {
+        applyActiveAgentTurnMessages<AgentMessage>(
+          applicationOwnerId,
+          activeSession.turnToken,
+          appendStopAll,
+        );
+      }
+      setMessages(appendStopAll);
+      return true;
     }
     // An explicit answer to the active Location review keeps its audience snapshot.
     shareSubmission.current = locationShareSubmission ? { id: locationShareSubmission, proposed: false } : null;

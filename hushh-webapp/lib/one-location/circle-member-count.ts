@@ -44,3 +44,24 @@ export function totalCountLabel(count: number): string {
   if (count <= 1) return "Only you";
   return `${count} people`;
 }
+
+/**
+ * Recipient-facing count label for Circle pickers (Share / Check-in).
+ * SMS Circle uses contact count (excluding owner) to match Connect, Settings,
+ * and Circle Detail; Trusted and ordinary circles use the canonical inclusive
+ * member count matching Circle Detail.
+ */
+export function circleSharePickerCountLabel(circle: {
+  memberCount: number | null | undefined;
+  systemKind?: string | null;
+  role?: string | null;
+}): string {
+  const total = circleTotalMemberCount(circle.memberCount);
+  if (circle.systemKind === "sms") {
+    const contacts = Math.max(0, total - 1);
+    return contacts === 0
+      ? "No contacts yet"
+      : `${contacts} ${contacts === 1 ? "contact" : "contacts"}`;
+  }
+  return circleMemberCountLabel(total);
+}
