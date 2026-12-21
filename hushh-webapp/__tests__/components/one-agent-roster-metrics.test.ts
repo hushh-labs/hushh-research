@@ -57,4 +57,80 @@ describe("One agent roster live indicators", () => {
     expect(metrics.consent).toEqual({ value: "2", label: "requests" });
     expect(metrics.email).toBeUndefined();
   });
+
+  it("maps cached Goals domain and live Goals action counts under goals", () => {
+    const cache = CacheService.getInstance();
+    cache.set(CACHE_KEYS.GOALS_ACTION_COUNT("u-goals-count"), 1, 60_000);
+    expect(resolveCachedAgentMetrics("u-goals-count").goals).toEqual({
+      value: "1",
+      label: "action",
+    });
+
+    cache.set(
+      CACHE_KEYS.DOMAIN_DATA("u-goals-domain", "one_todos"),
+      {
+        _private: {
+          goals: {
+            schemaVersion: 1,
+            items: [
+              {
+                id: "goal_1",
+                title: "Plan trip",
+                outcome: "Book flights and hotel",
+                category: null,
+                status: "active",
+                taskIds: ["task_1", "task_2"],
+                revision: 1,
+                createdAt: "2026-12-21T10:00:00.000Z",
+                updatedAt: "2026-12-21T10:00:00.000Z",
+                completedAt: null,
+                deletedAt: null,
+              },
+            ],
+          },
+          tasks: [
+            {
+              id: "task_1",
+              title: "Book flights",
+              type: "manual",
+              date: null,
+              time: null,
+              status: "pending",
+              sourceAgent: null,
+              sourceId: null,
+              link: null,
+              notes: null,
+              createdAt: "2026-12-21T10:00:00.000Z",
+              updatedAt: "2026-12-21T10:00:00.000Z",
+              completedAt: null,
+              deletedAt: null,
+              revision: 1,
+            },
+            {
+              id: "task_2",
+              title: "Book hotel",
+              type: "manual",
+              date: null,
+              time: null,
+              status: "pending",
+              sourceAgent: null,
+              sourceId: null,
+              link: null,
+              notes: null,
+              createdAt: "2026-12-21T10:00:00.000Z",
+              updatedAt: "2026-12-21T10:00:00.000Z",
+              completedAt: null,
+              deletedAt: null,
+              revision: 1,
+            },
+          ],
+        },
+      },
+      60_000,
+    );
+    expect(resolveCachedAgentMetrics("u-goals-domain").goals).toEqual({
+      value: "2",
+      label: "actions",
+    });
+  });
 });
