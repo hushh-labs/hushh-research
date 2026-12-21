@@ -597,7 +597,13 @@ export function parseNativeClientDirectiveToToolEvent(
   if (payload.undo && typeof payload.undo === "object") {
     slots.__undo = payload.undo;
   }
-  const label = action?.label ?? localActionLabel ?? "Run action";
+  const explicitConfirmLabel =
+    typeof payload?.confirmLabel === "string" && payload.confirmLabel.trim()
+      ? payload.confirmLabel.trim()
+      : typeof slots.confirmLabel === "string" && slots.confirmLabel.trim()
+        ? slots.confirmLabel.trim()
+        : null;
+  const label = explicitConfirmLabel ?? action?.label ?? localActionLabel ?? "Run action";
   const needsConfirmation =
     directive.kind === "confirm_action" ||
     directive.kind === "navigate" ||
@@ -657,7 +663,13 @@ export function parseStateActionDirective(
     slots.__undo = payload.undo;
   }
 
-  const label = action?.label ?? localActionLabel ?? "Run action";
+  const explicitConfirmLabel =
+    typeof payload?.confirmLabel === "string" && payload.confirmLabel.trim()
+      ? payload.confirmLabel.trim()
+      : typeof slots.confirmLabel === "string" && slots.confirmLabel.trim()
+        ? slots.confirmLabel.trim()
+        : null;
+  const label = explicitConfirmLabel ?? action?.label ?? localActionLabel ?? "Run action";
 
   const needsConfirmation =
     payload?.needsConfirmation === true ||
