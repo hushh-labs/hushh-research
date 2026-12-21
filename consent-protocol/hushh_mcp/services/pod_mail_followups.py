@@ -568,9 +568,7 @@ async def run_mail(
     def new_reader():
         from hushh_mcp.services.mail_overview import OverviewMailReader
 
-        reader_type = (
-            OverviewMailReader if operation in {"brief", "recent"} else GmailMetadataReader
-        )
+        reader_type = OverviewMailReader if operation == "brief" else GmailMetadataReader
         return reader_type(
             gmail=connection,
             user_id=owner,
@@ -1158,19 +1156,6 @@ async def assess_mail(
     def source_ref(identity):
         return seal_source_id(key=key, owner_user_id=owner, account=mailbox_id, message_id=identity)
 
-    if operation == "recent":
-        page = await reader.list_rows(query="", limit=12)
-        return {
-            "items": [
-                {
-                    "source": source_ref(row["message_id"]),
-                    "subject": row["subject"] or "",
-                    "sender": row["sender"] or "",
-                }
-                for row in page["rows"]
-            ]
-        }
-
     if operation == "brief":
         from hushh_mcp.services import mail_overview_brief as brief
         from hushh_mcp.services.pod_ai_selection import ai_selection_revision
@@ -1222,7 +1207,9 @@ async def assess_mail(
             "updates": verified["updates"],
         }
 
-    if operation == "search":
+    if operation == "recent":
+        page = await reader.read("list_recent", {"limit": 12})
+    elif operation == "search":
         page = await reader.read(
             "search_inbox", {"query": selection.query, "mailbox": "anywhere", "limit": 12}
         )
@@ -1258,7 +1245,7 @@ async def assess_mail(
     ids = reader.offered_message_ids()
     if len(rows) != len(ids):
         raise _refuse(502, "MAIL_SOURCE_UNAVAILABLE")
-    if operation in {"search", "overview-search"}:
+    if operation in {"recent", "search", "overview-search"}:
         if operation == "overview-search":
             await reader.require_current()
         return {
@@ -1267,11 +1254,9 @@ async def assess_mail(
                     "source": source_ref(identity),
                     "subject": row["subject"],
                     "sender": row["sender"],
-                    **(
-                        {"received_at": row.get("received_at")}
-                        if operation == "overview-search"
-                        else {}
-                    ),
+                    "received_at": row.get("received_at"),
+                    # Groups one page's messages by conversation. Never a provider thread ID.
+                    **({"thread_ref": row["thread_ref"]} if row.get("thread_ref") else {}),
                 }
                 for row, identity in zip(rows, ids, strict=True)
             ]

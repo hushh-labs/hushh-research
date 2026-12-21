@@ -17,6 +17,7 @@ import {
   type TodoListState,
   type TodoWriteParams,
 } from "@/lib/services/todo-list-pkm-service";
+import { formatLocalDateTime } from "@/lib/utils/local-date-time";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import connectType from "@hushh/morphy/ui/connect-type-scale.module.css";
 import styles from "./mail-track-dialog.module.css";
@@ -24,6 +25,24 @@ import mailStyles from "./mail-workspace.module.css";
 
 type Rows = z.infer<typeof sourceListSchema>["items"];
 type Row = Rows[number];
+
+/** The messages of one conversation together, in the order the mailbox returned them. */
+function conversations(rows: Rows): Rows[] {
+  const threads = new Map<string, Rows>();
+  for (const row of rows) {
+    const thread = row.thread_ref ?? row.source;
+    threads.set(thread, [...(threads.get(thread) ?? []), row]);
+  }
+  return [...threads.values()];
+}
+
+/** Who sent it and when: what tells two emails with one subject apart. */
+function byline(row: Row) {
+  const date = formatLocalDateTime(row.received_at, {
+    day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit",
+  });
+  return date ? `${row.sender} · ${date}` : row.sender;
+}
 
 /** Typing waits this long for a pause before it asks the mailbox. */
 export const TRACK_SEARCH_DELAY_MS = 250;
@@ -176,6 +195,14 @@ export function MailTrackDialog({
     );
   }
 
+  function pick(row: Row) {
+    flight.current?.abort();
+    setPicked(row);
+    setExpectation("");
+    setError("");
+    analyze(row, "", quotesFor(row.source));
+  }
+
   const step = promise ? "review" : picked ? "expect" : "pick";
 
   return (
@@ -228,24 +255,27 @@ export function MailTrackDialog({
               </p>
             ) : (
               <ul className={styles.rows}>
-                {rows.map((row) => (
-                  <li key={row.source}>
-                    <button
-                      type="button"
-                      className={styles.row}
-                      onClick={() => {
-                        flight.current?.abort();
-                        setPicked(row);
-                        setExpectation("");
-                        setError("");
-                        analyze(row, "", quotesFor(row.source));
-                      }}
-                    >
-                      <span className={styles.subject}>{row.subject || "(No subject)"}</span>
-                      <span className={styles.sender}>{row.sender}</span>
-                    </button>
-                  </li>
-                ))}
+                {conversations(rows).map((messages) => {
+                  const subject = messages[0]?.subject || "(No subject)";
+                  const single = messages.length === 1;
+                  return (
+                    <li key={messages[0]?.source}>
+                      {single ? null : <p className={`${styles.subject} ${styles.thread}`}>{subject}</p>}
+                      {messages.map((row) => (
+                        <button
+                          key={row.source}
+                          type="button"
+                          className={single ? styles.row : `${styles.row} ${styles.message}`}
+                          aria-label={single ? undefined : `${subject}, ${byline(row)}`}
+                          onClick={() => pick(row)}
+                        >
+                          {single ? <span className={styles.subject}>{subject}</span> : null}
+                          <span className={styles.sender}>{byline(row)}</span>
+                        </button>
+                      ))}
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>
