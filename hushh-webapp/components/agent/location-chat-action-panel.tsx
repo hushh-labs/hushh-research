@@ -215,6 +215,7 @@ type PanelProps = {
     finished: boolean,
     outcome?: "settled" | "cancelled" | "completed-all",
     consumedIds?: readonly string[],
+    remainingProposals?: readonly MainLocationProposal[],
   ) => void;
   onContinuationChange?: (proposalId: string, context: MainLocationContinuation | null) => void;
   claimEnable?: (proposalId: string) => boolean;
@@ -589,7 +590,13 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
         });
       }
       if (companionAskProposal && remainingCompanionsAfterAsk.length > 0) {
-        onReviewFinished?.(proposal.id, true, "settled", [companionAskProposal.id]);
+        onReviewFinished?.(
+          proposal.id,
+          true,
+          "settled",
+          [companionAskProposal.id],
+          remainingCompanionsAfterAsk,
+        );
       } else {
         onReviewFinished?.(
           proposal.id,
@@ -600,7 +607,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
     } else {
       onReviewFinished?.(proposal.id, false);
     }
-  }, [allowReview, companionAskProposal, onReviewFinished, ownerId, proposal.id, remainingCompanionsAfterAsk.length, stage, standaloneStatus]);
+  }, [allowReview, companionAskProposal, onReviewFinished, ownerId, proposal.id, remainingCompanionsAfterAsk, stage, standaloneStatus]);
   const [publicDraftHours, setPublicDraftHours] = useState<number>();
   const [staleReview, setStaleReview] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -1960,6 +1967,15 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
     }
     if (stage === "settled") {
       const baseSettled = standaloneStatus || receiptText;
+      const settledPinNote =
+        !standaloneStatus &&
+        !error &&
+        isPublish(intent.action) &&
+        previewAddress &&
+        baseSettled &&
+        !baseSettled.includes("Current pin:")
+          ? `Current pin: ${previewAddress}.`
+          : "";
       const askExtra =
         intent.action === "ask" && !standaloneStatus && delivered.length > 0
           ? (() => {
@@ -1970,7 +1986,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
               return `They’ll get a notification and can share when ready.${expLabel}`;
             })()
           : "";
-      question = [baseSettled, askExtra, companionAskSummary].filter(Boolean).join(" ");
+      question = [baseSettled, settledPinNote, askExtra, companionAskSummary].filter(Boolean).join(" ");
     }
     if (stage === "settled" && isReadList(intent.action)) {
       const requestTargetsList = intent.action === "list_requests" ? choices?.[0]?.targets ?? [] : [];
@@ -2112,6 +2128,36 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
     void withPending((version) => commit(version));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [allowReview, busy, error, intent.action, plans, proposal.autoExecute, stage, staleReview]);
+  useEffect(() => {
+    if (
+      stage !== "review" ||
+      !isPublish(intent.action) ||
+      previewAddress ||
+      !ownerId ||
+      !token ||
+      typeof OneLocationService.getRecentSosPosition !== "function" ||
+      typeof OneLocationService.reverseGeocode !== "function"
+    ) {
+      return;
+    }
+    const cachedPoint = OneLocationService.getRecentSosPosition(ownerId);
+    if (!cachedPoint) return;
+    let active = true;
+    void OneLocationService.reverseGeocode({
+      vaultOwnerToken: token,
+      lat: cachedPoint.latitude,
+      lng: cachedPoint.longitude,
+    })
+      .then((geo) => {
+        if (!active || !alive.current) return;
+        const addr = geo.formattedAddress?.trim() || geo.name?.trim() || null;
+        if (addr) setPreviewAddress(addr);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [intent.action, ownerId, previewAddress, stage, token]);
   useEffect(() => {
     if (question && !busy && ownerId && token) onConversationText?.(proposal.id, question);
   }, [busy, onConversationText, ownerId, proposal.id, question, replySeq, token]);
@@ -2722,7 +2768,11 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
                 });
                 markLocationRequestWithdrawn(req.requestId);
                 setWithdrawableRequests((prev) => prev.filter((item) => item.requestId !== req.requestId));
-                setStandaloneStatus(`Withdrew your location request to ${req.label}.`);
+                if (companionAskSummary) {
+                  setCompanionAskSummary(`Withdrew your location request to ${req.label}.`);
+                } else {
+                  setStandaloneStatus(`Withdrew your location request to ${req.label}.`);
+                }
                 announce();
               } catch (caught) {
                 setError(errorMessage(caught));
