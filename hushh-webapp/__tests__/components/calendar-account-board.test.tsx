@@ -16,8 +16,9 @@ const mocks = vi.hoisted(() => ({
   boardDay: vi.fn(), reviewBoardBooking: vi.fn(), executeProposal: vi.fn(), reviewWorkspaceConflict: vi.fn(), confirmWorkspaceConflict: vi.fn(),
   reviewWorkspaceAttendance: vi.fn(), confirmWorkspaceAttendance: vi.fn(),
   onChat: vi.fn(), onMailConnect: vi.fn(), onDisconnect: vi.fn(),
-  nativeEnabled: false, nativeProjection: vi.fn(), openBrowser: vi.fn(), privateOwner: false,
+  mailSession: vi.fn(), nativeEnabled: false, nativeProjection: vi.fn(), openBrowser: vi.fn(), privateOwner: false,
 }));
+vi.mock("@/lib/mail/private-mail-session", () => ({ usePrivateMailSession: mocks.mailSession, useMailOnScreen: vi.fn() }));
 vi.mock("@capacitor/browser", () => ({ Browser: { open: mocks.openBrowser } }));
 vi.mock("@/components/calendar/native-calendar-workspace", async importOriginal => {
   const original = await importOriginal<typeof import("@/components/calendar/native-calendar-workspace")>();
@@ -149,6 +150,7 @@ describe("three-account Calendar board", () => {
     vi.setSystemTime(new Date(`${date}T08:00:00Z`));
     vi.clearAllMocks();
     mocks.nativeEnabled = false;
+    mocks.mailSession.mockReset();
     mocks.privateOwner = false;
     mocks.readMeetingMail.mockResolvedValue([]);
     mocks.openBrowser.mockResolvedValue(undefined);
@@ -282,6 +284,36 @@ describe("three-account Calendar board", () => {
 
   describe("a private agent with several Calendar accounts", () => {
     beforeEach(() => { mocks.privateOwner = true; });
+
+    it("reuses the active Mail read and isolates each ask by account and owner", async () => {
+      const evidence = [{ sourceId: "msg", quote: "Can we meet?", on: "2030-10-14" }];
+      const card = { id: "thread", person: "Alex", action: { sourceId: "msg" }, evidence, obligations: [
+        { id: "a", title: "Discuss plans", summary: "Wednesday or Thursday", status: "open", kind: "reply", requestType: "meeting_request", evidence },
+        { id: "b", title: "Bring documents", status: "open", kind: "reply", requestType: "document_or_information", evidence },
+        { id: "c", title: "Settled", status: "resolved", kind: "reply", requestType: "meeting_request", evidence },
+      ] };
+      const lane = { mailbox: { accountId: "mail-slot", email: "SECOND@example.com", credentialId: "grant", status: "connected", capabilities: { read: true } },
+        brief: { account: "mail-slot", attention: [card] } };
+      const session = { owner: "owner", private: true, decisionsReady: true, readableLanes: [lane], mailItems: [] };
+      mocks.mailSession.mockReturnValue(session);
+      const view = render(page());
+      fireEvent.click(await screen.findByText("Discuss plans"));
+      const sheet = within(await screen.findByRole("dialog", { name: "Meeting from email" }));
+      expect(sheet.getByText(/Wednesday or Thursday/)).toBeVisible();
+      expect(mocks.reviewBoardBooking).not.toHaveBeenCalled();
+      fireEvent.keyDown(sheet.getByText(/Wednesday or Thursday/), { key: "Escape" });
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Meeting from email" })).toBeNull());
+      fireEvent.click(screen.getByRole("tab", { name: "Insights" }));
+      fireEvent.click(await screen.findByText("My actions"));
+      const actions = within(await screen.findByRole("dialog"));
+      expect(actions.getByText("Bring documents")).toBeVisible();
+      expect(actions.getByText("Discuss plans")).toBeVisible();
+      expect(actions.queryByText("Settled")).toBeNull();
+      mocks.mailSession.mockReturnValue({ ...session, owner: "another-owner" });
+      view.rerender(page());
+      expect(screen.queryByText("Bring documents")).toBeNull();
+      expect(screen.queryByText("Discuss plans")).toBeNull();
+    });
 
     it("reads every account the agent names, not only the first", async () => {
       render(page());
@@ -495,8 +527,8 @@ describe("three-account Calendar board", () => {
     const hero = document.querySelector<HTMLElement>('[data-calendar-hero-banner="invitations"]')!;
     expect(hero.closest('[role="tabpanel"]')).toHaveAttribute("id", "top-shell-calendar-panel-invitations");
     expect(within(hero).getByRole("heading", { level: 2 })).toHaveTextContent(/invitations?$/);
-    expect(within(hero).getByRole("button", { name: "Set times" })).toHaveAttribute("aria-haspopup", "dialog");
-    expect(screen.getAllByRole("button", { name: "Set times" })).toHaveLength(1);
+    expect(within(hero).getByRole("button", { name: "Booking" })).toHaveAttribute("aria-haspopup", "dialog");
+    expect(screen.getAllByRole("button", { name: "Booking" })).toHaveLength(1);
     expect(screen.queryByText(/Time requests/)).toBeNull();
     // Invitations has no picker of its own: the account chip beside the profile is the one selector.
     const invitations = screen.getAllByRole("region", { name: "Invitations" })[0]!;

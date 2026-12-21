@@ -13,13 +13,13 @@
 }
 .art { width: 100%; height: auto; }
 .summary { text-align: start; padding: 12px 6px 12px 0; overflow-wrap: anywhere; }
-.summary h2, .summary p { margin: 0; font: 600 14px/21px var(--font-app-body), sans-serif; color: inherit; letter-spacing: normal; }
+.summary h2, .summary p { margin: 0; font: 600 16px/22px var(--font-app-body), sans-serif; color: inherit; letter-spacing: normal; }
 .summary p { margin-top: 2px; font-size: 12px; line-height: 18px; font-weight: 400; opacity: .84; }
 .trailing { --s-ink: var(--banner-link); color: var(--banner-link); }
 .trailing h2 { margin: 0; }
 .trailing button, .trailing .link {
   display: inline-flex; align-items: center; justify-content: center; min-height: 44px;
-  gap: 4px; border: 0; padding: 0; background: transparent; color: var(--banner-link);
+  gap: 6px; border: 0; border-radius: 9px; padding: 0; background: transparent; color: var(--banner-link);
   font: 500 14px/21px var(--font-app-body), sans-serif; cursor: pointer;
 }
 .trailing button svg { color: currentColor; }
