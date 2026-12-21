@@ -9,6 +9,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 import { beginRouteTransition, useRouteTransition } from "@hushh/morphy/ui/hooks/use-route-transition";
+import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
 
 function RouteTransitionHarness() {
   useRouteTransition();
@@ -213,6 +214,50 @@ describe("route transition History compatibility observer", () => {
       view.unmount();
       if (original) Object.defineProperty(document, "startViewTransition", original);
       else Reflect.deleteProperty(document, "startViewTransition");
+    }
+  });
+
+  it("settles a contextual navigation immediately when returning to the already-committed route", () => {
+    const view = render(<RouteTransitionHarness />);
+    try {
+      beginRouteTransition("/one/connect", () => undefined, "tap", "contextual");
+      beginRouteTransition("/", () => undefined, "tap", "contextual");
+
+      const activeNavs = appInteractionCoordinator
+        .getSnapshot()
+        .filter(
+          (intent) =>
+            intent.kind === "navigation" &&
+            (intent.status === "accepted" || intent.status === "committing"),
+        );
+      expect(activeNavs).toHaveLength(0);
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it("settles an unacknowledged contextual navigation after the bounded timeout", () => {
+    const view = render(<RouteTransitionHarness />);
+    try {
+      beginRouteTransition("/one/connect", () => undefined, "tap", "contextual");
+      expect(
+        appInteractionCoordinator
+          .getSnapshot()
+          .some((intent) => intent.kind === "navigation" && intent.status === "committing"),
+      ).toBe(true);
+
+      vi.advanceTimersByTime(2600);
+
+      const activeNavs = appInteractionCoordinator
+        .getSnapshot()
+        .filter(
+          (intent) =>
+            intent.kind === "navigation" &&
+            (intent.status === "accepted" || intent.status === "committing"),
+        );
+      expect(activeNavs).toHaveLength(0);
+    } finally {
+      view.unmount();
     }
   });
 });

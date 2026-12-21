@@ -10,6 +10,7 @@ import {
   resolveRetainedPrimaryTabSlot,
 } from "@/components/app-ui/retained-primary-tab-deck";
 import { runCompositorTransformSpring } from "@hushh/morphy/physics/closed-form-spring";
+import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
 import { stripTransientOverlaySearchString } from "@/lib/navigation/route-query-without-overlays";
 
 const mountCounts = vi.hoisted(() => ({
@@ -313,6 +314,57 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
     } finally {
       mountCounts.throwFeed = false;
       errorSpy.mockRestore();
+    }
+  });
+
+  it("resumes background tab prewarming once an in-flight navigation settles", async () => {
+    vi.useFakeTimers();
+    let activeIntentId: string | null = null;
+    try {
+      appInteractionCoordinator.requestNavigation({
+        target: "/one/connect",
+        source: "tap",
+        transitionMode: "contextual",
+        start: (intent) => {
+          activeIntentId = intent.id;
+          appInteractionCoordinator.markNavigationCommitting(intent.id);
+          return () => undefined;
+        },
+      });
+
+      const view = render(
+        <RetainedPrimaryTabDeck
+          enabled
+          activeSlot="chat"
+          showFeedNotificationBanner={false}
+          showNotificationPermissionDialog={false}
+        />,
+      );
+
+      // Initial quiet delay fires while navigation is in flight: prewarm defers.
+      act(() => {
+        vi.advanceTimersByTime(600);
+      });
+      expect(screen.queryByTestId("retained-one-surface")).toBeNull();
+
+      // Settling the navigation resumes prewarming automatically.
+      act(() => {
+        if (activeIntentId) {
+          appInteractionCoordinator.settleNavigation(activeIntentId, "test_settled");
+          activeIntentId = null;
+        }
+      });
+      act(() => {
+        vi.advanceTimersByTime(600);
+      });
+      expect(screen.getByTestId("retained-one-surface")).toBeInTheDocument();
+
+      view.unmount();
+    } finally {
+      if (activeIntentId) {
+        appInteractionCoordinator.cancelNavigation(activeIntentId, "test_cleanup");
+      }
+      vi.useRealTimers();
     }
   });
 });

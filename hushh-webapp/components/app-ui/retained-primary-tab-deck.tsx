@@ -4,6 +4,7 @@ import {
   Activity,
   Suspense,
   memo,
+  startTransition,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -385,6 +386,7 @@ export const RetainedPrimaryTabDeck = memo(function RetainedPrimaryTabDeck({
   showNotificationPermissionDialog,
 }: RetainedPrimaryTabDeckProps) {
   useRedeemReferralAttribution();
+  const [prewarmEpoch, setPrewarmEpoch] = useState(0);
   const [warmed, setWarmed] = useState<Record<PrimaryRetainedTabSlot, boolean>>(
     () => ({
       chat: activeSlot === "chat",
@@ -417,6 +419,8 @@ export const RetainedPrimaryTabDeck = memo(function RetainedPrimaryTabDeck({
 
     let cancelled = false;
     let idleHandle: number | null = null;
+    let unsubscribeNav: (() => void) | null = null;
+    let waitingForVisibility = false;
     const win = window as Window & {
       requestIdleCallback?: (
         cb: IdleRequestCallback,
@@ -425,14 +429,59 @@ export const RetainedPrimaryTabDeck = memo(function RetainedPrimaryTabDeck({
       cancelIdleCallback?: (id: number) => void;
     };
 
+    const retryLater = () => {
+      if (cancelled) return;
+      setPrewarmEpoch((epoch) => epoch + 1);
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+        waitingForVisibility = false;
+        retryLater();
+      }
+    };
+
+    const scheduleVisibilityRetry = () => {
+      if (waitingForVisibility) return;
+      waitingForVisibility = true;
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    };
+
+    const scheduleNavRetry = () => {
+      if (unsubscribeNav) return;
+      unsubscribeNav = appInteractionCoordinator.subscribe(() => {
+        const stillInFlight = appInteractionCoordinator
+          .getSnapshot()
+          .some(
+            (intent) =>
+              intent.kind === "navigation" &&
+              (intent.status === "accepted" || intent.status === "committing"),
+          );
+        if (!stillInFlight) {
+          unsubscribeNav?.();
+          unsubscribeNav = null;
+          retryLater();
+        }
+      });
+    };
+
     const warmedCount = Object.values(effectiveWarmed).filter(Boolean).length;
     const delayMs =
       warmedCount <= 1 ? INITIAL_PREWARM_QUIET_MS : INTER_SLOT_PREWARM_MS;
 
     const timer = window.setTimeout(() => {
-      if (cancelled || document.visibilityState === "hidden") return;
+      if (cancelled) return;
+      if (document.visibilityState === "hidden") {
+        scheduleVisibilityRetry();
+        return;
+      }
       const admit = () => {
-        if (cancelled || document.visibilityState === "hidden") return;
+        if (cancelled) return;
+        if (document.visibilityState === "hidden") {
+          scheduleVisibilityRetry();
+          return;
+        }
         const hasInFlightNav = appInteractionCoordinator
           .getSnapshot()
           .some(
@@ -440,10 +489,15 @@ export const RetainedPrimaryTabDeck = memo(function RetainedPrimaryTabDeck({
               intent.kind === "navigation" &&
               (intent.status === "accepted" || intent.status === "committing"),
           );
-        if (hasInFlightNav) return;
-        setWarmed((prev) =>
-          prev[nextSlot] ? prev : { ...prev, [nextSlot]: true },
-        );
+        if (hasInFlightNav) {
+          scheduleNavRetry();
+          return;
+        }
+        startTransition(() => {
+          setWarmed((prev) =>
+            prev[nextSlot] ? prev : { ...prev, [nextSlot]: true },
+          );
+        });
       };
       if (typeof win.requestIdleCallback === "function") {
         idleHandle = win.requestIdleCallback(admit, { timeout: 1200 });
@@ -458,8 +512,12 @@ export const RetainedPrimaryTabDeck = memo(function RetainedPrimaryTabDeck({
       if (idleHandle !== null && typeof win.cancelIdleCallback === "function") {
         win.cancelIdleCallback(idleHandle);
       }
+      unsubscribeNav?.();
+      if (waitingForVisibility) {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
     };
-  }, [effectiveWarmed, enabled]);
+  }, [effectiveWarmed, enabled, prewarmEpoch]);
 
   useEffect(() => {
     if (!enabled || activeSlot === null) return;
