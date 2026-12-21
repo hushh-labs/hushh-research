@@ -121,6 +121,7 @@ for (const width of [375, 393, 1024, 1440]) {
     await expect(card).toContainText("You pay for 5 subscription plans");
     await expect(card).toContainText("₹1,395 a month");
     await expect(card.getByRole("button", { name: "Review plans" })).toBeVisible();
+    await expect(card.getByRole("button", { name: "Review plans" })).toHaveCSS("border-radius", "9999px");
     await expect(page.getByRole("button", { name: /See all/ })).toBeVisible();
     await expect(page.getByPlaceholder("Search receipts")).toBeVisible();
     await expect(page.getByTestId("receipt-date-filter")).toHaveText("All dates");

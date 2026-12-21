@@ -83,7 +83,9 @@ for (const theme of ["light", "dark"]) for (const width of [360, 390, 1280]) {
       if (style === "Firm") await page.screenshot({ path: test.info().outputPath("guidance.png") });
     }
     await expect(page.locator("select")).toHaveCount(0);
-    await guidance.getByRole("button", { name: "Write my follow-up" }).click();
+    const write = guidance.getByRole("button", { name: "Write my follow-up" });
+    await expect(write).toHaveCSS("border-radius", "9999px");
+    await write.click();
     await expect(page.locator("html")).toHaveAttribute("data-selection",
       JSON.stringify({ source: "0", note: choices.Brief[1], tone: "Brief" }));
 

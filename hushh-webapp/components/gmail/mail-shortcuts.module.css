@@ -31,13 +31,13 @@
   min-height: 44px;
   gap: 6px;
   padding: 0 12px;
-  border-radius: 12px;
-  line-height: 18px;
   font: inherit;
+  line-height: 18px;
   font-size: 12px;
   font-weight: 600;
   background: var(--mail-fill);
 }
+.toolbar button { border-radius: var(--app-radius-pill, 9999px); }
 .toolbar button:enabled { cursor: pointer; }
 .toolbar button:enabled:hover { filter: brightness(0.96); }
 .toolbar button:enabled:active { filter: brightness(0.88); }
@@ -66,6 +66,7 @@
   box-shadow: 0 3px 8px rgb(57 116 250 / 23%);
 }
 .field {
+  border-radius: 12px;
   border: 1px solid var(--mail-line);
   padding: 0 10px 0 0;
   gap: 0;

@@ -280,7 +280,7 @@ function ScopedActions({ mailbox, mailboxes, accountEmail, onCompose }: Props) {
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
               />
-              <Button type="submit" disabled={!query.trim()} className="!min-h-11">
+              <Button type="submit" disabled={!query.trim()} className="!min-h-11 !rounded-[var(--app-radius-pill)]">
                 {mailbox ? "Search" : "Search in Gmail"}
               </Button>
             </form>
@@ -288,7 +288,7 @@ function ScopedActions({ mailbox, mailboxes, accountEmail, onCompose }: Props) {
           {attempt ? failed ? (
             <div role="alert">
               <p>Couldn’t load this mail.</p>
-              <Button type="button" className="!min-h-11" onClick={() => void read(attempt.query, attempt.row)}>
+              <Button type="button" className="!min-h-11 !rounded-[var(--app-radius-pill)]" onClick={() => void read(attempt.query, attempt.row)}>
                 Try again
               </Button>
             </div>

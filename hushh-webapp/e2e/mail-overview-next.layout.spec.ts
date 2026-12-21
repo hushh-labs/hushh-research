@@ -399,6 +399,9 @@ for (const width of [390, 1280]) {
     const toolbar = page.getByRole("group", { name: "Mail shortcuts" });
     await expect(toolbar.getByRole("button", { name: "Inbox" })).toContainText("14");
     await expect(toolbar.getByRole("button", { name: "Drafts" })).toContainText("3");
+    for (const name of ["Inbox", "Sent", "Drafts", "Compose"]) {
+      await expect(toolbar.getByRole("button", { name })).toHaveCSS("border-radius", "9999px");
+    }
     const range = page.getByRole("button", { name: /Last 7 days synced/ });
     const brief = (await page.getByTestId("mail-brief").boundingBox())!;
     const tools = (await toolbar.boundingBox())!;
@@ -408,7 +411,7 @@ for (const width of [390, 1280]) {
       expect(chip.x + chip.width).toBeGreaterThan(brief.x + brief.width - 34);
       expect(tools.height).toBeLessThanOrEqual(60);
     }
-    await page.screenshot({ path: testInfo.outputPath(`eml5-overview-${width}.png`) });
+    await page.screenshot({ path: testInfo.outputPath(`mail-shortcuts-${width}.png`) });
     await range.click();
     const history = page.getByRole("dialog", { name: "Mail history" });
     await expect(history.getByText("How far back should One look for updates?")).toBeVisible();
