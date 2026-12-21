@@ -44,6 +44,7 @@ import type { ReminderActions } from "./mail-reminders";
 
 /** What a draft needs: the message it is written on, and what the owner is asking for. */
 export type PrivateDraftRequest = {
+  writing?: import("@/lib/services/mail-followups-service").DraftWriting;
   /** The mailbox the message belongs to. In All Mail the screen moves to it before the draft opens. */
   account?: string;
   sourceId: string;
@@ -221,6 +222,7 @@ export function PrivateMailOverview({
           read.map((lane) => ({ origin: lane.box, brief: lane.brief! })),
           cards ?? [],
           mergeUpdates(read.map((lane) => ({ origin: lane.box, items: lane.brief!.updates }))),
+          read.length !== lanes.length || lanes.some(lane => lane.error),
         )
       : null;
     const failed = lanes.length > 0 && lanes.every((lane) => lane.error);
@@ -536,9 +538,9 @@ export function PrivateMailOverview({
   );
 
   const draftInfo = useMemo(() => {
-    const all = new Map<string, Map<string, { title: string; expectation: string; obligations: DraftObligation[]; known?: KnownPromise }>>();
+    const all = new Map<string, Map<string, { title: string; expectation: string; obligations: DraftObligation[]; known?: KnownPromise; purpose?: "reply" | "follow_up" }>>();
     for (const lane of lanes) {
-    const map = new Map<string, { title: string; expectation: string; obligations: DraftObligation[]; known?: KnownPromise }>();
+    const map = new Map<string, { title: string; expectation: string; obligations: DraftObligation[]; known?: KnownPromise; purpose?: "reply" | "follow_up" }>();
     all.set(`${lane.box.account}/${lane.box.connection}`, map);
     for (const item of lane.brief?.attention ?? []) {
       const open = item.obligations.filter((obligation) => obligation.status === "open");
@@ -547,6 +549,7 @@ export function PrivateMailOverview({
       const asked = lead.map((obligation) => obligation.title).join("; ");
       map.set(item.id, {
         title: item.title,
+        purpose: item.kind === "follow_up" ? "follow_up" : "reply",
         expectation: (
           lead.length > 1
             ? `Reply covering these open requests: ${asked}`
@@ -597,8 +600,16 @@ export function PrivateMailOverview({
       ) : null}
       <MailBriefPanel
         inlineSuggestions
-        banner={{name:user?.displayName, snapshot:viewAll?undefined:session.overviewBanner, extendHistory:viewAll?undefined:session.extendHistory}}
+        banner={{
+          name: user?.displayName,
+          snapshot: session.overviewBanner,
+          extendHistory: session.extendHistory,
+          mailboxCount: viewAll ? lanes.length : 1,
+          checkingMailbox: lanes.some(lane => !lane.brief && lane.updating),
+          mailboxFailed: lanes.some(lane => lane.error),
+        }}
         verifiedMailbox={box}
+        mailboxes={viewAll ? lanes.map(lane => lane.box) : undefined}
         brief={brief}
         attention={cards}
         updates={updates}
@@ -635,13 +646,18 @@ export function PrivateMailOverview({
           const base = info?.expectation ?? "Reply to this message.";
           const instruction = request.instructions?.trim();
           // Keep the owner's instruction whole. All open obligations travel separately.
-          const expectation = instruction
+          const expectation = instruction && !request.tone
             ? `${base.slice(0, 499 - instruction.length)} ${instruction}`
             : base;
           onDraft({
             account: from.account,
             sourceId: request.sourceId,
             title: info?.title ?? "Follow up",
+            ...(request.tone ? { writing: {
+              tone: request.tone,
+              purpose: info?.purpose ?? "reply",
+              ...(instruction ? { note: instruction } : {}),
+            } } : {}),
             expectation,
             obligations: info?.obligations ?? [],
             ...(info?.known ? { known: info.known } : {}),

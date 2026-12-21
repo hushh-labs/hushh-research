@@ -410,6 +410,8 @@ for (const width of [320, 375, 390, 1440]) {
     await expect(card).toContainText(/10:00.{1,3}10:30 AM\s+with\s+Priya Mehta/i);
     await expect(card).not.toContainText(/@|From One|Compare times|free for all|works for you|\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\b/);
     await expect(card.getByText(/UTC|IST|GMT/)).toHaveCount(0);
+    await expect(card.getByText("Today", { exact: true })).toHaveCount(0);
+    await expect(card.getByRole("button", { name: "Accept", exact: true })).toHaveCSS("border-radius", "9px");
     // Horizontal white rounded invitation row (Screenshot 9): amber Overlaps warning, Offer action, Decline left of Accept.
     expect(await card.evaluate(element => [getComputedStyle(element).backgroundColor, getComputedStyle(element).borderTopLeftRadius])).toEqual(["rgb(255, 255, 255)", "18px"]);
     const [acceptBox, declineBox] = [(await card.getByRole("button", { name: "Accept", exact: true }).boundingBox())!, (await card.getByRole("button", { name: "Decline QA Product Sync", exact: true }).boundingBox())!];
@@ -452,7 +454,11 @@ for (const width of [320, 375, 390, 1440]) {
     await expect(sheet).toBeHidden();
     expect(calls.filter(call => call.path.endsWith("/attendance/rsvp/confirm"))).toHaveLength(1);
     await expect(page.getByRole("heading", { name: "Responded" })).toBeVisible();
-    await expect(page.getByRole("article", { name: "QA Product Sync" }).getByText("Accepted", { exact: true })).toBeVisible();
+    const accepted = page.getByRole("article", { name: "QA Product Sync" });
+    await expect(accepted.getByText("Accepted", { exact: true })).toHaveCSS("color", "rgb(8, 115, 77)");
+    const view = accepted.getByRole("button", { name: "View in Schedule" });
+    await expect(view).toHaveCSS("border-radius", "9px");
+    await expect(view).toHaveCSS("background-color", "rgb(8, 115, 77)");
     expect(errors).toEqual([]); expect(unexpectedRequests).toEqual([]);
   });
 }

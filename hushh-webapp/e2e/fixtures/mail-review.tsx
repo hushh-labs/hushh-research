@@ -44,7 +44,11 @@ function Fixture() {
   const [open, setOpen] = useState<"review" | "conversation" | null>("review");
   const close = () => setOpen(null);
   if (open === "review") {
-    return <MailReviewDialog guidance address={address} items={items} onClose={close} onSelect={close} />;
+    return <MailReviewDialog guidance address={address} mailbox={{ account: "lab", connection: "grant", address }}
+      items={items} onClose={close} onSelect={(item, note, tone) => {
+        document.documentElement.dataset.selection = JSON.stringify({ source: item.action.sourceId, note, tone });
+        close();
+      }} />;
   }
   if (!open) return <button onClick={() => setOpen("conversation")}>View sent email</button>;
   return (

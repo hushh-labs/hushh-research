@@ -316,7 +316,7 @@ export function PortfolioAgentReview({
 }) {
   const { state, input, review, refresh } = controller;
   const disclosureId = useId();
-  const activeModel = input?.model ?? initialModel;
+  const activeModel = initialModel ?? input?.model;
   const [personaOpen, setPersonaOpen] = useState(false);
   const [savedPreferences, setSavedPreferences] = useState<KaiPreferences | null>(null);
   const preferences = savedPreferences ?? input?.preferences;

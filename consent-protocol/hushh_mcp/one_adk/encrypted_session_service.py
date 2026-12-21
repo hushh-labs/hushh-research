@@ -120,6 +120,56 @@ def _first_stale_temp_report(key: tuple[str, str, str]) -> bool:
         return True
 
 
+# Event fields that only identify or place an event. An event with nothing beyond
+# these (and no actions) changes nothing that is stored.
+_EVENT_IDENTITY_FIELDS = frozenset(
+    {"id", "timestamp", "invocation_id", "author", "branch", "node_info", "actions"}
+)
+
+
+def _only_invocation_state(event: Event) -> bool:
+    """True when the event's whole state change is ``temp:`` values (never stored)."""
+    delta = event.actions.state_delta if event.actions else None
+    if not delta:
+        return False
+    return all(str(key).startswith(State.TEMP_PREFIX) for key in delta)
+
+
+def _carries_nothing_durable(event: Event) -> bool:
+    """True for an event with no content, no stored state change and no other action.
+
+    Call after ADK has trimmed ``temp:`` keys from the event's state delta.
+    Anything unknown counts as durable, so new ADK fields are always saved.
+    """
+    if event.partial or event.content is not None:
+        return False
+    if _set_fields(event.actions.model_dump(exclude_defaults=True)):
+        return False
+    extra = _set_fields(event.model_dump(exclude_defaults=True)) - _EVENT_IDENTITY_FIELDS
+    if extra == {"custom_metadata"} and _only_run_id_stamp(event.custom_metadata):
+        # A pod turn's run settings stamp ``runId`` on every event of the run
+        # (native_turn_run_config); the saved user message already holds it.
+        # Live Dev 2026-12-21: this stamp alone kept the empty save in place.
+        return True
+    return not extra
+
+
+def _only_run_id_stamp(metadata: dict[str, Any] | None) -> bool:
+    """True when event metadata is only the per-run ``runId`` stamp."""
+    if not metadata:
+        return False
+    return set(metadata) == {CLIENT_RUN_ID_KEY}
+
+
+def _set_fields(dumped: dict[str, Any]) -> set[str]:
+    """Field names holding a value; ``None`` and empty collections hold nothing."""
+    return {
+        name
+        for name, value in dumped.items()
+        if value is not None and not (isinstance(value, (dict, list, set, tuple)) and not value)
+    }
+
+
 def _invocation_state(state: dict[str, Any]) -> dict[str, Any]:
     """The ``temp:`` values of the running invocation.
 
@@ -1035,6 +1085,43 @@ class EncryptedAdkSessionService(BaseSessionService):
         self._resolve_chat_roles(result, [session], app_name, user_id)
         return session
 
+    def _decode_rows(
+        self, rows: list[dict[str, Any]], *, app_name: str, user_id: str
+    ) -> tuple[list[Session], int]:
+        """Open every listed row; a row that will not open is counted, never shown."""
+        sessions: list[Session] = []
+        unreadable = 0
+        for row in rows:
+            try:
+                session = self._decode_timed(
+                    row,
+                    app_name=app_name,
+                    user_id=user_id,
+                    session_id=str(row.get("session_id") or ""),
+                )
+            except ChatKeyMismatchError:
+                # One record that will not open must not lock a person out of
+                # the rest of their history, and is never shown as a placeholder.
+                unreadable += 1
+                continue
+            self._set_revision(session, int(row["revision"]))
+            sessions.append(session)
+        return sessions, unreadable
+
+    async def _decode_rows_off_loop(
+        self, rows: list[dict[str, Any]], *, app_name: str, user_id: str
+    ) -> tuple[list[Session], int]:
+        """Decode a listing in a worker thread so the pod keeps serving meanwhile.
+
+        Listing opens every saved conversation (decrypt, then a full Session parse),
+        which held a Private Pod event loop for 1.1 to 1.5 s per chat list open on live
+        Dev (2026-12-21) and grows with history. Same rows, same results and errors;
+        the context (turn timing) is carried into the thread by ``asyncio.to_thread``.
+        """
+        if not rows:
+            return [], 0
+        return await asyncio.to_thread(self._decode_rows, rows, app_name=app_name, user_id=user_id)
+
     async def scan_sessions_page(
         self, *, app_name: str, user_id: str, after_session_id: str = "", limit: int = 5
     ) -> tuple[list[Session], str | None, bool]:
@@ -1053,18 +1140,10 @@ class EncryptedAdkSessionService(BaseSessionService):
             limit=limit + 1,
         )
         records = [dict(row) for row in result.data or []]
-        sessions = []
-        unreadable = False
-        for row in records[:limit]:
-            try:
-                session = self._decode_timed(
-                    row, app_name=app_name, user_id=user_id, session_id=str(row["session_id"])
-                )
-            except ChatKeyMismatchError:
-                unreadable = True
-                continue
-            self._set_revision(session, int(row["revision"]))
-            sessions.append(session)
+        sessions, skipped = await self._decode_rows_off_loop(
+            records[:limit], app_name=app_name, user_id=user_id
+        )
+        unreadable = skipped > 0
         after = str(records[limit - 1]["session_id"]) if len(records) > limit else None
         self._resolve_chat_roles(result, sessions, app_name, user_id)
         return sessions, after, unreadable
@@ -1081,24 +1160,11 @@ class EncryptedAdkSessionService(BaseSessionService):
             )
         finally:
             self._record_phase("read", read_started_at)
-        sessions = []
-        unreadable = 0
-        for result_row in result.data or []:
-            row = dict(result_row)
-            try:
-                session = self._decode_timed(
-                    row,
-                    app_name=app_name,
-                    user_id=user_id,
-                    session_id=str(row.get("session_id") or ""),
-                )
-            except ChatKeyMismatchError:
-                # One record that will not open must not lock a person out of
-                # the rest of their history, and is never shown as a placeholder.
-                unreadable += 1
-                continue
-            self._set_revision(session, int(row["revision"]))
-            sessions.append(session)
+        sessions, unreadable = await self._decode_rows_off_loop(
+            [dict(result_row) for result_row in result.data or []],
+            app_name=app_name,
+            user_id=user_id,
+        )
         if unreadable and not sessions:
             raise ChatKeyMismatchError("Chat history did not open with this vault.")
         if unreadable:
@@ -1321,6 +1387,8 @@ class EncryptedAdkSessionService(BaseSessionService):
         if event.partial:
             return event
         self._end_turn_reuse(session.app_name, session.user_id, session.id)
+        # Read before ADK trims ``temp:`` keys from the event in place below.
+        invocation_state_only = _only_invocation_state(event)
         # Only creation sets a role. Manual titles and their receipts belong
         # to the encrypted metadata writer, including on event CAS retries.
         if session.app_name == "hussh_one":
@@ -1356,6 +1424,17 @@ class EncryptedAdkSessionService(BaseSessionService):
             finally:
                 self._record_phase("append", append_started_at)
         session.last_update_time = time.time()
+        if (
+            invocation_state_only
+            and getattr(session, "_hushh_unsaved", False) is not True
+            and _carries_nothing_durable(persisted_event)
+        ):
+            # Nothing to store: ADK made this event only for ``temp:`` state (for
+            # example the turn-start connected-apps check), which never reaches
+            # storage. It stays in memory and is sealed by the next real save.
+            # Live Dev 2026-12-21: this save held every first model call 0.3 to 0.5 s.
+            self._record_phase("write_skipped", time.perf_counter())
+            return persisted_event
         from hushh_mcp.one_adk.pod_adk_session_repository import (
             PodAdkMainChatExists,
             PodAdkSessionCapacityReached,

@@ -79,18 +79,20 @@ export function ReceiptsHeader({
           Receipts
         </h2>
         {dockTabsInTopBar ? null : tabs}
-        <button
-          type="button"
-          onClick={onTrailing}
-          className={cn(
-            mailStyles.utilityAction,
-            "inline-flex min-h-11 items-center gap-1.5 rounded-full px-1 text-[14px] font-medium text-[color:var(--app-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]",
-            !dockTabsInTopBar && styles.viewActivity,
-          )}
-        >
-          <Clock aria-hidden="true" className="size-[18px]" />
-          <span className={dockTabsInTopBar ? undefined : styles.activityLabel}>{trailingLabel}</span>
-        </button>
+        {dockTabsInTopBar || view === "history" ? (
+          <button
+            type="button"
+            onClick={onTrailing}
+            className={cn(
+              mailStyles.utilityAction,
+              "inline-flex min-h-11 items-center gap-1.5 rounded-full px-1 text-[14px] font-medium text-[color:var(--app-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]",
+              !dockTabsInTopBar && styles.viewActivity,
+            )}
+          >
+            <Clock aria-hidden="true" className="size-[18px]" />
+            <span>{trailingLabel}</span>
+          </button>
+        ) : null}
       </div>
       {dockTabsInTopBar ? (
         <TopBarRouteExtension width="agent">

@@ -139,7 +139,7 @@ describe("one brief from every mailbox", () => {
     );
     expect(merged.account).toBe("all");
     expect(merged.generatedAt).toBe("2026-12-06T07:00:00.000Z");
-    expect(merged.coverage).toEqual({ messages: 12, windowDays: 30, mayBePartial: true });
+    expect(merged.coverage).toMatchObject({ messages: 12, windowDays: 7, mixedWindows: true, mayBePartial: true, syncComplete: false });
   });
 
   it("is still checking, incomplete or recovering when any mailbox is, so one never makes the others look finished", () => {

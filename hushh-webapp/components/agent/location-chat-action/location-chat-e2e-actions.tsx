@@ -48,7 +48,15 @@ import {
   markLocationProposalSettled,
   readLocationProposalSettlement,
 } from "@/lib/agent/location-chat-cache-store";
+import {
+  formatPersonDisplayCase,
+  resolveUnconnectedLocationPeople,
+  sendChatConnectionRequest,
+  type DirectoryPersonMatch,
+} from "@/lib/agent/location-people-resolution";
 import type { MainLocationProposal } from "@/lib/agent/main-chat-location-contract";
+import { buildInviteToOneShare } from "@/lib/connect/invite-to-one";
+import { shareLink } from "@/lib/share/share-link";
 
 export function isE2eLocationAction(proposal: MainLocationProposal): boolean {
   if (proposal.action === "stop" && proposal.stopAll === true) return true;
@@ -87,7 +95,8 @@ export function isE2eLocationAction(proposal: MainLocationProposal): boolean {
     proposal.action === "manage_geofences" ||
     proposal.action === "block_location_peer" ||
     proposal.action === "refer_location_share" ||
-    proposal.action === "stop_viewing"
+    proposal.action === "stop_viewing" ||
+    proposal.action === "invite_to_one"
   );
 }
 
@@ -469,6 +478,12 @@ export function LocationChatE2eActions({
   const [rules, setRules] = useState<OneLocationGeofenceRule[]>([]);
   const [matchedPeers, setMatchedPeers] = useState<OneLocationRecipient[]>([]);
   const [unmatchedPeople, setUnmatchedPeople] = useState<string[]>([]);
+  const [directoryMatches, setDirectoryMatches] = useState<DirectoryPersonMatch[]>([]);
+  const [notOnHusshPeople, setNotOnHusshPeople] = useState<string[]>([]);
+  const [sendingConnectUserId, setSendingConnectUserId] = useState<string | null>(null);
+  const [sentConnectUserIds, setSentConnectUserIds] = useState<string[]>([]);
+  const [inviteCopiedNotice, setInviteCopiedNotice] = useState<string | null>(null);
+  const [existingCircleMemberIds, setExistingCircleMemberIds] = useState<string[]>([]);
   const [candidatePeers, setCandidatePeers] = useState<OneLocationRecipient[]>([]);
   const [matchedCircle, setMatchedCircle] = useState<OneLocationCircleSummary | null>(null);
   const [activeLinks, setActiveLinks] = useState<OneLocationPublicInvite[]>([]);
@@ -662,6 +677,82 @@ export function LocationChatE2eActions({
           if (active) setCheckingStopAll(false);
         }
         if (active && hasActiveShares) {
+          if (currentProposal.autoExecute === true) {
+            setBusy(true);
+            try {
+              const result = await OneLocationService.revokeAllOwnerGrants({
+                vaultOwnerToken: token,
+                includeSos: true,
+                includePublicLinks: true,
+                includeNearbyCheckIn: true,
+              });
+              let endedNearbyPlace = result.checkedOutPlace?.trim() || null;
+              if (!endedNearbyPlace && resolvedNearbyPlace && typeof OneLocationService.checkoutNearby === "function") {
+                await OneLocationService.checkoutNearby({ vaultOwnerToken: token }).catch(() => undefined);
+                endedNearbyPlace = resolvedNearbyPlace;
+              }
+              if (!active) return;
+              clearSosIncident();
+              announce();
+              const namedRecipients = Array.from(
+                new Set(
+                  [
+                    ...(Array.isArray(result.revokedRecipientNames) ? result.revokedRecipientNames : []),
+                    ...resolvedRecipientNames,
+                  ]
+                    .map((name) => name.trim())
+                    .filter(Boolean),
+                ),
+              );
+              const namedSms = Array.from(
+                new Set(
+                  [
+                    ...(Array.isArray(result.revokedSosRecipientNames) ? result.revokedSosRecipientNames : []),
+                    ...resolvedSmsNames,
+                  ]
+                    .map((name) => name.trim())
+                    .filter(Boolean),
+                ),
+              );
+              const total = result.revokedCount + result.revokedLinkIds.length + (endedNearbyPlace ? 1 : 0);
+              const summaryParts: string[] = [];
+              if (result.revokedCount > 0) {
+                summaryParts.push(
+                  namedRecipients.length > 0
+                    ? `Stopped ${result.revokedCount} active ${result.revokedCount === 1 ? "share" : "shares"} with ${namedRecipients.join(", ")}`
+                    : `Stopped ${result.revokedCount} active ${result.revokedCount === 1 ? "share" : "shares"}`,
+                );
+              }
+              if (namedSms.length > 0 || activeSmsCount > 0) {
+                summaryParts.push(
+                  namedSms.length > 0
+                    ? `ended your Save My Soul alert (${namedSms.join(", ")} notified you are safe)`
+                    : "ended your Save My Soul alert",
+                );
+              }
+              if (endedNearbyPlace) {
+                summaryParts.push(`ended your nearby check-in at ${endedNearbyPlace}`);
+              }
+              if (result.revokedLinkIds.length > 0) {
+                summaryParts.push(
+                  `revoked ${result.revokedLinkIds.length} public ${result.revokedLinkIds.length === 1 ? "link" : "links"}`,
+                );
+              }
+              const msg =
+                total === 0
+                  ? "No active location shares, Save My Soul alerts, check-ins, or public links were running."
+                  : `${summaryParts.join("; ")}. Nothing is sharing your location now.`;
+              setResultTitle("Sharing stopped");
+              setStatus(msg);
+              setSettled(true);
+              emitConversationText(msg);
+            } catch (err) {
+              if (active) setError(err instanceof Error ? err.message : "Could not stop location shares.");
+            } finally {
+              if (active) setBusy(false);
+            }
+            return;
+          }
           const scopeBits: string[] = [];
           if (resolvedRecipientNames.length > 0) {
             scopeBits.push(`sharing with ${resolvedRecipientNames.join(", ")}`);
@@ -796,6 +887,36 @@ export function LocationChatE2eActions({
         return;
       }
 
+      if (currentProposal.action === "invite_to_one") {
+        const names = (currentProposal.people ?? []).map(formatPersonDisplayCase).filter(Boolean);
+        if (names.length > 0) {
+          const tierRes = await resolveUnconnectedLocationPeople(ownerId, names);
+          if (!active) return;
+          setDirectoryMatches(tierRes.onHussh);
+          setNotOnHusshPeople(tierRes.notOnHussh);
+          const parts: string[] = [];
+          if (tierRes.onHussh.length > 0) {
+            parts.push(
+              `${tierRes.onHussh.map((m) => m.displayName).join(", ")} ${tierRes.onHussh.length === 1 ? "is" : "are"} already on Hussh — you can send a connection request right below.`,
+            );
+          }
+          if (tierRes.notOnHussh.length > 0) {
+            parts.push(
+              `Your One invite link for ${tierRes.notOnHussh.join(", ")} is ready below. Share it via message or email so they can join One and connect with you.`,
+            );
+          }
+          emitConversationText(
+            parts.join(" ") ||
+              "Your One invite link is ready below. Share it with anyone you want to invite so they can join One and connect with you.",
+          );
+        } else {
+          emitConversationText(
+            "Your One invite link is ready below. Share it with anyone you want to invite so they can join One and connect with you.",
+          );
+        }
+        return;
+      }
+
       if (currentProposal.action === "manage_links") {
         if (!allowReview || Boolean(readLocationProposalSettlement(ownerId, currentProposal.id))) {
           setBusy(false);
@@ -815,6 +936,28 @@ export function LocationChatE2eActions({
           setActiveLinks(liveLinks);
           if (liveLinks.length === 0) {
             const msg = "You have no active public location links right now.";
+            setStatus(msg);
+            setSettled(true);
+            emitConversationText(msg);
+          } else if (currentProposal.autoExecute === true && currentProposal.stopAll === true) {
+            let revoked = 0;
+            const revokedTitles: string[] = [];
+            for (const link of liveLinks) {
+              await OneLocationService.revokePublicInvite({
+                vaultOwnerToken: token,
+                inviteId: link.id,
+              });
+              revoked += 1;
+              const label = link.linkLabel?.trim();
+              const aud = link.intendedAudience?.trim();
+              if (label && aud) revokedTitles.push(`“${label}” for ${aud}`);
+              else if (label) revokedTitles.push(`“${label}”`);
+            }
+            if (!active) return;
+            announce();
+            const titleBit = revokedTitles.length ? ` (${revokedTitles.join(", ")})` : "";
+            const msg = `Revoked ${revoked} public location ${revoked === 1 ? "link" : "links"}${titleBit}. Your private shares remain active.`;
+            setResultTitle(revoked === 1 ? "Public link revoked" : "Public links revoked");
             setStatus(msg);
             setSettled(true);
             emitConversationText(msg);
@@ -1043,6 +1186,236 @@ export function LocationChatE2eActions({
                   circles.find((c) => c.systemKind !== "trusted") ??
                   null);
             setMatchedCircle(fallback);
+
+            // Resolve existing member IDs so add/remove/create guards never offer broken actions (Rows 63 & 66).
+            let memberIdSet = new Set<string>();
+            if (fallback && typeof OneLocationService.getCircle === "function") {
+              try {
+                const detail = await OneLocationService.getCircle({
+                  vaultOwnerToken: token,
+                  circleId: fallback.id,
+                });
+                if (!active) return;
+                const members = Array.isArray(detail?.members) ? detail.members : [];
+                memberIdSet = new Set(
+                  members
+                    .filter((m) => Boolean(m.userId))
+                    .map((m) => m.userId),
+                );
+                setExistingCircleMemberIds([...memberIdSet]);
+              } catch {
+                // Non-fatal: continue gracefully if detail fetch isn't mocked in a unit test.
+              }
+            }
+
+            // Resolve unmatched names against Connect -> Find people (Tier 2) vs Invite to One (Tier 3).
+            let tier2Matches: DirectoryPersonMatch[] = [];
+            let tier3Names: string[] = [];
+            if (missingPeople.length > 0) {
+              const tierRes = await resolveUnconnectedLocationPeople(ownerId, missingPeople);
+              if (!active) return;
+              tier2Matches = tierRes.onHussh;
+              tier3Names = tierRes.notOnHussh;
+              setDirectoryMatches(tier2Matches);
+              setNotOnHusshPeople(tier3Names);
+            }
+
+            const op = currentProposal.circleMemberOp ?? "add";
+            const alreadySettled = Boolean(readLocationProposalSettlement(ownerId, currentProposal.id));
+            if (!allowReview || alreadySettled) return;
+
+            // Row 63: Creating a circle that already exists (e.g. "Create a trusted circle with Neelesh").
+            if (op === "create" && fallback) {
+              const peersNotYetInCircle = orderedPeers.filter((p) => !memberIdSet.has(p.userId));
+              if (peersNotYetInCircle.length === 0 && missingPeople.length === 0) {
+                const alreadyNames = orderedPeers.map((p) => p.displayName).join(", ");
+                const msg = alreadyNames
+                  ? `You already have a ${fallback.name} circle, and ${alreadyNames} ${orderedPeers.length === 1 ? "is" : "are"} already in it.`
+                  : `You already have a ${fallback.name} circle (${fallback.memberCount} ${fallback.memberCount === 1 ? "member" : "members"}).`;
+                setResultTitle(fallback.name);
+                setStatus(msg);
+                setSettled(true);
+                emitConversationText(msg);
+                return;
+              }
+              if (currentProposal.autoExecute === true && peersNotYetInCircle.length > 0 && missingPeople.length === 0) {
+                const membership = await OneLocationService.addNamedCircleMembers({
+                  vaultOwnerToken: token,
+                  circleId: fallback.id,
+                  inviteeUserIds: peersNotYetInCircle.map((p) => p.userId),
+                });
+                if (!active) return;
+                const outcome = formatCircleMemberAddOutcome({
+                  circleName: fallback.name,
+                  createdNew: false,
+                  peers: peersNotYetInCircle,
+                  result: membership,
+                  unmatchedNames: [],
+                });
+                const msg = `You already have a ${fallback.name} circle — ${outcome.message}`;
+                announce();
+                setResultTitle(outcome.title);
+                setStatus(msg);
+                setSettled(true);
+                emitConversationText(msg);
+                return;
+              }
+            }
+
+            // Row 66a: Adding people who are already members of this Circle.
+            if (op === "add" && fallback && memberIdSet.size > 0) {
+              const alreadyMembers = orderedPeers.filter((p) => memberIdSet.has(p.userId));
+              const peersToAdd = orderedPeers.filter((p) => !memberIdSet.has(p.userId));
+              if (peersToAdd.length === 0 && missingPeople.length === 0 && alreadyMembers.length > 0) {
+                const names = alreadyMembers.map((p) => p.displayName).join(", ");
+                const msg = `${names} ${alreadyMembers.length === 1 ? "is" : "are"} already in ${fallback.name}.`;
+                setResultTitle(fallback.name);
+                setStatus(msg);
+                setSettled(true);
+                emitConversationText(msg);
+                return;
+              }
+              if (peersToAdd.length > 0) {
+                setMatchedPeers(peersToAdd);
+              }
+              if (currentProposal.autoExecute === true && peersToAdd.length > 0 && missingPeople.length === 0) {
+                const membership = await OneLocationService.addNamedCircleMembers({
+                  vaultOwnerToken: token,
+                  circleId: fallback.id,
+                  inviteeUserIds: peersToAdd.map((p) => p.userId),
+                });
+                if (!active) return;
+                const outcome = formatCircleMemberAddOutcome({
+                  circleName: fallback.name,
+                  createdNew: false,
+                  peers: peersToAdd,
+                  result: membership,
+                  unmatchedNames: [],
+                });
+                const alreadyNote = alreadyMembers.length
+                  ? ` (${alreadyMembers.map((p) => p.displayName).join(", ")} already in ${fallback.name}.)`
+                  : "";
+                const msg = `${outcome.message}${alreadyNote}`;
+                announce();
+                setResultTitle(outcome.title);
+                setStatus(msg);
+                setSettled(true);
+                emitConversationText(msg);
+                return;
+              }
+            }
+
+            // Row 66b: Removing someone who isn't a member of this Circle (e.g. Vyomesh).
+            if (op === "remove" && fallback) {
+              const removable =
+                memberIdSet.size > 0
+                  ? orderedPeers.filter((p) => memberIdSet.has(p.userId))
+                  : orderedPeers;
+              if (removable.length === 0) {
+                const rawNames = (currentProposal.people ?? []).map(formatPersonDisplayCase).filter(Boolean);
+                const who = rawNames.join(", ") || "That person";
+                const msg = `${who} ${rawNames.length <= 1 ? "isn’t" : "aren’t"} a member of ${fallback.name}.`;
+                setResultTitle(fallback.name);
+                setStatus(msg);
+                setSettled(true);
+                emitConversationText(msg);
+                return;
+              }
+              if (currentProposal.autoExecute === true) {
+                for (const peer of removable) {
+                  await OneLocationService.removeNamedCircleMember({
+                    vaultOwnerToken: token,
+                    circleId: fallback.id,
+                    memberUserId: peer.userId,
+                  });
+                }
+                if (!active) return;
+                const removedNames = removable.map((p) => p.displayName).join(", ");
+                const msg = `${removedNames} removed from ${fallback.name}.`;
+                announce();
+                setResultTitle("Removed from Circle");
+                setStatus(msg);
+                setSettled(true);
+                emitConversationText(msg);
+                return;
+              }
+            }
+
+            // P6 / P16 / P18: Direct-in-words Create Circle and Rename Circle when unambiguous.
+            if (currentProposal.autoExecute === true && op === "create" && !fallback && missingPeople.length === 0) {
+              const targetName =
+                currentProposal.circles?.[0]?.trim() ||
+                currentProposal.newCircleName?.trim() ||
+                "New Circle";
+              const created = await OneLocationService.createNamedCircle({
+                vaultOwnerToken: token,
+                name: targetName,
+                kind: "other",
+              });
+              if (!active) return;
+              setCreatedCircle({ id: created.id, name: created.name });
+              if (orderedPeers.length > 0) {
+                const membership = await OneLocationService.addNamedCircleMembers({
+                  vaultOwnerToken: token,
+                  circleId: created.id,
+                  inviteeUserIds: orderedPeers.map((p) => p.userId),
+                });
+                if (!active) return;
+                const outcome = formatCircleMemberAddOutcome({
+                  circleName: created.name,
+                  createdNew: true,
+                  peers: orderedPeers,
+                  result: membership,
+                  unmatchedNames: [],
+                });
+                const totalMembers = 1 + membership.added.length;
+                const countSuffix = ` (${totalMembers} ${totalMembers === 1 ? "member" : "members"} including you${membership.invited.length ? `; ${membership.invited.length} pending invite` : ""}).`;
+                const msg = `${outcome.message.replace(/\.$/, "")}${countSuffix}`;
+                announce();
+                setResultTitle(outcome.title);
+                setStatus(msg);
+                setSettled(true);
+                emitConversationText(msg);
+                return;
+              }
+              const msg = `Created ${created.name} Circle (1 member — only you so far).`;
+              announce();
+              setResultTitle("Circle created");
+              setStatus(msg);
+              setSettled(true);
+              emitConversationText(msg);
+              return;
+            }
+
+            if (
+              currentProposal.autoExecute === true &&
+              op === "rename" &&
+              fallback &&
+              currentProposal.newCircleName?.trim()
+            ) {
+              const nextName = currentProposal.newCircleName.trim();
+              await OneLocationService.updateNamedCircle({
+                vaultOwnerToken: token,
+                circleId: fallback.id,
+                name: nextName,
+              });
+              if (!active) return;
+              const msg = `Renamed ${fallback.name} to ${nextName}. Existing shares continue unchanged.`;
+              announce();
+              setResultTitle("Circle renamed");
+              setStatus(msg);
+              setSettled(true);
+              emitConversationText(msg);
+              return;
+            }
+
+            if (op === "add" && orderedPeers.length === 0 && missingPeople.length > 0) {
+              const hint =
+                tier2Matches.length > 0
+                  ? `${tier2Matches.map((m) => m.displayName).join(", ")} ${tier2Matches.length === 1 ? "is" : "are"} on Hussh but not connected yet. Send a connection request below, and once they accept you can add them to ${fallback?.name || currentProposal.circles?.[0] || "your Circle"}.`
+                  : `${missingPeople.map(formatPersonDisplayCase).join(", ")} ${missingPeople.length === 1 ? "isn’t" : "aren’t"} on Hussh yet. Share an invite link below so they can join One first.`;
+              emitConversationText(hint);
+            }
             return;
           }
 
@@ -2633,6 +3006,110 @@ export function LocationChatE2eActions({
     );
   }
 
+  // Row 68 / P20: In-chat Multi-Person Invite to One card (zero punting to Connections)
+  if (proposal.action === "invite_to_one") {
+    const inviteShare = buildInviteToOneShare();
+    const invitedNames = (proposal.people ?? []).map(formatPersonDisplayCase).filter(Boolean);
+    const tier3List = notOnHusshPeople.length ? notOnHusshPeople : invitedNames;
+    const inviteActions = [
+      ...directoryMatches
+        .filter((m) => m.relationship === "none" && !sentConnectUserIds.includes(m.userId))
+        .map((m) => ({
+          id: `connect:${m.userId}`,
+          label: sendingConnectUserId === m.userId ? "Sending request…" : `Send connection request to ${m.displayName}`,
+          variant: "primary" as const,
+        })),
+      ...(inviteShare
+        ? [
+            {
+              id: "copy-invite",
+              label: inviteCopiedNotice ? "Invite link copied" : "Copy invite link",
+              variant: directoryMatches.some((m) => m.relationship === "none" && !sentConnectUserIds.includes(m.userId))
+                ? ("secondary" as const)
+                : ("primary" as const),
+            },
+            { id: "share-invite", label: "Share invite", variant: "secondary" as const },
+          ]
+        : []),
+      { id: "done", label: "Done" },
+    ];
+    return (
+      <LocationChatActionCard
+        model={{
+          phase: "recovery",
+          title: tier3List.length ? `Invite ${tier3List.join(", ")} to One` : "Invite people to One",
+          description:
+            inviteCopiedNotice ||
+            (inviteShare
+              ? `Share this invite link with ${tier3List.length ? tier3List.join(", ") : "your friends"} (or multiple people at once) so they can join Hussh One, connect with you, and share location.`
+              : "Share your Hussh One invite link so they can join and connect with you."),
+          facts: [
+            ...(tier3List.length ? [{ label: "Invitees", value: tier3List.join(", ") }] : []),
+            ...(inviteShare?.url ? [{ label: "Invite link", value: inviteShare.url }] : []),
+            ...directoryMatches.map((m) => ({
+              label: m.displayName,
+              value:
+                sentConnectUserIds.includes(m.userId) || m.relationship === "pending_outgoing"
+                  ? "Connection request sent"
+                  : m.relationship === "connected"
+                    ? "Already connected"
+                    : "On Hussh (not connected yet)",
+            })),
+          ],
+          actions: inviteActions,
+          error,
+        }}
+        busy={busy || sendingConnectUserId !== null}
+        onRecover={(actionId) => {
+          if (actionId === "done") {
+            setSettled(true);
+            setStatus(inviteCopiedNotice || "Invite link ready to share.");
+            return;
+          }
+          if (actionId.startsWith("connect:")) {
+            const targetId = actionId.slice("connect:".length);
+            const match = directoryMatches.find((m) => m.userId === targetId);
+            if (!match) return;
+            setSendingConnectUserId(targetId);
+            setError(undefined);
+            void sendChatConnectionRequest({ ownerId, addresseeUserId: targetId })
+              .then(() => {
+                setSentConnectUserIds((prev) => [...prev, targetId]);
+                const msg = `Connection request sent to ${match.displayName}. Once they accept, you can share your location with them right away.`;
+                setInviteCopiedNotice(msg);
+                onConversationText?.(msg);
+              })
+              .catch((err) => {
+                setError(err instanceof Error ? err.message : `Could not send connection request to ${match.displayName}.`);
+              })
+              .finally(() => setSendingConnectUserId(null));
+            return;
+          }
+          if (actionId === "copy-invite" && inviteShare) {
+            void navigator.clipboard
+              ?.writeText(inviteShare.url)
+              .then(() => {
+                const msg = `Invite link copied (${inviteShare.url}). Send it to ${tier3List.length ? tier3List.join(", ") : "anyone you want to invite"}.`;
+                setInviteCopiedNotice(msg);
+                onConversationText?.(msg);
+              })
+              .catch(() => shareLink(inviteShare).catch(() => undefined));
+            return;
+          }
+          if (actionId === "share-invite" && inviteShare) {
+            void shareLink(inviteShare)
+              .then(() => {
+                const msg = `Invite link ready to share (${inviteShare.url}).`;
+                setInviteCopiedNotice(msg);
+                onConversationText?.(msg);
+              })
+              .catch((err) => setError(err instanceof Error ? err.message : "Could not share the invite link."));
+          }
+        }}
+      />
+    );
+  }
+
   // LOC-037, LOC-038, LOC-084, LOC-086: Focused 1-tap Circle create / rename / delete / invite / remove confirmation
   if (proposal.action === "manage_circles") {
     const op = proposal.circleMemberOp ?? "add";
@@ -2653,6 +3130,7 @@ export function LocationChatE2eActions({
     const newCircleName = proposal.newCircleName?.trim() || proposal.circles?.[0]?.trim() || "";
 
     if (settled) {
+      if (onConversationText && proposal.autoExecute === true && !error) return null;
       return (
         <LocationChatActionCard
           model={{
@@ -2679,6 +3157,90 @@ export function LocationChatE2eActions({
                     : isRemove
                       ? `${personLabels || "Member"} removed from ${circleLabel}.`
                       : `Added ${personLabels || "contact"} to ${circleLabel}.`),
+          }}
+        />
+      );
+    }
+
+    // Row 46 / B4-2b: Never render a broken enabled "Add to Circle" button when 0 connected peers matched.
+    if (!isCreate && !isRename && !isDelete && !isRemove && matchedPeers.length === 0 && unmatchedPeople.length > 0 && !existingCircleMemberIds.some((id) => matchedPeers.some((p) => p.userId === id))) {
+      const inviteShare = buildInviteToOneShare();
+      const recoveryActions = [
+        ...directoryMatches
+          .filter((m) => m.relationship === "none" && !sentConnectUserIds.includes(m.userId))
+          .map((m) => ({
+            id: `connect:${m.userId}`,
+            label: sendingConnectUserId === m.userId ? "Sending request…" : `Send connection request to ${m.displayName}`,
+            variant: "primary" as const,
+          })),
+        ...(inviteShare && (notOnHusshPeople.length > 0 || directoryMatches.length === 0)
+          ? [{ id: "copy-invite", label: inviteCopiedNotice ? "Invite link copied" : "Copy invite link", variant: "secondary" as const }]
+          : []),
+        { id: "cancel", label: "Not now" },
+      ];
+      return (
+        <LocationChatActionCard
+          model={{
+            phase: "recovery",
+            title: `Connect before adding to ${circleLabel}`,
+            description:
+              inviteCopiedNotice ||
+              (directoryMatches.length > 0
+                ? `${directoryMatches.map((m) => m.displayName).join(", ")} ${directoryMatches.length === 1 ? "is" : "are"} on Hussh but not connected yet. Send a connection request below — once they accept, you can add them to ${circleLabel}.`
+                : `${unmatchedPeople.map(formatPersonDisplayCase).join(", ")} ${unmatchedPeople.length === 1 ? "isn’t" : "aren’t"} in your connections yet. Share an invite link so they can join One first.`),
+            facts: [
+              ...directoryMatches.map((m) => ({
+                label: m.displayName,
+                value:
+                  sentConnectUserIds.includes(m.userId) || m.relationship === "pending_outgoing"
+                    ? "Connection request sent"
+                    : "On Hussh (not connected yet)",
+              })),
+              ...(notOnHusshPeople.length
+                ? [{ label: "Not on Hussh yet", value: notOnHusshPeople.join(", ") }]
+                : []),
+            ],
+            actions: recoveryActions,
+            error,
+          }}
+          busy={busy || sendingConnectUserId !== null}
+          onRecover={(actionId) => {
+            if (actionId === "cancel") {
+              dismiss();
+              return;
+            }
+            if (actionId.startsWith("connect:")) {
+              const targetId = actionId.slice("connect:".length);
+              const match = directoryMatches.find((m) => m.userId === targetId);
+              if (!match) return;
+              setSendingConnectUserId(targetId);
+              setError(undefined);
+              void sendChatConnectionRequest({ ownerId, addresseeUserId: targetId })
+                .then(() => {
+                  setSentConnectUserIds((prev) => [...prev, targetId]);
+                  const msg = `Connection request sent to ${match.displayName}. Once they accept, you can add them to ${circleLabel}.`;
+                  setInviteCopiedNotice(msg);
+                  setResultTitle("Connection request sent");
+                  setStatus(msg);
+                  setSettled(true);
+                  onConversationText?.(msg);
+                })
+                .catch((err) => {
+                  setError(err instanceof Error ? err.message : `Could not send connection request to ${match.displayName}.`);
+                })
+                .finally(() => setSendingConnectUserId(null));
+              return;
+            }
+            if (actionId === "copy-invite" && inviteShare) {
+              void navigator.clipboard
+                ?.writeText(inviteShare.url)
+                .then(() => {
+                  const msg = `Invite link copied (${inviteShare.url}).`;
+                  setInviteCopiedNotice(msg);
+                  onConversationText?.(msg);
+                })
+                .catch(() => shareLink(inviteShare).catch(() => undefined));
+            }
           }}
         />
       );

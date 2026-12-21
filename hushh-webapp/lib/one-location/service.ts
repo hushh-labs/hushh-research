@@ -305,7 +305,7 @@ function withinAge(capturedAt: string, maxAgeMs: number): boolean {
   const capturedMs = Date.parse(capturedAt);
   if (!Number.isFinite(capturedMs)) return false;
   const age = Date.now() - capturedMs;
-  return age >= 0 && age <= maxAgeMs;
+  return age >= -5_000 && age <= maxAgeMs;
 }
 
 /** Live bus-backed watches, keyed by the id handed to the caller. */

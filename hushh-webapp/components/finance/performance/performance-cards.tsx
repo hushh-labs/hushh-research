@@ -90,11 +90,13 @@ export function WinnersLosersCard({
   bands,
   positions,
   currency = "USD",
+  pricingBasisLabel,
   onOpenHolding,
 }: {
   bands: readonly GainLossBandDatum[];
   positions?: readonly DashboardPosition[];
   currency?: string;
+  pricingBasisLabel?: string;
   onOpenHolding?: (id: string) => void;
 }) {
   const [expandedTone, setExpandedTone] = useState<BandTone | null>(null);
@@ -103,7 +105,10 @@ export function WinnersLosersCard({
   return (
     <SurfaceCard className={cn("min-w-0", financeStyles.detail)} aria-label="Winners and losers">
       <SurfaceCardContent className={financeStyles.insightCard}>
-        <p className="ui-text-section-label">Winners and losers</p>
+        <p className="ui-text-section-label">
+          Winners and losers
+          {pricingBasisLabel ? <span className={styles.chip} data-testid="winners-losers-basis">{pricingBasisLabel}</span> : null}
+        </p>
         <p className={styles.amount}>{summary.down} down · {summary.flat} flat · {summary.up} up</p>
         <div className={styles.split} role="img" aria-label={`${summary.down} down, ${summary.flat} flat, ${summary.up} up`}>
           {summary.segments.filter((segment) => segment.count > 0).map((segment) => (
@@ -229,10 +234,12 @@ function MoverRow({
 export function BiggestMoversCard({
   positions,
   currency = "USD",
+  pricingBasisLabel,
   onOpenHolding,
 }: {
   positions: readonly DashboardPosition[];
   currency?: string;
+  pricingBasisLabel?: string;
   onOpenHolding: (id: string) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -245,7 +252,10 @@ export function BiggestMoversCard({
       <SurfaceCard className={cn("min-w-0", styles.grow, financeStyles.detail)}>
         <SurfaceCardContent className={cn(financeStyles.insightCard, "h-full")}>
           <button type="button" aria-haspopup="dialog" className={styles.moversHead} onClick={() => setOpen(true)} aria-label="Biggest gain and loss: show the top three of each">
-            <span className="ui-text-section-label">Biggest gain and loss</span>
+            <span className="ui-text-section-label">
+              Biggest gain and loss
+              {pricingBasisLabel ? <span className={styles.chip} data-testid="biggest-movers-basis">{pricingBasisLabel}</span> : null}
+            </span>
             <ChevronRight className="size-4 text-muted-foreground" aria-hidden="true" />
           </button>
           <div className={styles.movers}>
@@ -291,7 +301,7 @@ export function IncomeFeesCard({ metrics, currency = "USD" }: { metrics: Dashboa
 }
 
 /** Concentration beside winners and losers plus the movers card, then income and fees. */
-export function PortfolioDetailCards({ concentration, concentrationLabel, bands, positions, metrics, showStatementMetrics, currency = "USD", onOpenHolding }: {
+export function PortfolioDetailCards({ concentration, concentrationLabel, bands, positions, metrics, showStatementMetrics, currency = "USD", pricingBasisLabel, onOpenHolding }: {
   concentration: readonly ConcentrationDatum[];
   concentrationLabel: string;
   bands: readonly GainLossBandDatum[];
@@ -299,6 +309,7 @@ export function PortfolioDetailCards({ concentration, concentrationLabel, bands,
   metrics: DashboardSummaryMetrics;
   showStatementMetrics: boolean;
   currency?: string;
+  pricingBasisLabel?: string;
   onOpenHolding: (id: string) => void;
 }) {
   return (
@@ -306,8 +317,8 @@ export function PortfolioDetailCards({ concentration, concentrationLabel, bands,
       <div className={styles.grid}>
         <ConcentrationCard data={concentration} label={concentrationLabel} currency={currency} />
         <div className={styles.column}>
-          <WinnersLosersCard bands={bands} positions={positions} currency={currency} onOpenHolding={onOpenHolding} />
-          <BiggestMoversCard positions={positions} currency={currency} onOpenHolding={onOpenHolding} />
+          <WinnersLosersCard bands={bands} positions={positions} currency={currency} pricingBasisLabel={pricingBasisLabel} onOpenHolding={onOpenHolding} />
+          <BiggestMoversCard positions={positions} currency={currency} pricingBasisLabel={pricingBasisLabel} onOpenHolding={onOpenHolding} />
         </div>
       </div>
       {showStatementMetrics ? <IncomeFeesCard metrics={metrics} currency={currency} /> : null}
