@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/use-auth";
 import { useSessionChromeSuppression } from "@/lib/auth/use-session-chrome-suppression";
 import {
-  DEVICE_SETUP_MESSAGE,
+  DEVICE_PREREQUISITE_STEPS,
   devicePrerequisiteCallback,
   useDeviceAuthorizationReadiness,
 } from "@/lib/trusted-device/authorization-readiness";
@@ -83,25 +83,25 @@ export default function TrustedDeviceAuthorizePage() {
     request.state,
   ].every(Boolean);
 
+  const prerequisite =
+    readiness === "checking" || readiness === "unavailable" || readiness === "ready"
+      ? null
+      : readiness;
+
   useEffect(() => {
-    if (
-      !complete ||
-      (readiness !== "login_required" && readiness !== "account_setup_required")
-    )
-      return;
+    if (!complete || !prerequisite) return;
     const callback = devicePrerequisiteCallback(
       request.redirect_uri,
       request.state,
-      readiness,
+      prerequisite === "phone_required" ? "account_setup_required" : prerequisite,
     );
     if (!callback || returnedAttempt.current === callback) return;
     returnedAttempt.current = callback;
     assignWindowLocation(callback);
-  }, [complete, readiness, request.redirect_uri, request.state]);
+  }, [complete, prerequisite, request.redirect_uri, request.state]);
 
   if (readiness !== "ready") {
-    const prerequisite =
-      readiness === "login_required" || readiness === "account_setup_required";
+    const step = prerequisite && DEVICE_PREREQUISITE_STEPS[prerequisite];
     return (
       <main className="mx-auto flex min-h-[70vh] max-w-xl items-center px-6 py-12">
         <section
@@ -109,22 +109,22 @@ export default function TrustedDeviceAuthorizePage() {
           role="status"
         >
           <h1 className="text-2xl font-semibold tracking-tight">
-            {prerequisite
-              ? "Set up One before connecting"
+            {step
+              ? step.title
               : readiness === "checking"
                 ? "Checking your account…"
                 : "Couldn’t verify your account"}
           </h1>
           <p className="mt-3 text-sm leading-6 text-muted-foreground">
-            {prerequisite
-              ? DEVICE_SETUP_MESSAGE
+            {step
+              ? step.message
               : readiness === "checking"
                 ? "Checking sign-in and account setup."
                 : "No device was approved. Return to Puppy One and try again."}
           </p>
-          {prerequisite ? (
-            <a className="mt-6 inline-block underline" href={ROUTES.LOGIN}>
-              Sign in to One
+          {step ? (
+            <a className="mt-6 inline-block underline" href={step.href}>
+              {step.action}
             </a>
           ) : null}
         </section>
