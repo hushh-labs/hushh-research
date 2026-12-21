@@ -168,7 +168,11 @@ class LocationChatPlanService:
                  ELSE 'live'
                END
                AS lane
-            ) kind ON ((:allow_pin AND kind.lane = 'pin') OR (:allow_live AND kind.lane = 'live'))
+            ) kind ON (
+                (:allow_pin AND kind.lane = 'pin')
+                OR (:allow_live AND kind.lane = 'live')
+                OR (:allow_sos AND kind.lane = 'sos')
+            )
             WHERE (
                     (:outgoing AND owner_user_id = :user_id
                         AND (CAST(:person_id AS TEXT) IS NULL OR recipient_user_id = :person_id))
@@ -183,8 +187,9 @@ class LocationChatPlanService:
             """
             + (" FOR UPDATE OF g" if lock else ""),  # nosec B608 - static lock clause
             {
-                "allow_pin": lane in {"pin", "either"},
-                "allow_live": lane in {"live", "either"},
+                "allow_pin": lane in {"pin", "either", "any"},
+                "allow_live": lane in {"live", "either", "any"},
+                "allow_sos": lane == "any",
                 "outgoing": outgoing,
                 "user_id": user_id,
                 "person_id": person_user_id,
@@ -252,7 +257,7 @@ class LocationChatPlanService:
             return None, None, None
         if share_mode == "static_pin":
             return _DEFAULT_PIN_HOURS, "timed", now + timedelta(hours=_DEFAULT_PIN_HOURS)
-        if ends_at is not None:
+        if ends_at is not None and not (duration_hours is not None and starts_at is None):
             if starts_at is not None and circle_id:
                 if ends_at <= starts_at:
                     raise _invalid("End time must be after the trip start time.")
@@ -369,11 +374,31 @@ class LocationChatPlanService:
                 resolved_precision = normalize_grant_precision(precision)
             except ValueError as exc:
                 raise _invalid(str(exc)) from exc
-        parsed_starts_at: datetime | None = (
-            _parse_datetime(starts_at, field_name="startsAt") if starts_at else None
+
+        def _parse_aware_chat_datetime(value: str | None, *, field_name: str) -> datetime | None:
+            if not value:
+                return None
+            raw = str(value).strip()
+            if not raw:
+                return None
+            check_raw = f"{raw[:-1]}+00:00" if raw.endswith("Z") else raw
+            try:
+                probe = datetime.fromisoformat(check_raw)
+            except ValueError as exc:
+                raise _invalid(f"{field_name} must be an ISO-8601 timestamp.") from exc
+            if probe.tzinfo is None:
+                raise _invalid(
+                    f"{field_name} must include a timezone offset (for example Z or +05:30)."
+                )
+            return _parse_datetime(raw, field_name=field_name)
+
+        parsed_starts_at: datetime | None = _parse_aware_chat_datetime(
+            starts_at, field_name="startsAt"
         )
         parsed_ends_at: datetime | None = (
-            _parse_datetime(ends_at, field_name="endsAt") if ends_at else None
+            None
+            if (duration_hours is not None and starts_at is None)
+            else _parse_aware_chat_datetime(ends_at, field_name="endsAt")
         )
         if (parsed_starts_at or parsed_ends_at) and action not in _DURATION_ACTIONS:
             raise _invalid("This location action does not accept start or end times.")
@@ -510,9 +535,7 @@ class LocationChatPlanService:
                     person_user_id=person_user_id,
                     grant_id=grant_id,
                     outgoing=action in _OWNER_GRANT_ACTIONS,
-                    lane="either"
-                    if action == "view" or (action == "stop" and grant_id)
-                    else "live",
+                    lane="any" if action == "stop" else ("either" if action == "view" else "live"),
                 )
                 if not grant:
                     raise _not_found("Active location share was not found.")
@@ -891,7 +914,9 @@ class LocationChatPlanService:
                         person_user_id=person,
                         outgoing=grant_direction_out,
                         grant_id=terms["grantId"] if action in _GRANT_ACTIONS else None,
-                        lane="either" if action in {"view", "stop"} else "live",
+                        lane="any"
+                        if action == "stop"
+                        else ("either" if action == "view" else "live"),
                         lock=action != "view",
                     )
                     if action in {"view", "stop"}:

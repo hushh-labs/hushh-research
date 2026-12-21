@@ -132,16 +132,19 @@ describe("Wave 1-3: fuzzy Location entity matching, Hinglish replies & unified S
     expect(parseShareAudienceModeReply("wapas")).toBe("mode");
   });
 
-  it("explains the Trusted circle boundary clearly instead of hitting a dead end", async () => {
+  it("resolves owner's curated Trusted circle cleanly for Location sharing (Report 12 Row 30)", async () => {
+    directory.listCircles.mockResolvedValueOnce([
+      { id: "c-trusted", name: "Trusted", role: "owner", isSystem: false, systemKind: "trusted", memberCount: 3 } as never,
+    ]);
     const [choice] = await resolveMainLocationChoices({
       ownerId: "me",
       token: "token",
       loadState: vi.fn(),
       proposal: { id: "p-trusted", action: "share_live", circles: ["Trusted"] },
     });
-    expect(choice?.targets).toEqual([]);
-    expect(choice?.unavailableReason).toContain("Drive");
-    expect(choice?.unavailableReason).toContain("Location circles");
+    expect(choice?.targets).toHaveLength(1);
+    expect(choice?.targets[0]?.circleId).toBe("c-trusted");
+    expect(choice?.targets[0]?.isTrustedCircle).toBe(true);
   });
 
   it("persists settled Location proposals across remounts and clears on discard", () => {

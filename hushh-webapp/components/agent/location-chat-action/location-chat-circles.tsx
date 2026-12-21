@@ -83,7 +83,7 @@ export function LocationChatCircles({ token, ownerId, suggestedCircleName, sugge
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [editSource, setEditSource] = useState<OneLocationCircleOverview | null>(null);
   const [name, setName] = useState("");
-  const [kind, setKind] = useState<OneLocationCircleKind>("family");
+  const [kind, setKind] = useState<OneLocationCircleKind>("other");
   const [customType, setCustomType] = useState("");
   const [code, setCode] = useState("");
   const [preview, setPreview] = useState<OneLocationCircleInvitePreview | null>(null);

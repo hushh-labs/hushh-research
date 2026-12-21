@@ -173,6 +173,8 @@ _LOCATION_PUBLIC_INVITE_KEEP = (
     "updatedAt",
     "revokedAt",
     "ownerLabel",
+    "linkLabel",
+    "intendedAudience",
     "locationAvailable",
 )
 
@@ -794,6 +796,15 @@ def project_location_summary_state(raw: dict[str, Any]) -> dict[str, Any]:
                 )
                 or "nearby",
             }
+            raw_active_recipients = raw_active_checkin.get("recipients")
+            if isinstance(raw_active_recipients, list):
+                projected_recipients = [
+                    _safe_display_label(item, fallback="Connection")
+                    for item in raw_active_recipients[:25]
+                    if item
+                ]
+                if projected_recipients:
+                    active_checkin["recipients"] = projected_recipients
     raw_by_place = raw_checkins.get("byPlace") or {}
     if not isinstance(raw_by_place, dict) or len(raw_by_place) > 100:
         raise ValueError("location summary byPlace invalid")
@@ -850,25 +861,32 @@ def project_location_summary_state(raw: dict[str, Any]) -> dict[str, Any]:
     for row in raw_link_rows[:50]:
         if not isinstance(row, dict):
             raise ValueError("location summary public link invalid")
-        links.append(
-            {
-                "inviteId": _bounded_str(row.get("inviteId") or "", limit=64, field="link.inviteId")
-                or "",
-                "status": _bounded_str(row.get("status") or "active", limit=32, field="link.status")
-                or "active",
-                "remainingMinutes": _bounded_int(
-                    row.get("remainingMinutes"),
-                    field="link.remainingMinutes",
-                    allow_none=True,
-                    minimum=0,
-                ),
-                "remainingLabel": _bounded_str(
-                    row.get("remainingLabel") or "active", limit=64, field="link.remainingLabel"
-                )
-                or "active",
-                "expiresAt": _project_feed_timestamp(row.get("expiresAt")),
-            }
+        projected_link: dict[str, Any] = {
+            "inviteId": _bounded_str(row.get("inviteId") or "", limit=64, field="link.inviteId")
+            or "",
+            "status": _bounded_str(row.get("status") or "active", limit=32, field="link.status")
+            or "active",
+            "remainingMinutes": _bounded_int(
+                row.get("remainingMinutes"),
+                field="link.remainingMinutes",
+                allow_none=True,
+                minimum=0,
+            ),
+            "remainingLabel": _bounded_str(
+                row.get("remainingLabel") or "active", limit=64, field="link.remainingLabel"
+            )
+            or "active",
+            "expiresAt": _project_feed_timestamp(row.get("expiresAt")),
+        }
+        link_label_val = _bounded_str(row.get("linkLabel"), limit=80, field="link.linkLabel")
+        if link_label_val:
+            projected_link["linkLabel"] = link_label_val
+        audience_val = _bounded_str(
+            row.get("intendedAudience"), limit=120, field="link.intendedAudience"
         )
+        if audience_val:
+            projected_link["intendedAudience"] = audience_val
+        links.append(projected_link)
 
     raw_setup = raw.get("setupStatus")
     if raw_setup is None:

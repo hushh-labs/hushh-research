@@ -2,7 +2,9 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import Link from "next/link";
 import { AlertCircleIcon, LinkIcon, UserCircleIcon, UsersThreeIcon } from "@/components/icons";
+import { ROUTES } from "@/lib/navigation/routes";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -323,7 +325,7 @@ export function DualModeShareChooser({
           </div>
 
           {((step === "connections" && (directory?.recipients.length ?? 0) > 5) ||
-            (step === "circles" && (directory?.circles.length ?? 0) > 5)) ? (
+            (step === "circles" && shareableCircles.length > 5)) ? (
             <Input
               type="search"
               value={query}
@@ -400,6 +402,7 @@ export function DualModeShareChooser({
                       onSelectTarget({
                         label: circle.name,
                         circleId: circle.id,
+                        ...(circle.systemKind === "trusted" ? { isTrustedCircle: true } : {}),
                         detail: subtitle || "Circle",
                       })
                     }
@@ -502,6 +505,7 @@ export function DualModeChoicePills({
   busy = false,
   canOfferPublicFallback = false,
   canOfferConnectionsFallback = false,
+  emptyCircle,
   onSelectTarget,
   onChoosePublicLink,
   onChooseConnections,
@@ -513,6 +517,7 @@ export function DualModeChoicePills({
   busy?: boolean;
   canOfferPublicFallback?: boolean;
   canOfferConnectionsFallback?: boolean;
+  emptyCircle?: { id: string; name: string };
   onSelectTarget: (target: MainLocationTarget) => void;
   onChoosePublicLink?: () => void;
   onChooseConnections?: () => void;
@@ -565,7 +570,7 @@ export function DualModeChoicePills({
     );
   }
 
-  if (!canOfferPublicFallback && !canOfferConnectionsFallback) return null;
+  if (!canOfferPublicFallback && !canOfferConnectionsFallback && !emptyCircle) return null;
 
   return renderInHost(
     <div
@@ -574,6 +579,19 @@ export function DualModeChoicePills({
       role="group"
       aria-label="Alternative sharing options"
     >
+      {emptyCircle ? (
+        <Button
+          asChild
+          size="sm"
+          variant="default"
+          className="min-h-11 gap-2 rounded-full px-4"
+        >
+          <Link href={`${ROUTES.ONE_LOCATION}?tab=people&action=circle&circleId=${encodeURIComponent(emptyCircle.id)}`}>
+            <UsersThreeIcon className="size-4 shrink-0" aria-hidden="true" />
+            <span>Add members to {emptyCircle.name}</span>
+          </Link>
+        </Button>
+      ) : null}
       {canOfferConnectionsFallback && onChooseConnections ? (
         <Button
           type="button"

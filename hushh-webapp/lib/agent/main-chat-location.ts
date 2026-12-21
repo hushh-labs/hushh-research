@@ -18,6 +18,7 @@ export type MainLocationTarget = {
   grantId?: string;
   requestId?: string;
   circleId?: string;
+  isTrustedCircle?: boolean;
   memberCount?: number;
   publicInviteId?: string;
   nearbyCheckInId?: string;
@@ -31,6 +32,7 @@ export type MainLocationChoice = {
   /** True only when a complete directory search found exactly one matching full label. */
   exactMatch?: boolean;
   unavailableReason?: string;
+  emptyCircle?: { id: string; name: string };
 };
 export type MainLocationPlan = {
   planId: string;
@@ -220,17 +222,6 @@ function audienceChoice(
     ...matching(targets.filter((target) => target.circleId), name),
   ];
   if (!exactMatches.length) {
-    const normalizedQuery = normalize(name).replace(/\s+circle$/i, "");
-    if (normalizedQuery === "trusted") {
-      return {
-        label: name,
-        targets: [],
-        requiresSelection: true,
-        exactMatch: false,
-        unavailableReason:
-          "Your Trusted circle is reserved for Drive and document sharing. Pick one of your Location circles or someone from your Connections instead.",
-      };
-    }
     const fuzzyMatches = [
       ...fuzzyMatching(targets.filter((target) => target.personUserId), name),
       ...fuzzyMatching(targets.filter((target) => target.circleId), name),
@@ -351,7 +342,7 @@ function publicLinkTargets(invites: OneLocationPublicInvite[], ownerId: string):
     }));
 }
 
-function formatRequestStatusLabel(status: string): string {
+export function formatRequestStatusLabel(status: string): string {
   switch (status.trim().toLowerCase()) {
     case "pending":
       return "Pending";
@@ -384,6 +375,7 @@ function requestTargets(requests: OneLocationAccessRequest[], ownerId: string, f
     });
   return sorted.map((row) => {
     const incoming = row.ownerUserId === ownerId;
+    const directionLabel = incoming ? "Incoming" : "Outgoing";
     const baseDetail = row.isExtension ? "Extra time requested" : "Location requested";
     const sentStamp =
       row.requestedAt && Number.isFinite(Date.parse(row.requestedAt))
@@ -394,8 +386,8 @@ function requestTargets(requests: OneLocationAccessRequest[], ownerId: string, f
         ? `Expires ${new Date(row.expiresAt).toLocaleString()}`
         : null;
     const detail = filterPending
-      ? [baseDetail, expiryStamp ?? sentStamp].filter(Boolean).join(" · ")
-      : [formatRequestStatusLabel(row.status), baseDetail, expiryStamp ?? sentStamp]
+      ? [directionLabel, baseDetail, sentStamp, expiryStamp].filter(Boolean).join(" · ")
+      : [formatRequestStatusLabel(row.status), directionLabel, baseDetail, sentStamp, expiryStamp]
           .filter(Boolean)
           .join(" · ");
     return {
@@ -426,6 +418,7 @@ export async function resolveMainLocationChoices(params: {
       .map((circle) => ({
         label: circle.name,
         circleId: circle.id,
+        ...(circle.systemKind === "trusted" ? { isTrustedCircle: true } : {}),
         memberCount: circle.memberCount,
         detail: "Circle",
       }));
@@ -476,6 +469,7 @@ export async function resolveMainLocationChoices(params: {
             targets: [],
             requiresSelection: true,
             exactMatch: false,
+            emptyCircle: { id: emptyHit.id, name: emptyHit.name },
             unavailableReason: `${emptyHit.name} doesn’t have any other members yet. Add members to ${emptyHit.name} in Circles, or pick from your connections below.`,
           };
         }
@@ -518,6 +512,7 @@ export async function resolveMainLocationChoices(params: {
           targets: [],
           requiresSelection: true,
           exactMatch: false,
+          emptyCircle: { id: emptyHit.id, name: emptyHit.name },
           unavailableReason: `${emptyHit.name} doesn’t have any other members yet. Add members to ${emptyHit.name} in Circles, or pick from your connections below.`,
         });
         continue;
@@ -642,7 +637,11 @@ export async function expandMainLocationTarget(token: string, ownerId: string, t
   for (let page = 1; page <= 3; page += 1) {
     const members = await OneLocationService.listCircleMembersPage({ vaultOwnerToken: token, circleId: target.circleId, page, limit: 50 });
     result.push(...members.items.filter((item) => item.userId !== ownerId).map((item) => ({
-      label: item.displayName, personUserId: item.userId, circleId: target.circleId,
+      label: item.displayName,
+      personUserId: item.userId,
+      // Trusted circle members authorize via their direct active connection so backend
+      // preserves `system_kind IS DISTINCT FROM 'trusted'` Circle isolation.
+      ...(target.isTrustedCircle ? {} : { circleId: target.circleId }),
     })));
     if (!members.hasMore) return result;
   }

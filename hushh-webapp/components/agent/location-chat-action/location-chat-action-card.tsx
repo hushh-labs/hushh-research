@@ -44,6 +44,7 @@ type DurationMode = "timed" | "until_stopped";
 
 type LocationChatActionDuration = {
   kind: "duration" | "extension";
+  label?: string;
   minutes?: number;
   options: readonly number[];
   allowUntilStopped?: boolean;
@@ -154,7 +155,7 @@ function DurationOptions({ duration, value, disabled, onChange }: {
   }
   return (
     <div className="space-y-2">
-      <FormLabel as="p" id={labelId}>{duration.kind === "extension" ? "Extra time" : "Duration"}</FormLabel>
+      <FormLabel as="p" id={labelId}>{duration.label ?? (duration.kind === "extension" ? "Extra time" : "Duration")}</FormLabel>
       <RadioGroup
         aria-labelledby={labelId}
         className="flex flex-wrap gap-2"
