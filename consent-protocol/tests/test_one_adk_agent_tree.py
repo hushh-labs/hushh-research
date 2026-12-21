@@ -1441,22 +1441,16 @@ class TestGmailEmailDraftDirective:
     def test_gmail_receipt_pause_does_not_disable_personal_drafts(self):
         assert "Personal emails use `open_gmail_email_draft`" in ONE_IDENTITY_INSTRUCTION
 
-    def test_selected_gmail_request_is_turn_context_for_one(self):
-        instruction = _one_runtime_instruction(
-            SimpleNamespace(
-                state={
-                    STATE_GMAIL_INFORMATION_REQUEST_CONTEXT: "Subject: Verification\nEmail: Please share your education details.",
-                    STATE_PKM_CONTEXT: "Education: Example University",
-                }
+    def test_legacy_gmail_request_cannot_disclose_owner_memory(self):
+        with pytest.raises(ValueError, match="prepare a private draft in Mail"):
+            _one_runtime_instruction(
+                SimpleNamespace(
+                    state={
+                        STATE_GMAIL_INFORMATION_REQUEST_CONTEXT: "Please share education.",
+                        STATE_PKM_CONTEXT: "Education: Example University",
+                    }
+                )
             )
-        )
-
-        assert "SELECTED GMAIL INFORMATION REQUEST" in instruction
-        assert "Please share your education details." in instruction
-        assert "open_gmail_information_request_reply" in instruction
-        assert "do not draft a refusal" in instruction
-        assert "ask the owner plainly for exactly the missing information" in instruction
-        assert "save the details privately and prepare the email" in instruction
 
     def test_memory_in_the_persons_words_means_their_pkm(self):
         # People say "memory" or "what you know about me"; the tools say PKM.
@@ -1686,6 +1680,12 @@ class TestGmailEmailDraftDirective:
 
     @pytest.mark.asyncio
     async def test_keeps_prefilled_draft_values_out_of_directive_state(self):
+        from google.adk.events import Event
+        from google.adk.sessions import Session
+        from google.genai import types
+
+        from hushh_mcp.one_adk.external_read_projection import durable_external_read_projection
+
         state = {STATE_USER_ID: "u1"}
 
         result = await open_gmail_email_draft(
@@ -1698,9 +1698,67 @@ class TestGmailEmailDraftDirective:
 
         assert result["status"] == "draft_opened"
         assert result["prefilled"] is True
+        assert result["draft"] == {
+            "instruction": "Send a hello email",
+            "to": "person@example.com",
+            "cc": "",
+            "bcc": "",
+            "subject": "Hello",
+            "body": "Hello there",
+        }
         assert state[f"{STATE_PENDING_DIRECTIVE}:gmail_email_draft"]["payload"] == {
             "kind": "gmail_email_draft",
             "instruction": "Send a hello email",
+        }
+        # Verify durable session projection wipes all transient draft text and recipients.
+        session = Session(
+            id="s1",
+            app_name="one",
+            user_id="u1",
+            events=[
+                Event(
+                    id="e1",
+                    invocation_id="inv1",
+                    author="one",
+                    content=types.Content(
+                        role="model",
+                        parts=[
+                            types.Part(
+                                function_call=types.FunctionCall(
+                                    id="c1",
+                                    name="open_gmail_email_draft",
+                                    args={"to": "person@example.com", "body": "Hello there"},
+                                )
+                            )
+                        ],
+                    ),
+                ),
+                Event(
+                    id="e2",
+                    invocation_id="inv1",
+                    author="one",
+                    content=types.Content(
+                        role="user",
+                        parts=[
+                            types.Part(
+                                function_response=types.FunctionResponse(
+                                    id="c1",
+                                    name="open_gmail_email_draft",
+                                    response=result,
+                                )
+                            )
+                        ],
+                    ),
+                ),
+            ],
+        )
+        durable = durable_external_read_projection(session)
+        durable_json = durable.model_dump_json()
+        assert "person@example.com" not in durable_json
+        assert "Hello there" not in durable_json
+        assert durable.events[0].content.parts[0].function_call.args == {}
+        assert durable.events[1].content.parts[0].function_response.response == {
+            "content_redacted": True
         }
 
     @pytest.mark.asyncio

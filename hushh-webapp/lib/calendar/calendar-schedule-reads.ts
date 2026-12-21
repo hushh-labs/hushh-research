@@ -164,7 +164,7 @@ export async function readScheduleDay(params: ReadAuth & ScheduleAccountHint & {
   const complete = !params.unsupportedAccountCount && !overLimit && read.every(account => account.status === "complete" && !account.unreadable_calendars.length);
   // One account's free time is the shared free time; several are shared only where every one is free for long enough.
   const openings = complete ? sharedOpenings(read.map(account => account.free_windows), params.durationMinutes) : [];
-  const accounts = read.map(account => ({ ...account, free_windows: complete ? account.free_windows : [] }));
+  const accounts = complete ? read : read.map(account => ({ ...account, free_windows: [] }));
   return {
     date: params.date, time_zone: params.timeZone, duration_minutes: params.durationMinutes, accounts,
     complete, ...(overLimit ? { over_limit: true, reason_code: "account_cap_exceeded" as const } : {}),
@@ -287,7 +287,7 @@ export async function readMeetingWorkspace(params: ReadAuth & {
   let result: MeetingWorkspace;
   if (await sessionUsesPrivateConnectorCustody()) {
     result = await privateScheduleRead<MeetingWorkspace>("calendar/meetings/workspace", {
-      id: current.event.id, date: current.date, time_zone: current.timeZone,
+      id: current.event.id, date: current.date, time_zone: current.timeZone, ...accountField(current.accountId),
       earlier: params.earlier.flatMap(item => item.event.id ? [{ id: item.event.id, date: item.date }] : []).slice(0, 2), known: params.known.slice(0, 20),
     }, params);
   } else {
@@ -316,22 +316,25 @@ export type PrivateMeetingArtifact = {
 };
 export type PrivateMeetingFiles = { event: { id: string }; availability: Partial<Record<"recording" | "notes", string>>; discovery: string | null; complete: boolean; artifacts: PrivateMeetingArtifact[] };
 
-export async function readPrivateMeetingLibrary(params: ReadAuth & { date: string; timeZone: string }): Promise<PrivateMeetingLibrary> {
-  const result = await privateScheduleRead<PrivateMeetingLibrary>("calendar/meetings/library", { date: params.date, time_zone: params.timeZone }, params);
+export async function readPrivateMeetingLibrary(params: ReadAuth & { date: string; timeZone: string; accountId?: string; cursor?: string | null }): Promise<PrivateMeetingLibrary> {
+  const result = await privateScheduleRead<PrivateMeetingLibrary>("calendar/meetings/library", {
+    date: params.date, time_zone: params.timeZone, ...accountField(params.accountId || "default"),
+    ...(params.cursor ? { cursor: params.cursor } : {}),
+  }, params);
   if (!result || result.date !== params.date || !Array.isArray(result.meetings)) throw invalid("Meeting files could not be checked.");
   return result;
 }
 
-export async function readPrivateMeetingFiles(params: ReadAuth & { id: string; date: string; timeZone: string }): Promise<PrivateMeetingFiles> {
-  const result = await privateScheduleRead<PrivateMeetingFiles>("calendar/meetings/files", { id: params.id, date: params.date, time_zone: params.timeZone }, params);
+export async function readPrivateMeetingFiles(params: ReadAuth & { accountId?: string; id: string; date: string; timeZone: string }): Promise<PrivateMeetingFiles> {
+  const result = await privateScheduleRead<PrivateMeetingFiles>("calendar/meetings/files", { id: params.id, date: params.date, time_zone: params.timeZone, ...accountField(params.accountId || "default") }, params);
   if (!result || result.event?.id !== params.id || !Array.isArray(result.artifacts)) throw invalid("Meeting files could not be checked.");
   return result;
 }
 
 /** The Google link for one file, checked against the account again at the moment it is opened. */
-export async function privateMeetingFileLink(params: ReadAuth & { id: string; date: string; timeZone: string; artifactRef: string; download: boolean }): Promise<string> {
+export async function privateMeetingFileLink(params: ReadAuth & { accountId?: string; id: string; date: string; timeZone: string; artifactRef: string; download: boolean }): Promise<string> {
   const result = await privateScheduleRead<{ url?: string }>("calendar/meetings/file-link", {
-    id: params.id, date: params.date, time_zone: params.timeZone, artifact_ref: params.artifactRef, download: params.download,
+    id: params.id, date: params.date, time_zone: params.timeZone, ...accountField(params.accountId || "default"), artifact_ref: params.artifactRef, download: params.download,
   }, params);
   if (typeof result?.url !== "string") throw invalid("Google did not provide a link for this file.");
   return result.url;

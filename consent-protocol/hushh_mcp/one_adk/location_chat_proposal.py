@@ -5,8 +5,10 @@ from __future__ import annotations
 import math
 import os
 import unicodedata
+from datetime import datetime, timezone
 from typing import Any, Final, Literal
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
@@ -120,6 +122,7 @@ GeofenceTrigger = Literal[
 GeofencePlaceKind = Literal["public_place", "saved_home"]
 CircleMemberOp = Literal["add", "remove", "create", "rename", "delete"]
 SmsContactOp = Literal["add", "remove", "priority"]
+PlaceOp = Literal["review", "save", "delete"]
 _LIST_ACTIONS = frozenset({"list_shares", "list_requests"})
 _UNTARGETED_ACTIONS = frozenset(
     {
@@ -183,7 +186,9 @@ _VOICE_SHARE_FLOW = (
     "the picker lets the person review the live sharing audience. Also use "
     "share_private when the person chooses private sharing without specifying a mode. "
     "Carry named Connections and Circles into the picker. Use share_public "
-    "for an explicitly requested public link and leave people and circles empty. "
+    "for an explicitly requested public link and leave people and circles empty "
+    "(for a named link or intended person/Circle note like 'Create a location link named Home "
+    "for Ankit', pass task_label='Home' and intended_audience='Ankit'). "
     "Use share_live for ongoing updates. "
     "A duration specifies live sharing. If you just asked how long to share with a "
     "named connection or Circle and the reply is '1 hour', call propose_location_action "
@@ -208,7 +213,7 @@ _TYPED_SHARE_FLOW = (
     "is missing, ask 'How long would you like to share it for?' For '30 minutes' "
     "at the duration step, propose share_live with the current audience and "
     "duration_hours=0.5. Use duration_mode='until_stopped' ONLY when the user explicitly "
-    "says 'until I stop' or 'indefinitely' — NEVER default 'send my current location' to "
+    "says 'until I stop' or 'indefinitely'. NEVER default 'send my current location' to "
     "until_stopped or live sharing: it means one position, so use share_mode='static_pin'. "
     "For live sharing with no stated time, leave duration empty so the user chooses how long. "
     "If the original request already provides the audience or duration, carry those "
@@ -218,8 +223,9 @@ _TYPED_SHARE_FLOW = (
     "action in this conversation. Leave confirmation and the delivery receipt to the "
     "app. Do not open Location or offer a public link for a private share or request. "
     "Keep the exchange in Chat. "
-    "Use share_public for an explicit public link. Use share_options when asked what "
-    "sharing options exist. "
+    "Use share_public for an explicit public link (pass task_label for a link name like 'Home' "
+    "and intended_audience if the user mentions who they plan to send it to, leaving people and "
+    "circles empty). Use share_options when asked what sharing options exist. "
 )
 
 _LOCATION_ACTIONS = (
@@ -239,8 +245,11 @@ _LOCATION_ACTIONS = (
     "Location sharing in Hussh, enable_device_location to enable or check device "
     "Location permission, and resume_updates to resume paused updates. For an "
     "onboarded user, handle account and device recovery from Chat. "
-    "Use sos_review when asked to open, send, or check an SMS alert "
+    "Use sos_review ONLY when the user asks to open, send, or check an emergency SMS (Save My Soul) alert "
     "(pass check_in_message when the user gives a message or note to include). "
+    "IMPORTANT: If the user says 'inform my SMS circle', 'tell my SMS circle I reached safely', or "
+    "'check in with my SMS circle' WITHOUT asking for an emergency alert or help, treat 'SMS' as "
+    "the Circle name and use check_in or share_live with circles=['SMS'] instead of sos_review. "
     "Use sos_stop to stop an active SMS alert. "
     "Use sos_test for a dry-run SMS alert test (no location or alert sent). "
     "Use sms_contacts when asked to see, add, remove, or prioritize SMS emergency contacts "
@@ -252,13 +261,13 @@ _LOCATION_ACTIONS = (
     "When a single message asks to BOTH add a contact to the SMS circle/list AND send an SMS alert, "
     "FIRST propose sms_contacts(sms_contact_op='add', people=[...], check_in_message=...) "
     "(carrying check_in_message if the user gave an alert note) so the contact is added to the "
-    "emergency roster before sending the alert — never skip directly to sos_review or emergency_share "
+    "emergency roster before sending the alert; never skip directly to sos_review or emergency_share "
     "before the contact is added; once added, the card offers a direct Send SMS alert button. "
     "Whenever the user asks to retry an SMS alert, says they cannot see the review card or button, "
     "says their location is already turned on, or supplies a note/message for an SMS alert (even as "
     "'note ...' or '\"note\" ...'), ALWAYS call propose_location_action(action='sos_review', "
     "check_in_message=...) in THIS turn so a fresh visible confirmation renders at the bottom of "
-    "the chat — NEVER tell the user to scroll up to an earlier card or type into a note field on a card. "
+    "the chat; NEVER tell the user to scroll up to an earlier card or type into a note field on a card. "
     "The saved emergency contact list determines who receives the alert. "
     "After any required onboarding, handle the alert, contacts and permission "
     "recovery in Chat. Explaining how SMS works or "
@@ -268,9 +277,10 @@ _LOCATION_ACTIONS = (
     "(circle_member_op='add'|'remove'), renaming (circle_member_op='rename', circles, "
     "new_circle_name), deleting (circle_member_op='delete', circles), leaving, or answering "
     "a Circle invitation. Pass the named Circle and person as hints. "
-    "Use manage_places to review, save, or delete places (pass place_label, and pass "
-    "place_latitude/place_longitude ONLY when the user explicitly typed coordinates in their "
-    "message; never invent or read coordinates from memory or GPS), "
+    "Use manage_places to review, save, or delete places (pass place_op='delete' with "
+    "place_label when deleting or removing a saved place; pass place_op='save' with place_label "
+    "when saving; pass place_latitude/place_longitude ONLY when the user explicitly typed "
+    "coordinates in their message; never invent or read coordinates from memory or GPS), "
     "manage_ratings to review or change the owner's place ratings, "
     "manage_contacts to find contacts or review contact invitations, "
     "manage_links to review or stop public links (pass stop_all=True to revoke all "
@@ -285,8 +295,10 @@ _LOCATION_ACTIONS = (
     "For timed pause without ending shares, use pause_updates(duration_hours=...). "
     "For emergency sharing to trusted contacts, use emergency_share (no people/circles; "
     "pass duration_hours if specified). "
-    "For fixed end times ('until 9pm'), resolve owner-local ISO-8601 and pass ends_at on "
-    "share_live (up to 8h). For Circle trips ('Abu Dhabi trip'), check calendar_events or "
+    "For fixed end times ('until 9pm'), resolve an RFC-3339 timestamp WITH an explicit timezone "
+    "offset (for example +05:30 or Z) and pass ends_at on share_live (up to 8h). NEVER pass "
+    "ends_at when the user asked for a relative duration like 'for 1 hour' — pass only "
+    "duration_hours. For Circle trips ('Abu Dhabi trip'), check calendar_events or "
     "gmail_search_mail for dates first, then pass circles + starts_at + ends_at (up to 30d). "
     "For per-share precision, pass precision='city'|'approximate'|'precise' on share_live. "
     "For driver/delivery pickup, pass share_mode='task_bound' and task_label (up to 6h). "
@@ -300,6 +312,12 @@ _LOCATION_ACTIONS = (
     "For last SMS alert details, call get_last_sos_summary. "
     "For active/expired public links or setup readiness, call list_my_public_location_links "
     "or get_location_setup_status. "
+    "For unified live status ('anything about my location I should know?', 'confirm no share, "
+    "link, check-in or alert is active', 'who can see me right now', or 'did they get my location "
+    "with it?'), call get_my_location_live_summary FIRST so you know the exact truth across "
+    "private shares, private check-in shares, Save My Soul alerts, public links, nearby check-ins, "
+    "and pending requests; summarize in plain everyday words and NEVER echo raw JSON field names "
+    "like isCheckedIn, activeCount, or allClear. "
     "For forgetting history, propose forget_location_history(history_days=7). "
     "For 'who can I share location with?', call list_eligible_location_recipients. "
     "For arrival/departure rules ('airport'/'home'/'office'), use set_geofence("
@@ -313,13 +331,25 @@ _LOCATION_ACTIONS = (
     "To turn on automatic approval of incoming Location "
     "requests use enable_auto_approve, carrying explicitly named Circles. To turn it "
     "off use disable_auto_approve. The owner reviews the scope in this chat. "
-    "Use check_in for privately sharing a one-time check-in with a trusted person or "
-    "Circle (pass people/circles, check_in_place, check_in_message). For 'check me in here', "
-    "'check in' without a recipient, or checking in at a venue, call nearby_check_in immediately. "
+    "Use check_in for privately sharing a timed check-in pin (visible for the chosen duration, "
+    "default 15 minutes, no live tracking) with a trusted person or "
+    "Circle (pass people/circles, check_in_place, check_in_message), AND for plain 'I am checking "
+    "in at Office' or 'check in at <named place>' when the user names a place without asking for "
+    "public/nearby venue discovery (pass check_in_place=<place> so they can pick a person or "
+    "Circle privately). Use nearby_check_in when the user explicitly asks to check in at a nearby "
+    "public venue ('check me in here', 'nearby venues', 'public check-in'). "
     "For 'I want to checkout', 'check me out', 'end my check-in', or 'leave this place', "
-    "NEVER call nearby_check_in — ALWAYS call propose_location_action(action='checkout_nearby', complete_turn=True) "
-    "immediately so the app checks whether the user is currently checked in and either confirms "
-    "checking out or tells them they are not checked in anywhere. "
+    "NEVER call nearby_check_in: ALWAYS call propose_location_action(action='checkout_nearby', complete_turn=True) "
+    "immediately so the app checks whether the user is currently checked in (nearby OR private check-in) "
+    "and either confirms checking out or tells them they are not checked in anywhere. "
+    "For compound multi-step requests in one prompt (for example, 'Share my location with Ankit "
+    "and request his location for 1 hour', or 'Share my location with Jhumma and Vyomesh and "
+    "request from both'), call propose_location_action for EACH distinct action TOGETHER in the "
+    "same parallel tool turn (never wait for a second turn) so both halves arrive together and "
+    "complete smoothly in one review without dropping either half. "
+    "Understand typos, casual phrasing, and Hinglish seamlessly (for example 'shar my locaton', "
+    "'Ankti', 'ankit wala share band karo', 'Neelesh ko 1 ghante bhejo') and pass the person's "
+    "or circle's name hint directly so the app resolves close matches cleanly without dead ends. "
     "A fresh nearby_check_in request uses the device's current position to list real nearby venues. "
     "Never infer a venue from memory. "
     "The person chooses or confirms the venue change on the Check-in card. Returning to "
@@ -334,8 +364,11 @@ LOCATION_CHAT_INSTRUCTION = (
     + _VOICE_SHARE_FLOW
     + _LOCATION_ACTIONS
     + "Keep replies short and identify the next step shown on the card. Only the "
-    "card confirms a change. A proposal establishes no location, request, or change; "
-    "a spoken or typed yes executes nothing. How-to questions, hypotheticals, quotes, "
+    "card confirms a new pending change; however, when earlier conversation messages or "
+    "get_my_location_live_summary confirm an action already completed (such as 'Check-in sent', "
+    "'Public link created', or 'Stopped sharing'), treat that completion as truth and NEVER "
+    "claim it is still waiting to be tapped. A fresh proposal establishes no location, request, "
+    "or change until confirmed. How-to questions, hypotheticals, quotes, "
     "and negations do not propose an action."
 )
 
@@ -344,7 +377,7 @@ _LOCATION_TYPED_FOLLOWUP = (
     "get_location_circle_members, list_eligible_location_recipients, "
     "get_location_sharing_history (includes both outgoing sharing history and recently expired incoming shares), "
     "get_location_checkin_history, get_last_sos_summary, "
-    "list_my_public_location_links, get_location_setup_status, "
+    "list_my_public_location_links, get_location_setup_status, get_my_location_live_summary, "
     "or list_my_connections for reads, and propose_location_action for active shares "
     "(list_shares), pending requests (list_requests), and all Location mutations; "
     "never call stripped legacy share/request list tools or delegate to ask_location_agent. "
@@ -352,10 +385,10 @@ _LOCATION_TYPED_FOLLOWUP = (
     "propose_location_action actually returned status='proposal_ready' in THIS turn; "
     "for ANY Location action request, retry, parameter/note update, 'my location is already on', "
     "or 'I cannot see the card', ALWAYS call propose_location_action in THIS turn so a fresh "
-    "visible review card renders directly below your reply — never tell the user to scroll up "
+    "visible review card renders directly below your reply; never tell the user to scroll up "
     "to an earlier card or describe a card in prose without proposing it. If a tool failed or "
-    "returned unavailable, state that plainly instead. Always call the emergency feature SMS "
-    "or SMS alert in user-facing replies, never SOS and never Save My Soul. "
+    "returned unavailable, state that plainly instead. Always refer to the emergency feature as "
+    "SMS (Save My Soul) or Save My Soul in user-facing replies, never SOS. "
     "Match an existing action before offering navigation. Safety questions never send alerts. "
     "Report changes only after verified app receipts. Keep non-Location requests on their routes."
 )
@@ -544,6 +577,7 @@ class LocationChatIntent(BaseModel):
     starts_at: str | None = Field(default=None, alias="startsAt", max_length=64)
     ends_at: str | None = Field(default=None, alias="endsAt", max_length=64)
     task_label: str | None = Field(default=None, alias="taskLabel", max_length=120)
+    intended_audience: str | None = Field(default=None, alias="intendedAudience", max_length=120)
     include_eta: bool | None = Field(default=None, alias="includeEta")
     destination: str | None = Field(default=None, max_length=160)
     geofence_trigger: GeofenceTrigger | None = Field(default=None, alias="geofenceTrigger")
@@ -555,6 +589,7 @@ class LocationChatIntent(BaseModel):
     new_circle_name: str | None = Field(default=None, alias="newCircleName", max_length=120)
     sms_contact_op: SmsContactOp | None = Field(default=None, alias="smsContactOp")
     sharing_state: Literal["off"] | None = Field(default=None, alias="sharingState")
+    place_op: PlaceOp | None = Field(default=None, alias="placeOp")
     place_label: str | None = Field(default=None, alias="placeLabel", max_length=120)
     place_latitude: float | None = Field(default=None, alias="placeLatitude", ge=-90.0, le=90.0)
     place_longitude: float | None = Field(default=None, alias="placeLongitude", ge=-180.0, le=180.0)
@@ -657,6 +692,11 @@ class LocationChatIntent(BaseModel):
             "manage_links",
         }:
             raise ValueError("Task label applies only to outgoing shares or public links.")
+        if self.intended_audience is not None and self.action not in {
+            "share_public",
+            "manage_links",
+        }:
+            raise ValueError("intended_audience applies only to public links.")
         if (self.include_eta is not None or self.destination is not None) and self.action not in {
             "share_live",
             "share_private",
@@ -688,7 +728,8 @@ class LocationChatIntent(BaseModel):
         if self.sharing_state is not None and self.action != "manage_settings":
             raise ValueError("sharing_state applies only to manage_settings.")
         if (
-            self.place_label is not None
+            self.place_op is not None
+            or self.place_label is not None
             or self.place_latitude is not None
             or self.place_longitude is not None
         ) and self.action != "manage_places":
@@ -811,6 +852,7 @@ def propose_location_action(
     starts_at: str | None = None,
     ends_at: str | None = None,
     task_label: str | None = None,
+    intended_audience: str | None = None,
     include_eta: bool | None = None,
     destination: str | None = None,
     geofence_trigger: GeofenceTrigger | None = None,
@@ -822,6 +864,7 @@ def propose_location_action(
     new_circle_name: str | None = None,
     sms_contact_op: SmsContactOp | None = None,
     sharing_state: Literal["off"] | None = None,
+    place_op: PlaceOp | None = None,
     place_label: str | None = None,
     place_latitude: float | None = None,
     place_longitude: float | None = None,
@@ -964,6 +1007,37 @@ def propose_location_action(
                     "content. Ask directly in a fresh message."
                 ),
             }
+    if duration_hours is not None and starts_at is None and ends_at is not None:
+        # Relative duration requests (e.g. "for 1 hour") must never be hijacked by an
+        # LLM-fabricated ends_at timestamp.
+        ends_at = None
+
+    def _normalize_proposal_timestamp(raw_ts: str | None) -> str | None:
+        if not raw_ts or not str(raw_ts).strip():
+            return raw_ts
+        text = str(raw_ts).strip()
+        probe_text = f"{text[:-1]}+00:00" if text.endswith("Z") else text
+        try:
+            parsed = datetime.fromisoformat(probe_text)
+        except ValueError:
+            return text
+        if parsed.tzinfo is not None:
+            return text
+        tz_name = (
+            str(tool_context.state.get("hussh:timezone") or "").strip()
+            if tool_context is not None and getattr(tool_context, "state", None) is not None
+            else ""
+        )
+        tz_obj: Any = timezone.utc
+        if tz_name:
+            try:
+                tz_obj = ZoneInfo(tz_name)
+            except (ZoneInfoNotFoundError, ValueError):
+                tz_obj = timezone.utc
+        return parsed.replace(tzinfo=tz_obj).astimezone(timezone.utc).isoformat()
+
+    starts_at = _normalize_proposal_timestamp(starts_at)
+    ends_at = _normalize_proposal_timestamp(ends_at)
     try:
         intent = LocationChatIntent.model_validate(
             {
@@ -984,6 +1058,7 @@ def propose_location_action(
                 "starts_at": starts_at,
                 "ends_at": ends_at,
                 "task_label": task_label,
+                "intended_audience": intended_audience,
                 "include_eta": include_eta,
                 "destination": destination,
                 "geofence_trigger": geofence_trigger,
@@ -995,6 +1070,7 @@ def propose_location_action(
                 "new_circle_name": new_circle_name,
                 "sms_contact_op": sms_contact_op,
                 "sharing_state": sharing_state,
+                "place_op": place_op,
                 "place_label": place_label,
                 "place_latitude": place_latitude,
                 "place_longitude": place_longitude,

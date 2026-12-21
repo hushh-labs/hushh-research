@@ -187,6 +187,12 @@ _TITLE = "hussh:thread_title"
 _RENAME = "hussh:rename_receipt"
 
 
+class ConversationList(ListSessionsResponse):
+    """The newest conversations, with how many the owner has in all."""
+
+    total_count: int
+
+
 class ConversationTitleConflict(RuntimeError):
     """The current title or secondary chat identity could not be verified."""
 
@@ -1098,7 +1104,11 @@ class EncryptedAdkSessionService(BaseSessionService):
         if unreadable:
             logger.warning("one_adk_session.unreadable_records count=%s", unreadable)
         self._resolve_chat_roles(result, sessions, app_name, user_id, include_main=True)
-        return ListSessionsResponse(sessions=sessions)
+        total = getattr(result, "total", None)
+        return ConversationList(
+            sessions=sessions,
+            total_count=len(sessions) if total is None else total - unreadable,
+        )
 
     async def delete_session(self, *, app_name: str, user_id: str, session_id: str) -> None:
         await self.delete_owned_session(app_name=app_name, user_id=user_id, session_id=session_id)
@@ -1346,15 +1356,34 @@ class EncryptedAdkSessionService(BaseSessionService):
             finally:
                 self._record_phase("append", append_started_at)
         session.last_update_time = time.time()
-        for _attempt in range(3):
+        from hushh_mcp.one_adk.pod_adk_session_repository import (
+            PodAdkMainChatExists,
+            PodAdkSessionCapacityReached,
+            PodAdkSessionPayloadTooLarge,
+            PodAdkSessionUnavailable,
+        )
+
+        for _attempt in range(5):
             # A conversation this turn read as absent is created by its first
             # owner message (``create_session``); the create is the CAS here.
             creating = getattr(session, "_hushh_unsaved", False) is True
-            if creating:
-                result = await self._create_record(session)
-            else:
-                result = await self._replace_record(session, event)
-            if result.data:
+            result: SessionRecordResult | None = None
+            try:
+                if creating:
+                    result = await self._create_record(session)
+                else:
+                    result = await self._replace_record(session, event)
+            except (
+                PodAdkMainChatExists,
+                PodAdkSessionCapacityReached,
+                PodAdkSessionPayloadTooLarge,
+            ):
+                raise
+            except PodAdkSessionUnavailable as exc:
+                if "changed concurrently" not in str(exc).lower() or _attempt == 4:
+                    raise
+                result = None
+            if result is not None and result.data:
                 object.__setattr__(session, "_hushh_unsaved", False)
                 self._set_revision(session, int(result.data[0]["revision"]))
                 return persisted_event

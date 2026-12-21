@@ -136,6 +136,7 @@ APP_SURFACE_EXACT: frozenset[str] = frozenset(
         "/api/one/pod/agent-chat/browser-activity",
         "/api/one/pod/agent-chat/portfolio-context",
         "/api/one/pod/agent-chat/plaid-context",
+        "/api/one/pod/agent-chat/receipt-context",
         "/api/one/pod/agent-chat/migration/import",
         # The owner's ratings, and voice command proposals validated and
         # checkpointed in the agent (pod_command_proposals.py). Same owner app
@@ -171,6 +172,8 @@ APP_SURFACE_EXACT: frozenset[str] = frozenset(
         "/api/one/pod/calendar/meetings/file-link",
         "/api/one/pod/calendar/meetings/workspace",
         "/api/one/pod/calendar/sync",
+        "/api/one/pod/gmail/draft",
+        "/api/one/pod/gmail/reveal-ephemeral",
         "/api/one/pod/gmail/todos",
         "/api/one/pod/gmail/followups/account",
         "/api/one/pod/gmail/followups/recent",
@@ -254,6 +257,7 @@ APP_SURFACE_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
         r"/api/one/pod/puppy/conversations/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}",
         rf"/api/one/pod/agent-chat/(?:history|conversations)/{_CONVERSATION}",
         rf"/api/one/pod/agent-chat/conversations/{_CONVERSATION}/clear",
+        rf"/api/one/pod/agent-chat/conversations/{_CONVERSATION}/messages/[A-Za-z0-9_.:-]{{1,256}}",
         rf"/api/one/pod/agent-chat/history/{_CONVERSATION}/information-requests",
         rf"/api/one/pod/agent-chat/information-requests/{_UUID}/conversation",
         r"/api/one/pod/agent-chat/connectors/[A-Za-z0-9_-]{1,128}/mcp/review",

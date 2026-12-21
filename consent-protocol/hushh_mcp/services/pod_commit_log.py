@@ -883,6 +883,9 @@ _REMOTE_STORE_TYPE_NAMES = frozenset(
     }
 )
 _REMOTE_OPEN_LEASE_SECONDS = 2.0
+# How long a head read by a fold may anchor the append computed from that fold.
+# Kept short so an erasure fence still meets at most one late sealed upload.
+_SEEN_HEAD_SECONDS = 0.5
 _RECORD_BLOB_CACHE_MAX_ENTRIES = 512
 _RECORD_BLOB_CACHE_MAX_BYTES = 16 * 1024 * 1024
 _RECORD_KEY_SEQ_RE = re.compile(r"^records/([0-9]{12})-[0-9a-f]{4,64}\.bin$")
@@ -1073,6 +1076,8 @@ class PodCommitLog:
             bool(cache_immutable_records) if cache_immutable_records is not None else remote
         )
         self._open_verified_at: Optional[float] = None
+        # The head a fold just read: (observed at, head, object version).
+        self._seen_head: Optional[tuple[float, dict[str, Any], ObjectVersion]] = None
         self._blob_cache: OrderedDict[str, bytes] = OrderedDict()
         self._blob_cache_bytes = 0
         self._shared_reads = _SharedRecordReads()
@@ -1099,6 +1104,7 @@ class PodCommitLog:
 
     def _invalidate_read_caches(self) -> None:
         self._open_verified_at = None
+        self._seen_head = None
         self._blob_cache.clear()
         self._blob_cache_bytes = 0
         self._shared_reads.clear()
@@ -1111,6 +1117,22 @@ class PodCommitLog:
     def _record_open_verified(self) -> None:
         if self._open_lease_seconds > 0.0:
             self._open_verified_at = time.monotonic()
+
+    def _take_seen_head(
+        self, expected_seq: int | None
+    ) -> Optional[tuple[dict[str, Any], ObjectVersion]]:
+        """The head the caller's own fold just read, once; otherwise read it again.
+
+        The head write is a compare-and-swap on that exact object version, so a
+        competing commit or an erasure fence still refuses the append.
+        """
+        seen, self._seen_head = self._seen_head, None
+        if seen is None or expected_seq is None:
+            return None
+        observed_at, head, version = seen
+        if head["seq"] != expected_seq or time.monotonic() - observed_at >= _SEEN_HEAD_SECONDS:
+            return None
+        return head, version
 
     def _cache_sealed_blob(self, key: str, blob: bytes) -> None:
         if not self._cache_immutable_records:
@@ -1326,9 +1348,14 @@ class PodCommitLog:
         if expected_seq is not None and (type(expected_seq) is not int or expected_seq < 0):
             raise ValueError("expected sequence must be a nonnegative integer")
         for _ in range(self._max_retries):
-            head_bytes, generation = await self._store.get_with_generation(self.HEAD)
-            head = self._read_head(head_bytes)
-            self._record_open_verified()
+            seen = self._take_seen_head(expected_seq)
+            head: Optional[dict[str, Any]]
+            if seen is not None:
+                head, generation = seen
+            else:
+                head_bytes, generation = await self._store.get_with_generation(self.HEAD)
+                head = self._read_head(head_bytes)
+                self._record_open_verified()
             if expected_seq is not None and (head["seq"] if head else 0) != expected_seq:
                 raise PodLogConflict("the caller's log snapshot is stale")
             if head is not None:
@@ -1495,7 +1522,8 @@ class PodCommitLog:
         """
         if cursor is not None:
             self._read_head(_canonical({"seq": cursor.seq, "key": cursor.key, "sha": cursor.sha}))
-        raw, _ = await self._store.get_with_generation(self.HEAD)
+        observed_at = time.monotonic()
+        raw, version = await self._store.get_with_generation(self.HEAD)
         head = self._read_head(raw)
         self._record_open_verified()
         _, fetched_remote, newly_fetched = await self._replay_head_tracked(
@@ -1507,6 +1535,8 @@ class PodCommitLog:
             await self.require_open(force=True)
         for key, blob in reversed(newly_fetched):
             self._cache_sealed_blob(key, blob)
+        if head is not None and self._open_lease_seconds > 0.0:
+            self._seen_head = (observed_at, head, version)
         return PodLogCursor(head["seq"], head["key"], head["sha"]) if head else None
 
     async def _list_prefetch_record_keys(

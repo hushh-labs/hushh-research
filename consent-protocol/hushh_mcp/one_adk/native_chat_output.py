@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import re
 import time
@@ -42,9 +43,9 @@ from hushh_mcp.one_adk.morphy_a2ui import (
     build_finance_portfolio_surface,
     build_finance_share_surface,
     build_mail_brief_surface,
-    build_mail_draft_review_surface,
     build_market_movers_surface,
     build_market_quotes_surface,
+    build_payment_preparation_surface,
     build_plaid_cashflow_surface,
     build_portfolio_optimizer_surface,
     build_portfolio_picker_surface,
@@ -65,6 +66,8 @@ from hushh_mcp.one_adk.pod_schedule_proposal import (
 from hushh_mcp.one_adk.state_keys import STATE_GMAIL_TODO_REVIEW, STATE_PENDING_DIRECTIVE
 from hushh_mcp.services.chat_key import current_chat_key_markers
 from hushh_mcp.services.email_mail_brief import MailBrief
+
+logger = logging.getLogger(__name__)
 
 A2UI_TOOL_NAME = "send_a2ui_json_to_client"
 STATE_NATIVE_VISUAL_CHAT = "temp:one_native_visual_chat"
@@ -102,6 +105,8 @@ _CLIENT_DIRECTIVE_EXACT_IDS = frozenset(
         "pkm.add",
         "gmail.connect",
         "calendar.connect",
+        "calendar.execute_proposal",
+        "calendar.invitations",
         "calendar.review_booking",
         "calendar.booking_requests",
         "drive.connect",
@@ -111,6 +116,10 @@ _CLIENT_DIRECTIVE_EXACT_IDS = frozenset(
         "finance.commit_portfolio_artifact",
     }
 )
+_CALENDAR_STATE_PROVENANCE_DIRECTIVES: dict[str, str] = {
+    "calendar.execute_proposal": f"{STATE_PENDING_DIRECTIVE}:calendar",
+    "calendar.invitations": f"{STATE_PENDING_DIRECTIVE}:calendar_invitations",
+}
 _STATE_PROVENANCE_DIRECTIVE_ACTIONS = frozenset(
     {
         "finance.review_portfolio_import",
@@ -220,6 +229,12 @@ def _validate_client_directive(
     # Mail metadata belongs only to the private review staged by the tool. Never
     # accept this capability from an inline model result or a generic action.
     mail_review = payload.get("type") == "gmail.create_todos"
+    raw_type = payload.get("type")
+    calendar_state_type = (
+        raw_type
+        if isinstance(raw_type, str) and raw_type in _CALENDAR_STATE_PROVENANCE_DIRECTIVES
+        else None
+    )
     action_key: str | None = None
     if mail_review:
         if (
@@ -229,9 +244,21 @@ def _validate_client_directive(
             or "actionId" in payload
         ):
             return None
+    elif calendar_state_type is not None:
+        # Calendar proposal execution and invitation directives must originate
+        # strictly from server-authored session state_delta keys, never from
+        # inline tool function_response payloads or arbitrary actionIds.
+        if (
+            state_key != _CALENDAR_STATE_PROVENANCE_DIRECTIVES[calendar_state_type]
+            or raw.get("delegateAgentId") != "agent_calendar"
+            or kind != "action"
+            or "actionId" in payload
+        ):
+            return None
+        action_key = calendar_state_type
     else:
         action_key = _extract_directive_action_key(payload)
-        if action_key is None:
+        if action_key is None or action_key in _CALENDAR_STATE_PROVENANCE_DIRECTIVES:
             return None
         # Finance statement review and commit directives must originate strictly
         # from server-authored session state_delta keys, never from inline MCP
@@ -416,8 +443,20 @@ _CONNECTOR_STATUS_TOOLS = frozenset(
     }
 )
 _DIRECT_MAIL_READ_TOOLS = frozenset(
-    {"gmail_search_mail", "gmail_list_needs_reply", "gmail_scan_receipts", "gmail_read_thread"}
+    {
+        "gmail_search_mail",
+        "gmail_list_needs_reply",
+        "gmail_scan_receipts",
+        "gmail_read_thread",
+        "gmail_read_message",
+    }
 )
+# Only explicit multi-message mail browse tools may project a compact "Matched mail"
+# card. Receipt/spend scans, single-message reads, and thread reads never emit one.
+_MAIL_LIST_CARD_TOOLS = frozenset({"gmail_search_mail", "gmail_list_needs_reply"})
+_MAIL_LIST_PRESENTATION_INTENTS = frozenset({"show_list", "list", "browse"})
+_MAX_MATCHED_MAIL_CARD_ROWS = 5
+_MAIL_SUBJECT_PREFIX_RE = re.compile(r"^(?:(?:re|fwd|fw)\s*:\s*)+", re.IGNORECASE)
 _MAIL_DRAFT_TOOLS = frozenset(
     {
         "open_gmail_email_draft",
@@ -455,6 +494,7 @@ _PROVIDER_BY_TOOL_PREFIX: tuple[tuple[str, str], ...] = (
     ("calendar_", "calendar"),
     ("open_calendar_", "calendar"),
     ("propose_calendar_", "calendar"),
+    ("confirm_prepared_calendar_", "calendar"),
     ("ask_documents_agent", "drive"),
     ("propose_drive_", "drive"),
     ("create_drive_", "drive"),
@@ -471,6 +511,8 @@ def _infer_provider_for_tool(tool_name: str, payload: dict[str, Any]) -> str | N
     explicit = str(payload.get("provider") or payload.get("connector") or "").strip().lower()
     if explicit == "mail":
         return "gmail"
+    if explicit == "stripe" and str(payload.get("purpose") or "").strip().lower() == "paying":
+        return "stripe_paying"
     if explicit in {
         "gmail",
         "calendar",
@@ -478,6 +520,7 @@ def _infer_provider_for_tool(tool_name: str, payload: dict[str, Any]) -> str | N
         "contacts",
         "plaid",
         "stripe",
+        "stripe_paying",
         "location",
         "custom",
     }:
@@ -486,6 +529,77 @@ def _infer_provider_for_tool(tool_name: str, payload: dict[str, Any]) -> str | N
         if tool_name == prefix or tool_name.startswith(prefix):
             return mapped
     return None
+
+
+def _should_emit_matched_mail_card(tool_name: str, payload: dict[str, Any]) -> bool:
+    """Gate the Matched mail A2UI card to true multi-message mail list/browse turns."""
+    if tool_name not in _MAIL_LIST_CARD_TOOLS:
+        return False
+    if "totals_by_currency" in payload or "scan_coverage" in payload:
+        return False
+    raw_coverage = payload.get("coverage")
+    coverage: dict[str, Any] = raw_coverage if isinstance(raw_coverage, dict) else {}
+    raw_intent = payload.get("presentation_intent") or coverage.get("presentation_intent")
+    if isinstance(raw_intent, str) and raw_intent.strip():
+        return raw_intent.strip().lower() in _MAIL_LIST_PRESENTATION_INTENTS
+    if tool_name == "gmail_list_needs_reply":
+        return True
+    raw_structured = payload.get("structured")
+    structured: dict[str, Any] = raw_structured if isinstance(raw_structured, dict) else {}
+    return structured.get("metadata_only") is True and payload.get("semantic_reranked") is not True
+
+
+def _deduplicate_mail_card_sources(
+    payload: dict[str, Any], live_sources: list[Any]
+) -> tuple[list[tuple[str, str]], list[str]]:
+    """Collapse duplicate threads and cap rows so Matched mail stays compact."""
+    ref_to_thread: dict[str, str] = {}
+    raw_items = payload.get("untrusted_external_content")
+    if isinstance(raw_items, list):
+        for item in raw_items:
+            if not isinstance(item, dict):
+                continue
+            ref = str(item.get("source_ref") or "").strip()
+            tid = str(
+                item.get("thread_id") or item.get("threadId") or item.get("thread_ref") or ""
+            ).strip()
+            if ref and tid:
+                ref_to_thread[ref] = tid
+
+    rows: list[tuple[str, str]] = []
+    accounts_seen: list[str] = []
+    seen_threads: set[str] = set()
+    for idx, src in enumerate(live_sources):
+        if not isinstance(src, dict):
+            continue
+        subj = str(src.get("subject") or src.get("title") or f"Email {idx + 1}").strip()
+        sender = str(src.get("from") or src.get("sender") or "").strip()
+        snippet = str(src.get("snippet") or src.get("summary") or "").strip()
+        acct = str(src.get("account_email") or "").strip()
+        tid = str(
+            src.get("thread_id")
+            or src.get("threadId")
+            or src.get("thread_ref")
+            or ref_to_thread.get(str(src.get("source_ref") or "").strip())
+            or ""
+        ).strip()
+        if tid:
+            dedup_key = f"tid:{acct.casefold()}:{tid}"
+        else:
+            norm_subj = " ".join(_MAIL_SUBJECT_PREFIX_RE.sub("", subj).casefold().split())
+            dedup_key = f"sig:{acct.casefold()}:{sender.casefold()}:{norm_subj}"
+        if dedup_key in seen_threads:
+            continue
+        seen_threads.add(dedup_key)
+        if acct and acct not in accounts_seen:
+            accounts_seen.append(acct)
+        summary_cell = (
+            f"{sender} · {snippet}".strip(" ·") if (sender or snippet) else "Matched message"
+        )
+        rows.append((subj, summary_cell))
+        if len(rows) >= _MAX_MATCHED_MAIL_CARD_ROWS:
+            break
+    return rows, accounts_seen
 
 
 def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict[str, Any]]:
@@ -584,7 +698,9 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
         if tool_name in _DIRECT_MAIL_READ_TOOLS:
             surfaces: list[dict[str, Any]] = []
             otp = payload.get("sensitive_code_reveal")
+            has_otp = False
             if isinstance(otp, dict) and isinstance(otp.get("secretRef"), str):
+                has_otp = True
                 surfaces.append(
                     build_sensitive_code_surface(
                         secret_ref=otp["secretRef"],
@@ -594,25 +710,15 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                     )
                 )
             live_sources = payload.get("live_sources")
-            if status == "ok" and isinstance(live_sources, list) and live_sources:
-                rows: list[tuple[str, str]] = []
-                accounts_seen: list[str] = []
-                for idx, src in enumerate(live_sources[:12]):
-                    if not isinstance(src, dict):
-                        continue
-                    subj = str(src.get("subject") or src.get("title") or f"Email {idx + 1}").strip()
-                    sender = str(src.get("from") or src.get("sender") or "").strip()
-                    snippet = str(src.get("snippet") or src.get("summary") or "").strip()
-                    acct = str(src.get("account_email") or "").strip()
-                    if acct and acct not in accounts_seen:
-                        accounts_seen.append(acct)
-                    summary_cell = (
-                        f"{sender} · {snippet}".strip(" ·")
-                        if (sender or snippet)
-                        else "Matched message"
-                    )
-                    rows.append((subj, summary_cell))
-                if rows:
+            if (
+                not has_otp
+                and status == "ok"
+                and isinstance(live_sources, list)
+                and live_sources
+                and _should_emit_matched_mail_card(tool_name, payload)
+            ):
+                rows, accounts_seen = _deduplicate_mail_card_sources(payload, live_sources)
+                if len(rows) >= 2:
                     chips = [
                         {"label": "Read top thread", "prompt": "Read thread 1 in full"},
                         {"label": "Draft reply", "prompt": "Draft a reply to email 1"},
@@ -625,7 +731,8 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                         build_mail_brief_surface(
                             items=rows,
                             title="Matched mail",
-                            subtitle=f"{len(rows)} message{'s' if len(rows) != 1 else ''} found",
+                            subtitle=f"{len(rows)} threads shown",
+                            preview_rows=len(rows),
                             account_labels=accounts_seen,
                             follow_up_chips=chips,
                         )
@@ -641,33 +748,10 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
             "confirmation_required",
             "review_required",
         }:
-            raw_draft = payload.get("draft")
-            draft: dict[str, Any] = raw_draft if isinstance(raw_draft, dict) else payload
-            to_val = draft.get("to")
-            if isinstance(to_val, list):
-                to_str = ", ".join(str(x) for x in to_val if str(x).strip())
-            else:
-                to_str = str(to_val or draft.get("recipient") or "Recipient")
-            mode: Any = (
-                "reply"
-                if "reply" in tool_name
-                else "forward"
-                if "forward" in tool_name
-                else "compose"
-            )
-            return [
-                build_mail_draft_review_surface(
-                    to_Summary=to_str,
-                    subject=str(draft.get("subject") or "(No subject)"),
-                    body_preview=str(draft.get("body") or draft.get("body_preview") or ""),
-                    account_email=str(draft.get("account_email") or draft.get("from") or "")
-                    or None,
-                    mode=mode,
-                    scheduled_for=str(draft.get("scheduled_for") or draft.get("send_at") or "")
-                    or None,
-                    draft_id=str(draft.get("draft_id") or draft.get("id") or "") or None,
-                )
-            ]
+            # Interactive mail draft tools open the live editable EmailDraftCard
+            # via their dedicated native functionResponse frame; never emit a
+            # static read-only A2UI draft summary card on top of it.
+            return []
 
         if tool_name in _CALENDAR_PROPOSAL_TOOLS and status in {
             "ok",
@@ -820,11 +904,18 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
             ]
 
         if tool_name in {"calendar_summary", "calendar_events"} and status == "ok":
+            if payload.get("suppress_surface") is True or payload.get("silent") is True:
+                return []
             raw_events = payload.get("events") or payload.get("items")
-            if isinstance(raw_events, list) and raw_events:
+            valid_events = (
+                [e for e in raw_events if isinstance(e, dict)]
+                if isinstance(raw_events, list)
+                else []
+            )
+            if valid_events:
                 return [
                     build_calendar_schedule_surface(
-                        events=[e for e in raw_events if isinstance(e, dict)],
+                        events=valid_events,
                         conflict_count=int(payload.get("conflict_count") or 0),
                         free_window_summary=str(payload.get("next_free_slot") or "") or None,
                     )
@@ -835,13 +926,21 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
             "synced",
             "ready",
         }:
+            connected = payload.get("connected", True) is not False
             inst_count = int(
                 payload.get("institution_count") or len(payload.get("institutions") or ())
             )
             acct_count = int(payload.get("account_count") or len(payload.get("accounts") or ()))
+            if (
+                not connected
+                and inst_count == 0
+                and acct_count == 0
+                and payload.get("explicit_connect_prompt") is not True
+            ):
+                return []
             return [
                 build_plaid_cashflow_surface(
-                    connected=payload.get("connected", True) is not False,
+                    connected=connected,
                     institution_count=inst_count,
                     account_count=acct_count,
                 )
@@ -868,12 +967,24 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                 or payload.get("audience")
                 or "Trusted recipient"
             )
+            raw_drive_proposal = payload.get("proposal")
+            drive_proposal: dict[str, Any] = (
+                raw_drive_proposal if isinstance(raw_drive_proposal, dict) else {}
+            )
+            drive_proposal_id = str(
+                payload.get("proposal_id")
+                or payload.get("proposalId")
+                or drive_proposal.get("proposal_id")
+                or drive_proposal.get("id")
+                or ""
+            ).strip()
             return [
                 build_drive_share_review_surface(
                     file_name=first_name,
                     recipient_label=recipient,
                     role_label=str(payload.get("role") or "Viewer").capitalize(),
                     file_count=max(1, len(files) if files else int(payload.get("file_count") or 1)),
+                    proposal_id=drive_proposal_id or None,
                 )
             ]
 
@@ -1018,6 +1129,54 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                     )
                 ]
 
+        if tool_name == "prepare_bill_payment" and status in {
+            "ok",
+            "confirmation_required",
+            "review_required",
+            "proposal_ready",
+            "staged",
+        }:
+            raw_amount = payload.get("amount")
+            if raw_amount is None and payload.get("amount_cents") is not None:
+                try:
+                    raw_amount = float(payload["amount_cents"]) / 100.0
+                except (TypeError, ValueError):
+                    raw_amount = None
+            try:
+                amount_val = float(raw_amount) if raw_amount is not None else math.nan
+            except (TypeError, ValueError):
+                amount_val = math.nan
+            merchant_val = str(
+                payload.get("merchant") or payload.get("vendor") or payload.get("biller") or ""
+            ).strip()
+            if merchant_val and math.isfinite(amount_val) and amount_val > 0:
+                raw_pm = payload.get("paying_method")
+                paying_method = raw_pm if isinstance(raw_pm, dict) else None
+                if paying_method is None and "requires_paying_method" in payload:
+                    paying_method = {"connected": payload.get("requires_paying_method") is not True}
+                payment_proposal_id = str(
+                    payload.get("proposal_id") or payload.get("proposalId") or ""
+                ).strip()
+                return [
+                    build_payment_preparation_surface(
+                        merchant=merchant_val,
+                        amount=amount_val,
+                        currency=str(payload.get("currency") or "USD"),
+                        due_date=str(payload.get("due_date") or payload.get("dueDate") or ""),
+                        billing_cycle=str(
+                            payload.get("billing_cycle")
+                            or payload.get("billingCycle")
+                            or "one_time"
+                        ),
+                        paying_method=paying_method,
+                        bill_url=str(
+                            payload.get("bill_url") or payload.get("billUrl") or ""
+                        ).strip()
+                        or None,
+                        proposal_id=payment_proposal_id or None,
+                    )
+                ]
+
         if tool_name == "record_compact_activity_receipt" and payload.get("label"):
             return [
                 build_compact_activity_receipt_surface(
@@ -1031,6 +1190,7 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
         if finance_surfaces:
             return finance_surfaces
     except ValueError:
+        logger.warning("one_adk.a2ui_projection_value_error tool=%s", tool_name, exc_info=True)
         return []
 
     return []
@@ -1310,26 +1470,36 @@ def _finance_tool_a2ui_surfaces(
             if clean_fee_terms:
                 brief_kwargs["fee_terms"] = clean_fee_terms
             surfaces.append(build_advisor_review_brief_surface(**brief_kwargs))
-        elif tool_name in {"search_verified_advisors", "list_verified_advisors"} and named_advisors:
-            surfaces.append(
-                build_verified_advisors_surface(
-                    advisors=named_advisors,
-                    query=str(payload.get("query") or ""),
+        elif tool_name in {"search_verified_advisors", "list_verified_advisors"}:
+            if named_advisors:
+                surfaces.append(
+                    build_verified_advisors_surface(
+                        advisors=named_advisors,
+                        query=str(payload.get("query") or ""),
+                    )
                 )
-            )
-        else:
+            elif int(payload.get("count") or 0) > 0 or bool(payload.get("share_ready")):
+                surfaces.append(build_finance_share_surface(audience="verified_advisor"))
+        elif tool_name == "prepare_advisor_brief" or bool(payload.get("share_ready")):
             surfaces.append(build_finance_share_surface(audience="verified_advisor"))
 
     elif tool_name == "read_plaid_financial_posture" and status in {"ok", "synced", "ready"}:
+        connected = payload.get("connected", True) is not False
         inst_count = int(payload.get("institution_count") or len(payload.get("institutions") or ()))
         acct_count = int(payload.get("account_count") or len(payload.get("accounts") or ()))
-        surfaces.append(
-            build_plaid_cashflow_surface(
-                connected=payload.get("connected", True) is not False,
-                institution_count=inst_count,
-                account_count=acct_count,
+        if (
+            connected
+            or inst_count > 0
+            or acct_count > 0
+            or payload.get("explicit_connect_prompt") is True
+        ):
+            surfaces.append(
+                build_plaid_cashflow_surface(
+                    connected=connected,
+                    institution_count=inst_count,
+                    account_count=acct_count,
+                )
             )
-        )
 
     if surfaces:
         record_finance_stage("a2ui_emit", (time.perf_counter() - started) * 1000.0)
@@ -1388,6 +1558,13 @@ def project_durable_post_tool_a2ui_surfaces(
         redacted_plaid = {
             "status": payload.get("status"),
             "connected": payload.get("connected", True),
+            "institution_count": int(
+                payload.get("institution_count") or len(payload.get("institutions") or ())
+            ),
+            "account_count": int(
+                payload.get("account_count") or len(payload.get("accounts") or ())
+            ),
+            "explicit_connect_prompt": payload.get("explicit_connect_prompt") is True,
         }
         return _enriched_tool_a2ui_surfaces(tool_name, redacted_plaid)
     if tool_name in _FINANCE_PORTFOLIO_TOOLS:
@@ -1421,6 +1598,131 @@ _STRUCTURED_REVIEW_STATUSES = frozenset(
 )
 
 
+_SOURCE_MAIL_REF_RE = re.compile(r"^rs1\.[A-Za-z0-9_-]{16,2044}$")
+_EMAIL_SEND_READINESS = frozenset(
+    {
+        "ready",
+        "connect_required",
+        "reconnect_required",
+        "send_permission_required",
+        "send_disabled",
+        "unknown",
+    }
+)
+_EMAIL_PRIMARY_ACTIONS = frozenset({"send", "save_draft", "schedule"})
+
+
+def _bounded_draft_str(value: Any, limit: int) -> str:
+    if not isinstance(value, str):
+        return ""
+    return value.strip()[:limit]
+
+
+def _mail_draft_tool_response(tool_name: str, raw: Any) -> dict[str, Any] | None:
+    """Project bounded live-only fields for interactive EmailDraftCard opening."""
+    if tool_name not in _MAIL_DRAFT_TOOLS:
+        return None
+    payload = _unwrap_tool_dict(raw)
+    if payload is None or payload.get("status") != "draft_opened":
+        return None
+
+    if tool_name == "open_gmail_reply_draft":
+        source_mail_ref = _bounded_draft_str(payload.get("source_mail_ref"), 2048)
+        body = _bounded_draft_str(payload.get("body"), 12_000)
+        if not _SOURCE_MAIL_REF_RE.fullmatch(source_mail_ref) or not body:
+            return None
+        out: dict[str, Any] = {
+            "status": "draft_opened",
+            "source_mail_ref": source_mail_ref,
+            "to": _bounded_draft_str(payload.get("to"), 320),
+            "subject": _bounded_draft_str(payload.get("subject"), 512),
+            "body": body,
+        }
+        recipient_display = _bounded_draft_str(payload.get("recipient_display"), 320)
+        if recipient_display:
+            out["recipient_display"] = recipient_display
+        cc = _bounded_draft_str(payload.get("cc"), 8_192)
+        if cc:
+            out["cc"] = cc
+        primary_action = _bounded_draft_str(payload.get("primary_action"), 32)
+        if primary_action in _EMAIL_PRIMARY_ACTIONS:
+            out["primary_action"] = primary_action
+        scheduled_at = _bounded_draft_str(payload.get("scheduled_send_at"), 64)
+        if scheduled_at:
+            out["scheduled_send_at"] = scheduled_at
+        scheduled_display = _bounded_draft_str(payload.get("scheduled_send_display"), 120)
+        if scheduled_display:
+            out["scheduled_send_display"] = scheduled_display
+        return out
+
+    if tool_name == "open_gmail_information_request_reply":
+        body = _bounded_draft_str(payload.get("body"), 12_000)
+        if not body:
+            return None
+        return {"status": "draft_opened", "body": body}
+
+    raw_envelope = payload.get("envelope")
+    envelope_src: dict[str, Any] = raw_envelope if isinstance(raw_envelope, dict) else {}
+    raw_draft = payload.get("draft")
+    draft_src: dict[str, Any] = raw_draft if isinstance(raw_draft, dict) else {}
+
+    envelope = {
+        "to": _bounded_draft_str(envelope_src.get("to") or draft_src.get("to"), 2_048),
+        "cc": _bounded_draft_str(envelope_src.get("cc") or draft_src.get("cc"), 2_048),
+        "bcc": _bounded_draft_str(envelope_src.get("bcc") or draft_src.get("bcc"), 2_048),
+    }
+    subject = _bounded_draft_str(draft_src.get("subject") or envelope_src.get("subject"), 512)
+    body = _bounded_draft_str(draft_src.get("body") or envelope_src.get("body"), 12_000)
+    default_instruction = (
+        f"Forward: {subject}"
+        if tool_name == "open_gmail_forward_draft" and subject
+        else ("Forward email" if tool_name == "open_gmail_forward_draft" else "Draft an email")
+    )
+    instruction = _bounded_draft_str(draft_src.get("instruction"), 12_000) or default_instruction
+    drive_file_id = _bounded_draft_str(draft_src.get("drive_file_id"), 256)
+
+    draft_out: dict[str, Any] = {
+        "instruction": instruction,
+        "to": envelope["to"],
+        "cc": envelope["cc"],
+        "bcc": envelope["bcc"],
+        "subject": subject,
+        "body": body,
+    }
+    if drive_file_id:
+        draft_out["drive_file_id"] = drive_file_id
+
+    out = {
+        "status": "draft_opened",
+        "envelope": envelope,
+        "draft": draft_out,
+    }
+    gmail_send = _bounded_draft_str(payload.get("gmail_send"), 64)
+    if gmail_send in _EMAIL_SEND_READINESS:
+        out["gmail_send"] = gmail_send
+    primary_action = _bounded_draft_str(payload.get("primary_action"), 32)
+    if primary_action in _EMAIL_PRIMARY_ACTIONS:
+        out["primary_action"] = primary_action
+    scheduled_at = _bounded_draft_str(payload.get("scheduled_send_at"), 64)
+    if scheduled_at:
+        out["scheduled_send_at"] = scheduled_at
+    scheduled_display = _bounded_draft_str(payload.get("scheduled_send_display"), 120)
+    if scheduled_display:
+        out["scheduled_send_display"] = scheduled_display
+    if payload.get("credential_warning") is True:
+        out["credential_warning"] = True
+    raw_omitted = payload.get("attachments_omitted")
+    if isinstance(raw_omitted, list):
+        omitted = [
+            _bounded_draft_str(item, 256)
+            for item in raw_omitted[:20]
+            if isinstance(item, str) and item.strip()
+        ]
+        if omitted:
+            out["attachments_omitted"] = omitted
+    return out
+
+
 def _structured_review_response(tool_name: str, raw: Any) -> dict[str, Any] | None:
     if tool_name not in _STRUCTURED_REVIEW_TOOLS or not isinstance(raw, dict):
         return None
@@ -1431,6 +1733,7 @@ def _structured_review_response(tool_name: str, raw: Any) -> dict[str, Any] | No
     try:
         sanitized = _sanitize_directive_value(raw)
     except ValueError:
+        logger.warning("one_adk.a2ui_projection_value_error tool=%s", tool_name, exc_info=True)
         return None
     return sanitized if isinstance(sanitized, dict) else None
 
@@ -1519,6 +1822,24 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
                         "functionResponse": {
                             "name": A2UI_TOOL_NAME,
                             "response": {"validated_a2ui_json": [surface]},
+                        }
+                    }
+                )
+                continue
+        if response.name in _MAIL_DRAFT_TOOLS:
+            mail_draft = _mail_draft_tool_response(response.name, response.response)
+            if mail_draft is not None:
+                call_id = (
+                    response.id
+                    if isinstance(response.id, str) and _CORRELATION_ID.fullmatch(response.id)
+                    else f"{response.name}:{event.id or 'result'}"
+                )
+                parts.append(
+                    {
+                        "functionResponse": {
+                            "id": call_id,
+                            "name": response.name,
+                            "response": mail_draft,
                         }
                     }
                 )

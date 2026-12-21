@@ -1,11 +1,13 @@
 /* The page shell locks h2 to the title3 tokens and h3 to the headline tokens, so each role overrides the token, not the size. */
 .pageTitle {
-  --foundation-title3-size: var(--one-type-title-size);
+  --foundation-title3-size: 16px;
   --foundation-title3-line: 22px;
   --foundation-title3-weight: 600;
   --foundation-title3-tracking: -0.02em;
 }
 .viewBar {
+  container-type: inline-size;
+  border-bottom: 1px solid var(--app-separator);
   display: flex;
   min-width: 0;
   align-items: center;
@@ -17,30 +19,41 @@
   width: auto;
   height: 44px;
   min-width: 0;
-  gap: clamp(12px, 4vw, 24px);
+  gap: clamp(8px, 3cqi, 22px);
   border-bottom: 0;
 }
-.viewTabs > button { padding-inline: 0; }
+.viewTabs > button { padding-inline: 0; font-size: 12px; overflow: visible; }
+.viewTabs > button, .dockedTabs > button { min-height: 44px; }
+@container (max-width: 380px) {
+  .activityLabel {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+}
 .viewActivity {
+  min-width: 44px;
   min-height: 44px;
   flex: none;
   padding-inline: 0;
   white-space: nowrap;
 }
 .cardTitle {
-  --foundation-headline-size: var(--one-type-heading-size);
+  --foundation-headline-size: 14px;
   --foundation-headline-line: 22px;
   --foundation-headline-weight: 600;
   --foundation-headline-tracking: normal;
 }
 .monthTitle {
-  --foundation-headline-size: var(--one-type-heading-size);
+  --foundation-headline-size: 14px;
   --foundation-headline-line: 22px;
   --foundation-headline-weight: 600;
   --foundation-headline-tracking: normal;
 }
 .sectionTitle {
-  --foundation-headline-size: var(--one-type-heading-size);
+  --foundation-headline-size: 14px;
   --foundation-headline-line: 22px;
   --foundation-headline-weight: 600;
   --foundation-headline-tracking: normal;
@@ -90,7 +103,7 @@
 
 /* The Recurring bill chooser: a checkbox, the bill, its rhythm and next date, its amount, a menu. */
 .chooserTitle {
-  --foundation-headline-size: var(--one-type-title-size);
+  --foundation-headline-size: 16px;
   --foundation-headline-line: 22px;
   --foundation-headline-weight: 600;
   --foundation-headline-tracking: -0.02em;
@@ -108,7 +121,7 @@
 .billCheck { grid-area: check; display: inline-flex; width: 44px; height: 44px; align-items: center; justify-content: center; cursor: pointer; }
 .checkbox { width: 22px; height: 22px; margin: 0; accent-color: var(--app-accent); cursor: pointer; }
 .checkbox:focus-visible { outline: 2px solid var(--app-accent-ring); outline-offset: 2px; }
-.billName { grid-area: name; min-width: 0; padding: 0; border: 0; background: transparent; text-align: left; cursor: pointer; font: inherit; }
+.billName { min-height: 44px; grid-area: name; min-width: 0; padding: 0; border: 0; background: transparent; text-align: left; cursor: pointer; font: inherit; }
 .billName:focus-visible { outline: 2px solid var(--app-accent-ring); outline-offset: 2px; border-radius: 8px; }
 .billWhen { grid-area: when; margin: 0; font-size: var(--one-type-caption-size); line-height: 18px; color: var(--app-secondary-label); }
 .billAmount { grid-area: amount; margin: 0; text-align: right; font-size: var(--one-type-heading-size); line-height: 21px; font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -131,4 +144,38 @@
   border-radius: 20px;
   background: var(--app-card-surface-default-solid);
   box-shadow: var(--shadow-md, 0 8px 24px rgb(0 0 0 / 0.12));
+}
+
+.insightAction {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding-inline: 16px;
+  border-radius: 999px;
+  background: var(--app-accent-tint);
+  color: var(--app-accent-deep);
+  font-size: 12px;
+  font-weight: 600;
+}
+.filters {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+}
+.filters > div:first-child { grid-column: 1 / -1; }
+.filters button, .filters input {
+  min-height: 44px;
+  border-radius: 12px;
+  border: 1px solid var(--app-card-border-standard);
+  background: var(--app-card-surface-default-solid);
+  font-size: 12px;
+}
+@media (min-width: 640px) {
+  .filters {
+    grid-template-columns: minmax(0,1fr) repeat(2,minmax(0,110px));
+  }
+  .filters[data-category="true"] {
+    grid-template-columns: minmax(0,1fr) repeat(2,minmax(0,110px)) minmax(0,145px);
+  }
+  .filters > div:first-child { grid-column: auto; }
 }

@@ -16,7 +16,7 @@ export function usesLocationConversation(action: MainLocationAction) {
 }
 
 export function usesLocationChildConversation(action: MainLocationAction) {
-  return ["share_public", "manage_links", "enable_auto_approve", "disable_auto_approve", "sos_review", "sos_stop", "sms_contacts", "checkout_nearby"].includes(action);
+  return ["share_public", "manage_links", "enable_auto_approve", "disable_auto_approve", "sos_review", "sos_stop", "sms_contacts", "check_in", "checkout_nearby"].includes(action);
 }
 
 const normalize = (value: string) => value.trim().toLowerCase().replace(/\s+/g, " ");
@@ -32,14 +32,36 @@ export function typedLocationEnableAuthority(text: string): LocationEnableAction
 }
 
 export function locationReviewDecision(text: string) {
-  const reply = normalize(text).replace(/[.!]+$/, "");
+  const reply = normalize(text).replace(/[.!?]+$/, "");
   if ([
     "yes", "yes please", "confirm", "approve", "share", "share it", "yes share",
     "yes, share it", "send it", "go ahead", "sounds good", "yup", "yep", "yeah",
     "sure", "ok", "okay", "do it", "go for it", "let's do it",
   ].includes(reply)) return "confirm";
-  if (["no", "cancel", "no thanks", "never mind", "nevermind", "forget it", "nah", "nope", "not now", "stop"].includes(reply)) return "cancel";
+  if (isNaturalCancelReply(text)) return "cancel";
   return null;
+}
+
+/**
+ * Recognizes bare and natural-sentence cancellation replies (English + Hinglish)
+ * so dismissing a pending confirmation card never pulses Confirm or sends
+ * an unnecessary follow-up round-trip.
+ */
+export function isNaturalCancelReply(text: string): boolean {
+  const reply = normalize(text).replace(/[.!?]+$/, "");
+  if (!reply || reply.length > 96) return false;
+  if ([
+    "no", "cancel", "cancel it", "cancel that", "no thanks", "no thank you",
+    "never mind", "nevermind", "forget it", "forget that", "nah", "nope",
+    "not now", "stop", "abort", "drop it", "skip", "skip it", "dismiss",
+    "rehne do", "rahne do", "nahi", "nahi chahiye", "nhi chahiye",
+    "mat bhejo", "mat karo", "chhod do", "band karo",
+  ].includes(reply)) {
+    return true;
+  }
+  return /^(?:cancel(?:\s+(?:that|it|this))?|never\s*mind|forget\s+(?:it|that)|no\s+thanks?|don'?t\s+(?:need|want|share|send|do)(?:\s+(?:that|it|this|a\s+link))?|i\s+do\s*not\s+(?:need|want)|i\s+don'?t\s+(?:need|want)|nahi\s+chahiye|rehne\s+do)\b/.test(
+    reply,
+  );
 }
 
 export type ShareAudienceModeReply = "connections" | "circles" | "public" | "mode";
@@ -52,7 +74,7 @@ export type ShareAudienceModeReply = "connections" | "circles" | "public" | "mod
 export function parseShareAudienceModeReply(text: string): ShareAudienceModeReply | null {
   const cleaned = normalize(text).replace(/[.!?,]+$/g, "");
   if (
-    /^(?:from |with |to |in )?(?:my )?(?:connections?|contacts?|people|friends?|a person|a contact|a connection|someone)$/.test(
+    /^(?:from |with |to |in )?(?:my |mere )?(?:con+ections?|conections?|contacts?|contcts?|people|friends?|frnds?|a person|a contact|a connection|someone)(?:\s+(?:se|ke saath|ko))?$/.test(
       cleaned,
     ) ||
     cleaned === "1"
@@ -60,19 +82,23 @@ export function parseShareAudienceModeReply(text: string): ShareAudienceModeRepl
     return "connections";
   }
   if (
-    /^(?:from |with |to |in )?(?:my |a )?(?:circles?|groups?)$/.test(cleaned) ||
+    /^(?:from |with |to |in )?(?:my |a |mere )?(?:circles?|circls?|groups?)(?:\s+(?:se|ke saath|me|mein|ko))?$/.test(
+      cleaned,
+    ) ||
     cleaned === "2"
   ) {
     return "circles";
   }
   if (
-    /^(?:a |create |make |via |with )?(?:temporary |temp )?(?:public )?link$/.test(cleaned) ||
+    /^(?:a |create |make |via |with )?(?:temporary |temp )?(?:public )?link(?:\s+(?:banao|do|de do|chahiye))?$/.test(
+      cleaned,
+    ) ||
     cleaned === "public" ||
     cleaned === "3"
   ) {
     return "public";
   }
-  if (/^(?:back|go back|options|other options|show options)$/.test(cleaned)) {
+  if (/^(?:back|go back|options|other options|show options|wapas)$/.test(cleaned)) {
     return "mode";
   }
   return null;
@@ -152,11 +178,17 @@ export type LiveLocationMessageLike = {
   locationTextScope?: LocationConversationScope;
   locationComposerProposal?: boolean;
   locationReplyFor?: string;
+  nativeSurfaces?: ReadonlyMap<string, unknown>;
+  followUps?: readonly string[];
+  structuredExperiences?: readonly unknown[];
+  structuredExperience?: unknown;
+  receiptPrivate?: unknown;
 };
 
 /**
- * Preserve active in-memory Location proposal liveness and client-authored
- * `locationChatText` when the same conversation reconciles with history cache
+ * Preserve active in-memory Location proposal liveness, client-authored
+ * `locationChatText`, local `locationReplyFor` rows, and live A2UI/follow-up
+ * presentations when the same conversation reconciles with history cache
  * or backend transcript (e.g. after minimizing to iOS Settings and restoring).
  */
 export function preserveLiveLocationMessages<T extends LiveLocationMessageLike>(
@@ -184,7 +216,22 @@ export function preserveLiveLocationMessages<T extends LiveLocationMessageLike>(
         !existing.restoredFromHistory,
     );
     const keepText = !incoming.locationChatText && Boolean(existing.locationChatText);
-    if (!isActiveLiveProposal && !keepText) return incoming;
+    const keepNativeSurfaces = !incoming.nativeSurfaces?.size && Boolean(existing.nativeSurfaces?.size);
+    const keepFollowUps = !incoming.followUps?.length && Boolean(existing.followUps?.length);
+    const keepExperiences = !incoming.structuredExperiences?.length && Boolean(existing.structuredExperiences?.length);
+    const keepExperience = !incoming.structuredExperience && Boolean(existing.structuredExperience);
+    const keepPrivateAnswer = Boolean(existing.receiptPrivate && !incoming.receiptPrivate && existing.text);
+    if (
+      !isActiveLiveProposal &&
+      !keepText &&
+      !keepNativeSurfaces &&
+      !keepFollowUps &&
+      !keepExperiences &&
+      !keepExperience &&
+      !keepPrivateAnswer
+    ) {
+      return incoming;
+    }
     return {
       ...incoming,
       ...(keepText
@@ -193,6 +240,11 @@ export function preserveLiveLocationMessages<T extends LiveLocationMessageLike>(
             locationTextScope: incoming.locationTextScope ?? existing.locationTextScope,
           }
         : {}),
+      ...(keepNativeSurfaces ? { nativeSurfaces: existing.nativeSurfaces } : {}),
+      ...(keepFollowUps ? { followUps: existing.followUps } : {}),
+      ...(keepExperiences ? { structuredExperiences: existing.structuredExperiences } : {}),
+      ...(keepExperience ? { structuredExperience: existing.structuredExperience } : {}),
+      ...(keepPrivateAnswer ? { text: existing.text, receiptPrivate: existing.receiptPrivate } : {}),
       ...(isActiveLiveProposal
         ? {
             restoredFromHistory: false,
@@ -201,10 +253,15 @@ export function preserveLiveLocationMessages<T extends LiveLocationMessageLike>(
         : {}),
     };
   });
-  if (activeProposalId) {
+  const mergedProposalIds = new Set<string>();
+  if (activeProposalId) mergedProposalIds.add(activeProposalId);
+  for (const row of merged) {
+    if (row.locationChatProposal?.id) mergedProposalIds.add(row.locationChatProposal.id);
+  }
+  if (mergedProposalIds.size > 0) {
     const seenIds = new Set(merged.map((row) => row.id));
     const localReplyRows = currentMessages.filter(
-      (row) => row.locationReplyFor === activeProposalId && !seenIds.has(row.id),
+      (row) => row.locationReplyFor && mergedProposalIds.has(row.locationReplyFor) && !seenIds.has(row.id),
     );
     if (localReplyRows.length) {
       return [...merged, ...localReplyRows];
@@ -248,7 +305,13 @@ const DURATION_NUMBER_WORDS: Readonly<Record<string, number>> = {
 };
 
 export function locationDurationReply(text: string) {
-  const cleaned = normalize(text).replace(/[.!]+$/, "").replace(/^for /, "");
+  const cleaned = normalize(text)
+    .replace(/[.!?]+$/g, "")
+    .replace(/^(?:no,?\s+|actually,?\s+|wait,?\s+|instead,?\s+)/, "")
+    .replace(/^(?:make\s+(?:it|the\s+link|this)\s+|change\s+(?:it\s+)?to\s+|set\s+(?:it\s+)?to\s+|update\s+(?:it\s+)?to\s+|extend\s+(?:it\s+)?to\s+|keep\s+it\s+(?:for\s+)?|use\s+)/, "")
+    .replace(/^for\s+/, "")
+    .replace(/\s+(?:please|instead|thanks|thank you)$/, "")
+    .trim();
   if (["half an hour", "a half hour", "half hour"].includes(cleaned)) return 0.5;
   if (["an hour and a half", "one and a half hours", "1.5 hours", "1.5 hrs"].includes(cleaned)) return 1.5;
   if (["a couple hours", "a couple of hours", "couple hours", "couple of hours"].includes(cleaned)) return 2;

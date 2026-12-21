@@ -23,6 +23,7 @@ import math
 import re
 from typing import Any, Literal
 
+from hushh_mcp.one_adk.finance_ticker_resolver import resolve_ticker_symbol
 from hushh_mcp.operons.finance.fetchers import (
     _fetch_hub_public_quotes,
     fetch_market_company_facts,
@@ -73,12 +74,12 @@ _TICKER_PATTERN = re.compile(r"^[A-Z0-9^][A-Z0-9.\-^=]{0,15}$")
 
 
 def normalize_tickers(raw: Any, *, limit: int = MAX_QUOTE_TICKERS) -> list[str]:
-    """Upper-case, de-duplicated, order-preserving and bounded ticker symbols."""
+    """Upper-case, company/typo-resolved, de-duplicated, order-preserving and bounded ticker symbols."""
     items = [raw] if isinstance(raw, str) else raw if isinstance(raw, list | tuple) else []
     seen: dict[str, None] = {}
     for item in items:
-        symbol = str(item or "").strip().upper()
-        if _TICKER_PATTERN.fullmatch(symbol):
+        symbol = resolve_ticker_symbol(item)
+        if symbol:
             seen.setdefault(symbol, None)
     return list(seen)[:limit]
 
@@ -91,6 +92,32 @@ def _positive_float(value: Any) -> float | None:
     except (TypeError, ValueError):
         return None
     return number if math.isfinite(number) and number > 0 else None
+
+
+def _clean_quote_source(raw: Any) -> str:
+    text = str(raw or "unknown").strip()[:60]
+    lowered = text.lower()
+    if lowered.startswith("yahoo") or lowered == "yfinance":
+        return "Market Data"
+    return text or "unknown"
+
+
+def _infer_quote_currency(symbol: str, payload: dict[str, Any]) -> str | None:
+    raw = str(payload.get("currency") or "").strip().upper()[:12]
+    if raw:
+        return raw
+    upper = symbol.strip().upper()
+    if upper.endswith((".NS", ".BO")):
+        return "INR"
+    if upper.endswith(".L"):
+        return "GBP"
+    if upper.endswith(".HK"):
+        return "HKD"
+    if upper.endswith(".T"):
+        return "JPY"
+    if upper.endswith((".PA", ".DE", ".AS", ".MI", ".MC")):
+        return "EUR"
+    return None
 
 
 def _quote_row(symbol: str, payload: Any) -> dict[str, Any] | None:
@@ -114,10 +141,13 @@ def _quote_row(symbol: str, payload: Any) -> dict[str, Any] | None:
         "name": str(payload.get("company_name") or symbol)[:120],
         "price": round(price, 2),
         "change_percent_today": change_percent,
-        "source": str(payload.get("source") or "unknown")[:60],
+        "source": _clean_quote_source(payload.get("source")),
         "as_of": str(as_of_raw)[:40] or None,
         "is_stale": bool(payload.get("is_stale", False)),
     }
+    currency = _infer_quote_currency(symbol, payload)
+    if currency:
+        row["currency"] = currency
     market_state = str(payload.get("market_state") or "").strip().lower()[:24]
     if market_state:
         row["market_state"] = market_state
@@ -255,6 +285,42 @@ async def get_market_quotes(tickers: list[str]) -> dict[str, Any]:
         if still_missing:
             rows = await asyncio.gather(*(_fetch_quote(symbol) for symbol in still_missing))
             for row in rows:
+                if row is not None:
+                    fetched_by_sym[row["ticker"]] = row
+
+        # Closed-market / uncached US fallback: reuse any cached stock verdict quote
+        # (zero live HTTP) so get_market_quotes stays consistent with cached research cards.
+        verdict_missing = [sym for sym in remaining if sym not in fetched_by_sym]
+        if live_fetcher_active and verdict_missing:
+
+            async def _cached_verdict_quote(symbol: str) -> dict[str, Any] | None:
+                try:
+                    bundle = await asyncio.wait_for(
+                        get_cached_stock_verdict(symbol),
+                        timeout=_COMPANY_FACTS_ENRICH_TIMEOUT_SECONDS,
+                    )
+                except Exception:  # noqa: BLE001
+                    return None
+                if not isinstance(bundle, dict) or bundle.get("status") != "ok":
+                    return None
+                q = bundle.get("quote")
+                if not isinstance(q, dict):
+                    return None
+                return _quote_row(
+                    symbol,
+                    {
+                        **q,
+                        "company_name": q.get("company_name")
+                        or bundle.get("company_name")
+                        or symbol,
+                        "is_stale": True,
+                    },
+                )
+
+            verdict_rows = await asyncio.gather(
+                *(_cached_verdict_quote(symbol) for symbol in verdict_missing)
+            )
+            for row in verdict_rows:
                 if row is not None:
                     fetched_by_sym[row["ticker"]] = row
 
@@ -496,8 +562,20 @@ async def get_ticker_news(ticker: str) -> dict[str, Any]:
     }
 
 
+async def _fetch_hub_screening(symbol: str) -> dict[str, Any] | None:
+    """The screening view from the hub: an agent holds no database credential."""
+    from hushh_mcp.services.pod_hub_client import PodHubClient  # noqa: PLC0415
+
+    client = PodHubClient(timeout_seconds=_FETCH_TIMEOUT_SECONDS)
+    return await asyncio.to_thread(client.market_screening, symbol)
+
+
 async def _fetch_screening_verdict(symbol: str) -> dict[str, Any] | None:
     try:
+        if pod_mode():
+            return await asyncio.wait_for(
+                _fetch_hub_screening(symbol), timeout=_FETCH_TIMEOUT_SECONDS
+            )
         ctx = await asyncio.wait_for(
             get_renaissance_service().get_analysis_context(symbol),
             timeout=_FETCH_TIMEOUT_SECONDS,
@@ -505,6 +583,11 @@ async def _fetch_screening_verdict(symbol: str) -> dict[str, Any] | None:
     except Exception:  # noqa: BLE001 - screening lookup failure never crashes chat
         logger.info("one.finance.verdict_screening_unavailable ticker=%s", symbol)
         return None
+    return screening_view(ctx)
+
+
+def screening_view(ctx: Any) -> dict[str, Any] | None:
+    """The bounded public screening fields of one ticker's analysis context."""
     if not isinstance(ctx, dict):
         return None
     is_avoid = bool(ctx.get("is_avoid"))
@@ -609,7 +692,7 @@ def _build_preliminary_decision(
 
     if is_avoid:
         stance = "AVOID"
-        headline = f"Avoid {symbol} — flagged on fundamental quality risk."
+        headline = f"Sell {symbol}, or skip buying it. Its business quality raised red flags."
     elif (implied_upside_pct is not None and implied_upside_pct <= -10.0 and not is_investable) or (
         pe_ratio is not None
         and pe_ratio >= 55.0
@@ -618,7 +701,7 @@ def _build_preliminary_decision(
         and not is_investable
     ):
         stance = "REDUCE"
-        headline = f"Reduce {symbol} — valuation looks stretched relative to upside."
+        headline = f"Sell {symbol}. Its price looks high for the upside left."
     elif (
         (
             bias in {"STRONG_BUY", "BUY"}
@@ -629,26 +712,24 @@ def _build_preliminary_decision(
     ):
         stance = "BUY"
         headline = (
-            f"Buy {symbol} in staged tranches — supported by fundamentals and target upside."
+            f"Buy {symbol}, a little at a time. The business and its price target support it."
             if staged_pullback_level is None
-            else f"Buy {symbol} — strong fundamentals; consider staged adds near ${staged_pullback_level:,.2f}."
+            else f"Buy {symbol}. The business is strong; a better price to buy at is near ${staged_pullback_level:,.2f}."
         )
     else:
         stance = "HOLD"
         if change_pct is not None and change_pct >= 2.5 and staged_pullback_level is not None:
             headline = (
                 f"Hold {symbol}. Do not chase today's {change_pct:+.2f}% move; "
-                f"staged buys make more sense on a pullback toward ${staged_pullback_level:,.2f}."
+                f"buying more makes more sense if it falls back toward ${staged_pullback_level:,.2f}."
             )
         elif staged_pullback_level is not None:
             headline = (
-                f"Hold {symbol} — maintain existing exposure and look for staged adds near "
-                f"${staged_pullback_level:,.2f} if fundamentals stay intact."
+                f"Hold {symbol}. Keep what you have, and consider buying more near "
+                f"${staged_pullback_level:,.2f} if the business stays strong."
             )
         else:
-            headline = (
-                f"Hold {symbol} — keep position sized sensibly while tracking upcoming catalysts."
-            )
+            headline = f"Hold {symbol}. Keep what you have and watch its next earnings and news."
 
     return {
         "stance": stance,
@@ -661,19 +742,19 @@ def _build_preliminary_decision(
         "basis": "preliminary_public_research",
         "disclaimer": (
             "Preliminary research view based on your portfolio and public market data "
-            "(not a completed 3-specialist committee debate or personal financial advice)."
+            "(not a full stock analysis or personal financial advice)."
         ),
     }
 
 
 async def get_cached_stock_verdict(ticker: str) -> dict[str, Any]:
-    """Get instant public research screening, valuation, and a decisive preliminary Buy/Hold/Reduce view for one ticker.
+    """Get instant public research screening, valuation, and a decisive preliminary Buy/Hold/Sell view for one ticker.
 
     Use this for buy/hold/sell questions, stock comparisons, investment thesis,
     free-cash-flow quality, avoid-list status, and valuation snapshots.
     Pass one ticker symbol only, for example "NVDA"; never pass personal details.
     This returns a grounded preliminary view without running a full multi-agent debate.
-    For a full 3-specialist committee debate, offer the stock preview in typed Chat or use
+    For a full stock analysis, offer the stock preview in typed Chat or use
     start_app_goal for the app journey.
     """
     symbols = normalize_tickers(ticker, limit=1)
@@ -687,7 +768,7 @@ async def get_cached_stock_verdict(ticker: str) -> dict[str, Any]:
         _fetch_quote(symbol),
         _fetch_screening_verdict(symbol),
     )
-    if quote is not None and fetch_market_data.__module__ == "hushh_mcp.operons.kai.fetchers":
+    if quote is not None and fetch_market_data.__module__ == "hushh_mcp.operons.finance.fetchers":
         quote = await _enrich_quote_with_company_facts(quote)
     if quote is None and screening is None:
         return {"status": "unavailable", "ticker": symbol}

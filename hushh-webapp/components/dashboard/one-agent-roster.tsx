@@ -33,6 +33,8 @@ import { buildOneSetupCapabilityRoute, ROUTES } from "@/lib/navigation/routes";
 import { OneSetupCompletionHintService } from "@/lib/services/one-setup-completion-hint-service";
 import { PreVaultUserStateService } from "@/lib/services/pre-vault-user-state-service";
 import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
+import { countGoalsActionsFromDomain } from "@/lib/goals/goals-action-count";
+import { usePrivateMailSession } from "@/lib/mail/private-mail-session";
 import type { OneLocationState } from "@/lib/one-location/types";
 import type { KaiHomeInsightsV2, KaiHomeMover } from "@/lib/services/api-service";
 import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
@@ -40,6 +42,7 @@ import { readCachedIdentityVerificationStatus } from "@/lib/services/identity-ve
 import type { CapabilityStatus } from "@/lib/services/capability-setup-state-service";
 import type { PersonalKnowledgeModelMetadata } from "@/lib/services/personal-knowledge-model-service";
 import type { RiaHomeResponse } from "@/lib/services/ria-service";
+import { TODO_LIST_PKM_DOMAIN } from "@/lib/services/todo-list-pkm-service";
 import { cn } from "@/lib/utils";
 
 export type OneAgentMode = {
@@ -198,13 +201,20 @@ export function resolveCachedAgentMetrics(
     };
   }
 
+  const cachedMailAttention = positiveNumber(
+    cache.peek<number>(`mail_attention_count_${userId}`)?.data,
+  );
+  if (cachedMailAttention !== null) {
+    metrics.gmail = {
+      value: String(cachedMailAttention),
+      label: cachedMailAttention === 1 ? "action" : "actions",
+    };
+  }
+
   const pendingConsents = cache.peek<unknown[]>(
     CACHE_KEYS.PENDING_CONSENTS(userId),
   )?.data;
   if (Array.isArray(pendingConsents)) {
-    const label =
-      pendingConsents.length === 1 ? "approval waiting" : "approvals waiting";
-    metrics.email = { value: String(pendingConsents.length), label };
     metrics.consent = {
       value: String(pendingConsents.length),
       label: pendingConsents.length === 1 ? "request" : "requests",
@@ -246,6 +256,20 @@ export function resolveCachedAgentMetrics(
     metrics["connected-systems"] = {
       value: String(connectedSystems),
       label: connectedSystems === 1 ? "connected" : "connected",
+    };
+  }
+
+  const cachedGoalsDomain = cache.peek<Record<string, unknown>>(
+    CACHE_KEYS.DOMAIN_DATA(userId, TODO_LIST_PKM_DOMAIN),
+  )?.data;
+  const cachedGoalsActions =
+    countGoalsActionsFromDomain(cachedGoalsDomain) ??
+    positiveNumber(cache.peek<number>(CACHE_KEYS.GOALS_ACTION_COUNT(userId))?.data);
+  if (cachedGoalsActions !== null) {
+    const normalized = Math.trunc(cachedGoalsActions);
+    metrics.goals = {
+      value: String(normalized),
+      label: normalized === 1 ? "action" : "actions",
     };
   }
 
@@ -324,14 +348,14 @@ function buildModes(
         !setupDismissed,
     );
 
-    const primaryMetric = capability.id === "goals"
-      ? { value: "", label: "Goals and tasks" }
-      : cachedMetrics[capability.id] ?? (capability.id === "identity-verification"
+    const primaryMetric =
+      cachedMetrics[capability.id] ??
+      (capability.id === "identity-verification"
         ? { value: "", label: "Verify identity" }
         : resolvePrimaryMetric({
-          capabilityId: capability.id,
-          status,
-        }));
+            capabilityId: capability.id,
+            status,
+          }));
 
     return {
       id: capability.id,
@@ -389,7 +413,13 @@ function resolvePrimaryMetric({
     };
   }
 
-  if (capabilityId === "files") {
+  if (capabilityId === "files" || capabilityId === "goals") {
+    return { value: "0", label: "actions" };
+  }
+
+  // Connected Mail (in-progress OAuth without legacy onboarding finish) has 0
+  // setup actions due; live attention/follow-up counts override via cachedMetrics.
+  if (capabilityId === "gmail" && status.state === "in-progress") {
     return { value: "0", label: "actions" };
   }
 
@@ -425,9 +455,11 @@ function resolveMetricTone(mode: OneAgentMode): AgentMetricTone {
 
   if (
     mode.id === "ria" ||
+    mode.id === "gmail" ||
     mode.id === "email" ||
     mode.id === "consent" ||
-    mode.id === "connected-systems"
+    mode.id === "connected-systems" ||
+    mode.id === "goals"
   ) {
     return isZero ? "muted" : "warning";
   }
@@ -698,6 +730,8 @@ export type OneAgentRosterProps = {
   capabilityStatusById: Record<string, CapabilityStatus>;
   userId?: string | null;
   messagesUnreadCount?: number | null;
+  mailAttentionCount?: number | null;
+  goalsActionCount?: number | null;
   displayName?: string | null;
 };
 
@@ -705,16 +739,102 @@ export function useOneAgentRosterModel({
   capabilityStatusById,
   userId,
   messagesUnreadCount = null,
+  mailAttentionCount = null,
+  goalsActionCount = null,
 }: OneAgentRosterProps) {
   const cachedMetrics = useCachedAgentMetrics(userId);
+  const privateMail = usePrivateMailSession();
+  const connectedPrivateMailboxes = useMemo(
+    () =>
+      privateMail?.private
+        ? privateMail.accounts.filter(
+            (account) => account.status === "connected" && account.capabilities.read,
+          )
+        : [],
+    [privateMail],
+  );
+  const liveMailMetric = useMemo<AgentMetric | null>(() => {
+    if (typeof mailAttentionCount === "number" && Number.isFinite(mailAttentionCount) && mailAttentionCount >= 0) {
+      const normalized = Math.trunc(mailAttentionCount);
+      return {
+        value: String(normalized),
+        label: normalized === 1 ? "action" : "actions",
+      };
+    }
+    if (!privateMail?.private || connectedPrivateMailboxes.length === 0) return null;
+    const openFollowups = privateMail.mailItems.filter(
+      (item) =>
+        item.mailFollowup &&
+        item.status === "pending" &&
+        connectedPrivateMailboxes.some(
+          (account) =>
+            account.accountId === item.mailFollowup?.account &&
+            account.credentialId === item.mailFollowup?.connection,
+        ),
+    ).length;
+    const countedMailboxes = connectedPrivateMailboxes.filter((account) =>
+      Object.prototype.hasOwnProperty.call(privateMail.attentionCounts, account.accountId),
+    );
+    if (countedMailboxes.length > 0) {
+      const overviewCount = countedMailboxes.reduce(
+        (sum, account) => sum + (privateMail.attentionCounts[account.accountId] ?? 0),
+        0,
+      );
+      const total = overviewCount + openFollowups;
+      return { value: String(total), label: total === 1 ? "action" : "actions" };
+    }
+    if (openFollowups > 0) {
+      return {
+        value: String(openFollowups),
+        label: openFollowups === 1 ? "action" : "actions",
+      };
+    }
+    if (privateMail.briefUpdating) {
+      return { value: "—", label: "checking" };
+    }
+    return { value: "0", label: "actions" };
+  }, [connectedPrivateMailboxes, mailAttentionCount, privateMail]);
+  const effectiveStatusById = useMemo(() => {
+    if (connectedPrivateMailboxes.length === 0) return capabilityStatusById;
+    const currentGmail = capabilityStatusById.gmail;
+    if (currentGmail && currentGmail.state !== "blocked" && currentGmail.state !== "unknown") {
+      return capabilityStatusById;
+    }
+    return {
+      ...capabilityStatusById,
+      gmail: {
+        id: "gmail",
+        state: "completed" as const,
+        pendingCount: 0,
+        prerequisite: null,
+        requiresUnlock: false,
+      },
+    };
+  }, [capabilityStatusById, connectedPrivateMailboxes.length]);
   const setupDismissed = Boolean(
     userId &&
       (OneSetupCompletionHintService.isResolved(userId) ||
         PreVaultUserStateService.getCachedBootstrapState(userId)
           ?.setupCompleted === true),
   );
-  const modes = buildModes(capabilityStatusById, {
+  const liveGoalsMetric = useMemo<AgentMetric | null>(() => {
+    if (
+      typeof goalsActionCount === "number" &&
+      Number.isFinite(goalsActionCount) &&
+      goalsActionCount >= 0
+    ) {
+      const normalized = Math.trunc(goalsActionCount);
+      return {
+        value: String(normalized),
+        label: normalized === 1 ? "action" : "actions",
+      };
+    }
+    return null;
+  }, [goalsActionCount]);
+  const modes = buildModes(effectiveStatusById, {
     ...cachedMetrics,
+    ...(liveMailMetric ? { gmail: liveMailMetric } : {}),
+    ...(liveGoalsMetric ? { goals: liveGoalsMetric } : {}),
     messages: messagesUnreadCount === null
       ? { value: "—", label: "checking" }
       : { value: String(messagesUnreadCount), label: messagesUnreadCount === 1 ? "action" : "actions" },

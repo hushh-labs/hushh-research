@@ -7594,18 +7594,31 @@ html.native-android .ambient-chrome-mask.ambient-chrome-mask--bottom {
   background-color: var(--app-layout-surface, var(--background));
   box-shadow: none;
 }
-/* Calendar is one surface from the header to the dock: the page canvas, the header strip, the tab bar and the persistent
- * chrome masks (which the dock sits on) all read #F6F8FB in Light, so the screen never splits into three colour bands.
- * The page's own base moves, not the chrome alone: --app-layout-surface must stay the grouped background in every theme.
- * Dark keeps the app's own base, which the page canvas already follows. */
+/* Calendar is one surface from the header to the dock: the page canvas, the header strip, the tab bar,
+ * the top spacer, the ambient backdrop and the persistent chrome masks all read #f0f4f9 in Light and
+ * the unified grouped background in Dark, so the screen never splits into shade bands.
+ * The page's own base moves, not the chrome alone: --app-layout-surface must stay the grouped background in every theme. */
 html:not(.dark) [data-app-shell-root="true"]:has([data-calendar-account-board]) {
-  --app-grouped-background: #f6f8fb;
+  --app-grouped-background: #f0f4f9;
   --app-layout-surface: var(--app-grouped-background);
+  background-color: var(--app-grouped-background);
 }
 html:not(.dark):has([data-calendar-account-board]),
-html:not(.dark) body:has([data-calendar-account-board]) {
-  --app-grouped-background: #f6f8fb;
+html:not(.dark) body:has([data-calendar-account-board]),
+html:not(.dark) body:has([data-calendar-account-board]) .foundation-public-ambient,
+html:not(.dark) [data-app-shell-root="true"]:has([data-calendar-account-board]) [data-app-scroll-root="true"],
+html:not(.dark) [data-app-shell-root="true"]:has([data-calendar-account-board]) [data-app-shell-top-spacer="true"] {
+  --app-grouped-background: #f0f4f9;
   background-color: var(--app-grouped-background);
+}
+html.dark [data-app-shell-root="true"]:has([data-calendar-account-board]),
+html.dark [data-app-shell-root="true"]:has([data-calendar-account-board]) [data-app-scroll-root="true"],
+html.dark [data-app-shell-root="true"]:has([data-calendar-account-board]) [data-app-shell-top-spacer="true"] {
+  background-color: var(--app-grouped-background);
+}
+/* Collapse the extra fade spacer above Calendar so the hero banner sits cleanly under the tab bar with zero shade band. */
+[data-app-shell-root="true"]:has([data-calendar-account-board]) [data-app-shell-top-spacer="true"] {
+  --top-fade-active: 0px;
 }
 /* The strip above is the whole header. The dim veil that fades in under the top mask once cards scroll past it would
  * draw a translucent grey band beneath that crisp edge, so Calendar does not draw it. */
@@ -8660,6 +8673,7 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
     position: absolute;
     top: calc(100% + 2px);
     left: 0;
+    z-index: 10;
     margin-left: 0;
     width: max-content;
     opacity: 0;
@@ -8667,13 +8681,21 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
     transition: opacity 140ms var(--ease-out, ease-out);
   }
 
+  [data-one-chat-surface] .one-chat-hover-actions-user {
+    left: auto;
+    right: 0;
+  }
+
   [data-one-chat-surface] [data-message-role="assistant"]:hover .one-chat-hover-actions,
+  [data-one-chat-surface] [data-message-role="user"]:hover .one-chat-hover-actions,
+  [data-one-chat-surface] [data-message-role="user"]:focus-within .one-chat-hover-actions,
   [data-one-chat-surface] .one-chat-hover-actions:focus-within {
     opacity: 1;
     pointer-events: auto;
   }
 
-  [data-one-chat-surface] [data-agent-response-actions="inline"][data-hover-twin="true"] {
+  [data-one-chat-surface] [data-agent-response-actions="inline"][data-hover-twin="true"],
+  [data-one-chat-surface] [data-agent-user-actions="inline"][data-hover-twin="true"] {
     display: none;
   }
 
@@ -11282,6 +11304,16 @@ body[data-persona-surface="ria"] {
   }
 }
 
+[data-top-shell-tab-set="calendar"] [role="tab"] [data-ui-role="agent-tab-label"] {
+  font-size: 14px !important;
+}
+[data-top-shell-tab-set="calendar"] [role="tab"][aria-selected="true"] [data-ui-role="agent-tab-label"] {
+  color: #0755a8 !important;
+}
+html.dark [data-top-shell-tab-set="calendar"] [role="tab"][aria-selected="true"] [data-ui-role="agent-tab-label"] {
+  color: #91c9ff !important;
+}
+
 [data-ui-role="segmented-tabs"]
   [role="tab"][aria-selected="true"]
   :is(.ui-text-form-label) {
@@ -12684,6 +12716,13 @@ html.native-ios [data-agent-settled-row="true"],
 html.native-android [data-agent-settled-row="true"] {
   content-visibility: visible;
   contain-intrinsic-size: none;
+}
+
+@media (hover: hover) and (pointer: fine) and (min-width: 640px) {
+  [data-one-chat-surface] [data-agent-settled-row="true"]:hover,
+  [data-one-chat-surface] [data-agent-settled-row="true"]:focus-within {
+    content-visibility: visible;
+  }
 }
 
 /* Preserve full-bleed surface colors under floating top controls across both

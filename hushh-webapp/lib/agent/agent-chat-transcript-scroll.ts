@@ -163,6 +163,68 @@ export function measureTranscriptReveal(
 }
 
 /**
+ * Resolve the top overlay inset (in px relative to the transcript's top edge)
+ * that a one-shot turn reveal must clear so the user's own prompt never lands
+ * behind the floating top bar or One's centered portrait and status pill.
+ */
+export function resolveTranscriptRevealTopInset(transcript: HTMLElement): number {
+  if (typeof window === "undefined" || typeof window.getComputedStyle !== "function") {
+    return 0;
+  }
+  const computed = window.getComputedStyle(transcript);
+  const rawTopInset =
+    Number.parseFloat(computed.paddingTop) ||
+    Number.parseFloat(computed.scrollPaddingTop) ||
+    0;
+  const topBarHeight = Number.parseFloat(computed.getPropertyValue("--one-chat-top-bar-height"));
+  const safeTop = Number.parseFloat(computed.getPropertyValue("--agent-chat-header-safe-top"));
+  const safeTopPx = Number.isFinite(safeTop) ? Math.max(0, safeTop) : 0;
+  const barBottom =
+    Number.isFinite(topBarHeight) && topBarHeight > 0 ? topBarHeight + safeTopPx : 0;
+  let chromeInset = barBottom > 0 ? barBottom + 12 : rawTopInset;
+
+  const splitSection = transcript.closest<HTMLElement>("[data-one-chat-split-section]");
+  const header = splitSection?.querySelector<HTMLElement>(":scope > .agent-chat-header") ?? null;
+  if (header?.dataset.oneCenteredHeader === "true") {
+    const headerComputed = window.getComputedStyle(header);
+    const pillTop = Number.parseFloat(headerComputed.getPropertyValue("--one-header-pill-top"));
+    const pillLift = Number.parseFloat(headerComputed.getPropertyValue("--one-header-pill-lift"));
+    const pillHeight = Number.parseFloat(headerComputed.getPropertyValue("--one-header-pill-height"));
+    const pillCompactScale = Number.parseFloat(
+      headerComputed.getPropertyValue("--one-header-pill-compact-scale"),
+    );
+    let pillCompactBottom = 0;
+    if (Number.isFinite(pillTop) && pillTop > 0 && Number.isFinite(pillHeight) && pillHeight > 0) {
+      const liftPx = Number.isFinite(pillLift) ? pillLift : 0;
+      const scale = Number.isFinite(pillCompactScale) && pillCompactScale > 0 ? pillCompactScale : 1;
+      pillCompactBottom = pillTop - liftPx + pillHeight * scale;
+    } else {
+      const pill = header.querySelector<HTMLElement>("[data-agent-chat-identity-pill]");
+      if (pill) {
+        const pillRect = pill.getBoundingClientRect();
+        const transcriptRect = transcript.getBoundingClientRect();
+        if (pillRect.height > 0) {
+          const compactRaw = Number.parseFloat(
+            headerComputed.getPropertyValue("--one-header-compact"),
+          );
+          const compact = Number.isFinite(compactRaw) ? Math.min(1, Math.max(0, compactRaw)) : 0;
+          const liftPx = Number.isFinite(pillLift) ? pillLift : 0;
+          pillCompactBottom = pillRect.bottom - transcriptRect.top - (1 - compact) * liftPx;
+        }
+      }
+    }
+    if (pillCompactBottom > 0) {
+      chromeInset = Math.max(chromeInset, pillCompactBottom + 8);
+    }
+  }
+
+  if (rawTopInset > 0) {
+    return Math.max(0, Math.min(rawTopInset, chromeInset));
+  }
+  return Math.max(0, chromeInset);
+}
+
+/**
  * Compute the smooth one-shot send reveal scrollTop that brings both the newly
  * submitted user turn and the incoming assistant anchor cleanly above the
  * composer/dock overlay, while never scrolling the start of a tall user turn

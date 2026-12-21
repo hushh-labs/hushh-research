@@ -1099,8 +1099,11 @@ async def list_conversations(
             owner=user_id,
             token=str(token.get("token") or ""),
         )
+    from hushh_mcp.one_adk.conversation_identity import chat_counts
+
     return {
         "user_id": user_id,
+        **chat_counts(response),
         "conversations": [
             {
                 "id": session.id,

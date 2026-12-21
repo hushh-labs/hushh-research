@@ -1,10 +1,20 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
+import { renderToStaticMarkup } from "react-dom/server";
+import { GmailWorkspaceSkeleton } from "@/components/gmail/gmail-workspace-skeleton";
 import { useState } from "react";
 import { GmailWorkspaceNavigation, GmailWorkspacePanels, gmailWorkspaceTab, type GmailWorkspace } from "@/components/gmail/gmail-workspace-navigation";
 
 describe("Gmail workspace navigation", () => {
+  it("renders the Mail banner before hydration without exposing mailbox details or scan claims", () => {
+    const firstFrame = renderToStaticMarkup(<GmailWorkspaceSkeleton titleVisuallyHidden />);
+    expect(firstFrame).toContain('data-mail-hero="overview"');
+    expect(firstFrame).toContain("Your mail");
+    expect(firstFrame).not.toMatch(/emails? needs?|Setting up your mailbox|Scanning|@/);
+    expect(renderToStaticMarkup(<GmailWorkspaceSkeleton />)).not.toContain("data-mail-hero");
+  });
+
   it("keeps Gmail focused on Overview, Follow-ups and Receipts", () => {
     const onValueChange = vi.fn();
 

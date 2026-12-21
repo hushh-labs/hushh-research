@@ -30,6 +30,8 @@ async function open(page: Page, width: number, theme: "light" | "dark", scenario
   await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  await page.route(/\/(?:_next\/image.*|brand\/)hushh-mark\.png/, route =>
+    route.fulfill({ path: "public/brand/hushh-mark.png" }));
   await page.route("http://localhost/fixture.js", (route) => route.fulfill({ contentType: "application/javascript; charset=utf-8", body: script }));
   await page.route("http://localhost/overview", (route) => route.fulfill({
     contentType: "text/html; charset=utf-8",
@@ -57,7 +59,7 @@ for (const width of [360, 375, 430, 768, 1024, 1280, 1600]) {
 
       // Needs your attention, then Reminders, then Recent updates, and nothing from the old Overview above them.
       const headings = await page.getByTestId("mail-brief").getByRole("heading", { level: 2 }).allTextContents();
-      expect(headings).toEqual(["Needs your attention", "Reminders", "Recent updates"]);
+      expect(headings).toEqual([expect.stringContaining("6 emails need your input"),"Needs your attention", "Reminders", "Recent updates"]);
       await expect(page.getByText("From One")).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Refresh", exact: true })).toHaveCount(0);
       await expect(page.getByRole("heading", { name: "Recent mail" })).toHaveCount(0);
@@ -197,8 +199,13 @@ for (const width of [375, 1280]) {
     await expect(dialog).toHaveCount(0);
     await card.getByTestId("attention-action").click();
     await expect(page.getByTestId("attention-detail")).toHaveCount(0);
+    await expect(page.getByRole("dialog", { name: "Reply with One" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
     await trigger.press("Enter");
     await detail.getByTestId("attention-action").press("Enter");
+    await expect(page.getByRole("dialog", { name: "Reply with One" })).toBeVisible();
+    await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
     await expect(trigger).toBeFocused();
   });

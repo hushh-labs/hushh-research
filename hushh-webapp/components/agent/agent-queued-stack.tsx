@@ -76,7 +76,7 @@ export function AgentQueuedStack({
           <span className="min-w-0 truncate">
             {deliveryUnconfirmed
               ? "Checking delivery before another message is sent"
-              : joining ? "One reads these at its next step" : "Sends when this reply ends"}
+              : joining ? "Reading next" : "Sends when this reply ends"}
           </span>
         )}
       </header>
@@ -214,7 +214,7 @@ export function QueuedJoinedCaption() {
       data-testid="agent-message-queued-joined"
       className="mt-1 px-1 text-right text-[11px] font-medium leading-4 text-muted-foreground"
     >
-      Joined this reply
+      Included in this reply
     </p>
   );
 }

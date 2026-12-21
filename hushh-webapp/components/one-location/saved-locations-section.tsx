@@ -5,15 +5,29 @@ import { NativeLocationLayer } from "./redesign/native-location-workspace";
 import { SavedLocationCategoryIcon, savedLocationCategoryPresentation } from "./saved-location-category-icon";
 import { checkedInPlaceCategory, type CheckedInPlaceCategory } from "@/lib/one-location/nearby-places";
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import {
   ChevronRight,
   Loader2,
+  MapPin,
   Pencil,
   RefreshCw,
+  Send,
   ShieldCheck,
   Star,
   Trash2,
 } from "@/components/icons";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { ROUTES } from "@/lib/navigation/routes";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 
 import { SaveLocationModal } from "@/components/one-location/onboarding/save-location-modal";
@@ -102,10 +116,12 @@ export function SavedLocationsSection({
   nativeActive = false,
   onNativeBack,
   initialPlaceDraft,
+  initialDeletePlaceLabel,
 }: {
   nativeActive?: boolean;
   onNativeBack?: () => void;
   initialPlaceDraft?: SavedLocationInitialDraft;
+  initialDeletePlaceLabel?: string;
 } = {}) {
   const [nativePage, setNativePage] = useState(0);
   const { userId } = useAuth();
@@ -162,6 +178,9 @@ export function SavedLocationsSection({
   const [editingLocation, setEditingLocation] = useState<SavedLocation | null>(
     null,
   );
+  const [pendingDeleteLocation, setPendingDeleteLocation] =
+    useState<SavedLocation | null>(null);
+  const consumedDeleteLabelRef = useRef<string | null>(null);
   const [rendererDisclosureAccepted, setRendererDisclosureAccepted] =
     useState(false);
   // A chat offer ("Add as Home in Location") hands its category and name over
@@ -189,6 +208,7 @@ export function SavedLocationsSection({
     setLoadError(null);
     setExpandedId(null);
     setEditingLocation(null);
+    setPendingDeleteLocation(null);
     setOfferPrefill(null);
     setSaveLocationModalOpen(false);
     setSaveLocationPoint(null);
@@ -639,6 +659,29 @@ export function SavedLocationsSection({
   }, [capturing, handleAdd, hasVaultAccess, saveLocationModalOpen, userId]);
 
   useEffect(() => {
+    if (!userId || !hasVaultAccess || !initialDeletePlaceLabel?.trim()) return;
+    if (loadedUserId !== userId || loading) return;
+    const rawTarget = initialDeletePlaceLabel.trim();
+    const deleteKey = `${userId}:${rawTarget.toLocaleLowerCase()}`;
+    if (consumedDeleteLabelRef.current === deleteKey) return;
+    consumedDeleteLabelRef.current = deleteKey;
+    const norm = (value: string) => value.trim().toLocaleLowerCase().replace(/\s+/g, " ");
+    const needle = norm(rawTarget);
+    const hit = locations.find(
+      (loc) =>
+        norm(loc.placeName || loc.label) === needle ||
+        norm(loc.label) === needle ||
+        norm(loc.placeName || loc.label).includes(needle),
+    );
+    if (hit) {
+      setExpandedId(hit.id);
+      setPendingDeleteLocation(hit);
+    } else {
+      toast.info(`No saved place named “${rawTarget}” was found.`);
+    }
+  }, [hasVaultAccess, initialDeletePlaceLabel, loadedUserId, loading, locations, userId]);
+
+  useEffect(() => {
     if (!userId || !hasVaultAccess || !vaultOwnerToken || !initialPlaceDraft) return;
     const hasCoords =
       typeof initialPlaceDraft.latitude === "number" &&
@@ -1053,8 +1096,10 @@ export function SavedLocationsSection({
         ...(expandedId === location.id ? [
           { key: `${location.id}:date`, label: "Saved", detail: new Date(location.checkedInAt || location.savedAt).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }) },
           ...(!location.address && (resolvedAddresses[location.id] === null || (!address && !finding)) ? [{ key: `${location.id}:repair`, label: "Find address", enabled: repairingId === null, pending: repairingId === location.id, run: () => handleRepairAddress(location) }] : []),
+          { key: `${location.id}:check-in`, label: "Check in", enabled: removingId === null, run: () => { if (typeof window !== "undefined") window.location.assign(new URL(ROUTES.ONE_LOCATION_CHECK_IN, window.location.origin).toString()); } },
+          { key: `${location.id}:share`, label: "Share", enabled: removingId === null, run: () => { if (typeof window !== "undefined") window.location.assign(new URL(`${ROUTES.ONE_LOCATION}?action=share`, window.location.origin).toString()); } },
           checkedIn ? { key: `${location.id}:favorite`, label: "Add to favorites", enabled: favoritingId === null && removingId === null, pending: favoritingId === location.id, run: () => handleFavorite(location) } : { key: `${location.id}:edit`, label: "Edit", enabled: removingId === null && repairingId === null && !capturing && !locationControl.paused, run: () => handleEditSavedLocation(location) },
-          { key: `${location.id}:remove`, label: "Remove", destructive: true, enabled: removingId === null && favoritingId === null, pending: removingId === location.id, run: () => handleRemove(location.id) },
+          { key: `${location.id}:remove`, label: "Remove", destructive: true, enabled: removingId === null && favoritingId === null, pending: removingId === location.id, run: () => setPendingDeleteLocation(location) },
         ] : []),
       ];
     }) })),
@@ -1252,6 +1297,30 @@ export function SavedLocationsSection({
                               Find address
                             </button>
                           ) : null}
+                          <Link
+                            href={ROUTES.ONE_LOCATION_CHECK_IN}
+                            data-location-type-role="utility-action"
+                            className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-transparent px-3 text-[color:var(--app-accent)] transition-colors hover:text-[color:var(--app-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] focus-visible:ring-offset-2"
+                          >
+                            <MapPin
+                              className="h-[15px] w-[15px]"
+                              strokeWidth={2}
+                              aria-hidden
+                            />
+                            Check in
+                          </Link>
+                          <Link
+                            href={`${ROUTES.ONE_LOCATION}?action=share`}
+                            data-location-type-role="utility-action"
+                            className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-transparent px-3 text-[color:var(--app-accent)] transition-colors hover:text-[color:var(--app-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] focus-visible:ring-offset-2"
+                          >
+                            <Send
+                              className="h-[15px] w-[15px]"
+                              strokeWidth={2}
+                              aria-hidden
+                            />
+                            Share
+                          </Link>
                           {checkedIn ? (
                             <button
                               type="button"
@@ -1282,7 +1351,7 @@ export function SavedLocationsSection({
                           </button>}
                           <button
                             type="button"
-                            data-location-type-role="compact-action" onClick={() => void handleRemove(location.id)}
+                            data-location-type-role="compact-action" onClick={() => setPendingDeleteLocation(location)}
                             disabled={removingId !== null || favoritingId !== null}
                             className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-transparent px-3 text-[color:var(--app-destructive)] transition-colors hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] focus-visible:ring-offset-2 disabled:opacity-45"
                           >
@@ -1378,6 +1447,36 @@ export function SavedLocationsSection({
           setOfferPrefill(null);
         }}
       />
+      <AlertDialog
+        open={Boolean(pendingDeleteLocation)}
+        onOpenChange={(open) => {
+          if (!open && removingId === null) setPendingDeleteLocation(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete saved place?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {pendingDeleteLocation
+                ? `Remove “${pendingDeleteLocation.placeName || pendingDeleteLocation.label}” from your saved places? This cannot be undone.`
+                : "Remove this saved place?"}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={removingId !== null}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={removingId !== null}
+              onClick={() => {
+                const target = pendingDeleteLocation;
+                setPendingDeleteLocation(null);
+                if (target) void handleRemove(target.id);
+              }}
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </></NativeLocationLayer>
   );
 }

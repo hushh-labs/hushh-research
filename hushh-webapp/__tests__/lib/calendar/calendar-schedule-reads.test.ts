@@ -159,6 +159,8 @@ describe("one Schedule read for either hosting", () => {
     expect(path).toBe("calendar/meetings/workspace");
     expect(body).toEqual({ id: current.event.id, date: day.date, time_zone: day.timeZone, earlier: [{ id: earlier.event.id, date: "2026-11-24" }], known: [{ ref: "r", text: "Send invites" }] });
     expect(JSON.stringify(body)).not.toContain("primary");
+    await readMeetingWorkspace({ ...auth, current: { ...current, accountId: "work" }, earlier: [], known: [] });
+    expect(mocks.private.mock.calls.at(-1)![1]).toMatchObject({ account_id: "work", id: current.event.id });
 
     mocks.custody.mockResolvedValue(false);
     mocks.scheduleRead.mockResolvedValue(reply);
@@ -171,8 +173,8 @@ describe("one Schedule read for either hosting", () => {
     mocks.private.mockResolvedValue({ event: { id: "b".repeat(64) }, artifacts: [], availability: {}, discovery: null, complete: true });
     await expect(readPrivateMeetingFiles({ ...auth, id: "a".repeat(64), date: day.date, timeZone: day.timeZone })).rejects.toMatchObject({ reasonCode: "calendar_invalid_response" });
     mocks.private.mockResolvedValue({ url: "https://drive.google.com/file/d/x/view", format: "open" });
-    await expect(privateMeetingFileLink({ ...auth, id: "a".repeat(64), date: day.date, timeZone: day.timeZone, artifactRef: "c".repeat(16), download: false })).resolves.toBe("https://drive.google.com/file/d/x/view");
-    expect(mocks.private.mock.calls.at(-1)![1]).toEqual({ id: "a".repeat(64), date: day.date, time_zone: day.timeZone, artifact_ref: "c".repeat(16), download: false });
+    await expect(privateMeetingFileLink({ ...auth, accountId: "work", id: "a".repeat(64), date: day.date, timeZone: day.timeZone, artifactRef: "c".repeat(16), download: false })).resolves.toBe("https://drive.google.com/file/d/x/view");
+    expect(mocks.private.mock.calls.at(-1)![1]).toEqual({ account_id: "work", id: "a".repeat(64), date: day.date, time_zone: day.timeZone, artifact_ref: "c".repeat(16), download: false });
     mocks.private.mockResolvedValue({});
     await expect(privateMeetingFileLink({ ...auth, id: "a".repeat(64), date: day.date, timeZone: day.timeZone, artifactRef: "c".repeat(16), download: true })).rejects.toMatchObject({ reasonCode: "calendar_invalid_response" });
   });

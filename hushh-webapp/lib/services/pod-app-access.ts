@@ -165,6 +165,8 @@ const OWNER_POD_ROUTES = new Set([
   "calendar/invitations/decision",
   "calendar/invitations/day-view",
   "calendar/invitations/draft",
+  "gmail/draft",
+  "gmail/reveal-ephemeral",
   "gmail/todos",
   "gmail/followups/account",
   "gmail/followups/recent",
@@ -211,6 +213,7 @@ const OWNER_POD_ROUTE_PATTERNS: readonly RegExp[] = [
   new RegExp(`^puppy/conversations/${UUID}$`),
   /^agent-chat\/(history|conversations)\/[A-Za-z0-9_-]{1,256}$/,
   /^agent-chat\/conversations\/[A-Za-z0-9_-]{1,256}\/clear$/,
+  /^agent-chat\/conversations\/[A-Za-z0-9_-]{1,256}\/messages\/[A-Za-z0-9_.:-]{1,256}$/,
   /^agent-chat\/history\/[A-Za-z0-9_-]{1,256}\/information-requests$/,
   new RegExp(`^agent-chat/information-requests/${UUID}/conversation$`),
   /^agent-chat\/connectors\/[A-Za-z0-9_-]{1,128}\/mcp\/review$/,
@@ -223,10 +226,12 @@ const OWNER_POD_ROUTE_PATTERNS: readonly RegExp[] = [
   new RegExp(`^agent-chat/proposals/${UUID}(/(settle|dispatch))?$`),
 ];
 const PLAID_CHAT_RESULT = "agent-chat/plaid-context";
+const RECEIPT_CHAT_RESULT = "agent-chat/receipt-context";
 const OWNER_POD_AGENT_ROUTES = new Set([
   "agent-chat",
   "agent-chat/capabilities",
   "agent-chat/portfolio-context",
+  RECEIPT_CHAT_RESULT,
   "agent-chat/feedback",
   "agent-chat/proposals",
   "agent-chat/proposals/typed",
@@ -511,8 +516,8 @@ export async function ownerPodRequest(
       (session.role !== "app" || !session.scopes.includes(route.endsWith("/write") ? "pod.act" : "pkm.read") || method !== "POST")) {
     throw new Error("POD_MAIL_STATE_REQUEST_REFUSED");
   }
-  if (route.startsWith("gmail/followups/") || ["calendar/events", "calendar/schedule/today", "calendar/schedule/availability", "calendar/schedule/event", "calendar/schedule/brief", "calendar/insights", "calendar/meetings/library", "calendar/meetings/files", "calendar/meetings/file-link", "calendar/meetings/workspace", "calendar/sync", "calendar/invitations", "calendar/invitations/decision", "calendar/invitations/day-view", "calendar/invitations/draft", "gmail/todos", "todos/suggestions", "todos/suggestions/status"].includes(route)) {
-    const post = route.startsWith("gmail/followups/") || route.startsWith("calendar/") || route === "todos/suggestions";
+  if (route.startsWith("gmail/followups/") || ["calendar/events", "calendar/schedule/today", "calendar/schedule/availability", "calendar/schedule/event", "calendar/schedule/brief", "calendar/insights", "calendar/meetings/library", "calendar/meetings/files", "calendar/meetings/file-link", "calendar/meetings/workspace", "calendar/sync", "calendar/invitations", "calendar/invitations/decision", "calendar/invitations/day-view", "calendar/invitations/draft", "gmail/draft", "gmail/reveal-ephemeral", "gmail/todos", "todos/suggestions", "todos/suggestions/status"].includes(route)) {
+    const post = route.startsWith("gmail/followups/") || route.startsWith("calendar/") || route === "gmail/draft" || route === "gmail/reveal-ephemeral" || route === "todos/suggestions";
     if (session.role !== "app" || !session.scopes.includes("pkm.read") ||
       method !== (post ? "POST" : "GET") || (!post && body != null)) {
       throw new Error("POD_TASK_SOURCE_READ_REFUSED");
@@ -558,7 +563,7 @@ export async function ownerPodRequest(
       !session.scopes.includes("pod.act") || !session.scopes.includes("pkm.read"))) {
       throw new Error("POD_CHAT_REQUEST_INVALID");
     }
-    if (route === PLAID_CHAT_RESULT) {
+    if (route === PLAID_CHAT_RESULT || route === RECEIPT_CHAT_RESULT) {
       if (!expectedHushhId || path !== route || method !== "POST" ||
           session.role !== "app" || !session.scopes.includes("pkm.read")) {
         throw new Error("POD_CHAT_REQUEST_INVALID");

@@ -8,7 +8,8 @@ borrow one, so it keeps the same hand-off in its own commit log (the log
 * ``pod_action_proposal_v1`` records one prepared change: who it belongs to, what
   kind it is (``calendar``, ``gmail_mailbox``, ``drive``), its payload and its expiry;
 * ``pod_action_proposal_settled_v1`` records each later status: ``executing`` when the
-  owner's confirmation claims it, then ``executed`` or ``failed``.
+  owner's confirmation claims it, then ``executed``, ``failed`` (which includes an
+  outcome nobody can know) or ``expired`` (claimed, then never sent to the provider).
 
 A claim is a compare-and-set against the log head it read, so two confirmations of
 one proposal cannot both run: the second sees ``executing`` and gets nothing. An
@@ -26,8 +27,9 @@ import time
 from collections.abc import Awaitable
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Any, Callable, Iterator, Literal, Optional, TypedDict
+from typing import Any, Callable, Iterator, Literal, NotRequired, Optional, TypedDict
 
+from hushh_mcp.services import pod_fold_checkpoint
 from hushh_mcp.services.pod_log_fold import fold_kinds
 
 logger = logging.getLogger(__name__)
@@ -44,14 +46,38 @@ PREFIXES = {
 }
 STATUS_PENDING = "pending"
 STATUS_EXECUTING = "executing"
-TERMINAL = frozenset({"executed", "failed"})
+STATUS_EXPIRED = "expired"
+STATUS_UNCERTAIN = "uncertain"
+TERMINAL = frozenset({"executed", "failed", STATUS_EXPIRED, STATUS_UNCERTAIN})
+
+
+def _open_send(state: dict[str, dict[str, Any]], owner: str, binding: str) -> dict | None:
+    """Find unresolved dispatch even when browser storage is gone."""
+    for entry in reversed(state.values()):
+        if entry["status"] not in (STATUS_EXECUTING, STATUS_UNCERTAIN):
+            continue
+        saved: dict[str, Any] = entry["proposal"]
+        payload = saved.get("payload") or {}
+        if (
+            saved.get("ownerId") == owner
+            and saved.get("kind") == "gmail_mailbox"
+            and payload.get("action") == "send_email"
+            and payload.get("review_hash") == binding
+        ):
+            return saved
+    return None
+
+
 DEFAULT_TTL_S = 600
 _ATTEMPTS = 3
+_CHECKPOINT_MAX_BYTES = 8 * 1024 * 1024
 
 
 class EmailSendStatus(TypedDict):
     proposalId: str
     kind: Literal["gmail_mailbox"]
+    source: NotRequired[str]
+    review_hash: NotRequired[str]
     state: Literal["prepared", "sent", "expired", "outcome_unknown"]
 
 
@@ -84,6 +110,13 @@ def _fold_proposals(
             if proposal_id not in state:
                 continue
             entry = dict(state[proposal_id])
+            # A later transport failure cannot overwrite a reconciled provider receipt.
+            if (
+                entry.get("status") == "executed"
+                and proposal_id.startswith("gmod_")
+                and entry.get("receipt")
+            ):
+                continue
             entry["status"] = str(payload.get("status") or "")
             if payload.get("status") == "executed" and payload.get("checkpoint_occurrence"):
                 entry["checkpoint_occurrence"] = payload["checkpoint_occurrence"]
@@ -103,6 +136,31 @@ def _fold_proposals(
         return state
 
     return reduce
+
+
+def _encode_checkpoint(state: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    # A list, because sealing sorts object keys and the newest cancellation wins by order.
+    return list(state.values())
+
+
+def _decode_checkpoint(saved: Any, hushh_id: str) -> dict[str, dict[str, Any]]:
+    if not isinstance(saved, list):
+        raise ValueError("state")
+    state: dict[str, dict[str, Any]] = {}
+    for entry in saved:
+        proposal = entry.get("proposal") if isinstance(entry, dict) else None
+        proposal_id = proposal.get("proposalId") if isinstance(proposal, dict) else None
+        if (
+            not isinstance(proposal_id, str)
+            or not proposal_id
+            or proposal_id in state
+            or not isinstance(proposal, dict)
+            or proposal.get("hushh_id") != hushh_id
+            or not isinstance(entry.get("status"), str)
+        ):
+            raise ValueError("state")
+        state[proposal_id] = entry
+    return state
 
 
 class ProposalStoreUnavailable(RuntimeError):
@@ -147,6 +205,10 @@ class PodActionProposalStore:
     def _hushh_id(self) -> str:
         return self._explicit_hushh_id or (os.environ.get("HUSSH_ID") or "").strip()
 
+    async def prepare(self) -> None:
+        """Save the starting point, so the first Send reads only newer records."""
+        await self._snapshot(self._log())
+
     async def _snapshot(self, log: Any) -> tuple[dict[str, dict[str, Any]], int]:
         """(proposal id -> {payload, status}, log head seq) for this agent's owner.
 
@@ -160,7 +222,8 @@ class PodActionProposalStore:
             return _fold_proposals(hushh_id)({}, records or []), last_seq
         # Status polls and claims read only records added since the last call
         # instead of decrypting the whole history each time. The returned head
-        # is the global log head, so append(expected_seq=...) still fences.
+        # is the global log head, so append(expected_seq=...) still fences. Every
+        # request opens its own log, so the sealed checkpoint is what makes that true.
         state: dict[str, dict[str, Any]]
         state, head_seq = await fold_kinds(
             log,
@@ -168,6 +231,15 @@ class PodActionProposalStore:
             key=("pod_action_proposals", hushh_id),
             initial={},
             reducer=_fold_proposals(hushh_id),
+            checkpoint=pod_fold_checkpoint.FoldCheckpoint(
+                log,
+                key=pod_fold_checkpoint.ACTION_PROPOSALS_KEY,
+                owner=getattr(log, "_owner_id", "") or "",
+                hushh_id=hushh_id,
+                max_bytes=_CHECKPOINT_MAX_BYTES,
+                decode=lambda saved, _cursor: _decode_checkpoint(saved, hushh_id),
+            ),
+            encode=_encode_checkpoint,
         )
         return state, head_seq
 
@@ -178,6 +250,19 @@ class PodActionProposalStore:
         if kind not in KINDS or not owner_id or not isinstance(payload, dict):
             raise ValueError("a proposal needs a known kind, an owner and a payload")
         log = self._log()
+        if (
+            kind == "gmail_mailbox"
+            and payload.get("action") == "send_email"
+            and payload.get("review_hash")
+        ):
+            state, _ = await self._snapshot(log)
+            previous = _open_send(state, owner_id, payload["review_hash"])
+            if previous:
+                return {
+                    "proposal_id": previous["proposalId"],
+                    "expires_at_ms": previous["expiresAtMs"],
+                    "unresolved": True,
+                }
         proposal_id = f"{PREFIXES[kind]}{secrets.token_urlsafe(24)}"
         expires_at_ms = int(self._clock() * 1000) + max(1, int(ttl_s)) * 1000
         await log.append(
@@ -219,10 +304,47 @@ class PodActionProposalStore:
             )
         elif observed == "executed":
             outcome = "sent"
+        elif observed == STATUS_EXPIRED:
+            outcome = "expired"
         else:
             # Executing may have lost its response; failed includes uncertain dispatch.
             outcome = "outcome_unknown"
-        return {"proposalId": proposal_id, "kind": "gmail_mailbox", "state": outcome}
+        result: EmailSendStatus = {
+            "proposalId": proposal_id,
+            "kind": "gmail_mailbox",
+            "state": outcome,
+        }
+        binding = proposal["payload"].get("review_hash")
+        if binding:
+            result["review_hash"] = binding
+            receipt = held.get("receipt") or {}
+            if (
+                outcome == "sent"
+                and receipt.get("review_hash") == binding
+                and receipt.get("source")
+            ):
+                result["source"] = receipt["source"]
+        return result
+
+    async def unresolved_mail(self, *, proposal_id: str, owner_id: str) -> dict | None:
+        """For Sent reconciliation only. Never return a dispatchable claim or body."""
+        state, _ = await self._snapshot(self._log())
+        entry = state.get(proposal_id)
+        if not entry or entry["status"] not in {STATUS_EXECUTING, STATUS_UNCERTAIN, "failed"}:
+            return None
+        proposal = entry["proposal"]
+        payload = proposal.get("payload") or {}
+        if (
+            not owner_id
+            or proposal.get("ownerId") != owner_id
+            or proposal.get("kind") != "gmail_mailbox"
+            or payload.get("action") != "send_email"
+            or not payload.get("rfc_id")
+        ):
+            return None
+        return copy.deepcopy(
+            {k: payload[k] for k in ("mailbox", "google_sub", "rfc_id", "thread_id", "review_hash")}
+        )
 
     async def calendar_reply_status(self, *, proposal_id: str, owner_id: str) -> dict | None:
         state, _ = await self._snapshot(self._log())
@@ -282,7 +404,9 @@ class PodActionProposalStore:
         peeked: dict[str, Any] = copy.deepcopy(proposal.get("payload") or {})
         return peeked
 
-    async def claim(self, *, proposal_id: str, owner_id: str, kind: str) -> Optional[dict]:
+    async def claim(
+        self, *, proposal_id: str, owner_id: str, kind: str, review_hash: str | None = None
+    ) -> Optional[dict]:
         """Move a live pending proposal to ``executing``; its payload, or None."""
         from hushh_mcp.services.pod_commit_log import PodLogConflict  # noqa: PLC0415
 
@@ -296,6 +420,12 @@ class PodActionProposalStore:
             if (
                 proposal.get("ownerId") != owner_id
                 or proposal.get("kind") != kind
+                or (proposal.get("payload") or {}).get("review_hash") != review_hash
+                or (
+                    review_hash
+                    and proposal["payload"].get("action") == "send_email"
+                    and _open_send(state, owner_id, review_hash) is not None
+                )
                 or int(proposal.get("expiresAtMs") or 0) <= int(self._clock() * 1000)
             ):
                 return None
@@ -449,7 +579,7 @@ class PodActionProposalStore:
         if isinstance(stored, dict):
             return copy.deepcopy(stored)
         payload = proposal.get("payload") or {}
-        plan = payload.get("plan") if isinstance(payload.get("plan"), dict) else {}
+        plan = payload["plan"] if isinstance(payload.get("plan"), dict) else {}
         action = str(payload.get("action") or "create")
         booking_info = held.get("calendar_booking")
         event_id = (
@@ -479,9 +609,9 @@ class PodActionProposalStore:
         calendar_event_id: str | None = None,
         receipt: dict[str, Any] | None = None,
     ) -> None:
-        """Record ``executed`` or ``failed``. Best effort: a claimed proposal never reruns."""
+        """Record how it ended. Best effort: a claimed proposal never reruns."""
         if status not in TERMINAL:
-            raise ValueError("a proposal settles as executed or failed")
+            raise ValueError("unknown proposal settlement")
         try:
             settlement = self._settled(proposal_id, status)
             if status == "executed" and calendar_event_id:

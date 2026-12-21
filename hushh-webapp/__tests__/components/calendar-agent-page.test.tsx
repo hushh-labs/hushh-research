@@ -74,7 +74,7 @@ describe("CalendarAgentPage", () => {
       ).toHaveBeenCalled(),
     );
 
-  it("requests Calendar and optional meeting files in one first connection", async () => {
+  it("requests only Calendar access on the first workspace connection", async () => {
     mocks.status.mockResolvedValue({
       configured: true,
       connected: false,
@@ -93,8 +93,6 @@ describe("CalendarAgentPage", () => {
         idToken: "firebase-token",
         userId: "calendar-user",
         accessLevel: "manage",
-        includeMeetingFiles: true,
-        includeMailAccess: true,
       }),
     );
     expect(screen.queryByRole("button", { name: "Enable scheduling" })).toBeNull();
@@ -553,14 +551,16 @@ describe("CalendarAgentPage", () => {
     if (native) {
       expect(routePresentation.mock.lastCall?.[0].model.rootOnly).toBe(false);
       const disclosure = screen.getByTestId("calendar-setup-permissions");
-      for (const product of ["Calendar", "Google Meet", "Google Drive", "Gmail"]) {
-        expect(disclosure).toHaveTextContent(product);
+      expect(disclosure).toHaveTextContent("Calendar");
+      for (const product of ["Google Meet", "Google Drive", "Gmail"]) {
+        if (journeyVariant === "onboarding") expect(disclosure).toHaveTextContent(product);
+        else expect(disclosure).not.toHaveTextContent(product);
       }
       expect(mocks.startNativeConnect).not.toHaveBeenCalled();
       mocks.startNativeConnect.mockRejectedValueOnce(new Error("Stop at provider boundary"));
       fireEvent.click(connect);
       await waitFor(() => expect(mocks.startNativeConnect).toHaveBeenCalledExactlyOnceWith({
-        idToken: "firebase-token", accessLevel: "manage", includeCalendarList: true, includeMeetingFiles: true,
+        idToken: "firebase-token", accessLevel: "manage", includeCalendarList: true, ...(journeyVariant === "onboarding" && { includeMeetingFiles: true }),
       }));
       const route = journeyVariant === "onboarding" ? "/one/setup/calendar" : "/one/calendar";
       const entry = nativeRoutes.routes.find(candidate => candidate.route === route);
@@ -738,7 +738,7 @@ describe("CalendarAgentPage", () => {
     expect(screen.queryByRole("button", { name: "Try Calendar Agent with One" })).toBeNull();
     fireEvent.click(connect);
     await waitFor(() => expect(mocks.startConnect).toHaveBeenCalledWith({
-      idToken: "firebase-token", userId: "calendar-user", accessLevel: "manage", includeMeetingFiles: true, includeMailAccess: true,
+      idToken: "firebase-token", userId: "calendar-user", accessLevel: "manage", ...(journeyVariant === "onboarding" && { includeMeetingFiles: true, includeMailAccess: true }),
     }));
   });
 
@@ -853,45 +853,18 @@ describe("CalendarAgentPage", () => {
     }
   );
 
-  it("ignores an older account upgrade status after another account finishes", async () => {
-    const meetScopes = "https://www.googleapis.com/auth/meetings.space.readonly https://www.googleapis.com/auth/drive.meet.readonly https://www.googleapis.com/auth/drive.metadata.readonly";
-    const account = (accountId: string, generation: string, scopeCsv = "") => ({
-      account_id: accountId, connected: true, status: "connected" as const,
-      access_level: "read" as const, calendar_list_access: true,
-      provider_subject_sha256: "a".repeat(64), grant_generation: generation, scope_csv: scopeCsv,
-    });
-    const initial = { configured: true, connected: true, status: "connected" as const,
-      google_email: "initial@example.test", access_level: "read" as const, scope_csv: "",
-      accounts: [account("default", "old-A"), account("second", "old-B")] };
-    let finishOld!: (value: unknown) => void;
-    mocks.status.mockResolvedValueOnce(initial);
-    mocks.status.mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve; }));
-    mocks.status.mockResolvedValueOnce({ ...initial, google_email: "newer@example.test",
-      accounts: [account("default", "old-A"), account("second", "new-B", meetScopes)] });
-    mocks.startConnect.mockResolvedValue({ authorize_url:
-      `https://accounts.google.com/o/oauth2/v2/auth?redirect_uri=${encodeURIComponent(new URL("/one/profile/google/oauth/return", window.location.origin).href)}` });
+  it("never launches supplemental Google consent from an existing workspace account", async () => {
+    const accounts = ["default", "second"].map(account_id => ({
+      account_id, connected: true, status: "connected", access_level: "manage", calendar_list_access: true,
+    }));
+    mocks.status.mockResolvedValue({ configured: true, connected: true, status: "connected", accounts });
     render(<CalendarAgentPage />);
-    await screen.findByText("initial@example.test");
-
-    const finishPopup = async () => {
-      await waitForConsentWindow();
-      const attempt = JSON.parse(mocks.popupAttempt) as { attemptId: string };
-      await act(async () => window.dispatchEvent(new MessageEvent("message", {
-        origin: window.location.origin, source: mocks.popup,
-        data: { schemaVersion: 1, type: "google_oauth_settlement", attemptId: attempt.attemptId,
-          service: "calendar", outcome: "succeeded" },
-      })));
-    };
-    fireEvent.click(screen.getByRole("button", { name: "Allow meeting files default" }));
-    await finishPopup();
-    await waitFor(() => expect(mocks.status).toHaveBeenCalledTimes(2));
-    fireEvent.click(await screen.findByRole("button", { name: "Allow meeting files second" }));
-    await finishPopup();
-    await screen.findByText("newer@example.test");
-    await act(async () => finishOld({ ...initial, google_email: "stale@example.test",
-      accounts: [account("default", "new-A", meetScopes), account("second", "old-B")] }));
-    expect(screen.getByText("newer@example.test")).toBeTruthy();
-    expect(screen.queryByText("stale@example.test")).toBeNull();
+    for (const account of accounts) {
+      fireEvent.click(await screen.findByRole("button", { name: "Allow meeting files " + account.account_id }));
+    }
+    expect(mocks.startConnect).not.toHaveBeenCalled();
+    expect(mocks.startNativeConnect).not.toHaveBeenCalled();
+    expect(window.open).not.toHaveBeenCalled();
   });
 
   it("never reads popup.closed, so a severed consent window is not an early failure", async () => {
@@ -1038,8 +1011,10 @@ describe("CalendarAgentPage", () => {
     await waitFor(() => expect(mocks.trackEvent).toHaveBeenCalledWith("one_calendar_action", {
       route_id: "one_calendar", action: "connected", result: "success",
     }));
-    expect(mocks.startNativeConnect).toHaveBeenCalledWith(expect.objectContaining({ additional: true, includeMeetingFiles: true }));
-    expect(mocks.connectCalendar).toHaveBeenCalledWith(expect.objectContaining({ includeGuestPhotos: true, includeMeetingFiles: true }));
+    expect(mocks.startNativeConnect).toHaveBeenCalledWith(expect.objectContaining({ additional: true }));
+    expect(mocks.startNativeConnect.mock.calls[0][0]).not.toHaveProperty("includeMeetingFiles");
+    expect(mocks.connectCalendar).toHaveBeenCalledWith(expect.objectContaining({ includeGuestPhotos: true }));
+    expect(mocks.connectCalendar.mock.calls[0][0]).not.toHaveProperty("includeMeetingFiles");
     expect(mocks.attemptSettled).toHaveBeenCalledExactlyOnceWith("returned");
   });
 

@@ -26,6 +26,7 @@ import { Button } from "@/components/ui/button";
 import type { A2uiJsonObject } from "@/lib/a2ui/surface-store";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { cn } from "@/lib/utils";
+import { toInvestorDecisionLabel } from "@/lib/copy/investor-language";
 
 type RadarRow = {
   dimension?: string;
@@ -170,7 +171,7 @@ export function FinancePortfolioOptimizerCard({
           <div className="space-y-2">
             <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
               <TrendingDown className="h-3.5 w-3.5 text-rose-500" aria-hidden />
-              <span>Underperforming holdings (1-tap advisor review)</span>
+              <span>Holdings that are down</span>
             </div>
             <div className="space-y-2">
               {losers.map((holding, idx) => {
@@ -239,7 +240,7 @@ export function FinancePortfolioOptimizerCard({
                 {plans.map((step, idx) => (
                   <div key={`${step.title ?? "step"}-${idx}`} className="space-y-0.5 text-xs">
                     <div className="font-medium text-foreground">
-                      {asString(step.title, "Optimization step")}
+                      {asString(step.title, "Next step")}
                     </div>
                     {step.detail ? (
                       <p className="text-muted-foreground">{step.detail}</p>
@@ -269,6 +270,15 @@ export function FinancePortfolioOptimizerCard({
   );
 }
 
+const DECISION_STANCES = new Set(["buy", "hold", "watch", "reduce", "sell"]);
+
+/** Buy, Hold or Sell for a decision stance; any other stance text is shown as written. */
+function plainStance(stance: string): string {
+  return DECISION_STANCES.has(stance.trim().toLowerCase())
+    ? toInvestorDecisionLabel(stance).label
+    : stance;
+}
+
 export function FinanceStockDecisionCard({
   ticker,
   decision,
@@ -294,9 +304,10 @@ export function FinanceStockDecisionCard({
   const asOfLabel = asString(dataModel.asOfLabel);
   const summary = asString(dataModel.summary);
   const conviction = asNumber(dataModel.conviction);
-  const artifactId = asString(dataModel.artifactId);
   const pillars = asObjectArray<PillarRow>(dataModel.pillars);
 
+  // Plain Buy, Hold or Sell, never the internal REDUCE value (Finance report R26).
+  const decisionLabel = toInvestorDecisionLabel(decision).label;
   const badgeClass =
     decision === "BUY"
       ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
@@ -315,17 +326,17 @@ export function FinanceStockDecisionCard({
               {companyName !== ticker ? ` · ${companyName}` : ""}
             </SurfaceCardTitle>
             <Badge variant="outline" className={cn("font-semibold", badgeClass)}>
-              {decision}
+              {decisionLabel}
             </Badge>
             {conviction !== null ? (
               <Badge variant="secondary" className="tabular-nums">
-                {Math.round(conviction * 100)}% conviction
+                {Math.round(conviction * 100)}% confidence
               </Badge>
             ) : null}
           </div>
           <SurfaceCardDescription className="text-xs">
             {[priceLabel, changeLabel, asOfLabel].filter(Boolean).join(" · ") ||
-              "3-Specialist Stock Committee Decision"}
+              "Stock analysis"}
           </SurfaceCardDescription>
         </div>
       </SurfaceCardHeader>
@@ -343,7 +354,7 @@ export function FinanceStockDecisionCard({
               aria-expanded={dossierOpen}
               onClick={() => setDossierOpen((prev) => !prev)}
             >
-              <span>3-Specialist Committee Pillars ({pillars.length})</span>
+              <span>What each review found ({pillars.length})</span>
               {dossierOpen ? (
                 <ChevronUp className="h-4 w-4" aria-hidden />
               ) : (
@@ -358,10 +369,10 @@ export function FinanceStockDecisionCard({
                     className="rounded-lg border border-border/60 bg-muted/30 p-2.5 text-xs"
                   >
                     <div className="flex items-center justify-between gap-1 font-medium">
-                      <span>{asString(pillar.specialist, "Specialist")}</span>
+                      <span>{asString(pillar.specialist, "Review")}</span>
                       {pillar.stance ? (
                         <Badge variant="secondary" className="text-[10px]">
-                          {pillar.stance}
+                          {plainStance(pillar.stance)}
                         </Badge>
                       ) : null}
                     </div>
@@ -376,13 +387,7 @@ export function FinanceStockDecisionCard({
         )}
 
         <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:items-center sm:justify-between">
-          {artifactId ? (
-            <span className="truncate text-[11px] text-muted-foreground">
-              Dossier artifact: {artifactId}
-            </span>
-          ) : (
-            <span />
-          )}
+          <span />
           {onFollowUpPrompt ? (
             <Button
               type="button"

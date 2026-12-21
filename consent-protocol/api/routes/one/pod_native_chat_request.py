@@ -37,6 +37,7 @@ ForwardedKey = Literal[
     "wikiHotDigest",
     "personSelectionHandle",
     "emailDraftContract",
+    "pendingEmailDraft",
     "calendarReviewContract",
     "emailReadReceiptContract",
     "portfolioSwitchContract",
@@ -62,6 +63,7 @@ class NativePodChatRequest(BaseModel):
     visual_mode: Literal["finance-dev"] | None = Field(default=None, alias="visualMode")
     portfolio_context: StrictBool = Field(default=False, alias="portfolioContext")
     plaid_context: StrictBool = Field(default=False, alias="plaidContext")
+    receipt_context: StrictBool = Field(default=False, alias="receiptContext")
     thread_id: RunIdentity = Field(alias="threadId")
     run_id: RunIdentity = Field(alias="runId")
     message: str | None = Field(default=None, min_length=1, max_length=8000)
@@ -87,4 +89,6 @@ class NativePodChatRequest(BaseModel):
             raise ValueError("Portfolio reads require a fresh Finance turn.")
         if self.plaid_context and self.decision is not None:
             raise ValueError("Plaid reads require a fresh Finance turn.")
+        if self.receipt_context and self.decision is not None:
+            raise ValueError("Receipt reads require a fresh turn.")
         return self

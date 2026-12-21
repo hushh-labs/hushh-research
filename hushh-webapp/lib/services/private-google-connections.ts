@@ -194,10 +194,22 @@ export async function privateGoogleAccounts(
   });
 }
 
+export class PrivateMailCustodyUpgradeRequiredError extends Error {
+  readonly code = 'MAIL_PRIVATE_CUSTODY_REQUIRED' as const;
+  readonly accounts: PrivateGoogleAccount[];
+  readonly email: string | null;
+  constructor(accounts: PrivateGoogleAccount[]) {
+    super('Reconnect Gmail to move your mailbox onto your private agent.');
+    this.name = 'PrivateMailCustodyUpgradeRequiredError';
+    this.accounts = accounts;
+    this.email = accounts.find((account) => account.custody === 'hub' && account.email)?.email ?? null;
+  }
+}
+
 export async function privateMailAccounts(signal?: AbortSignal): Promise<PrivateMailAccount[]> {
   const accounts = await privateGoogleAccounts('gmail', signal);
   if (!accounts.every((account): account is PrivateMailAccount => account.custody !== 'hub'))
-    throw new Error('Mailbox actions require a private agent connection.');
+    throw new PrivateMailCustodyUpgradeRequiredError(accounts);
   return accounts;
 }
 

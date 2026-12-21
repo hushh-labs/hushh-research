@@ -330,7 +330,8 @@ async def test_cleanup_outage_retries_exact_sealed_request_without_new_authoriza
 
     armed = []
 
-    async def arm_watch():
+    async def arm_watch(*, account_id):
+        assert account_id == ""
         armed.append(pod_connector_credentials.active_connector_credential("gmail").credential_id)
 
     monkeypatch.setattr(pod_gmail_doorbell, "arm_watch_after_connect", arm_watch)
@@ -465,3 +466,18 @@ def test_calendar_status_names_the_connected_account_and_no_other_connector_does
         "accountEmail"
         not in client.get("/api/one/pod/connectors/calendar", headers=OWNER_SESSION).json()
     )
+
+
+async def test_confirmed_secondary_mail_connection_arms_only_its_own_watch(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.services import pod_gmail_doorbell
+
+    arm = AsyncMock()
+    monkeypatch.setattr(pod_gmail_doorbell, "arm_watch_after_connect", arm)
+    named = SimpleNamespace(connector_id="gmail", account_id="b" * 32, status="connected")
+    opened = SimpleNamespace(mail_account={"mode": "add"})
+    await pod_connectors._connection_result(named, opened, False)
+    arm.assert_not_awaited()
+    await pod_connectors._connection_result(named, opened, True)
+    arm.assert_awaited_once_with(account_id=named.account_id)

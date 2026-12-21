@@ -94,8 +94,8 @@ async def _complete_native(
     )
 
     await _admit(**authority)
-    current = store.active_connector_credential(
-        recorded.connector_id, account_id=recorded.account_id
+    current = await store.read_login(
+        store.active_connector_credential, recorded.connector_id, account_id=recorded.account_id
     )
     if current is None or (current.credential_id, current.generation, current.status) != (
         recorded.credential_id,
@@ -108,8 +108,8 @@ async def _complete_native(
     except TransitionRefused:
         return False  # Repeating this exact sealed request retries cleanup only.
     await _admit(**authority)
-    current = store.active_connector_credential(
-        recorded.connector_id, account_id=recorded.account_id
+    current = await store.read_login(
+        store.active_connector_credential, recorded.connector_id, account_id=recorded.account_id
     )
     if current is None or (current.credential_id, current.generation, current.status) != (
         recorded.credential_id,
@@ -268,12 +268,12 @@ async def _connection_result(recorded: Any, opened: Any, cleanup_confirmed: bool
         result["accountId"] = public_account_id(recorded)
     if not cleanup_confirmed:
         result["legacyCleanup"] = "unconfirmed"
-    elif recorded.connector_id == "gmail" and not recorded.account_id:
+    elif recorded.connector_id == "gmail":
         from hushh_mcp.services.pod_gmail_doorbell import arm_watch_after_connect
 
         # A notification cannot precede confirmed custody transition. Failure
         # leaves the connection intact; authenticated maintenance retries watch.
-        await arm_watch_after_connect()
+        await arm_watch_after_connect(account_id=recorded.account_id)
     return result
 
 
@@ -304,7 +304,7 @@ async def run_connector_delete(
     logger.info("pod_connectors.cleared connector=%s provider_revoked=%s", connector_id, revoked)
     # Provider revocation yielded: a concurrently approved new login must remain
     # visible rather than reporting the old disconnected credential as current.
-    held = store.active_connector_credential(connector_id)
+    held = await store.read_login(store.active_connector_credential, connector_id)
     return {
         "connectorId": connector_id,
         "status": held.status if held else store.STATUS_ABSENT,
@@ -326,7 +326,7 @@ async def run_connector_get(
 
     await _admit(consent_token, verifier, session, SCOPE_POD_STATUS)
     try:
-        held = store.active_connector_credential(connector_id)
+        held = await store.read_login(store.active_connector_credential, connector_id)
         if held is None and connector_id != "calendar":
             extras = store.connector_account_credentials(connector_id)
             held = next(
@@ -340,7 +340,7 @@ async def run_connector_get(
     except store.ConnectorCredentialsUnavailable:
         await store.load_connector_credentials(log)  # heal on read
         try:
-            held = store.active_connector_credential(connector_id)
+            held = await store.read_login(store.active_connector_credential, connector_id)
             if held is None and connector_id != "calendar":
                 extras = store.connector_account_credentials(connector_id)
                 held = next(

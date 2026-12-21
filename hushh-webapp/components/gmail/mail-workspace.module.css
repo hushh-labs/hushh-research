@@ -199,6 +199,9 @@
   --type-row-description-line: 18px;
   --type-row-description-weight: 400;
 }
+.fullPageTitle [data-setup-footer-placement] button {
+  min-height: 44px !important;
+}
 .fullPageTitle,
 .callback {
   --one-type-title-size: 28px;
@@ -227,3 +230,9 @@
     padding-bottom: max(24px, var(--app-safe-area-bottom-effective, 0px));
   }
 }
+.navigation {
+  --type-agent-tab-label-size: 14px;
+  --type-agent-tab-label-weight: 600;
+  --one-type-heading-size: 14px;
+}
+.navigation [role="tab"] { min-height:44px; }

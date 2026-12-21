@@ -12,7 +12,7 @@ import { checkMailFollowup } from "@/components/gmail/mail-followups-session-wat
 import type { MailFollowup } from "@/lib/mail/mail-followup-model";
 import { SendRefused, SendUnconfirmed } from "@/lib/services/mail-followups-service";
 
-const todos = vi.hoisted(() => ({ load: vi.fn(), trackMail: vi.fn(), updateMail: vi.fn(), remove: vi.fn() }));
+const todos = vi.hoisted(() => ({ load: vi.fn(), trackMail: vi.fn(), updateMail: vi.fn(), setStatus: vi.fn(), remove: vi.fn() }));
 vi.mock("@/lib/services/todo-list-pkm-service", () => ({ TodoListPkmService: todos }));
 // Whether the pod can send later, and what it was asked to send.
 const pod = vi.hoisted(() => {
@@ -52,7 +52,7 @@ function services() {
     track: vi.fn(async () => finding),
     recent: vi.fn(async () => ({ items: [] })),
     sendReply: vi.fn(async () => ({ proposalId: "gmod_synthetic_proposal_1", source: sid("sentmail") })),
-    reconcileSend: vi.fn(async () => ({ state: "not_found" as const })),
+    settleSend: vi.fn(async () => ({ state: "not_sent" as const })),
     forgetDrafts: vi.fn(),
     attach: vi.fn(async (file: File) => held(file)),
     discardAttachments: vi.fn(async () => undefined),
@@ -81,6 +81,7 @@ beforeEach(() => {
   todos.load.mockReset().mockResolvedValue({ tasks: [] });
   todos.trackMail.mockReset().mockResolvedValue({ success: true });
   todos.updateMail.mockReset().mockResolvedValue({ success: true });
+  todos.setStatus.mockReset().mockResolvedValue({ success: true });
   todos.remove.mockReset().mockResolvedValue({ success: true });
 });
 afterEach(cleanup);
@@ -193,7 +194,7 @@ describe("a draft the Overview asked for", () => {
     expect(mail.sendReply.mock.calls[0]![1]).toMatchObject({ draft: expect.objectContaining({ to: "raj@example.test", delegate: true }) });
     // The card is not recorded as answered, and the outcome is never looked for in the original thread.
     expect(todos.updateMail).not.toHaveBeenCalled();
-    expect(mail.reconcileSend).not.toHaveBeenCalled();
+    expect(mail.settleSend).not.toHaveBeenCalled();
   });
 
   it("cannot send a message for the person who must act when no address was found, and says why", async () => {
@@ -242,33 +243,49 @@ describe("a draft the Overview asked for", () => {
   it("settles a send whose answer was lost against the sent mail before anything is sent again", async () => {
     const { mail } = mount();
     mail.sendReply.mockRejectedValueOnce(new SendUnconfirmed("We could not confirm this reply went out. Checking your Sent mail."));
-    mail.reconcileSend.mockResolvedValueOnce({ state: "sent", source: sid("sentmail") } as never);
+    mail.settleSend.mockResolvedValueOnce({ state: "sent", source: sid("sentmail") } as never);
     todos.load.mockResolvedValue({ tasks: [{ id: `gmail_mail_thread:${KEY}`, title: finding.title, status: "pending", sourceAgent: "gmail", revision: 1, mailFollowup: finding }] });
     fireEvent.click(await screen.findByRole("button", { name: "Send now" }));
     // The email is in Sent mail, so it is recorded as sent and never sent a second time.
     await waitFor(() => expect(screen.getByText("Sent.")).toBeVisible());
     expect(mail.sendReply).toHaveBeenCalledTimes(1);
-    expect(mail.reconcileSend).toHaveBeenCalledTimes(1);
+    expect(mail.settleSend).toHaveBeenCalledTimes(1);
   });
 
   it("does not send again when it cannot tell whether the last send went out", async () => {
     const { mail } = mount();
     mail.sendReply.mockRejectedValueOnce(new SendUnconfirmed("We could not confirm this reply went out."));
-    mail.reconcileSend.mockRejectedValue(new Error("unavailable"));
+    mail.settleSend.mockRejectedValue(new Error("unavailable"));
     fireEvent.click(await screen.findByRole("button", { name: "Send now" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Check your Sent mail before sending again");
     expect(todos.updateMail).not.toHaveBeenCalled();
     // A second click settles the first attempt first, finds it cannot, and still sends nothing.
     fireEvent.click(screen.getByRole("button", { name: "Send now" }));
-    await waitFor(() => expect(mail.reconcileSend).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(mail.settleSend).toHaveBeenCalledTimes(2));
     expect(mail.sendReply).toHaveBeenCalledTimes(1);
     expect(await screen.findByRole("alert")).toHaveTextContent("Check your Sent mail before sending again");
+  });
+
+  it("confirms the same review again when the first try never started, instead of preparing a second email", async () => {
+    const { mail } = mount();
+    mail.sendReply.mockImplementationOnce((async (_box: unknown, input: { onPrepared?: (id: string) => void }) => {
+      input.onPrepared?.("gmod_synthetic_proposal_1");
+      throw new SendUnconfirmed("lost");
+    }) as never);
+    mail.settleSend.mockResolvedValue({ state: "waiting" } as never);
+    fireEvent.click(await screen.findByRole("button", { name: "Send now" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("We could not confirm this reply went out");
+    todos.load.mockResolvedValue({ tasks: [{ id: `gmail_mail_thread:${KEY}`, title: finding.title, status: "pending", sourceAgent: "gmail", revision: 1, mailFollowup: finding }] });
+    fireEvent.click(screen.getByRole("button", { name: "Send now" }));
+    await waitFor(() => expect(screen.getByText("Sent.")).toBeVisible());
+    expect((mail.settleSend.mock.calls as unknown[][]).at(-1)![1]).toMatchObject({ proposalId: "gmod_synthetic_proposal_1", inThread: true });
+    expect(mail.sendReply.mock.calls.at(-1)![1]).toMatchObject({ resume: "gmod_synthetic_proposal_1" });
   });
 
   it("allows a retry once the sent mail shows the first attempt never went out", async () => {
     const { mail } = mount();
     mail.sendReply.mockRejectedValueOnce(new SendUnconfirmed("lost"));
-    mail.reconcileSend.mockResolvedValue({ state: "not_found" });
+    mail.settleSend.mockResolvedValue({ state: "not_sent" });
     fireEvent.click(await screen.findByRole("button", { name: "Send now" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("it was not sent");
     todos.load.mockResolvedValue({ tasks: [{ id: `gmail_mail_thread:${KEY}`, title: finding.title, status: "pending", sourceAgent: "gmail", revision: 1, mailFollowup: finding }] });
@@ -312,12 +329,12 @@ describe("a draft the Overview asked for", () => {
     expect(mail.forgetDrafts).toHaveBeenCalledWith(request.sourceId);
     // The attempt stays on record, so sending the same words again reads the Sent mail first.
     cleanup();
-    mail.reconcileSend.mockResolvedValue({ state: "sent" as never, source: sid("sentmail") } as never);
+    mail.settleSend.mockResolvedValue({ state: "sent" as never, source: sid("sentmail") } as never);
     todos.updateMail.mockResolvedValue({ success: true });
     render(<MailFollowupsScreen mail={mail as never} session={session} account={box.account} connection={box.connection}
       verifiedAddress={box.address} savedTasks={Promise.resolve({ tasks: [] }) as never} draftRequest={request} />);
     fireEvent.click(await screen.findByRole("button", { name: "Send now" }));
-    await waitFor(() => expect(mail.reconcileSend).toHaveBeenCalled());
+    await waitFor(() => expect(mail.settleSend).toHaveBeenCalled());
     expect(mail.sendReply).toHaveBeenCalledTimes(1);
   }, 15000);
 
@@ -542,7 +559,7 @@ describe("the board after the owner approved a send", () => {
       todos.load.mockResolvedValue({ tasks: [open] });
       render(<MailFollowupsScreen mail={mail as never} session={session} account={box.account} connection={box.connection}
         verifiedAddress={box.address} savedTasks={Promise.resolve({ tasks: [open] }) as never} />);
-      fireEvent.click(await screen.findByRole("button", { name: "Follow up" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Plan follow-up" }));
       fireEvent.click(await screen.findByRole("radio", { name: /Send one follow-up/ }));
       fireEvent.click(screen.getByRole("button", { name: "Review message" }));
       await screen.findByLabelText("Message");
@@ -767,7 +784,7 @@ describe("removing a finished conversation from Done", () => {
     const dialog = screen.getByRole("dialog", { name: "Done" });
     todos.load.mockResolvedValue({ tasks: [{ ...done, status: "deleted", deletedAt: "2026-12-05T00:00:00.000Z" }] });
     swipeLeft(within(dialog).getByRole("button", { name: "Send the pricing sheet" }));
-    await waitFor(() => expect(todos.remove).toHaveBeenCalledWith({ ...session, task: done }));
+    await waitFor(() => expect(todos.remove).toHaveBeenCalledWith({ ...session, task: done, isCurrent: expect.any(Function) }));
     await waitFor(() => expect(within(screen.getByRole("dialog", { name: "Done" })).queryByText("Send the pricing sheet")).toBeNull());
     expect(todos.load).toHaveBeenCalled();
   });
@@ -926,11 +943,11 @@ describe("files on a reply", () => {
     choose(pdf());
     await screen.findByTestId("attachment-row");
     mail.sendReply.mockRejectedValueOnce(new SendUnconfirmed("We could not confirm this reply went out."));
-    mail.reconcileSend.mockResolvedValueOnce({ state: "sent", source: sid("sentmail") } as never);
+    mail.settleSend.mockResolvedValueOnce({ state: "sent", source: sid("sentmail") } as never);
     fireEvent.click(screen.getByRole("button", { name: "Send now" }));
     await waitFor(() => expect(screen.getByText("Sent.")).toBeVisible());
     expect(mail.sendReply).toHaveBeenCalledTimes(1);
-    expect(mail.reconcileSend.mock.calls[0]![1]).toMatchObject({ body: "Thirty days works for us.", files: [{ name: "Plan.pdf", size: 18 }] });
+    expect(mail.settleSend.mock.calls[0]![1]).toMatchObject({ body: "Thirty days works for us.", files: [{ name: "Plan.pdf", size: 18 }] });
   });
 
   it("keeps the same words with other files apart from a send whose outcome is unknown", async () => {
@@ -939,14 +956,14 @@ describe("files on a reply", () => {
     choose(pdf());
     await screen.findByTestId("attachment-row");
     mail.sendReply.mockRejectedValueOnce(new SendUnconfirmed("lost"));
-    mail.reconcileSend.mockRejectedValue(new Error("unavailable"));
+    mail.settleSend.mockRejectedValue(new Error("unavailable"));
     fireEvent.click(screen.getByRole("button", { name: "Send now" }));
     await screen.findByText(/Check your Sent mail before sending again/);
     fireEvent.click(screen.getByRole("button", { name: "Remove Plan.pdf" }));
-    mail.reconcileSend.mockReset().mockResolvedValue({ state: "not_found" });
+    mail.settleSend.mockReset().mockResolvedValue({ state: "not_sent" });
     fireEvent.click(screen.getByRole("button", { name: "Send now" }));
     await waitFor(() => expect(mail.sendReply).toHaveBeenCalledTimes(2));
-    expect(mail.reconcileSend).not.toHaveBeenCalled();
+    expect(mail.settleSend).not.toHaveBeenCalled();
   });
 });
 
@@ -1004,4 +1021,63 @@ describe("the mailbox check and the draft for a task run together", () => {
     expect(await screen.findByText("Mailbox temporarily unavailable.")).toBeVisible();
     expect((mail.draft.mock.calls[0]![3] as unknown as AbortSignal).aborted).toBe(true);
   });
+
+  it("marks an open follow-up done and dismisses from both board cards and the detail view", async () => {
+    const waiting = {
+      id: "task-wait",
+      title: "Waiting on lease",
+      status: "pending" as const,
+      sourceAgent: "gmail" as const,
+      revision: 1,
+      mailFollowup: { ...finding, waiting_on: "participant" as const, key: "c".repeat(64) },
+    };
+    todos.load.mockResolvedValue({
+      tasks: [
+        { ...owed, status: "done", completedAt: "2026-12-20T00:00:00.000Z" },
+        waiting,
+      ],
+    });
+    const view = mount(services(), null);
+    view.rerenderWith(Promise.resolve({ tasks: [owed, waiting] }));
+
+    const toDoRegion = await screen.findByRole("region", { name: "To Do" });
+    fireEvent.click(within(toDoRegion).getByRole("button", { name: /^Actions for/ }));
+    fireEvent.click(within(toDoRegion).getByRole("button", { name: "Mark done" }));
+
+    // Immediately moves into Done column and decrements open counts.
+    await waitFor(() => {
+      expect(within(screen.getByRole("region", { name: "Done" })).getByText(owed.title)).toBeVisible();
+    });
+    expect(todos.setStatus).toHaveBeenCalledWith({
+      ...session,
+      task: owed,
+      status: "done",
+      isCurrent: expect.any(Function),
+    });
+
+    // Open the remaining In Progress item's detail view and Dismiss from inside it.
+    todos.load.mockResolvedValue({
+      tasks: [{ ...owed, status: "done", completedAt: "2026-12-20T00:00:00.000Z" }],
+    });
+    const inProgressRegion = screen.getByRole("region", { name: "In Progress" });
+    fireEvent.click(within(inProgressRegion).getByRole("button", { name: "Plan follow-up" }));
+    const dialog = await screen.findByRole("dialog", { name: "Next step" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Dismiss" }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Next step" })).toBeNull();
+    });
+    expect(todos.remove).toHaveBeenCalledWith({ ...session, task: waiting, isCurrent: expect.any(Function) });
+    expect(within(screen.getByRole("region", { name: "In Progress" })).queryByText("Waiting on lease")).toBeNull();
+  });
+});
+
+it("retains an open card when saving Done fails", async () => {
+  todos.setStatus.mockResolvedValueOnce({ success: false });
+  const row = { id: KEY, title: finding.title, status: "pending", sourceAgent: "gmail", revision: 1, mailFollowup: finding };
+  mount(services(), null).rerenderWith(Promise.resolve({ tasks: [row] }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Actions for/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Mark done" }));
+  expect(await screen.findByText("This follow-up could not be updated. Try again.")).toBeVisible();
+  expect(within(screen.getByRole("region", { name: "To Do" })).getByText(row.title)).toBeVisible();
 });

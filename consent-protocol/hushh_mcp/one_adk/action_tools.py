@@ -1944,15 +1944,18 @@ def _fresh_public_links_summary(raw_links: list[dict[str, Any]]) -> dict[str, An
                 remaining_label = (
                     f"{hrs}h {mins}m left" if mins else f"{hrs} hour{'s' if hrs != 1 else ''} left"
                 )
-        links.append(
-            {
-                "inviteId": str(row.get("inviteId") or ""),
-                "status": "active",
-                "remainingMinutes": remaining_minutes,
-                "remainingLabel": remaining_label,
-                "expiresAt": str(expires_raw) if expires_raw else None,
-            }
-        )
+        link_entry: dict[str, Any] = {
+            "inviteId": str(row.get("inviteId") or ""),
+            "status": "active",
+            "remainingMinutes": remaining_minutes,
+            "remainingLabel": remaining_label,
+            "expiresAt": str(expires_raw) if expires_raw else None,
+        }
+        if row.get("linkLabel"):
+            link_entry["linkLabel"] = str(row.get("linkLabel"))
+        if row.get("intendedAudience"):
+            link_entry["intendedAudience"] = str(row.get("intendedAudience"))
+        links.append(link_entry)
     return {"activeCount": len(links), "links": links}
 
 
@@ -2174,7 +2177,7 @@ def _fresh_active_checkin(raw_active: Any) -> dict[str, Any] | None:
                 f"{hrs}h {mins}m left" if mins else f"{hrs} hour{'s' if hrs != 1 else ''} left"
             )
     place = str(raw_active.get("place") or "Nearby venue").strip() or "Nearby venue"
-    return {
+    result: dict[str, Any] = {
         "active": True,
         "place": place,
         "checkedInAt": str(raw_active.get("checkedInAt"))
@@ -2185,6 +2188,12 @@ def _fresh_active_checkin(raw_active: Any) -> dict[str, Any] | None:
         "remainingLabel": remaining_label,
         "kind": str(raw_active.get("kind") or "nearby"),
     }
+    raw_recipients = raw_active.get("recipients")
+    if isinstance(raw_recipients, list):
+        recipients = [str(item).strip() for item in raw_recipients if str(item).strip()][:25]
+        if recipients:
+            result["recipients"] = recipients
+    return result
 
 
 async def get_location_checkin_history(
@@ -2268,7 +2277,7 @@ async def get_last_sos_summary(tool_context: ToolContext) -> dict[str, Any]:
         return {
             "status": "unavailable",
             "code": "LOCATION_FEED_UNAVAILABLE",
-            "message": "Could not load your last SOS summary right now. Try again in a moment.",
+            "message": "Could not load your last Save My Soul summary right now. Try again in a moment.",
         }
     if pod_summary is not None:
         last_sos = dict(pod_summary.get("lastSos") or {})
@@ -2283,7 +2292,7 @@ async def get_last_sos_summary(tool_context: ToolContext) -> dict[str, Any]:
         logger.exception("get_last_sos_summary failed")
         return {
             "status": "failed",
-            "message": "Could not load your last SOS summary right now.",
+            "message": "Could not load your last Save My Soul summary right now.",
         }
     return {"status": "ok", **summary}
 
@@ -2358,6 +2367,214 @@ async def get_location_setup_status(tool_context: ToolContext) -> dict[str, Any]
             "message": "Could not check your Location setup status right now.",
         }
     return {"status": "ok", **summary}
+
+
+def _grant_is_live(grant: dict[str, Any], now: datetime) -> bool:
+    if not isinstance(grant, dict) or str(grant.get("status") or "") != "active":
+        return False
+    exp_dt = _parse_iso_utc(grant.get("expiresAt"))
+    if exp_dt is not None and exp_dt <= now:
+        return False
+    return True
+
+
+def _request_is_pending(req: dict[str, Any], now: datetime) -> bool:
+    if not isinstance(req, dict) or str(req.get("status") or "") != "pending":
+        return False
+    exp_dt = _parse_iso_utc(req.get("expiresAt"))
+    if exp_dt is not None and exp_dt <= now:
+        return False
+    return True
+
+
+def _sanitize_grant_summary(grant: dict[str, Any], *, incoming: bool = False) -> dict[str, Any]:
+    """Strip coordinates and keys; keep only human-readable status metadata."""
+    person_name = (
+        str(grant.get("ownerDisplayName") or "Someone")
+        if incoming
+        else str(grant.get("recipientDisplayName") or "A connection")
+    )
+    share_kind = str(grant.get("shareKind") or "share").strip().lower()
+    return {
+        "personName": person_name,
+        "shareKind": share_kind,
+        "shareMode": str(grant.get("shareMode") or "live"),
+        "durationMode": str(grant.get("durationMode") or "timed"),
+        "startedAt": grant.get("createdAt"),
+        "expiresAt": grant.get("expiresAt"),
+        "taskLabel": grant.get("taskLabel"),
+    }
+
+
+def _sanitize_request_summary(req: dict[str, Any], *, incoming: bool = False) -> dict[str, Any]:
+    person_name = (
+        str(req.get("requesterDisplayName") or "Someone")
+        if incoming
+        else str(req.get("ownerDisplayName") or "A connection")
+    )
+    return {
+        "personName": person_name,
+        "createdAt": req.get("createdAt"),
+        "expiresAt": req.get("expiresAt"),
+    }
+
+
+async def get_my_location_live_summary(tool_context: ToolContext) -> dict[str, Any]:
+    """Unified zero-coordinate read of ALL live Location state across all 4 sharing buckets.
+
+    Covers active private shares, active private check-in shares, active Save My Soul alerts,
+    active incoming shares, active public links (no bearer URLs), active nearby venue check-in,
+    and pending incoming/outgoing location requests. Use this for status questions such as
+    'Anything about my location I should know?', 'Confirm no share, link, check-in or alert is
+    active', or 'Did they get my location with it?'. Zero latitude/longitude ever returned.
+    """
+    user_id, blocked = await _information_read_user_id(tool_context)
+    if blocked is not None:
+        return blocked
+    if user_id is None:
+        raise AssertionError("_information_read_user_id returned no user_id with blocked=None")
+
+    now = datetime.now(timezone.utc)
+    pod_loc: dict[str, Any] | None = None
+    pod_summary: dict[str, Any] | None = None
+    pod_loc_error = False
+    pod_summary_error = False
+    try:
+        pod_loc = await _pod_location_state(user_id)
+    except Exception:  # noqa: BLE001
+        pod_loc_error = True
+        logger.warning("get_my_location_live_summary pod_location_unavailable")
+    try:
+        pod_summary = await _pod_location_summary_state(user_id)
+    except Exception:  # noqa: BLE001
+        pod_summary_error = True
+        logger.warning("get_my_location_live_summary pod_summary_unavailable")
+    if pod_loc_error and pod_summary_error:
+        return {
+            "status": "unavailable",
+            "code": "LOCATION_FEED_UNAVAILABLE",
+            "message": "Could not check your live location status right now. Try again in a moment.",
+        }
+
+    owner_grants: list[dict[str, Any]] = []
+    recipient_grants: list[dict[str, Any]] = []
+    incoming_requests: list[dict[str, Any]] = []
+    outgoing_requests: list[dict[str, Any]] = []
+    public_links_summary: dict[str, Any] = {"activeCount": 0, "links": []}
+    active_nearby_check_in: dict[str, Any] | None = None
+
+    if pod_loc is not None or pod_summary is not None:
+        if isinstance(pod_loc, dict):
+            owner_grants = [g for g in (pod_loc.get("ownerGrants") or []) if _grant_is_live(g, now)]
+            recipient_grants = [
+                g for g in (pod_loc.get("recipientGrants") or []) if _grant_is_live(g, now)
+            ]
+            all_requests = list(pod_loc.get("requests") or [])
+            incoming_requests = [
+                r
+                for r in all_requests
+                if _request_is_pending(r, now) and str(r.get("ownerUserId") or "") == user_id
+            ]
+            outgoing_requests = [
+                r
+                for r in all_requests
+                if _request_is_pending(r, now) and str(r.get("requesterUserId") or "") == user_id
+            ]
+        if isinstance(pod_summary, dict):
+            raw_links = list((pod_summary.get("publicLinks") or {}).get("links") or [])
+            public_links_summary = _fresh_public_links_summary(raw_links)
+            raw_checkins = pod_summary.get("checkinHistory") or {}
+            active_nearby_check_in = _fresh_active_checkin(raw_checkins.get("activeCheckIn"))
+    else:
+        try:
+
+            def _load_all_buckets() -> tuple[
+                list[dict[str, Any]],
+                list[dict[str, Any]],
+                list[dict[str, Any]],
+                list[dict[str, Any]],
+                dict[str, Any],
+                dict[str, Any] | None,
+            ]:
+                svc = OneLocationAgentService()
+                og = [
+                    g
+                    for g in svc.list_active_owner_grants(owner_user_id=user_id)
+                    if _grant_is_live(g, now)
+                ]
+                rg = [
+                    g
+                    for g in svc.list_active_recipient_grants(recipient_user_id=user_id)
+                    if _grant_is_live(g, now)
+                ]
+                ir = [
+                    r
+                    for r in svc.list_pending_owner_requests(owner_user_id=user_id)
+                    if _request_is_pending(r, now)
+                ]
+                orr = [
+                    r
+                    for r in svc.list_pending_requester_requests(requester_user_id=user_id)
+                    if _request_is_pending(r, now)
+                ]
+                links = svc.list_owner_public_links_summary(owner_user_id=user_id)
+                checkins = svc.get_owner_checkin_history_summary(owner_user_id=user_id, days=1)
+                return og, rg, ir, orr, links, _fresh_active_checkin(checkins.get("activeCheckIn"))
+
+            (
+                owner_grants,
+                recipient_grants,
+                incoming_requests,
+                outgoing_requests,
+                public_links_summary,
+                active_nearby_check_in,
+            ) = await asyncio.to_thread(_load_all_buckets)
+        except Exception:  # noqa: BLE001
+            logger.exception("get_my_location_live_summary failed")
+            return {
+                "status": "failed",
+                "message": "Could not check your live location status right now.",
+            }
+
+    private_shares: list[dict[str, Any]] = []
+    check_in_shares: list[dict[str, Any]] = []
+    save_my_soul_alerts: list[dict[str, Any]] = []
+    for grant in owner_grants:
+        item = _sanitize_grant_summary(grant, incoming=False)
+        kind = item["shareKind"]
+        if kind == "sos":
+            save_my_soul_alerts.append(item)
+        elif kind == "check_in":
+            check_in_shares.append(item)
+        else:
+            private_shares.append(item)
+
+    incoming_shares = [_sanitize_grant_summary(g, incoming=True) for g in recipient_grants]
+    pending_in = [_sanitize_request_summary(r, incoming=True) for r in incoming_requests]
+    pending_out = [_sanitize_request_summary(r, incoming=False) for r in outgoing_requests]
+    active_link_count = int(public_links_summary.get("activeCount") or 0)
+    all_clear = not (
+        private_shares
+        or check_in_shares
+        or save_my_soul_alerts
+        or active_link_count
+        or active_nearby_check_in is not None
+        or pending_in
+        or pending_out
+    )
+
+    return {
+        "status": "ok",
+        "allClear": all_clear,
+        "activePrivateShares": private_shares,
+        "activeCheckInShares": check_in_shares,
+        "activeSaveMySoulAlerts": save_my_soul_alerts,
+        "activeIncomingShares": incoming_shares,
+        "activePublicLinks": public_links_summary,
+        "activeNearbyCheckIn": active_nearby_check_in,
+        "pendingIncomingRequests": pending_in,
+        "pendingOutgoingRequests": pending_out,
+    }
 
 
 async def list_my_location_shares(tool_context: ToolContext) -> dict[str, Any]:
@@ -5116,27 +5333,52 @@ async def get_location_circle_members(circle: str, tool_context: ToolContext) ->
     # has no business flowing through a voice transcript even though it is
     # cryptographically "public" -- the browser needs it to render a share
     # picker, a spoken roster does not.
-    members = [
-        {
-            "displayName": str(member.get("displayName") or "Circle member"),
-            "role": str(member.get("role") or "member"),
-            "relationship": str(member.get("relationship") or "none"),
-        }
-        for member in (detail.get("members") or [])
-    ]
+    raw_members = list(detail.get("members") or [])
+    base_name_counts: dict[str, int] = {}
+    for member in raw_members:
+        base_key = str(member.get("displayName") or "Circle member").strip().casefold()
+        base_name_counts[base_key] = base_name_counts.get(base_key, 0) + 1
+    duplicate_seen: dict[str, int] = {}
+    members: list[dict[str, Any]] = []
+    member_labels: list[str] = []
+    trace_items: list[dict[str, Any]] = []
+    other_member_count = 0
+    for index, member in enumerate(raw_members):
+        base_name = str(member.get("displayName") or "Circle member").strip() or "Circle member"
+        role = str(member.get("role") or "member")
+        relationship = str(member.get("relationship") or "none")
+        is_self = bool(member.get("isSelf")) or relationship == "self"
+        if not is_self:
+            other_member_count += 1
+        base_key = base_name.casefold()
+        if is_self:
+            label = f"{base_name} (You)"
+        elif base_name_counts.get(base_key, 0) > 1:
+            duplicate_seen[base_key] = duplicate_seen.get(base_key, 0) + 1
+            label = (
+                f"{base_name} (Account {duplicate_seen[base_key]})"
+                if duplicate_seen[base_key] > 1
+                else base_name
+            )
+        else:
+            label = base_name
+        members.append(
+            {
+                "displayName": base_name,
+                "role": role,
+                "relationship": relationship,
+            }
+        )
+        member_labels.append(label)
+        trace_items.append(
+            {
+                "id": f"member-{index}",
+                "name": label,
+                "detail": "You · Owner" if is_self and role == "owner" else role.capitalize(),
+                "photoUrl": None,
+            }
+        )
     circle_name = str(detail.get("name") or "That circle")
-    # No stable id on a member row (deliberately -- see the comment above);
-    # the row's position is a fine React key for a roster that only exists
-    # for the life of this one card.
-    trace_items = [
-        {
-            "id": f"member-{index}",
-            "name": member["displayName"],
-            "detail": member["role"].capitalize(),
-            "photoUrl": None,
-        }
-        for index, member in enumerate(members)
-    ]
     _publish_list_trace(
         tool_context,
         "get_location_circle_members",
@@ -5147,6 +5389,9 @@ async def get_location_circle_members(circle: str, tool_context: ToolContext) ->
     return {
         "status": "ok",
         "circle": {"name": str(detail.get("name") or ""), "kind": str(detail.get("kind") or "")},
+        "totalMemberCount": len(members),
+        "otherMemberCount": other_member_count,
+        "memberLabels": member_labels,
         "members": members,
     }
 

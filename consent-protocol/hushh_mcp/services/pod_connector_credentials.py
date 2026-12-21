@@ -22,7 +22,7 @@ import os
 import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, ParamSpec, TypeVar
 from uuid import uuid4
 from weakref import WeakKeyDictionary
 
@@ -467,25 +467,21 @@ _LOAD_LOCKS: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = WeakKe
 
 
 def _refresh_active(*, connector: str, credential: Optional[ConnectorCredential]) -> None:
-    global _ACTIVE_VERSION
+    global _ACTIVE, _ACTIVE_VERSION, _KNOWN_CONNECTORS
     _ACTIVE_VERSION += 1
-    _KNOWN_CONNECTORS.add(connector)
-    if credential is None:
-        _ACTIVE.pop(connector, None)
-    else:
-        _ACTIVE[connector] = credential
+    _KNOWN_CONNECTORS = _KNOWN_CONNECTORS | {connector}
+    # Replace, never edit in place: ``read_login`` may be reading from a worker thread.
+    remaining = {name: held for name, held in _ACTIVE.items() if name != connector}
+    _ACTIVE = remaining if credential is None else {**_ACTIVE, connector: credential}
 
 
 def set_active_connector_credentials(
     credentials: Mapping[str, ConnectorCredential], *, known_connector_ids: Iterable[str] = ()
 ) -> None:
-    global _ACTIVE_VERSION, _LOAD_FAILED
+    global _ACTIVE, _ACTIVE_VERSION, _KNOWN_CONNECTORS, _LOAD_FAILED
     _ACTIVE_VERSION += 1
-    _ACTIVE.clear()
-    _ACTIVE.update(credentials)
-    _KNOWN_CONNECTORS.clear()
-    _KNOWN_CONNECTORS.update(credentials)
-    _KNOWN_CONNECTORS.update(known_connector_ids)
+    _ACTIVE = dict(credentials)
+    _KNOWN_CONNECTORS = {*credentials, *known_connector_ids}
     _LOAD_FAILED = False
 
 
@@ -504,23 +500,43 @@ def clear_hub_bridged_credential_cache(
         _HUB_GRANT_CACHE.pop(key, None)
 
 
-def _hub_bridged_credential(
-    connector_id: str, *, account_id: str = ""
-) -> Optional[ConnectorCredential]:
-    if connector_id not in {"calendar", "gmail", "drive"}:
-        return None
-    from hushh_mcp.services.pod_hub_client import (  # noqa: PLC0415
-        PodHubClient,
-        PodHubUnavailable,
-        hub_base_url,
-    )
+def _hub_bridge_active() -> bool:
+    """Whether a login this agent does not hold is looked up at the hub."""
+    from hushh_mcp.services.pod_hub_client import hub_base_url  # noqa: PLC0415
     from hushh_mcp.services.pod_owner_cloud import (  # noqa: PLC0415
         hosted_ace_runtime,
         owner_cloud_agent,
     )
 
-    if not hosted_ace_runtime() or owner_cloud_agent() or not hub_base_url():
+    return bool(hosted_ace_runtime() and not owner_cloud_agent() and hub_base_url())
+
+
+_P = ParamSpec("_P")
+_T = TypeVar("_T")
+
+
+async def read_login(read: Callable[_P, _T], *args: _P.args, **kwargs: _P.kwargs) -> _T:
+    """Run a login read without holding the agent's loop.
+
+    A hub-bridged login is looked up on every read so a revocation applies at once,
+    and that lookup is a blocking request of up to ten seconds. Async callers must
+    come through here: one slow lookup on the loop stalls every stream and the lease.
+    """
+    if not _hub_bridge_active():
+        return read(*args, **kwargs)
+    return await asyncio.to_thread(read, *args, **kwargs)
+
+
+def _hub_bridged_credential(
+    connector_id: str, *, account_id: str = ""
+) -> Optional[ConnectorCredential]:
+    if connector_id not in {"calendar", "gmail", "drive"} or not _hub_bridge_active():
         return None
+    from hushh_mcp.services.pod_hub_client import (  # noqa: PLC0415
+        PodHubClient,
+        PodHubUnavailable,
+    )
+
     slot = credential_key(connector_id, account_id)
     now = time.monotonic()
     if _HUB_GRANT_TTL_S > 0.0:
@@ -571,11 +587,12 @@ def active_connector_credential(
     """The login a connector uses now, or None. Raises when the logins could not be read."""
     if _LOAD_FAILED:
         raise ConnectorCredentialsUnavailable("this pod could not read its connector logins")
+    active = _ACTIVE
     normalized_account = "" if account_id == "default" else account_id
-    local = _ACTIVE.get(credential_key(connector_id, normalized_account))
+    local = active.get(credential_key(connector_id, normalized_account))
     if normalized_account:
         if local is None:
-            local = find_account(_ACTIVE, normalized_account, connector_id)
+            local = find_account(active, normalized_account, connector_id)
         if local is not None:
             return local
         return _hub_bridged_credential(connector_id, account_id=normalized_account)
@@ -583,7 +600,7 @@ def active_connector_credential(
         return local
     extras = [
         item
-        for key, item in _ACTIVE.items()
+        for key, item in active.items()
         if item.connector_id == connector_id and key != connector_id
     ]
     if connector_id == "calendar" and extras:
@@ -606,10 +623,11 @@ def connector_account_credentials(
 ) -> tuple[ConnectorCredential, ...]:
     if _LOAD_FAILED:
         raise ConnectorCredentialsUnavailable("this pod could not read its connector logins")
-    primary = _ACTIVE.get(connector_id)
+    active = _ACTIVE
+    primary = active.get(connector_id)
     extras = [
         item
-        for key, item in _ACTIVE.items()
+        for key, item in active.items()
         if item.connector_id == connector_id and key != connector_id
     ]
     ordered = ([primary] if primary is not None else []) + extras

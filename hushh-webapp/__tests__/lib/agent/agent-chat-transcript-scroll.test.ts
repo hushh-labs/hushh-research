@@ -13,6 +13,7 @@ import {
   findPendingAssistantTurn,
   measureTranscriptReveal,
   prepareSeenTranscriptMessages,
+  resolveTranscriptRevealTopInset,
   transcriptFollowsLatest,
   transcriptRevealScrollTop,
   type TranscriptFollowState,
@@ -447,5 +448,54 @@ describe("unseen transcript messages", () => {
   });
   it("caps the visible count after 99", () => {
     expect([1, 3, 99, 100, 120].map(formatTranscriptMessageCount)).toEqual(["1", "3", "99", "99+", "99+"]);
+  });
+});
+
+describe("resolveTranscriptRevealTopInset", () => {
+  it("clears One's compacted centered face and pill rather than stopping at the compact bar height", () => {
+    const split = document.createElement("section");
+    split.setAttribute("data-one-chat-split-section", "true");
+    const header = document.createElement("header");
+    header.className = "agent-chat-header";
+    header.dataset.oneCenteredHeader = "true";
+    const transcript = document.createElement("div");
+    split.appendChild(header);
+    split.appendChild(transcript);
+    document.body.appendChild(split);
+
+    const styleSpy = vi.spyOn(window, "getComputedStyle").mockImplementation((el: Element) => {
+      if (el === transcript) {
+        return {
+          paddingTop: "212px",
+          scrollPaddingTop: "0px",
+          getPropertyValue: (prop: string) => {
+            if (prop === "--one-chat-top-bar-height") return "56px";
+            if (prop === "--agent-chat-header-safe-top") return "64px";
+            return "";
+          },
+        } as unknown as CSSStyleDeclaration;
+      }
+      if (el === header) {
+        return {
+          getPropertyValue: (prop: string) => {
+            if (prop === "--one-header-pill-top") return "142px";
+            if (prop === "--one-header-pill-lift") return "26px";
+            if (prop === "--one-header-pill-height") return "40px";
+            if (prop === "--one-header-pill-compact-scale") return "0.85";
+            return "";
+          },
+        } as unknown as CSSStyleDeclaration;
+      }
+      return { getPropertyValue: () => "" } as unknown as CSSStyleDeclaration;
+    });
+
+    try {
+      // Compacted pill bottom = 142 - 26 + 40 * 0.85 = 150px -> +8px = 158px
+      // (Old code used Math.min(212, 56 + 64 + 12) - 8 = 124px, hiding the prompt behind the pill.)
+      expect(resolveTranscriptRevealTopInset(transcript)).toBe(158);
+    } finally {
+      styleSpy.mockRestore();
+      split.remove();
+    }
   });
 });

@@ -45,6 +45,7 @@ if TYPE_CHECKING:
 
     from hushh_mcp.one_adk.native_plaid_context import NativePlaidContext
     from hushh_mcp.one_adk.native_portfolio_context import NativePortfolioContext
+    from hushh_mcp.one_adk.native_receipt_context import NativeReceiptContext
     from hushh_mcp.one_adk.pod_agui_context import PodChatContext
 
 
@@ -63,6 +64,7 @@ class AdmittedNativePodTurn:
     decision: NativeMcpDecision | None = None
     portfolio_read: NativePortfolioContext | None = None
     plaid_read: NativePlaidContext | None = None
+    receipt_read: NativeReceiptContext | None = None
 
 
 def native_turn_run_config(turn: AdmittedNativePodTurn) -> RunConfig:
@@ -235,6 +237,8 @@ async def run_native_pod_chat(
                     turn.portfolio_read.finish()
                 if turn.plaid_read is not None:
                     turn.plaid_read.finish()
+                if turn.receipt_read is not None:
+                    turn.receipt_read.finish()
                 await resources.close()
 
     async def settle_owner_session() -> None:
@@ -254,6 +258,7 @@ async def run_native_pod_chat(
             location_chat_review=turn.state.get(STATE_LOCATION_CHAT_REVIEW) is True,
             portfolio_offer=turn.portfolio_read.offer if turn.portfolio_read else None,
             plaid_offer=turn.plaid_read.offer if turn.plaid_read else None,
+            receipt_offer=turn.receipt_read.offer if turn.receipt_read else None,
         )
     ) as frames:
         async for frame in frames:

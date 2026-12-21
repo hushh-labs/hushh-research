@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ExternalLink, FileText, Image as ImageIcon, Link2, Star } from "@/components/icons";
 import { cn } from "@/lib/utils";
@@ -38,6 +38,13 @@ export function CircleMediaGalleryDialog({
   onToggleStar: (messageId: string) => void;
 }) {
   const [activeTab, setActiveTab] = useState<CircleGalleryTab>("media");
+  const jumpingRef = useRef(false);
+  useEffect(() => {
+    if (open) {
+      setActiveTab("media");
+      jumpingRef.current = false;
+    }
+  }, [open]);
   const { media, links, docs } = useMemo(
     () => extractCircleThreadMediaLinksDocs(messages),
     [messages],
@@ -70,8 +77,26 @@ export function CircleMediaGalleryDialog({
   const jumpById = (messageId: string) => {
     const target = messageById.get(messageId);
     if (!target) return;
+    jumpingRef.current = true;
     onOpenChange(false);
     onJumpToMessage(target);
+  };
+
+  const handleTabKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const idx = TABS.findIndex((tab) => tab.id === activeTab);
+    if (idx < 0) return;
+    let next = -1;
+    if (event.key === "ArrowRight") next = (idx + 1) % TABS.length;
+    else if (event.key === "ArrowLeft") next = (idx - 1 + TABS.length) % TABS.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = TABS.length - 1;
+    if (next < 0) return;
+    event.preventDefault();
+    const nextTab = TABS[next];
+    if (!nextTab) return;
+    setActiveTab(nextTab.id);
+    const buttons = event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+    buttons[next]?.focus();
   };
 
   return (
@@ -80,6 +105,12 @@ export function CircleMediaGalleryDialog({
         data-one-type-scale="16-14-12"
         data-messages-type-scale
         className="flex max-h-[82vh] max-w-lg flex-col gap-4 rounded-[18px] p-5"
+        onCloseAutoFocus={(event) => {
+          if (jumpingRef.current) {
+            event.preventDefault();
+            jumpingRef.current = false;
+          }
+        }}
       >
         <DialogHeader className="gap-1 text-left">
           <DialogTitle className="text-[17px] font-semibold tracking-tight">
@@ -93,6 +124,7 @@ export function CircleMediaGalleryDialog({
         <div
           role="tablist"
           aria-label="Circle shared items"
+          onKeyDown={handleTabKeyDown}
           className="relative grid h-9 grid-cols-4 rounded-[10px] bg-black/[0.05] p-[3px] dark:bg-white/[0.08]"
         >
           <span

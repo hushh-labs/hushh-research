@@ -229,3 +229,92 @@ describe("a file is never worded as settled unless the owner confirmed it", () =
     expect(within(card).getByRole("button", { name: "Review docs" })).toBeVisible();
   });
 });
+
+describe("Mark done, Dismiss, drag-to-Done, and Overview bridge", () => {
+  it("shows Mark done and Dismiss on open cards only, supports drag-to-Done, and bridges to Overview when empty", () => {
+    const onMarkDone = vi.fn();
+    const onDismiss = vi.fn();
+    const onOpenOverview = vi.fn();
+    const { rerender } = render(
+      <MailFollowupsBoard
+        tasks={tasks}
+        mailboxes={[box]}
+        onTrack={vi.fn()}
+        onEvidence={vi.fn()}
+        onAction={vi.fn()}
+        onDraft={vi.fn()}
+        onMarkDone={onMarkDone}
+        onDismiss={onDismiss}
+      />,
+    );
+
+    const toDoRegion = screen.getByRole("region", { name: "To Do" });
+    const inProgressRegion = screen.getByRole("region", { name: "In Progress" });
+    const doneRegion = screen.getByRole("region", { name: "Done" });
+
+    fireEvent.click(within(toDoRegion).getByRole("button", { name: /^Actions for/ }));
+    fireEvent.click(within(toDoRegion).getByRole("button", { name: "Mark done" }));
+    expect(onMarkDone).toHaveBeenCalledWith(tasks[0]);
+
+    fireEvent.click(within(inProgressRegion).getByRole("button", { name: /^Actions for/ }));
+    fireEvent.click(within(inProgressRegion).getByRole("button", { name: "Dismiss" }));
+    expect(onDismiss).toHaveBeenCalledWith(tasks[1]);
+
+    // Done cards do not show Mark done / Dismiss.
+    expect(within(doneRegion).queryByRole("button", { name: "Mark done" })).toBeNull();
+    expect(within(doneRegion).queryByRole("button", { name: "Dismiss" })).toBeNull();
+
+    // Dragging an open card onto Done triggers onMarkDone.
+    const inProgressCard = within(inProgressRegion).getByRole("article");
+    expect(inProgressCard).toHaveAttribute("draggable", "true");
+    const store: Record<string, string> = {};
+    const dataTransfer = {
+      setData: (type: string, value: string) => { store[type] = value; },
+      getData: (type: string) => store[type] ?? "",
+      effectAllowed: "move",
+    };
+    fireEvent.dragStart(inProgressCard, { dataTransfer });
+    fireEvent.dragOver(doneRegion, { dataTransfer });
+    fireEvent.drop(doneRegion, { dataTransfer });
+    expect(onMarkDone).toHaveBeenCalledWith(tasks[1]);
+
+    // When Follow-ups has 0 tracked conversations while Overview has open attention items, show a clear bridge.
+    rerender(
+      <MailFollowupsBoard
+        tasks={[]}
+        mailboxes={[box]}
+        onTrack={vi.fn()}
+        onEvidence={vi.fn()}
+        onAction={vi.fn()}
+        overviewAttentionCount={3}
+        onOpenOverview={onOpenOverview}
+      />,
+    );
+    const bridge = screen.getByTestId("followups-overview-bridge");
+    expect(bridge).toHaveTextContent("3 emails need your attention in Overview");
+    fireEvent.click(within(bridge).getByRole("button", { name: "Review in Overview" }));
+    expect(onOpenOverview).toHaveBeenCalledOnce();
+  });
+});
+
+it("moves cards between open columns, reopens Done and provides keyboard and snooze actions", () => {
+  const onMove = vi.fn();
+  const onSnooze = vi.fn();
+  render(<MailFollowupsBoard tasks={tasks} mailboxes={[box]} onTrack={vi.fn()} onEvidence={vi.fn()}
+    onAction={vi.fn()} onDraft={vi.fn()} onMove={onMove} onSnooze={onSnooze} />);
+  const todo = screen.getByRole("region", { name: "To Do" });
+  const waiting = screen.getByRole("region", { name: "In Progress" });
+  const done = screen.getByRole("region", { name: "Done" });
+  fireEvent.click(within(todo).getByRole("button", { name: /^Actions for/ }));
+  fireEvent.change(within(todo).getByRole("combobox"), { target: { value: "In Progress" } });
+  expect(onMove).toHaveBeenCalledWith(tasks[0], "In Progress");
+  fireEvent.click(within(todo).getByRole("button", { name: "Snooze 1h" }));
+  expect(onSnooze).toHaveBeenCalledWith(tasks[0]);
+  for (const [index, region] of [waiting, done].entries()) {
+    const dataTransfer = { setData: vi.fn(), effectAllowed: "move" };
+    fireEvent.dragStart(within(region).getByRole("article"), { dataTransfer });
+    fireEvent.dragOver(todo, { dataTransfer });
+    fireEvent.drop(todo, { dataTransfer });
+    expect(onMove).toHaveBeenCalledWith(tasks[index + 1], "To Do");
+  }
+});

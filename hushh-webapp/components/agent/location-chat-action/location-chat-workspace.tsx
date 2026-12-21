@@ -23,7 +23,7 @@ export type LocationChatPlaceDraft = {
 };
 
 export function LocationChatWorkspace({
-  sendHost, mode, token, ownerId, vaultKey, suggestedCircleName, suggestedPersonName, initialPlaceDraft, autoApprovalIntent, autoApprovalHours, suggestedAutoApprovalCircles, onBack, onChanged, onFinished,
+  sendHost, mode, token, ownerId, vaultKey, suggestedCircleName, suggestedPersonName, initialPlaceDraft, initialDeletePlaceLabel, autoApprovalIntent, autoApprovalHours, suggestedAutoApprovalCircles, onBack, onChanged, onFinished,
   onConversationReply, onConversationText,
 }: {
   sendHost?: HTMLElement | null;
@@ -34,6 +34,7 @@ export function LocationChatWorkspace({
   suggestedCircleName?: string;
   suggestedPersonName?: string;
   initialPlaceDraft?: LocationChatPlaceDraft;
+  initialDeletePlaceLabel?: string;
   autoApprovalIntent?: "enable" | "disable";
   autoApprovalHours?: number;
   suggestedAutoApprovalCircles?: readonly string[];
@@ -65,7 +66,14 @@ export function LocationChatWorkspace({
         {mode === "circles" ? (
           <LocationChatCircles token={token} ownerId={ownerId} suggestedCircleName={suggestedCircleName} suggestedPersonName={suggestedPersonName} onChanged={onChanged} />
         ) : mode === "saved_places" ? (
-          vaultKey ? <SavedLocationsSection initialPlaceDraft={initialPlaceDraft} /> : <p className="text-sm">Unlock your vault to see saved places.</p>
+          vaultKey ? (
+            <SavedLocationsSection
+              initialPlaceDraft={initialPlaceDraft}
+              initialDeletePlaceLabel={initialDeletePlaceLabel}
+            />
+          ) : (
+            <p className="text-sm">Unlock your vault to see saved places.</p>
+          )
         ) : mode === "ratings" ? (
           <PlaceRatings embeddedInChat />
         ) : (

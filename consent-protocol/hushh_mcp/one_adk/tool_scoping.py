@@ -178,6 +178,7 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
                 "propose_calendar_event",
                 "propose_calendar_reschedule",
                 "propose_calendar_cancellation",
+                "confirm_prepared_calendar_proposal",
                 "open_calendar_invitation",
             }
         ),
@@ -247,6 +248,7 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
                 "get_last_sos_summary",
                 "list_my_public_location_links",
                 "get_location_setup_status",
+                "get_my_location_live_summary",
             }
         ),
     ),
@@ -328,6 +330,20 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
                 "receipt_spending",
                 "highest_receipt_spend",
                 "most_frequently_purchased_products",
+            }
+        ),
+    ),
+    "personal_ledger": (
+        "Bills, savings ledger, and repeat orders: savings totals, recurring bill rules, payment prep, and order preferences",
+        frozenset(
+            {
+                "record_savings_entry",
+                "get_savings_ledger",
+                "upsert_bill_rule",
+                "list_bill_rules",
+                "record_order_preference",
+                "lookup_order_preferences",
+                "prepare_bill_payment",
             }
         ),
     ),
@@ -474,6 +490,7 @@ CONNECTOR_PROVIDER_FAMILIES: dict[str, str] = {
 # Write families join only by use or ``load_tools``.
 SKILL_TOOL_FAMILIES: dict[str, tuple[str, ...]] = {
     "app-control": ("tasks", "settings"),
+    "bills-savings-and-orders": ("personal_ledger", "receipts"),
     "browser-and-blind-broker": ("computer",),
     "calendar-scheduling": ("calendar_read",),
     "chat-management": ("chats", "messages"),
@@ -481,8 +498,14 @@ SKILL_TOOL_FAMILIES: dict[str, tuple[str, ...]] = {
     "contacts-and-people": ("contacts",),
     "custom-mcp-connectors": ("apps",),
     "drive-and-files": ("drive_read",),
-    # Wallet (Plaid) joins like any connector: by use, load_tools or continuation.
-    "finance-and-wallet": ("finance_portfolio", "finance_markets", "receipts"),
+    # Finance & Wallet families load together when the playbook is opened so advisor and Plaid tools stay ready.
+    "finance-and-wallet": (
+        "finance_portfolio",
+        "finance_markets",
+        "finance_advisors",
+        "wallet",
+        "receipts",
+    ),
     "gmail-correspondence": ("gmail_read",),
     "goals-and-schedules": ("planning_goals", "planning_schedules"),
     "location-and-safety": ("location",),
@@ -553,12 +576,17 @@ def _history_families(contents: Iterable[Any]) -> list[str]:
 
 
 def _continuation_family(state: Any) -> list[str]:
+    families: list[str] = []
     marker = state.get(_STATE_CONNECTOR_CONTINUATION) if state is not None else None
-    if not isinstance(marker, Mapping):
-        return []
-    provider = str(marker.get("provider") or "").strip().lower()
-    family = CONNECTOR_PROVIDER_FAMILIES.get(provider)
-    return [family] if family else []
+    if isinstance(marker, Mapping):
+        provider = str(marker.get("provider") or "").strip().lower()
+        family = CONNECTOR_PROVIDER_FAMILIES.get(provider)
+        if family:
+            families.append(family)
+    prepared_mail = state.get("hussh:mail_prepared_draft_proposals") if state is not None else None
+    if isinstance(prepared_mail, Mapping) and prepared_mail:
+        families.append("mail_write")
+    return families
 
 
 def active_tool_families(state: Any, contents: Iterable[Any] = ()) -> list[str]:
@@ -575,14 +603,19 @@ def _record_families(state: Any, families: list[str]) -> None:
         state[STATE_ACTIVE_TOOL_FAMILIES] = list(families)
 
 
+def join_tool_families(state: Any, families: Iterable[str]) -> None:
+    """Declare these families from the next model step, as if One had loaded them."""
+    added = _clean_families(list(families))
+    _record_families(state, list(dict.fromkeys([*active_tool_families(state), *added])))
+
+
 def load_tools(families: list[str], tool_context: Any = None) -> dict[str, Any]:
     """Placeholder docstring; replaced below from TOOL_FAMILIES (one source)."""
     state = getattr(tool_context, "state", None)
     requested = [str(item or "").strip().lower() for item in families or []]
     loaded = _clean_families(requested)
     unknown = [item for item in dict.fromkeys(requested) if item and item not in TOOL_FAMILIES]
-    current = active_tool_families(state)
-    _record_families(state, list(dict.fromkeys([*current, *loaded])))
+    join_tool_families(state, loaded)
     tools = {family: sorted(TOOL_FAMILIES[family][1]) for family in loaded}
     return {
         "status": "ok" if loaded else "unknown_family",
@@ -605,7 +638,7 @@ load_tools.__doc__ = (
     "Loading is safe, does nothing visible, and stays loaded for the rest of the "
     "conversation. Families:\n"
     + "\n".join(f"- {family}: {summary}" for family, (summary, _) in TOOL_FAMILIES.items())
-    + '\n\nArgs:\n  families: Family ids to load, for example ["calendar"].'
+    + '\n\nArgs:\n  families: Family ids to load, for example ["calendar_read"].'
 )
 
 

@@ -184,7 +184,9 @@ export function circleRowDescription(circle: OneLocationCircleSummary): string {
       ? SYSTEM_CIRCLE_COPY.sms.description
       : "You'll get their SMS";
     if (!owns) return lead;
-    return count <= 1 ? `${lead} · no one yet` : `${lead} · ${people}`;
+    const recipientCount = Math.max(0, count - 1);
+    const recipientsLabel = recipientCount === 1 ? "1 person" : `${recipientCount} people`;
+    return recipientCount === 0 ? `${lead} · no one yet` : `${lead} · ${recipientsLabel}`;
   }
   if (count <= 0) return "No members yet";
   return count === 1 ? "Only you" : people;

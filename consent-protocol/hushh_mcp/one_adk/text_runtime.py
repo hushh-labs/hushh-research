@@ -17,6 +17,7 @@ import logging
 import time
 import uuid
 from collections.abc import AsyncGenerator, Sequence
+from contextlib import aclosing
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -69,6 +70,8 @@ OneTextEventKind = Literal[
 _FIRST_EVENT_TIMEOUT_SECONDS = 20.0
 _BETWEEN_EVENT_TIMEOUT_SECONDS = 30.0
 _TOTAL_TURN_TIMEOUT_SECONDS = 90.0
+_INTRO_TURN_TIMEOUT_SECONDS = _TOTAL_TURN_TIMEOUT_SECONDS
+_INTRO_MAX_LLM_CALLS = 8
 # One must allow the broker's bounded 95-second prefill plus settlement margin,
 # including a new model request after a tool event. The previous 70-second outer
 # waits cancelled requests before that inner first-frame budget expired.
@@ -362,6 +365,7 @@ _SPECIALIST_TOOL_SOURCES: dict[str, tuple[str, str]] = {
     "propose_calendar_event": ("agent_calendar", "Calendar"),
     "propose_calendar_reschedule": ("agent_calendar", "Calendar"),
     "propose_calendar_cancellation": ("agent_calendar", "Calendar"),
+    "confirm_prepared_calendar_proposal": ("agent_calendar", "Calendar"),
     "gmail_search_mail": ("agent_email", "Email"),
     "gmail_scan_receipts": ("agent_email", "Email"),
     "gmail_read_thread": ("agent_email", "Email"),
@@ -1219,25 +1223,32 @@ async def stream_one_intro_text_turn(
     )
     emitted_directives: set[str] = set()
     step_text = _StepText()
-    async for event in runner.run_async(
-        user_id=clean_user_id,
-        session_id=session.id,
-        new_message=new_message,
-        run_config=RunConfig(streaming_mode=StreamingMode.SSE),
-    ):
-        for directive in _event_directives(event):
-            fingerprint = _directive_fingerprint(directive)
-            if fingerprint in emitted_directives:
-                continue
-            emitted_directives.add(fingerprint)
-            yield OneTextStreamEvent(kind="directive", directive=directive)
+    async with asyncio.timeout(_INTRO_TURN_TIMEOUT_SECONDS):
+        async with aclosing(
+            runner.run_async(
+                user_id=clean_user_id,
+                session_id=session.id,
+                new_message=new_message,
+                run_config=RunConfig(
+                    streaming_mode=StreamingMode.SSE,
+                    max_llm_calls=_INTRO_MAX_LLM_CALLS,
+                ),
+            )
+        ) as events:
+            async for event in events:
+                for directive in _event_directives(event):
+                    fingerprint = _directive_fingerprint(directive)
+                    if fingerprint in emitted_directives:
+                        continue
+                    emitted_directives.add(fingerprint)
+                    yield OneTextStreamEvent(kind="directive", directive=directive)
 
-        for text_source in _event_sources(event):
-            yield OneTextStreamEvent(kind="source", source=text_source)
+                for text_source in _event_sources(event):
+                    yield OneTextStreamEvent(kind="source", source=text_source)
 
-        for outcome in _event_specialists(event):
-            yield OneTextStreamEvent(kind="specialist", specialist=outcome)
+                for outcome in _event_specialists(event):
+                    yield OneTextStreamEvent(kind="specialist", specialist=outcome)
 
-        text = step_text.take(event)
-        if text:
-            yield OneTextStreamEvent(kind="token", text=text)
+                text = step_text.take(event)
+                if text:
+                    yield OneTextStreamEvent(kind="token", text=text)

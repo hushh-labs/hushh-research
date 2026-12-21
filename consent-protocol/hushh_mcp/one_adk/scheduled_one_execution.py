@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import AsyncExitStack, aclosing
 from dataclasses import dataclass
@@ -48,6 +49,8 @@ from hushh_mcp.services.pod_scheduled_mcp import ScheduledMcpApprovalPort
 
 if TYPE_CHECKING:
     from hushh_mcp.services.pod_scheduled_one import ScheduledOneTask
+
+_SCHEDULED_RUN_TIMEOUT_SECONDS = 240.0
 
 
 class _AccessPlugin(BasePlugin):
@@ -436,24 +439,25 @@ class _Segment:
             background_delta, extra_refs = await self._background_state_delta()
             ephemeral_refs.extend(extra_refs)
             async with pending_resume_scope(action_receipt or receipt):
-                async with aclosing(
-                    runner.run_async(
-                        user_id=self.owner.owner,
-                        session_id=self.storage.session_id,
-                        invocation_id=self.storage.invocation_id,
-                        new_message=message,
-                        state_delta={
-                            **background_delta,
-                            "hussh:consent_token": reference,
-                            "temp:one_execution_surface": "scheduled_task",
-                            STATE_MCP_APPROVAL: receipt,
-                            STATE_SCHEDULED_ACTION_APPROVAL: action_receipt,
-                        },
-                        run_config=RunConfig(max_llm_calls=60, telemetry=private_telemetry()),
-                    )
-                ) as events:
-                    async for _ in events:
-                        pass
+                async with asyncio.timeout(_SCHEDULED_RUN_TIMEOUT_SECONDS):
+                    async with aclosing(
+                        runner.run_async(
+                            user_id=self.owner.owner,
+                            session_id=self.storage.session_id,
+                            invocation_id=self.storage.invocation_id,
+                            new_message=message,
+                            state_delta={
+                                **background_delta,
+                                "hussh:consent_token": reference,
+                                "temp:one_execution_surface": "scheduled_task",
+                                STATE_MCP_APPROVAL: receipt,
+                                STATE_SCHEDULED_ACTION_APPROVAL: action_receipt,
+                            },
+                            run_config=RunConfig(max_llm_calls=60, telemetry=private_telemetry()),
+                        )
+                    ) as events:
+                        async for _ in events:
+                            pass
             await self.check()
             return await self.outcome()
         finally:

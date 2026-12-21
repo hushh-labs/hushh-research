@@ -33,6 +33,7 @@ from typing import Any
 from hushh_mcp.services import mail_card_copy, mail_related, mail_repeats
 from hushh_mcp.services.mail_priority import attention_key, update_key
 from hushh_mcp.services.pod_bounded_object import ObjectReadTooLarge
+from hushh_mcp.services.pod_mail_accounts import MAX_ACCOUNTS
 
 LEDGER_KEY = "projections/mail-sync-v1.bin"
 SCHEMA = 1
@@ -70,7 +71,7 @@ LEGACY_WINDOW_DAYS = 21
 # A reminder stays in view until the day it is about has passed. It is not a passing update: it
 # does not age out with the conversation's last message.
 REMINDER_GRACE_DAYS = 1
-_MAX_MAILBOXES = 8
+_MAX_MAILBOXES = MAX_ACCOUNTS
 
 _logger = logging.getLogger(__name__)
 
@@ -107,7 +108,16 @@ def fingerprint(identity: str) -> str:
     # model either.
     attention = copy.deepcopy(properties.get("attention", {}))
     item = attention.get("items", {})
-    optional = {"summary", "requester", "reschedule_missed", "delegated_event"}
+    # Older findings without an explicit commitment decision remain review-only.
+    # Reassess on the next change to that thread, never rescan the entire mailbox.
+    optional = {
+        "summary",
+        "requester",
+        "reschedule_missed",
+        "delegated_event",
+        "commitment",
+        "commitment_confidence",
+    }
     for field in optional:
         item.get("properties", {}).pop(field, None)
     if "required" in item:
@@ -177,6 +187,12 @@ class MailboxLedger:
         self.fingerprint = signature
         self.scan = _scan_state()
         self.history = _history_state()
+        # The bootstrap survives history recovery and reassessment under new rules.
+        self.initial_bootstrap_completed = False
+        self.covered_since: int | None = None
+        self.uncovered_gaps: list[dict[str, int]] = []
+        self.backfill: dict[str, Any] = {}
+        self.banner: dict[str, Any] | None = None
         # How far back this mailbox is read. None: a mailbox that was just connected, which starts with
         # the default window (`start_window`) and keeps it.
         self.window: dict[str, Any] = {"days": None, "at": 0.0}
@@ -189,6 +205,63 @@ class MailboxLedger:
         self.dirty = False
 
     # -- the first scan's window ---------------------------------------------------------------
+
+    def coverage(self, *, complete: bool, unverified: bool) -> dict[str, Any]:
+        return {
+            "messages": len(self.threads),
+            "window_days": self.window_days(),
+            "initial_bootstrap_completed": self.initial_bootstrap_completed,
+            "covered_since": self.covered_since,
+            "extending_since": self.backfill.get("target"),
+            "uncovered_gaps": list(self.uncovered_gaps),
+            "unverified": unverified,
+            "may_be_partial": bool(
+                not complete or self.backfill or self.uncovered_gaps or unverified
+            ),
+        }
+
+    def request_extension(self, since: int) -> None:
+        """Queue an explicit older range. An in-flight page keeps its exact bounds."""
+        if self.backfill and self.backfill["target"] <= since:
+            return
+        self.backfill["target"] = since
+        self.dirty = True
+
+    def next_extension(self) -> dict[str, Any] | None:
+        """Prefer missing intervals, then older mail. Never replace the live history position."""
+        work = self.backfill
+        if not work or self.covered_since is None:
+            return None
+        if "after" in work:
+            return work
+        target = work["target"]
+        for gap in reversed(self.uncovered_gaps):
+            if gap["to"] > target:
+                start, end = max(target, gap["from"]), gap["to"]
+                break
+        else:
+            start, end = target, self.covered_since
+        self.dirty = True
+        if start >= end:
+            self.backfill = {}
+            return None
+        # Gmail's date comparisons are exclusive. Include the old lower boundary.
+        work.update(after=start, before=end + 1, page=None)
+        return work
+
+    def finish_extension(self) -> None:
+        work = self.backfill
+        start, end = work["after"], work["before"] - 1
+        if self.covered_since == end:
+            self.covered_since = start
+        self.uncovered_gaps = [
+            {"from": gap["from"], "to": start} if gap["to"] == end else gap
+            for gap in self.uncovered_gaps
+            if gap["to"] != end or gap["from"] < start
+        ]
+        self.backfill = {"target": work["target"]}
+        self.dirty = True
+        self.next_extension()
 
     def window_days(self) -> int:
         days = self.window["days"]
@@ -561,6 +634,11 @@ class MailboxLedger:
             "scan": self.scan,
             "history": self.history,
             "window": self.window,
+            "initial_bootstrap_completed": self.initial_bootstrap_completed,
+            "covered_since": self.covered_since,
+            "uncovered_gaps": self.uncovered_gaps,
+            "backfill": self.backfill,
+            "banner": self.banner,
             "threads": self.threads,
             "invalidatedAt": self.invalidated_at,
         }
@@ -633,6 +711,30 @@ class MailboxLedger:
             # A mailbox read before it had a window keeps the window it was read with, even if every
             # saved finding was since cleared.
             ledger.window = {"days": LEGACY_WINDOW_DAYS, "at": 0.0}
+        # Older checkpoints already finished the first scan even for empty accounts.
+        ledger.initial_bootstrap_completed = (
+            raw.get(
+                "initial_bootstrap_completed",
+                ledger.scan["state"] == "ready" and bool(ledger.history["id"]),
+            )
+            is True
+        )
+        since = raw.get("covered_since")
+        if isinstance(since, int):
+            ledger.covered_since = since
+        elif ledger.initial_bootstrap_completed:
+            start = ledger.window["at"] or ledger.scan["started"] or ledger.history["at"]
+            if start:
+                ledger.covered_since = int(start - ledger.window_days() * 86400)
+        if isinstance(raw.get("uncovered_gaps"), list):
+            ledger.uncovered_gaps = raw["uncovered_gaps"]
+        if isinstance(raw.get("backfill"), dict):
+            ledger.backfill = raw["backfill"]
+        if isinstance(raw.get("banner"), dict):
+            ledger.banner = raw["banner"]
+        # Old date fallback derived an unsafe upper bound from an entire thread.
+        if ledger.scan["state"] == "first" and ledger.scan["before"] is not None:
+            ledger.settle_scan(before=None, page=None)
         pending = raw.get("invalidatedAt")
         ledger.invalidated_at = float(pending) if isinstance(pending, (int, float)) else 0.0
         if raw.get("fingerprint") != signature:

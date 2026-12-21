@@ -2229,9 +2229,10 @@ async def test_a_private_turn_reads_its_chat_once_and_saves_a_new_chat_in_one_wr
     # The new chat had nothing to open; the warm turn opened it once.
     assert [timing.session_decrypt_count for timing in stack.timings] == [0, 1]
     # Storage round trips before the agent ran: the upgrade admission's log
-    # read, one log head read for the conversation, then the four calls of one
-    # conditional log append. The first turn also confirms the log is open.
-    assert stack.calls_before_agent == [7, 6]
+    # read, one log head read for the conversation, then the three calls of one
+    # conditional log append, which reuses that head. A new log has no head to
+    # reuse, and its first turn also confirms the log is open.
+    assert stack.calls_before_agent == [7, 5]
     assert stack.seen[-1] == ["First message.", "Noted.", "Second message."]
     assert await stack.stored_texts() == [
         "First message.",
@@ -2379,3 +2380,38 @@ async def test_a_second_main_chat_request_saves_the_new_chat_as_an_ordinary_one(
     assert "hussh:thread_title" not in stored.state
     assert main_chat_role(main) is True
     assert stack.seen[-1] == ["Hello."]
+
+
+@pytest.mark.asyncio
+async def test_the_chat_count_covers_chats_beyond_the_hundred_listed(tmp_path):
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.one_adk.conversation_identity import MAIN_CHAT, chat_counts
+    from hushh_mcp.one_adk.pod_adk_session_repository import (
+        PodAdkSessionProjection,
+        PodAdkSessionRepository,
+    )
+    from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
+
+    log = PodCommitLog(LocalObjectStore(str(tmp_path)), b"c" * 32, owner_id="HA1fixture")
+    repository = PodAdkSessionRepository(
+        projection=PodAdkSessionProjection(owner_id="owner", hushh_id="HA1fixture", log=log),
+        require_access=AsyncMock(),
+    )
+    service = EncryptedAdkSessionService(static_chat_cipher(), repository=repository)
+    scope = {"app_name": "hussh_one", "user_id": "owner"}
+    # Main is the oldest, so it is outside the newest hundred.
+    await service.create_session(**scope, session_id="main", state={MAIN_CHAT: True})
+    for number in range(104):
+        await service.create_session(**scope, session_id=f"chat-{number}")
+    await service.create_session(app_name="puppy", user_id="owner", session_id="other-app")
+    await service.delete_session(**scope, session_id="chat-0")
+
+    listed = await service.list_sessions(**scope)
+    assert len(listed.sessions) == 101  # The newest hundred, and Main kept with them.
+    assert chat_counts(listed) == {"total_count": 104, "focused_count": 103}
+
+    # Two Main claims stay readable and neither is left out of the count.
+    claimed = next(item for item in listed.sessions if item.id == "chat-103")
+    claimed.state[MAIN_CHAT] = True
+    assert chat_counts(listed) == {"total_count": 104, "focused_count": 104}

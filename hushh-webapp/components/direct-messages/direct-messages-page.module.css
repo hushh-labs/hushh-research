@@ -54,12 +54,15 @@
 .page {
   display: grid;
   width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
   margin-inline: auto;
   min-height: min(
     44rem,
     calc(100dvh - var(--app-top-content-offset, 6rem) - var(--app-scroll-bottom-pad, 8rem))
   );
   overflow: hidden;
+  overflow-x: clip;
   border: 1px solid var(--one-chat-divider);
   border-radius: var(--app-card-radius-feature);
   background: var(--one-chat-canvas);
@@ -97,6 +100,8 @@
 .thread {
   display: flex;
   min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   min-height: 0;
   flex-direction: column;
   background: var(--one-chat-canvas);
@@ -539,6 +544,7 @@
 .messageFeedItem {
   display: grid;
   gap: 0.375rem;
+  contain: layout style;
 }
 
 .messageFeedItem article {
@@ -1701,7 +1707,6 @@ article[data-message-role="peer"] .messageCluster {
   background: var(--app-grouped-background);
   font-family: var(--font-app-body);
   color: var(--chat-text);
-  transition: background .18s ease-out, color .18s ease-out;
 }
 .page[data-chat-open="true"] { grid-template-columns: var(--app-messages-sidebar-width) minmax(0, 1fr); }
 .page[data-chat-lane="circles"] > .inbox,
@@ -1817,7 +1822,7 @@ article[data-message-role="peer"] .messageCluster {
 }
 .conversationRow[data-active="true"] { background: transparent; }
 .conversationRow[data-active="true"] .conversationName { color: var(--chat-accent); font-weight: 600; }
-.conversationItem { position: relative; min-width: 0; }
+.conversationItem { position: relative; min-width: 0; contain: layout style; }
 .conversationItem .conversationRow { padding-right: calc(var(--messages-control-size) + var(--messages-row-gap)); }
 .conversationOptions {
   position: absolute;
@@ -1990,32 +1995,87 @@ article[data-message-role] .messageActions .messageActionButton[aria-haspopup="m
   article[data-message-role="peer"] .messageCluster {
     max-width: var(--messages-bubble-max-width);
   }
+  .threadProfileAction { display: none; }
 }
-/* A proportional tablet sidebar keeps its title and actions on separate
-   rows, retaining all 44px targets and matching the conversation header. */
-@media (min-width: 768px) and (max-width: 1279px) and (min-height: 500px), (min-width: 1024px) and (max-width: 1279px) {
+/* Keep the sidebar header on one clean WhatsApp-style row across tablet and
+   split-screen desktop widths instead of wrapping actions onto a second row. */
+@media (min-width: 768px) and (max-width: 1023px) and (min-height: 500px) {
   .page .inboxHeader {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    align-content: center;
-    justify-content: stretch;
-    height: var(--messages-stacked-header-size);
-    min-height: var(--messages-stacked-header-size);
-    padding: 12px;
+    padding: 0 8px;
     gap: 4px;
   }
-  .page .threadHeader, .page .threadHeaderContent { height: var(--messages-stacked-header-size); min-height: var(--messages-stacked-header-size); }
+  .page .inboxHeading {
+    gap: 4px;
+  }
+  .page .inboxHeading h1 {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .page .inboxHeading > div,
+  .page .inboxHeading :global(button[data-workspace-back]),
+  .page .inboxHeaderActions .refreshButton {
+    width: 32px;
+    min-width: 32px;
+    height: 32px;
+    min-height: 32px;
+  }
+  .page .inboxHeaderActions {
+    gap: 0;
+    flex-shrink: 0;
+  }
+  .page .inboxHeaderActions :global(button[aria-label="Open Profile"]) {
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
+    min-height: 36px;
+  }
 }
-@media (min-width: 1280px) and (max-height: 500px), (min-width: 380px) and (max-width: 1023px) and (max-height: 499px) {
+@media (min-width: 1024px) and (max-width: 1279px) {
+  .page .inboxHeader {
+    padding: 0 10px;
+    gap: 6px;
+  }
+  .page .inboxHeading {
+    gap: 6px;
+  }
+  .page .inboxHeading h1 {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .page .inboxHeading > div,
+  .page .inboxHeading :global(button[data-workspace-back]),
+  .page .inboxHeaderActions .refreshButton {
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
+    min-height: 36px;
+  }
+  .page .inboxHeaderActions {
+    gap: 2px;
+    flex-shrink: 0;
+  }
+  .page .inboxHeaderActions :global(button[aria-label="Open Profile"]) {
+    width: 38px;
+    min-width: 38px;
+    height: 38px;
+    min-height: 38px;
+  }
+}
+@media (min-width: 1024px) and (max-height: 500px), (min-width: 380px) and (max-width: 1023px) and (max-height: 499px) {
   .page .inboxHeader { height: var(--messages-control-size); min-height: var(--messages-control-size); padding-block: 0; }
 }
 @media (max-width: 767px), (max-width: 1023px) and (max-height: 499px) {
-  .page, .page[data-chat-open="true"] { grid-template-columns: minmax(0, 1fr); }
+  .page, .page[data-chat-open="true"] { grid-template-columns: minmax(0, 1fr); border-inline: 0; }
   .page[data-chat-lane="people"]:not([data-chat-open="true"]) > .thread { display: none; }
   .page[data-chat-lane="people"][data-chat-open="true"] > .inbox { display: none; }
-  .inbox { border-right: 0; }
+  .inbox { border-right: 0; width: 100%; max-width: 100%; overflow-x: clip; }
   .threadHeaderContent { min-width: 0; }
   .backButton { display: inline-grid; }
+  .threadProfileAction { display: contents; }
   .messageList { padding-inline: 16px; }
 }
 @media (max-width: 374px) { .voiceSpeedButton { display: none; } }

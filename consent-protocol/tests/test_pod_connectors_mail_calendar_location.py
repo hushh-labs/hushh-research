@@ -301,7 +301,7 @@ async def test_pod_gmail_local_todos_skips_reconcile_and_bounds_doorbell_timeout
     reconcile_called = False
 
     class _SlowBell:
-        async def queued_work(self) -> Any:
+        async def queued_work(self, *, account_id: str) -> Any:
             await asyncio.sleep(2.0)
             return SimpleNamespace(history_ids=["h1"])
 
