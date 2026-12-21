@@ -269,6 +269,7 @@ from hushh_mcp.one_adk.workspace_mcp_tools import (
 from hushh_mcp.one_adk.workspace_mcp_tools import (
     STATE_DRIVE_SEARCH_SELECTION as STATE_DRIVE_SEARCH_SELECTION,
 )
+from hushh_mcp.one_adk.workspace_toolsets import settle_pod_workspace_providers
 from hushh_mcp.operons.voice.live_plugins import (
     LiveConsentBoundaryPlugin as _PrivateLiveAccessPlugin,
 )
@@ -3155,6 +3156,9 @@ def build_one_text_agent(
         # Consent is checked per turn and redacted per model call (C3).
         before_agent_callback=[
             timed_one_before_agent,
+            # Before the instruction is built: the prompt and the toolsets must
+            # agree on which apps are connected (workspace_toolsets.py).
+            settle_pod_workspace_providers,
             track_current_consent,
             record_hidden_continuation_turn,
         ],
