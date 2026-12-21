@@ -247,40 +247,36 @@ function PortfolioWinnersLosersStrip({ view }: { view: PortfolioView }) {
             container: "bg-muted/60",
             value: "text-muted-foreground",
           };
-  const bestTone = toneForGain(stats.best.gainPct);
-  const bestPrefix = stats.best.gainPct > 0.05 ? "Top" : stats.best.gainPct < -0.05 ? "Least down" : "Flat";
-  const worstTone = stats.worst ? toneForGain(stats.worst.gainPct) : null;
-  const worstPrefix = stats.worst
-    ? stats.worst.gainPct < -0.05
-      ? "Lagging"
-      : stats.worst.gainPct > 0.05
-        ? "Smallest gain"
-        : "Flat"
-    : null;
+  // Losses lead (Finance report R23): the holding furthest below what was paid
+  // comes first, then the best performer.
+  const describe = (row: typeof stats.best, isWorst: boolean) => {
+    const prefix =
+      row.gainPct < -0.05
+        ? isWorst ? "Biggest loss" : "Smallest loss"
+        : row.gainPct > 0.05
+          ? isWorst ? "Smallest gain" : "Biggest gain"
+          : "Flat";
+    const pct = `${row.gainPct >= 0 ? "+" : ""}${row.gainPct.toFixed(1)}%`;
+    const amount = fmtAmt(row.gainAmt);
+    return { key: row.key, label: `${prefix} · ${row.label}`, value: amount ? `${amount} (${pct})` : pct, tone: toneForGain(row.gainPct) };
+  };
+  const rows = stats.worst ? [describe(stats.worst, true), describe(stats.best, false)] : [describe(stats.best, false)];
 
   return (
     <SurfaceInset className="space-y-2 px-3 py-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs font-semibold text-foreground">Winners &amp; losers</p>
+        <p className="text-xs font-semibold text-foreground">Losers &amp; winners</p>
         <p className="text-[11px] tabular-nums text-muted-foreground">
-          {stats.up} up · {stats.flat} flat · {stats.down} down
+          {stats.down} down · {stats.flat} flat · {stats.up} up
         </p>
       </div>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-        <div className={cn("flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs", bestTone.container)}>
-          <span className="truncate font-medium text-foreground">{bestPrefix} · {stats.best.label}</span>
-          <span className={cn("shrink-0 font-semibold tabular-nums", bestTone.value)}>
-            {fmtAmt(stats.best.gainAmt) ? `${fmtAmt(stats.best.gainAmt)} (${stats.best.gainPct >= 0 ? "+" : ""}${stats.best.gainPct.toFixed(1)}%)` : `${stats.best.gainPct >= 0 ? "+" : ""}${stats.best.gainPct.toFixed(1)}%`}
-          </span>
-        </div>
-        {stats.worst && worstTone && worstPrefix ? (
-          <div className={cn("flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs", worstTone.container)}>
-            <span className="truncate font-medium text-foreground">{worstPrefix} · {stats.worst.label}</span>
-            <span className={cn("shrink-0 font-semibold tabular-nums", worstTone.value)}>
-              {fmtAmt(stats.worst.gainAmt) ? `${fmtAmt(stats.worst.gainAmt)} (${stats.worst.gainPct >= 0 ? "+" : ""}${stats.worst.gainPct.toFixed(1)}%)` : `${stats.worst.gainPct >= 0 ? "+" : ""}${stats.worst.gainPct.toFixed(1)}%`}
-            </span>
+        {rows.map(row => (
+          <div key={row.key} className={cn("flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs", row.tone.container)}>
+            <span className="truncate font-medium text-foreground">{row.label}</span>
+            <span className={cn("shrink-0 font-semibold tabular-nums", row.tone.value)}>{row.value}</span>
           </div>
-        ) : null}
+        ))}
       </div>
     </SurfaceInset>
   );
