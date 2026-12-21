@@ -1035,6 +1035,43 @@ class EncryptedAdkSessionService(BaseSessionService):
         self._resolve_chat_roles(result, [session], app_name, user_id)
         return session
 
+    def _decode_rows(
+        self, rows: list[dict[str, Any]], *, app_name: str, user_id: str
+    ) -> tuple[list[Session], int]:
+        """Open every listed row; a row that will not open is counted, never shown."""
+        sessions: list[Session] = []
+        unreadable = 0
+        for row in rows:
+            try:
+                session = self._decode_timed(
+                    row,
+                    app_name=app_name,
+                    user_id=user_id,
+                    session_id=str(row.get("session_id") or ""),
+                )
+            except ChatKeyMismatchError:
+                # One record that will not open must not lock a person out of
+                # the rest of their history, and is never shown as a placeholder.
+                unreadable += 1
+                continue
+            self._set_revision(session, int(row["revision"]))
+            sessions.append(session)
+        return sessions, unreadable
+
+    async def _decode_rows_off_loop(
+        self, rows: list[dict[str, Any]], *, app_name: str, user_id: str
+    ) -> tuple[list[Session], int]:
+        """Decode a listing in a worker thread so the pod keeps serving meanwhile.
+
+        Listing opens every saved conversation (decrypt, then a full Session parse),
+        which held a Private Pod event loop for 1.1 to 1.5 s per chat list open on live
+        Dev (2026-12-21) and grows with history. Same rows, same results and errors;
+        the context (turn timing) is carried into the thread by ``asyncio.to_thread``.
+        """
+        if not rows:
+            return [], 0
+        return await asyncio.to_thread(self._decode_rows, rows, app_name=app_name, user_id=user_id)
+
     async def scan_sessions_page(
         self, *, app_name: str, user_id: str, after_session_id: str = "", limit: int = 5
     ) -> tuple[list[Session], str | None, bool]:
@@ -1053,18 +1090,10 @@ class EncryptedAdkSessionService(BaseSessionService):
             limit=limit + 1,
         )
         records = [dict(row) for row in result.data or []]
-        sessions = []
-        unreadable = False
-        for row in records[:limit]:
-            try:
-                session = self._decode_timed(
-                    row, app_name=app_name, user_id=user_id, session_id=str(row["session_id"])
-                )
-            except ChatKeyMismatchError:
-                unreadable = True
-                continue
-            self._set_revision(session, int(row["revision"]))
-            sessions.append(session)
+        sessions, skipped = await self._decode_rows_off_loop(
+            records[:limit], app_name=app_name, user_id=user_id
+        )
+        unreadable = skipped > 0
         after = str(records[limit - 1]["session_id"]) if len(records) > limit else None
         self._resolve_chat_roles(result, sessions, app_name, user_id)
         return sessions, after, unreadable
@@ -1081,24 +1110,11 @@ class EncryptedAdkSessionService(BaseSessionService):
             )
         finally:
             self._record_phase("read", read_started_at)
-        sessions = []
-        unreadable = 0
-        for result_row in result.data or []:
-            row = dict(result_row)
-            try:
-                session = self._decode_timed(
-                    row,
-                    app_name=app_name,
-                    user_id=user_id,
-                    session_id=str(row.get("session_id") or ""),
-                )
-            except ChatKeyMismatchError:
-                # One record that will not open must not lock a person out of
-                # the rest of their history, and is never shown as a placeholder.
-                unreadable += 1
-                continue
-            self._set_revision(session, int(row["revision"]))
-            sessions.append(session)
+        sessions, unreadable = await self._decode_rows_off_loop(
+            [dict(result_row) for result_row in result.data or []],
+            app_name=app_name,
+            user_id=user_id,
+        )
         if unreadable and not sessions:
             raise ChatKeyMismatchError("Chat history did not open with this vault.")
         if unreadable:
