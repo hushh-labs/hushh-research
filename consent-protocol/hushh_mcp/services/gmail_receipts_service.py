@@ -355,6 +355,19 @@ def _currency_from_symbol(raw: str) -> str:
     return "USD"
 
 
+# The disconnect rotates the primary generation before cleanup. Preserve only
+# monitors backed by their own additional-account Mail grant, including when
+# recovering a disconnect that already removed the primary row.
+_CLEAR_PRIMARY_FOLLOWUPS = """DELETE FROM calendar_email_followup_monitors m
+    WHERE m.user_id = :user_id AND m.enabled=TRUE AND (
+      m.account_id = 'default' OR NOT EXISTS (
+        SELECT 1 FROM google_calendar_additional_accounts a
+        WHERE a.user_id=m.user_id AND a.account_id=m.account_id
+          AND a.gmail_read_generation=m.mail_generation
+      )
+    )"""
+
+
 class GmailReceiptsService:
     def __init__(self) -> None:
         self._db = None
@@ -2498,8 +2511,7 @@ class GmailReceiptsService:
                 """,
                 {"user_id": user_id, "watch_enabled": self._watch_enabled()},
                 row,
-                cleanup_sql="""DELETE FROM calendar_email_followup_monitors
-                WHERE user_id = :user_id AND account_id = 'default' AND enabled=TRUE""",
+                cleanup_sql=_CLEAR_PRIMARY_FOLLOWUPS,
             )
 
             active_runs = await self._execute_raw_async(
@@ -2571,8 +2583,7 @@ class GmailReceiptsService:
             # A prior partial disconnect or deleted connector row may leave
             # orphaned operational state. The grant is already absent here.
             await self._execute_raw_async(
-                """DELETE FROM calendar_email_followup_monitors
-                WHERE user_id = :user_id AND account_id = 'default' AND enabled=TRUE""",
+                _CLEAR_PRIMARY_FOLLOWUPS,
                 {"user_id": user_id},
             )
         confirmed = False

@@ -48,7 +48,7 @@
   justify-content: center;
   padding-inline: 14px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--app-radius-pill, 9999px);
   background: var(--app-accent-tint);
   color: var(--app-accent);
   font: inherit;

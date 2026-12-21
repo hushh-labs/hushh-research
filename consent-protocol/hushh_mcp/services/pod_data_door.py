@@ -850,25 +850,32 @@ def project_location_summary_state(raw: dict[str, Any]) -> dict[str, Any]:
     for row in raw_link_rows[:50]:
         if not isinstance(row, dict):
             raise ValueError("location summary public link invalid")
-        links.append(
-            {
-                "inviteId": _bounded_str(row.get("inviteId") or "", limit=64, field="link.inviteId")
-                or "",
-                "status": _bounded_str(row.get("status") or "active", limit=32, field="link.status")
-                or "active",
-                "remainingMinutes": _bounded_int(
-                    row.get("remainingMinutes"),
-                    field="link.remainingMinutes",
-                    allow_none=True,
-                    minimum=0,
-                ),
-                "remainingLabel": _bounded_str(
-                    row.get("remainingLabel") or "active", limit=64, field="link.remainingLabel"
-                )
-                or "active",
-                "expiresAt": _project_feed_timestamp(row.get("expiresAt")),
-            }
+        link_row: dict[str, Any] = {
+            "inviteId": _bounded_str(row.get("inviteId") or "", limit=64, field="link.inviteId")
+            or "",
+            "status": _bounded_str(row.get("status") or "active", limit=32, field="link.status")
+            or "active",
+            "remainingMinutes": _bounded_int(
+                row.get("remainingMinutes"),
+                field="link.remainingMinutes",
+                allow_none=True,
+                minimum=0,
+            ),
+            "remainingLabel": _bounded_str(
+                row.get("remainingLabel") or "active", limit=64, field="link.remainingLabel"
+            )
+            or "active",
+            "expiresAt": _project_feed_timestamp(row.get("expiresAt")),
+        }
+        link_label = _bounded_str(row.get("linkLabel"), limit=120, field="link.linkLabel")
+        if link_label:
+            link_row["linkLabel"] = link_label
+        intended_audience = _bounded_str(
+            row.get("intendedAudience"), limit=120, field="link.intendedAudience"
         )
+        if intended_audience:
+            link_row["intendedAudience"] = intended_audience
+        links.append(link_row)
 
     raw_setup = raw.get("setupStatus")
     if raw_setup is None:
@@ -1882,15 +1889,18 @@ def _compute_public_links_from_state(state: dict[str, Any]) -> dict[str, Any]:
                     )
             except ValueError:
                 remaining_label = "active"
-        links.append(
-            {
-                "inviteId": str(invite.get("id") or ""),
-                "status": "active",
-                "remainingMinutes": remaining_minutes,
-                "remainingLabel": remaining_label,
-                "expiresAt": str(expires_raw) if expires_raw else None,
-            }
-        )
+        link_entry: dict[str, Any] = {
+            "inviteId": str(invite.get("id") or ""),
+            "status": "active",
+            "remainingMinutes": remaining_minutes,
+            "remainingLabel": remaining_label,
+            "expiresAt": str(expires_raw) if expires_raw else None,
+        }
+        if invite.get("linkLabel"):
+            link_entry["linkLabel"] = str(invite.get("linkLabel")).strip()
+        if invite.get("intendedAudience"):
+            link_entry["intendedAudience"] = str(invite.get("intendedAudience")).strip()
+        links.append(link_entry)
     return {"activeCount": len(links), "links": links}
 
 
@@ -2246,7 +2256,17 @@ async def _read_advisors(owner_id: str) -> dict[str, Any]:
                     item.get("riaProfileId") or item.get("ria_profile_id")
                 )
                 crd = str(item.get("crd") or "").strip()[:32] or None
-                dedupe_key = (crd or person_ref or str(item.get("name") or "")).lower()
+                firm_val = item.get("firmName") or item.get("firm")
+                clean_name = str(item.get("name") or "").strip()
+                has_real_crd = bool(crd and any(ch.isdigit() for ch in crd))
+                # Exclude dummy/placeholder test profiles with no numeric CRD, no firm, and a single-word lowercase name.
+                if (
+                    not has_real_crd
+                    and not (firm_val and str(firm_val).strip())
+                    and (not clean_name or (len(clean_name.split()) < 2 and clean_name.islower()))
+                ):
+                    continue
+                dedupe_key = (crd or person_ref or clean_name).lower()
                 if not dedupe_key or dedupe_key in seen_keys:
                     continue
                 seen_keys.add(dedupe_key)
@@ -2265,7 +2285,6 @@ async def _read_advisors(owner_id: str) -> dict[str, Any]:
                     if isinstance(raw_services, list)
                     else []
                 )
-                firm_val = item.get("firmName") or item.get("firm")
                 sec_val = item.get("secNumber")
                 advisors.append(
                     {

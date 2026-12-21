@@ -1639,3 +1639,23 @@ async def test_missing_read_permission_refuses_before_token_refresh(scope):
     gmail._ensure_access_token = no_refresh
     with pytest.raises(GmailMetadataError, match="reconnect_required"):
         await _reader(gmail, lambda _: pytest.fail("provider called")).read("list_recent", {})
+
+
+async def test_toolbar_counts_read_only_system_label_totals():
+    calls = []
+
+    def respond(request):
+        label = request.url.path.split("/")[-1]
+        calls.append((label, request.url.params["fields"]))
+        return _response({"messagesUnread": 14, "messagesTotal": 3})
+
+    assert await _reader(_Gmail(), respond).folder_counts() == {"inbox": 14, "drafts": 3}
+    assert sorted(calls) == [("DRAFT", "messagesTotal"), ("INBOX", "messagesUnread")]
+
+
+@pytest.mark.parametrize("invalid", [None, False, -1, "9"])
+async def test_toolbar_counts_missing_or_invalid_are_not_zero(invalid):
+    with pytest.raises(GmailMetadataError, match="retryable"):
+        await _reader(
+            _Gmail(), lambda _: _response({"messagesUnread": invalid, "messagesTotal": 0})
+        ).folder_counts()

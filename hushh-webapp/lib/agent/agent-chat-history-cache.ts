@@ -520,8 +520,14 @@ function collectLocationReplies(conversationId: string, previous: AgentChatMessa
     retained.set(origin ? `origin:${origin.id}` : row.id, {
       id: row.id, conversation_id: conversationId, role: row.role, status: row.status, content: row.content,
       ...(row.created_at ? { created_at: row.created_at } : {}), ...(row.completed_at ? { completed_at: row.completed_at } : {}),
-      metadata: { ...(origin ? { locationChatProposal: origin } : {}), ...(reply ? { locationReplyFor: reply } : {}),
-        ...(row.metadata?.locationConversationText ? { locationConversationText: true } : {}) },
+      metadata: {
+        ...(origin ? { locationChatProposal: origin } : {}),
+        ...(Array.isArray(row.metadata?.locationChatProposals) && row.metadata.locationChatProposals.length
+          ? { locationChatProposals: row.metadata.locationChatProposals }
+          : {}),
+        ...(reply ? { locationReplyFor: reply } : {}),
+        ...(row.metadata?.locationConversationText ? { locationConversationText: true } : {}),
+      },
     });
   }
   return [...retained.values()].slice(-PERSISTED_MESSAGE_CAP);

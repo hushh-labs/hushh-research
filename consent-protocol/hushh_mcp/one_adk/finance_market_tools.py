@@ -595,8 +595,16 @@ def screening_view(ctx: Any) -> dict[str, Any] | None:
     quality_verdict = (
         "avoid" if is_avoid else "investable" if is_investable else "unrated_public_equity"
     )
+    quality_label = (
+        "Flagged for business or balance-sheet risk"
+        if is_avoid
+        else "Strong business and cash-flow quality"
+        if is_investable
+        else "Not yet rated in our quality list"
+    )
     return {
         "quality_verdict": quality_verdict,
+        "quality_label": quality_label,
         "is_investable": is_investable,
         "is_avoid": is_avoid,
         "tier": ctx.get("tier") if is_investable else None,
@@ -703,19 +711,25 @@ def _build_preliminary_decision(
         stance = "REDUCE"
         headline = f"Sell {symbol}. Its price looks high for the upside left."
     elif (
-        (
-            bias in {"STRONG_BUY", "BUY"}
-            or (implied_upside_pct is not None and implied_upside_pct >= 12.0)
+        bias in {"STRONG_BUY", "BUY"}
+        or (
+            implied_upside_pct is not None
+            and implied_upside_pct >= 12.0
+            and (change_pct is None or change_pct < 3.0)
         )
-        and (change_pct is None or change_pct < 3.0)
-        and (is_investable or pe_ratio is None or pe_ratio <= 38.0)
-    ):
+    ) and (is_investable or pe_ratio is None or pe_ratio <= 38.0):
         stance = "BUY"
-        headline = (
-            f"Buy {symbol}, a little at a time. The business and its price target support it."
-            if staged_pullback_level is None
-            else f"Buy {symbol}. The business is strong; a better price to buy at is near ${staged_pullback_level:,.2f}."
-        )
+        if change_pct is not None and change_pct >= 2.5 and staged_pullback_level is not None:
+            headline = (
+                f"Buy {symbol}. The business is strong; consider buying gradually or near "
+                f"${staged_pullback_level:,.2f} after today's {change_pct:+.2f}% move."
+            )
+        elif staged_pullback_level is None:
+            headline = (
+                f"Buy {symbol}, a little at a time. The business and its price target support it."
+            )
+        else:
+            headline = f"Buy {symbol}. The business is strong; a better price to buy at is near ${staged_pullback_level:,.2f}."
     else:
         stance = "HOLD"
         if change_pct is not None and change_pct >= 2.5 and staged_pullback_level is not None:
@@ -736,10 +750,16 @@ def _build_preliminary_decision(
         "action_headline": headline,
         "pct_from_52w_high": pct_from_52w_high,
         "implied_target_upside_pct": implied_upside_pct,
+        "pullback_entry_price": staged_pullback_level,
         "staged_pullback_level": staged_pullback_level,
         "key_positives": positives[:3],
         "key_risks": risks[:3],
         "basis": "preliminary_public_research",
+        "plain_wording_rule": (
+            "Explain the view using only plain Buy, Hold, or Sell language and a plain pullback "
+            "price to watch. Never use phrases like staged adds, staged entry level, staged level, "
+            "Reduce, Trimming, conviction, or internal ACE/KING/QUEEN/JACK/CAUTION tier names."
+        ),
         "disclaimer": (
             "Preliminary research view based on your portfolio and public market data "
             "(not a full stock analysis or personal financial advice)."

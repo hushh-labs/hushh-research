@@ -11,12 +11,19 @@ Lifecycle contracts for owner-authorized personal Mail and Drive connectors, own
 The private agent checks the held owner session and the exact current Gmail
 credential before reading. Mail source references bind to that credential.
 All Mail calls the selected-mailbox service for each admitted mailbox and
-keeps each result tied to its source.
+keeps each result tied to its source. The [Mail sync contract](../../architecture/one/private-mail-sync.md)
+describes the seven-day default and how each grant records a new range.
+While the app is visible and the vault unlocked, verified commitments can enter
+Follow-ups without opening Overview. Evidence still being checked cannot start a task.
+An incomplete sync keeps the affected mailbox out of automatic discovery.
 
 | Owner-pod route | Request and effect |
 | --- | --- |
+| `POST /api/one/pod/gmail/followups/account` | With `folder_counts: true`, read only Inbox unread and Drafts total for the selected grant. The default profile response is unchanged. All Mail hides incomplete totals. |
+| `POST /api/one/pod/gmail/followups/draft` | For a sealed source, `guidance: true` asks for two thread-based directions in the selected `tone`. A separate draft request takes `purpose`, `tone` and optional `owner_note` for review. Neither operation sends. |
 | `POST /api/one/pod/gmail/followups/{brief,recent,overview-search,thread}` | `account` and `connection`, plus `query` or sealed `source` where required. Read-only owner-pod evidence and bounded results. |
 | `POST /api/one/pod/connectors/gmail/accounts/{account}/receipts/{scan,detail,notice,notice-source}` | Current `credential_id`, with bounded scan or evidence terms. Reads and verifies sources under the selected provider grant. |
+| Receipt detail in either hosting mode | Optional `invoice_index` (0 or 1) opens one PDF advertised by `invoice_pdf_count`. Only that scoped detail response may return `invoice_pdf`. Attachment bytes stay out of scans, saved rows and caches. |
 | `POST /api/one/pod/connectors/gmail/accounts/{account}/state/{tracking,topics}/{read,write}` | Read uses `pkm.read`. Write uses `pod.act`, a client-encrypted envelope, and the expected revision. Separate owner, mailbox and credential bindings fence replays. |
 | `POST /api/one/pod/actions/gmail/proposals` | Optional `reply` includes the selected mailbox, credential and source. The private agent derives the recipient and thread, seals the edited body and returns the exact review. A reply may also carry `draft.attachments` (up to 10 `{id, sha256, size}` references to files already held by the route below); the review names each file by id, name, type, size and SHA-256, never its bytes, and an expired or changed file is refused (`GMAIL_ATTACHMENT_EXPIRED`, `GMAIL_ATTACHMENT_CHANGED`) before anything is prepared or sent. An older agent refuses the field (`GMAIL_DELIVERY_INVALID`), so a file is never silently dropped. |
 | `POST /api/one/pod/actions/gmail/attachments` | Owner app session (`pod.act`). Holds one file for a reply: `{name, mime, content}` with `content` base64 (3 MiB per file, 3 MiB and 10 files per email, a few executable types refused). The file lives only in the agent's memory (never on disk, in Drive or in the sealed log) for at most 6 hours, until the email is sent or the file is discarded, and not across a restart. Returns `{attachment: {id, name, mime, size, sha256}}`. |
@@ -71,15 +78,22 @@ consent tokens, device sessions and status-only sessions do not authorize conten
 | `POST /api/one/pod/actions/calendar/holds/release` | One `hold_id`. Removes the hold only when the event carries that hold's own marker; the invitation still needs a reply. Needs the owner's `pod.act` session. |
 | `GET /api/one/pod/gmail/todos` | Up to 25 recent-thread reply tasks using the existing metadata-only reader. Returns opaque owner/account-bound keys, action titles, `complete` and `scope=recent_threads`; no provider IDs, snippets or message bodies. |
 
+### Calendar requests from Mail
+
+Schedule and Insights reuse open Mail requests for the selected account. A meeting without a definite time stays a suggestion until the owner chooses a time, reviews availability and confirms the booking. A separate request for documents remains open in Insights. The owner can ask One to search connected Drive using search terms they enter. No files are attached or shared by this flow.
+
+- On the hub, the existing Calendar follow-up monitor checks the selected Mail grant. An additional Calendar prefers its own grant. Reusing primary Gmail requires the same owner and verified Google subject, current read scope and grant generation. Disconnecting primary Gmail clears dependent monitors and preserves independent ones. Disable monitors using primary Gmail on additional calendars before rolling back migration 498.
+- In a private session, the existing Mail overview labels each verified obligation. Calendar projects those items in memory only for an unlocked owner with a unique matching readable mailbox. Mail keeps ownership of dismissals and follow-ups. Calendar starts no new body extraction, stores no mail copy and does not write back a reply. Confirmed suggestions are hidden on the current board. The email may still require a reply in Mail.
+
 ### Private Found in email: not enabled, and exactly what approving it needs
 
-A shared owner's Invitations tab shows meetings an email suggested, read by the hub's Calendar follow-ups. A private agent shows none, because nothing on the pod produces them: the pod's Mail follow-ups (`gmail/followups/*`) track the owner's own promises, not proposed meetings, and Calendar never asks for Mail access.
+A shared owner's Invitations tab shows meetings an email suggested, read by the hub's Calendar follow-ups. The private Invitations tab does not run the hub extractor or display its Found in email group. The Mail overview projection above does not grant Calendar access to the inbox.
 
 The hub's version reads the complete body of recent mail with the owner's hub Gmail grant, runs the tool-free `agent_email_followup_extraction` gene (`meeting_state=proposed`), verifies every quoted passage verbatim, and runs only for an account whose owner turned follow-up monitoring on. A private variant is possible with existing parts (the pod's Mail reader, the same gene on the pod's model path, the pod's sealed log for dismissals) but it is a new use of the owner's Mail content, so it needs these approvals before any code is enabled:
 
 | # | Approval | Decision needed |
 | --- | --- | --- |
-| 1 | Purpose | The owner's Mail grant, held in their pod for Mail, may also feed Calendar suggestions. Today it does not. |
+| 1 | Purpose | Allow a separate Calendar extractor to read the owner's Mail using the grant held in the pod. |
 | 2 | Consent | An explicit per-account opt-in, off by default, recorded in the owner's pod. Calendar must never request Mail scopes for it; with no Mail grant the row simply does not exist. |
 | 3 | Content | Complete email bodies are processed by the model for a Calendar surface, as the hub does for monitored accounts. |
 | 4 | Door | A new owner-session door (`pkm.read`) returning only title, start, zone, sender name, a verbatim excerpt of at most 500 characters and a keyed digest. No provider ids, no addresses, no full body. |

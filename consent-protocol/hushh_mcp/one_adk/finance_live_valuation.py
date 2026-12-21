@@ -35,6 +35,24 @@ _QUOTE_TTL_SECONDS = 60.0
 _QUOTES: dict[str, tuple[float, dict[str, Any]]] = {}
 
 VALUATION_KEY = "valuation"
+_CASH_EQUIVALENT_SYMBOLS: frozenset[str] = frozenset(
+    {"CASH", "USD", "SPAXX", "VMFXX", "SWVXX", "FDRXX", "MMF", "FCASH", "CORE", "SWGXX", "SPRXX"}
+)
+
+
+def _is_cash_equivalent_row(row: dict[str, Any], symbol: str) -> bool:
+    """Never look up cash sweep rows (e.g. CASH -> NASDAQ:CASH Pathward Financial) as live equities."""
+    if row.get("is_cash_equivalent") is True:
+        return True
+    if symbol in _CASH_EQUIVALENT_SYMBOLS:
+        return True
+    hint = " ".join(
+        str(row.get(k) or "")
+        for k in ("asset_bucket", "asset_type", "asset_class", "sector", "name")
+    ).lower()
+    if any(tok in hint for tok in ("cash & cash", "money market", "cash equivalent", "u s dollar")):
+        return True
+    return False
 
 
 def _number(value: Any) -> float | None:
@@ -128,6 +146,7 @@ async def _price_rows(
         for row in rows
         if isinstance(row, dict)
         and str(row.get(symbol_key) or "").strip()
+        and not _is_cash_equivalent_row(row, str(row.get(symbol_key) or "").strip().upper())
         and (_number(row.get("quantity")) or 0) > 0
     ]
     quotes = await live_quotes(eligible) if eligible else {}
@@ -135,9 +154,10 @@ async def _price_rows(
     value_change = 0.0
     priced = 0
     for row in rows:
+        sym = str(row.get(symbol_key) or "").strip().upper() if isinstance(row, dict) else ""
         quote = (
-            quotes.get(str(row.get(symbol_key) or "").strip().upper())
-            if isinstance(row, dict)
+            quotes.get(sym)
+            if isinstance(row, dict) and sym and not _is_cash_equivalent_row(row, sym)
             else None
         )
         updated = _priced(row, quote, gain_key=gain_key, pct_key=pct_key) if quote else None

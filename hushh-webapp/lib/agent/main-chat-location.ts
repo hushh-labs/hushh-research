@@ -32,6 +32,7 @@ export type MainLocationChoice = {
   /** True only when a complete directory search found exactly one matching full label. */
   exactMatch?: boolean;
   unavailableReason?: string;
+  promptQuestion?: string;
   emptyCircle?: { id: string; name: string };
 };
 export type MainLocationPlan = {
@@ -607,28 +608,146 @@ export async function resolveMainLocationChoices(params: {
         : targets,
     }];
   }
-  if (!names.length && !circles.length) return [{ label: "Choose the Location activity", targets, requiresSelection: true }];
+  if (!names.length && !circles.length) {
+    const emptyReasonByAction: Partial<Record<MainLocationAction, string>> = {
+      stop: "You’re not actively sharing your location with anyone right now.",
+      extend: "You don’t have any active timed location shares right now.",
+      set_duration: "You don’t have any active timed location shares right now.",
+      view: "No one is currently sharing their location with you.",
+      ask_extension: "No one is currently sharing a timed live location with you.",
+      approve: "You have no pending incoming location requests right now.",
+      decline: "You have no pending incoming location requests right now.",
+    };
+    const promptByAction: Partial<Record<MainLocationAction, string>> = {
+      stop: "Which location share would you like to stop? Reply with the number.",
+      extend: "Which location share would you like to extend? Reply with the number.",
+      set_duration: "Which location share would you like to update? Reply with the number.",
+      view: "Whose shared location would you like to view? Reply with the number.",
+      ask_extension: "Which incoming location share would you like to extend? Reply with the number.",
+      approve: "Which location request would you like to approve? Reply with the number.",
+      decline: "Which location request would you like to decline? Reply with the number.",
+    };
+    const fallbackLabel =
+      proposal.action === "approve" || proposal.action === "decline"
+        ? "location request"
+        : proposal.action === "view" || proposal.action === "ask_extension"
+          ? "shared location"
+          : "location share";
+    if (!targets.length) {
+      return [{
+        label: fallbackLabel,
+        targets: [],
+        unavailableReason: emptyReasonByAction[proposal.action] ?? "No matching active location activity found right now.",
+      }];
+    }
+    if (targets.length === 1) {
+      return [{ label: targets[0]!.label, targets, requiresSelection: false }];
+    }
+    return [{
+      label: fallbackLabel,
+      targets,
+      requiresSelection: true,
+      promptQuestion: promptByAction[proposal.action],
+    }];
+  }
+  const activeNamesNote = (activeTargets: MainLocationTarget[]): string => {
+    const labels = [...new Set(activeTargets.map((item) => item.label.trim()).filter(Boolean))];
+    if (!labels.length) return "You have no active location shares right now.";
+    return labels.length === 1
+      ? `Your active share is with ${labels[0]}.`
+      : `Your active shares are with ${labels.slice(0, 3).join(", ")}.`;
+  };
+  const missingActivityReason = (
+    action: MainLocationAction,
+    targetLabel: string,
+    activeTargets: MainLocationTarget[],
+  ): string | undefined => {
+    switch (action) {
+      case "stop":
+        return `You’re not currently sharing your location with ${targetLabel}. ${activeNamesNote(activeTargets)}`;
+      case "extend":
+      case "set_duration":
+        return `You don’t have an active timed location share with ${targetLabel} right now.`;
+      case "ask_extension":
+        return `${targetLabel} isn’t currently sharing a timed live location with you.`;
+      case "approve":
+      case "decline":
+        return `There’s no pending location request from ${targetLabel} right now.`;
+      default:
+        return undefined;
+    }
+  };
   const namedCircle = circles[0];
   if (namedCircle) {
     const circleList = (state.circles ?? []).map((circle) => ({ label: circle.name, circleId: circle.id }));
     const circleMatches = matching(circleList, namedCircle);
     const resolvedCircles = circleMatches.length ? circleMatches : fuzzyMatching(circleList, namedCircle);
     const circle = resolvedCircles.length === 1 ? resolvedCircles[0] : undefined;
-    if (circle) return [{
-      label: circle.label,
-      targets: targets.filter((target) => target.circleId === circle.circleId),
-      ...(circleMatches.length ? {} : { requiresSelection: true, exactMatch: false }),
-    }];
-    if (!names.length) return [{ label: namedCircle, targets: [] }];
+    if (circle) {
+      const circleTargets = targets.filter((target) => target.circleId === circle.circleId);
+      if (!circleTargets.length) {
+        const reason = missingActivityReason(proposal.action, `the ${circle.label} circle`, targets);
+        return [{
+          label: circle.label,
+          targets: [],
+          ...(reason ? { unavailableReason: reason } : {}),
+        }];
+      }
+      return [{
+        label: circle.label,
+        targets: circleTargets,
+        ...(circleMatches.length ? {} : { requiresSelection: true, exactMatch: false }),
+      }];
+    }
+    if (!names.length) {
+      const reason = missingActivityReason(proposal.action, namedCircle, targets);
+      return [{ label: namedCircle, targets: [], ...(reason ? { unavailableReason: reason } : {}) }];
+    }
   }
-  return names.map((name) => {
-    const exact = matching(targets, name);
-    if (exact.length) return { label: name, targets: exact };
-    const fuzzy = fuzzyMatching(targets, name);
-    return fuzzy.length
-      ? { label: name, targets: fuzzy, requiresSelection: true, exactMatch: false }
-      : { label: name, targets: [] };
-  });
+  const recipientTargets: MainLocationTarget[] = (state.recipients ?? []).map((recipient) => ({
+    label: recipient.displayName,
+    personUserId: recipient.userId,
+  }));
+  const resolveRecipientDisplay = async (rawName: string): Promise<string> => {
+    const direct = matching(recipientTargets, rawName);
+    if (direct.length === 1) return direct[0]!.label;
+    const fuzzy = fuzzyMatching(recipientTargets, rawName);
+    if (fuzzy.length === 1) return fuzzy[0]!.label;
+    if (!recipientTargets.length && typeof OneLocationService.listRecipientsPage === "function") {
+      const page = await OneLocationService.listRecipientsPage({
+        vaultOwnerToken: token,
+        page: 1,
+        limit: 20,
+        query: rawName,
+      }).catch(() => null);
+      const pagedTargets: MainLocationTarget[] = (page?.items ?? []).map((item) => ({
+        label: item.displayName,
+        personUserId: item.userId,
+      }));
+      const pagedDirect = matching(pagedTargets, rawName);
+      if (pagedDirect.length === 1) return pagedDirect[0]!.label;
+      const pagedFuzzy = fuzzyMatching(pagedTargets, rawName);
+      if (pagedFuzzy.length === 1) return pagedFuzzy[0]!.label;
+    }
+    return rawName;
+  };
+  return Promise.all(
+    names.map(async (name): Promise<MainLocationChoice> => {
+      const exact = matching(targets, name);
+      if (exact.length) return { label: name, targets: exact };
+      const fuzzy = fuzzyMatching(targets, name);
+      if (fuzzy.length) {
+        return { label: name, targets: fuzzy, requiresSelection: true, exactMatch: false };
+      }
+      const resolvedLabel = await resolveRecipientDisplay(name);
+      const reason = missingActivityReason(proposal.action, resolvedLabel, targets);
+      return {
+        label: resolvedLabel,
+        targets: [],
+        ...(reason ? { unavailableReason: reason } : {}),
+      };
+    }),
+  );
 }
 
 export async function expandMainLocationTarget(token: string, ownerId: string, target: MainLocationTarget) {

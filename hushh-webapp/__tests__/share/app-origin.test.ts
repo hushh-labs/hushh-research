@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
   normalizeWebOrigin,
+  rebaseReferralLinkToAppOrigin,
   resolveShareableAppOrigin,
 } from "@/lib/share/app-origin";
 
@@ -109,5 +110,21 @@ describe("resolveShareableAppOrigin", () => {
     setWindowOrigin(undefined);
     process.env.NEXT_PUBLIC_APP_URL = "https://one.hushh.ai";
     expect(resolveShareableAppOrigin()).toBe("https://one.hushh.ai");
+  });
+});
+
+describe("rebaseReferralLinkToAppOrigin", () => {
+  it("rebases /r/... referral links onto the active UAT web origin", () => {
+    setWindowOrigin("https://uat.one.hussh.ai");
+    expect(
+      rebaseReferralLinkToAppOrigin("https://uat.one.hushh.ai/r/abc123"),
+    ).toBe("https://uat.one.hussh.ai/r/abc123");
+  });
+
+  it("preserves server links when no shareable origin is available (local dev / fixtures)", () => {
+    setWindowOrigin("http://localhost:3000");
+    expect(
+      rebaseReferralLinkToAppOrigin("https://one.hushh.ai/r/abc123"),
+    ).toBe("https://one.hushh.ai/r/abc123");
   });
 });
