@@ -39,6 +39,11 @@ import {
   type GmailInformationRequestWorkflow,
 } from "@/lib/services/gmail-information-requests-service";
 import { apiErrorCode } from "@/lib/services/api-client";
+import {
+  hasPrivateConnectorCustody,
+  knownConnectorCustody,
+  ownerUsesPrivateConnectorCustody,
+} from "@/lib/one/connector-custody";
 
 import { mailKycDisplayVersion } from "@/lib/gmail/mail-kyc-display-version";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
@@ -507,10 +512,31 @@ function GmailInformationRequestsWorkspace({
 }: Props) {
   const nativeActive = useNativeMailPaneActive("kyc");
   const [nativePage, setNativePage] = useState(0);
+  const [privatePodCustody, setPrivatePodCustody] = useState<boolean>(() =>
+    Boolean(userId && hasPrivateConnectorCustody(userId)),
+  );
+  useEffect(() => {
+    if (!active || !isConnected || !userId) return;
+    const known = knownConnectorCustody(userId);
+    if (known !== undefined) {
+      setPrivatePodCustody(known);
+      return;
+    }
+    let alive = true;
+    void ownerUsesPrivateConnectorCustody(userId)
+      .then((isPrivate) => {
+        if (alive && isPrivate) setPrivatePodCustody(true);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [active, isConnected, userId]);
+  const hubKycActive = active && !privatePodCustody;
   const createHandoff = useOneConversationSession(
     (state) => state.createHandoff,
   );
-  const display = useMailKycDisplay({ userId, accountKey, vaultOwnerToken, isConnected, active, idTokenProvider });
+  const display = useMailKycDisplay({ userId, accountKey, vaultOwnerToken, isConnected, active: hubKycActive, idTokenProvider });
   const warm = display.data;
   const publishDisplayRef = useRef(display.publish);
   publishDisplayRef.current = display.publish;
@@ -567,7 +593,7 @@ function GmailInformationRequestsWorkspace({
   // Feed hands off an owner/session-bound ID; existing review/send behavior stays here.
   const feedSelection = useRef<string | null>(null);
   useEffect(() => {
-    if (!active || !userId || !vaultOwnerToken || !idTokenProvider) return;
+    if (!hubKycActive || !userId || !vaultOwnerToken || !idTokenProvider) return;
     feedSelection.current ??= takeFeedKycSelection(userId);
     const workflowId = feedSelection.current;
     if (!workflowId) return;
@@ -597,7 +623,7 @@ function GmailInformationRequestsWorkspace({
       } catch { if (current()) toast.error("Request couldn’t be loaded"); }
     })();
     return () => { cancelled = true; };
-  }, [active, userId, vaultOwnerToken, idTokenProvider]);
+  }, [hubKycActive, userId, vaultOwnerToken, idTokenProvider]);
 
   const idTokenProviderRef = useRef(idTokenProvider);
   const activityLoadingRef = useRef(false);
@@ -623,7 +649,7 @@ function GmailInformationRequestsWorkspace({
   const refreshDisplayRef = useRef(display.refresh);
   refreshDisplayRef.current = display.refresh;
   const load = useCallback(async (force = false) => {
-    if (!isConnected || !userId || !idTokenProviderRef.current) { setLoading(false); return; }
+    if (privatePodCustody || !isConnected || !userId || !idTokenProviderRef.current) { setLoading(false); return; }
     if (!force && displaySnapshotRef.current?.isFresh) return;
     if (!preferenceRef.current) setLoading(true);
     setError(null);
@@ -644,35 +670,40 @@ function GmailInformationRequestsWorkspace({
       setActivityLoaded(Boolean(next.activity));
     }
     setLoading(false);
-  }, [isConnected, userId, readEpoch]);
+  }, [isConnected, privatePodCustody, userId, readEpoch]);
   useEffect(() => {
     if (!display.error) return;
+    if (privatePodCustody || (userId && knownConnectorCustody(userId) === true)) {
+      setPrivatePodCustody(true);
+      setError(null);
+      return;
+    }
     const message = "Inbox details couldn’t refresh. Try again.";
     if (preferenceRef.current) toast.error(message);
     else setError(message);
-  }, [display.error]);
+  }, [display.error, privatePodCustody, userId]);
 
   // Retain the warm workspace across tabs without restarting its first-load UI.
   const loadedForRef = useRef<typeof load | null>(null);
   useEffect(() => {
-    if (!active || loadedForRef.current === load) return;
+    if (!hubKycActive || loadedForRef.current === load) return;
     loadedForRef.current = load;
     void load();
-  }, [active, load]);
+  }, [hubKycActive, load]);
 
   useEffect(() => {
-    if (active) return;
+    if (hubKycActive) return;
     scanAbortControllerRef.current?.abort();
     setSelectedWorkflowId(null);
     setShowEnableConfirm(false);
     setShowDisableConfirm(false);
-  }, [active]);
+  }, [hubKycActive]);
 
   useEffect(() => {
-    if (!active || !isConnected || !userId || !vaultOwnerToken) return;
+    if (!hubKycActive || !isConnected || !userId || !vaultOwnerToken) return;
     const timer = window.setInterval(() => void load(true), 60_000);
     return () => window.clearInterval(timer);
-  }, [active, isConnected, load, userId, vaultOwnerToken]);
+  }, [hubKycActive, isConnected, load, userId, vaultOwnerToken]);
 
   const scanInbox = useCallback(async (operationDeadline = Date.now() + 120_000) => {
     if (!vaultOwnerToken || !idTokenProvider || scanInFlightRef.current) {
@@ -1190,7 +1221,7 @@ function GmailInformationRequestsWorkspace({
     [idTokenProvider, vaultOwnerToken, userId],
   );
 
-  if (!isConnected) return null;
+  if (!isConnected || privatePodCustody) return null;
 
   const enabled = preference?.monitoring_enabled === true;
   const isInitialWorkspaceLoading = preference === null && loading;
