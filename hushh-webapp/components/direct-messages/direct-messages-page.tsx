@@ -3421,7 +3421,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                   <DirectMessageEmojiPicker
                                     messagesLane
                                     label="React to message"
-                                    triggerIcon={<Smile className="h-5 w-5" />}
+                                    triggerIcon={<Smile className="h-4 w-4" />}
                                     triggerClassName={styles.messageActionButton}
                                     open={openReactionPicker === message.id}
                                     onOpenChange={(open) => {
@@ -3940,10 +3940,10 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         onOpenChange={open => { if (!open && !deletingChat) setChatDeleteRequest(null); }}>
         <TaskAlertDialogContent taskSize="confirm" data-one-type-scale="16-14-12" data-messages-type-scale>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete chat with {chatDeleteRequest ? conversationLabel(chatDeleteRequest.conversation) : "this person"} for you only?</AlertDialogTitle>
-            <AlertDialogDescription className="sr-only">Deletes this chat for you only.</AlertDialogDescription>
+            <AlertDialogTitle>Delete this conversation?</AlertDialogTitle>
+            <AlertDialogDescription>All messages in this chat will be permanently removed from your device.</AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
+          <AlertDialogFooter className={styles.deleteChatFooter}>
             <AlertDialogCancel disabled={Boolean(deletingChat)}>Cancel</AlertDialogCancel>
             <AlertDialogAction variant="destructive" disabled={Boolean(deletingChat)} onClick={event => { event.preventDefault(); confirmDeleteChat(); }}>
               {deletingChat ? "Deleting…" : "Delete chat"}
