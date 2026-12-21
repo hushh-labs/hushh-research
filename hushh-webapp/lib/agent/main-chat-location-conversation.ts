@@ -16,7 +16,32 @@ export function usesLocationConversation(action: MainLocationAction) {
 }
 
 export function usesLocationChildConversation(action: MainLocationAction) {
-  return ["share_public", "manage_links", "enable_auto_approve", "disable_auto_approve", "sos_review", "sos_stop", "sms_contacts", "check_in", "checkout_nearby"].includes(action);
+  return ["share_public", "manage_links", "enable_auto_approve", "disable_auto_approve", "sos_review", "sos_stop", "sms_contacts", "check_in", "checkout_nearby", "invite_to_one"].includes(action);
+}
+
+/**
+ * Formats an expiry timestamp cleanly with date awareness so 24-hour request
+ * approval windows never look identical to today's creation clock time.
+ */
+export function formatLocationClockTime(iso: string | null | undefined, nowMs = Date.now()): string {
+  if (!iso) return "";
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return "";
+  const now = new Date(nowMs);
+  const timeStr = parsed.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const sameDay =
+    parsed.getFullYear() === now.getFullYear() &&
+    parsed.getMonth() === now.getMonth() &&
+    parsed.getDate() === now.getDate();
+  if (sameDay) return timeStr;
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const isTomorrow =
+    parsed.getFullYear() === tomorrow.getFullYear() &&
+    parsed.getMonth() === tomorrow.getMonth() &&
+    parsed.getDate() === tomorrow.getDate();
+  if (isTomorrow) return `tomorrow at ${timeStr}`;
+  const dateStr = parsed.toLocaleDateString([], { month: "short", day: "numeric" });
+  return `${dateStr}, ${timeStr}`;
 }
 
 const normalize = (value: string) => value.trim().toLowerCase().replace(/\s+/g, " ");
@@ -607,12 +632,15 @@ export function locationPlanSentence(plans: readonly MainLocationPlan[], targets
       : "";
   const scheduledStart = first.startsAt ? new Date(first.startsAt).toLocaleString() : "";
   const fixedEnd = first.nextExpiresAt ? new Date(first.nextExpiresAt).toLocaleString() : "";
+  const clockEnd = first.nextExpiresAt ? formatLocationClockTime(first.nextExpiresAt) : "";
   const effectiveTerm =
     scheduledStart && fixedEnd
       ? ` from ${scheduledStart} until ${fixedEnd}`
       : !duration && first.durationMode !== "until_stopped" && fixedEnd
         ? ` until ${fixedEnd}`
-        : term;
+        : duration && first.durationMode !== "until_stopped" && clockEnd
+          ? `${term} (until ${clockEnd})`
+          : term;
   if (!pin && replacesActiveShare(first)) {
     const updatedTerm = first.durationMode === "until_stopped" ? " until you stop" : duration ? ` to ${duration}` : effectiveTerm;
     return completed

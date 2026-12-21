@@ -101,6 +101,8 @@ export function LocationChatCheckIn({ proposal, ownerId, token, capturePoint, se
       <NearbyCheckout
         ownerId={ownerId}
         token={token}
+        proposalId={proposal.id}
+        autoExecute={proposal.autoExecute === true}
         sendHost={sendHost}
         onBack={onBack}
         onChanged={onChanged}
@@ -119,9 +121,11 @@ export function LocationChatCheckIn({ proposal, ownerId, token, capturePoint, se
     renderPoint={renderPoint} onConversationText={onConversationText} onConversationReply={onConversationReply} />;
 }
 
-function NearbyCheckout({ ownerId, token, sendHost, onBack, onChanged, onFinished, onConversationText, onConversationReply }: {
+function NearbyCheckout({ ownerId, token, proposalId, autoExecute, sendHost, onBack, onChanged, onFinished, onConversationText, onConversationReply }: {
   ownerId: string;
   token: string;
+  proposalId?: string;
+  autoExecute?: boolean;
   sendHost?: HTMLElement | null;
   onBack: () => void;
   onChanged: () => void;
@@ -139,8 +143,11 @@ function NearbyCheckout({ ownerId, token, sendHost, onBack, onChanged, onFinishe
   const [error, setError] = useState<string>();
   const [reloadSeq, setReloadSeq] = useState(0);
   const mountedRef = useRef(true);
+  const autoExecutedRef = useRef(false);
   const onConversationTextRef = useRef(onConversationText);
   onConversationTextRef.current = onConversationText;
+  const onChangedRef = useRef(onChanged);
+  onChangedRef.current = onChanged;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -185,28 +192,54 @@ function NearbyCheckout({ ownerId, token, sendHost, onBack, onChanged, onFinishe
         );
         setActivePrivateCheckInNames(privateNames);
 
-        if (isNearbyLive && presence) {
-          const label = presence.placeLabel?.trim() || "your current venue";
-          setPlaceLabel(label);
-          setExpiresAt(presence.expiresAt ?? null);
-          setPhase("active");
-          const rem = formatRemainingTime(presence.expiresAt);
-          const privateExtra = privateNames.length
-            ? ` and an active private check-in with ${privateNames.join(", ")}`
-            : "";
-          onConversationTextRef.current?.(
-            `You’re currently checked in at ${label}${rem ? ` (${rem})` : ""}${privateExtra}. Ending it stops your check-in right away.`,
+        if (isNearbyLive || livePrivateCheckIns.length > 0) {
+          const resolvedPlaceLabel =
+            isNearbyLive && presence
+              ? presence.placeLabel?.trim() || "your current venue"
+              : `private check-in with ${privateNames.join(", ")}`;
+          setPlaceLabel(resolvedPlaceLabel);
+          setExpiresAt(
+            isNearbyLive && presence
+              ? presence.expiresAt ?? null
+              : livePrivateCheckIns[0]?.expiresAt ?? null,
           );
-        } else if (livePrivateCheckIns.length > 0) {
-          const firstGrant = livePrivateCheckIns[0]!;
-          const label = `private check-in with ${privateNames.join(", ")}`;
-          setPlaceLabel(label);
-          setExpiresAt(firstGrant.expiresAt ?? null);
-          setPhase("active");
-          const rem = formatRemainingTime(firstGrant.expiresAt);
-          onConversationTextRef.current?.(
-            `You have an active private check-in with ${privateNames.join(", ")}${rem ? ` (${rem})` : ""}. Ending it stops sharing your check-in right away.`,
-          );
+          if (autoExecute && !autoExecutedRef.current) {
+            autoExecutedRef.current = true;
+            if (isNearbyLive) {
+              await OneLocationService.checkoutNearby({ vaultOwnerToken: token });
+            }
+            for (const grant of livePrivateCheckIns) {
+              await OneLocationService.revokeGrant({ vaultOwnerToken: token, grantId: grant.id });
+            }
+            if (!active) return;
+            const summary = isNearbyLive
+              ? privateNames.length
+                ? `Checked out of ${resolvedPlaceLabel} and ended your private check-in with ${privateNames.join(", ")}. Nobody can see your check-in now.`
+                : `Checked out of ${resolvedPlaceLabel}. Nobody can see your check-in now.`
+              : `Ended your private check-in with ${privateNames.join(", ")}. Nobody can see your check-in now.`;
+            if (proposalId) {
+              markLocationProposalSettled(ownerId, proposalId, { title: "Check-in ended", status: summary });
+            }
+            setPhase("checked-out");
+            onChangedRef.current();
+            onConversationTextRef.current?.(summary);
+          } else if (isNearbyLive && presence) {
+            setPhase("active");
+            const rem = formatRemainingTime(presence.expiresAt);
+            const privateExtra = privateNames.length
+              ? ` and an active private check-in with ${privateNames.join(", ")}`
+              : "";
+            onConversationTextRef.current?.(
+              `You’re currently checked in at ${resolvedPlaceLabel}${rem ? ` (${rem})` : ""}${privateExtra}. Ending it stops your check-in right away.`,
+            );
+          } else {
+            const firstGrant = livePrivateCheckIns[0]!;
+            setPhase("active");
+            const rem = formatRemainingTime(firstGrant.expiresAt);
+            onConversationTextRef.current?.(
+              `You have an active private check-in with ${privateNames.join(", ")}${rem ? ` (${rem})` : ""}. Ending it stops sharing your check-in right away.`,
+            );
+          }
         } else {
           setPhase("none");
           onConversationTextRef.current?.("You’re not checked in anywhere right now.");
@@ -220,7 +253,7 @@ function NearbyCheckout({ ownerId, token, sendHost, onBack, onChanged, onFinishe
       }
     })();
     return () => { active = false; };
-  }, [ownerId, reloadSeq, token]);
+  }, [autoExecute, ownerId, proposalId, reloadSeq, token]);
 
   useEffect(() => {
     onFinished?.(phase === "none" || phase === "checked-out" || phase === "kept");
@@ -766,10 +799,13 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
     return () => onConversationReply(null);
   });
   const [error, setError] = useState<string>();
+  const [missingCircles, setMissingCircles] = useState<string[]>([]);
+  const [contextualCircles, setContextualCircles] = useState<Array<{ id: string; name: string; isTrustedCircle?: boolean }>>([]);
   const [permissionIssue, setPermissionIssue] = useState<ChatLocationPermissionIssue>(null);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const activeSession = useRef(0);
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const envelopeCache = useRef(new Map<string, OneLocationEncryptedEnvelope>());
   const noteId = useId();
   useLayoutEffect(() => () => {
@@ -777,6 +813,19 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
     envelopeCache.current.clear();
   }, [ownerId, token]);
   useEffect(() => () => { busyRef.current = false; }, []);
+  useEffect(() => {
+    if (resolvingSuggested) return;
+    const el = containerRef.current;
+    if (!el || typeof el.scrollIntoView !== "function") return;
+    const frame = window.requestAnimationFrame(() => {
+      try {
+        el.scrollIntoView({ block: "end", behavior: "auto" });
+      } catch {
+        // Ignore non-browser environments.
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [resolvingSuggested, choices.length, emptyCircle, missingCircles.length, showManualPicker]);
 
   // Auto-resolve explicit suggested recipients or Circles (e.g. LOC-046, LOC-048, LOC-049)
   // so the owner gets a direct 1-tap check-in review card without manually re-picking.
@@ -809,7 +858,10 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
         }
         const circleQueries = wantedCircles.length ? wantedCircles : hasPlaceDefault ? ["family"] : [];
         let matchedEmptyCircle: { id: string; name: string } | null = null;
-        for (const query of circleQueries) {
+        const unresolvedCircleNames: string[] = [];
+        for (let idx = 0; idx < circleQueries.length; idx += 1) {
+          const query = circleQueries[idx]!;
+          const rawLabel = proposal.circles?.[idx]?.trim() || query;
           const isSmsAlias = ["sms", "emergency", "emergency contacts"].includes(query);
           const hit =
             (isSmsAlias
@@ -819,7 +871,12 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
               const norm = normalizeName(circle.name.replace(/\s+circle$/i, ""));
               return norm === query;
             });
-          if (!hit) continue;
+          if (!hit) {
+            if (wantedCircles.length > 0) {
+              unresolvedCircleNames.push(rawLabel);
+            }
+            continue;
+          }
           if (typeof hit.memberCount === "number" && hit.memberCount <= 1) {
             matchedEmptyCircle = { id: hit.id, name: hit.name };
             continue;
@@ -832,14 +889,47 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
         }
         if (matched.length && active) {
           setEmptyCircle(null);
+          setMissingCircles([]);
+          setContextualCircles([]);
           setShowManualPicker(false);
           setChoices((prev) => (prev.length ? prev : matched));
         } else if (matchedEmptyCircle && !wantedPeople.length && active) {
           setEmptyCircle(matchedEmptyCircle);
+          setMissingCircles([]);
+          setContextualCircles([]);
           setShowManualPicker(false);
           onConversationText?.(
             `${matchedEmptyCircle.name} doesn’t have any other members yet. Add members to ${matchedEmptyCircle.name} in Circles, or choose someone else below.`,
           );
+        } else if (unresolvedCircleNames.length > 0 && !wantedPeople.length && active) {
+          setEmptyCircle(null);
+          setMissingCircles(unresolvedCircleNames);
+          setContextualCircles([]);
+          setShowManualPicker(false);
+          const nameList = unresolvedCircleNames.join(", ");
+          onConversationText?.(
+            `You don’t have a Circle named ${nameList}. Nothing was sent. Choose an existing Circle or connection below, or cancel.`,
+          );
+        } else if (hasPlaceDefault && active) {
+          const relevant = shareableCircles
+            .filter((circle) => typeof circle.memberCount !== "number" || circle.memberCount > 1)
+            .sort((a, b) => {
+              const aCustom = !a.systemKind ? 0 : a.systemKind === "trusted" ? 1 : 2;
+              const bCustom = !b.systemKind ? 0 : b.systemKind === "trusted" ? 1 : 2;
+              return aCustom - bCustom;
+            })
+            .slice(0, 3)
+            .map((circle) => ({
+              id: circle.id,
+              name: circle.name,
+              ...(circle.systemKind === "trusted" ? { isTrustedCircle: true } : {}),
+            }));
+          setContextualCircles(relevant);
+          if (relevant.length > 0 && proposal.checkInPlace?.trim()) {
+            onConversationText?.(
+              `You have ${relevant[0]!.name} — inform them you reached ${proposal.checkInPlace.trim()}, or choose who gets your check-in below.`,
+            );
+          }
         }
       } catch {
         // Fall back gracefully to the manual picker if directory resolution fails.
@@ -1119,8 +1209,8 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
     </div>
   );
 
-  return <div className="pb-24">
-    {resolvingSuggested && !choices.length && !emptyCircle ? (
+  return <div ref={containerRef} className="scroll-mb-64 pb-36">
+    {resolvingSuggested && !choices.length && !emptyCircle && !missingCircles.length ? (
       <LocationChatActionCard
         model={{
           phase: "result",
@@ -1128,6 +1218,70 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
           status: "Checking recipients…",
         }}
         busy
+      />
+    ) : null}
+    {missingCircles.length > 0 && !choices.length && !showManualPicker ? (
+      <LocationChatActionCard
+        model={{
+          phase: "recovery",
+          title: `Circle “${missingCircles.join(", ")}” doesn’t exist`,
+          description: `You don’t have a Circle named ${missingCircles.join(", ")}. Nothing was sent. You can pick an existing Circle or connection instead.`,
+          actions: [
+            { id: "choose-other", label: "Pick an existing circle or connection", variant: "primary" },
+            { id: "cancel", label: "Cancel" },
+          ],
+        }}
+        onRecover={(action) => {
+          if (action === "choose-other") {
+            setShowManualPicker(true);
+            return;
+          }
+          if (action === "cancel") {
+            setCancelled(true);
+            setMissingCircles([]);
+            onConversationText?.("Cancelled. No check-in was sent.");
+          }
+        }}
+      />
+    ) : null}
+    {contextualCircles.length > 0 && !choices.length && !emptyCircle && !missingCircles.length && !showManualPicker && !resolvingSuggested ? (
+      <LocationChatActionCard
+        model={{
+          phase: "recovery",
+          title: proposal.checkInPlace?.trim()
+            ? `Check in at ${proposal.checkInPlace.trim()}`
+            : "Private check-in",
+          description: `You have ${contextualCircles[0]!.name}. Tap below to inform them you reached ${proposal.checkInPlace?.trim() || "this place"}, or pick someone else.`,
+          actions: [
+            ...contextualCircles.map((circle, idx) => ({
+              id: `circle:${circle.id}`,
+              label: `Inform ${circle.name}`,
+              variant: idx === 0 ? ("primary" as const) : ("secondary" as const),
+            })),
+            { id: "choose-other", label: "Choose someone else", variant: "secondary" },
+            { id: "cancel", label: "Cancel" },
+          ],
+        }}
+        onRecover={(action) => {
+          if (action === "choose-other") {
+            setShowManualPicker(true);
+            return;
+          }
+          if (action === "cancel") {
+            setCancelled(true);
+            setContextualCircles([]);
+            onConversationText?.("Cancelled. No check-in was sent.");
+            return;
+          }
+          if (action.startsWith("circle:")) {
+            const circleId = action.slice("circle:".length);
+            const chosen = contextualCircles.find((item) => item.id === circleId);
+            if (chosen) {
+              setContextualCircles([]);
+              setChoices([{ label: chosen.name, circleId: chosen.id, isTrustedCircle: chosen.isTrustedCircle }]);
+            }
+          }
+        }}
       />
     ) : null}
     {emptyCircle && !choices.length ? (
@@ -1160,7 +1314,7 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
         }}
       />
     ) : null}
-    <div hidden={Boolean(choices.length) || resolvingSuggested || (Boolean(emptyCircle) && !showManualPicker)}>
+    <div hidden={Boolean(choices.length) || resolvingSuggested || ((Boolean(emptyCircle) || missingCircles.length > 0 || contextualCircles.length > 0) && !showManualPicker)}>
       <LocationChatSharePicker checkIn token={token} ownerId={ownerId} busy={busy}
         suggestedPeople={proposal.people} suggestedCircles={proposal.circles}
         onBack={() => { setCancelled(true); onConversationText?.("Cancelled. No check-in was sent."); onBack(); }}
