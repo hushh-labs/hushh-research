@@ -359,7 +359,7 @@ async def run_gmail_proposal(
             ):
                 raise _refused(422, "GMAIL_DELIVERY_INVALID")
             if not payload.reply:
-                return await PodGmailMailboxActions(owner).propose_email(
+                email_proposal: dict[str, Any] = await PodGmailMailboxActions(owner).propose_email(
                     user_id=owner,
                     action=payload.action,
                     draft_payload=payload.draft,
@@ -367,6 +367,7 @@ async def run_gmail_proposal(
                     mailbox=payload.mailbox.model_dump() if payload.mailbox else None,
                     source_mail_ref=payload.source_mail_ref,
                 )
+                return email_proposal
         if payload.action == "trash":
             if (
                 mailbox is not None
