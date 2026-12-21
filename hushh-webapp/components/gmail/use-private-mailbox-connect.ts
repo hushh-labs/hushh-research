@@ -13,6 +13,8 @@ import {
 
 type MailboxSession = { choose: (accountId: string) => void; refresh: () => void };
 
+export type PrivateMailboxConnectIntent = MailAccountIntent | { mode: "upgrade" };
+
 export type PrivateMailboxConnectInput = {
   ownerId: string | null | undefined;
   vaultOwnerToken: string | null | undefined;
@@ -34,10 +36,10 @@ const UNREACHABLE = "Mail could not be connected.";
  */
 export function usePrivateMailboxConnect(input: PrivateMailboxConnectInput) {
   const { ownerId, vaultOwnerToken, busy, setBusy, isOwnerCurrent, confirmTransition, session, onUnlock } = input;
-  const [refusal, setRefusal] = useState<{ intent: MailAccountIntent; message: string } | null>(null);
+  const [refusal, setRefusal] = useState<{ intent: PrivateMailboxConnectIntent; message: string } | null>(null);
   useEffect(() => { setRefusal(null); }, [ownerId]);
 
-  const connect = useCallback(async (intent: MailAccountIntent) => {
+  const connect = useCallback(async (intent: PrivateMailboxConnectIntent) => {
     if (!ownerId || busy) return;
     if (!vaultOwnerToken) { onUnlock(); return; }
     const owner = ownerId;
@@ -45,7 +47,9 @@ export function usePrivateMailboxConnect(input: PrivateMailboxConnectInput) {
     setBusy(true);
     try {
       const outcome = await connectGoogleConnector("gmail", {
-        vaultOwnerCapability: vaultOwnerToken, mailAccount: intent, confirmLegacyTransition: confirmTransition,
+        vaultOwnerCapability: vaultOwnerToken,
+        ...(intent.mode === "upgrade" ? { upgradeCustody: true } : { mailAccount: intent }),
+        confirmLegacyTransition: confirmTransition,
         isCurrent: () => isOwnerCurrent(owner),
       });
       if (!isOwnerCurrent(owner)) return;
