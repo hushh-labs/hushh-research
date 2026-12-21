@@ -72,6 +72,7 @@ export function GmailWorkspacePanels({
   return (
     <SwipeViews
       disabled
+      instantSelection
       options={OPTIONS}
       tabSetId={TAB_SET_ID}
       activeValue={gmailWorkspaceTab(value)}
