@@ -8,7 +8,7 @@ import { LocationChatE2eActions, isE2eLocationAction } from "@/components/agent/
 import { LocationChatSharePicker, type PrivateLocationSelection } from "@/components/agent/location-chat-action/location-chat-share-picker";
 import { LocationChatPublicShare } from "@/components/agent/location-chat-action/location-chat-public-share";
 import { LocationChatPublicLinks } from "@/components/agent/location-chat-action/location-chat-public-links";
-import { captureChatLocation, chatLocationPermissionIssue, detectBlockedChatLocationPermission, enableChatDeviceLocation, formatChatLocationPermissionBlock, LocationChatPermissionRecovery, useAutoResumeOnLocationPermissionGrant, type ChatLocationPermissionIssue } from "@/components/agent/location-chat-action/location-chat-permission";
+import { captureChatLocation, captureChatPublicLinkLocation, chatLocationPermissionIssue, detectBlockedChatLocationPermission, enableChatDeviceLocation, formatChatLocationPermissionBlock, LocationChatPermissionRecovery, useAutoResumeOnLocationPermissionGrant, type ChatLocationPermissionIssue } from "@/components/agent/location-chat-action/location-chat-permission";
 import { LocationChatSend } from "./location-chat-action/location-chat-send";
 import {
   DualModeChoicePills,
@@ -156,9 +156,10 @@ async function capturePoint(
   token: string,
   forSharing = false,
   requestedPrecision?: LocationPublishPrecision | null,
+  forPublicLink = false,
 ): Promise<PlainLocationPoint> {
   const [{ point: position, reducedAccuracy }, settings] = await Promise.all([
-    captureChatLocation(),
+    forPublicLink ? captureChatPublicLinkLocation() : captureChatLocation(),
     getLocationAccountSettings(token),
   ]);
   const settingsOwnerId = settings.user_id;
@@ -3322,7 +3323,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
       onFinished={reportChildFinished}
       loadState={loadState} capture={async () => {
         const settings = await getLocationAccountSettings(token);
-        if (settings.sharing_state === "on") return capturePoint(token);
+        if (settings.sharing_state === "on") return capturePoint(token, false, undefined, true);
         setIntent({ ...proposal, action: "share_public" });
         setSelected([]);
         setStage(settings.sharing_state === "off" ? "sharing-off" : "setup-offer");
