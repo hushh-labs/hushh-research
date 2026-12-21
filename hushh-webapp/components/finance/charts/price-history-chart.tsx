@@ -266,7 +266,7 @@ export function PriceHistoryChart({
             className={cn(
               "min-h-11 min-w-11 rounded-full px-3 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               selectedRange === option
-                ? "bg-accent-surface text-accent-strong"
+                ? "bg-accent-surface text-accent-strong ring-1 ring-accent-border"
                 : "text-muted-foreground hover:bg-muted",
             )}
           >

@@ -15,6 +15,8 @@ import { useKaiMarketHome } from "@/components/finance/shared/finance-market-hom
 import { marketSurfaceVariablesClassName } from "@/components/finance/shared/market-surface-theme";
 import { useStockHistoryLoader } from "@/lib/finance/stock-history-resource";
 import { useAuth } from "@/hooks/use-auth";
+import { useVault } from "@/lib/vault/vault-context";
+import { useSavedStockDecisions } from "@/lib/finance/use-saved-stock-decisions";
 import { ApiService } from "@/lib/services/api-service";
 import { loadPublicStockQuote } from "@/lib/services/public-stock-quote";
 
@@ -28,9 +30,11 @@ export function KaiStocksView({ onAnalyze, onSelectedSymbolChange, history, brow
   onHistoryClose?: () => void;
 }) {
   const { userId } = useAuth();
+  const { vaultKey } = useVault();
   const nativeActive = useNativeFinancePaneActive("analysis");
   const searchParams = useSearchParams();
   const active = searchParams.get("tab") === "analysis";
+  const savedDecisions = useSavedStockDecisions(userId, vaultKey, active);
   const [historyOpen, setHistoryOpen] = useState(false);
   const closeHistory = () => { setHistoryOpen(false); onHistoryClose?.(); };
   const isHistoryOpen = active && (historyOpen || historyRequested);
@@ -66,7 +70,7 @@ export function KaiStocksView({ onAnalyze, onSelectedSymbolChange, history, brow
         {busy ? "Retrying…" : "Retry"}
       </ShellActionSurface> : null}
     </div> : null}
-    {browseStocks && payload ? <RiaPicksList userId={userId} rows={rows} sources={payload.pick_sources ?? []} news={payload.news_tape ?? []}
+    {browseStocks && payload ? <RiaPicksList userId={userId} savedDecisions={savedDecisions} rows={rows} sources={payload.pick_sources ?? []} news={payload.news_tape ?? []}
       nativeStatus={nativeStatus} onHistory={history ? () => setHistoryOpen(true) : undefined} historyOpen={isHistoryOpen}
       activeSourceId={activePickSource} onSourceChange={handlePickSourceChange}
       controlMode="adaptive-surface" loadCompanyFacts={active ? loadCompanyFacts : undefined}

@@ -11,6 +11,7 @@ import { SectionLabel } from "@/components/app-ui/typography";
 import styles from "@/components/finance/shared/finance-workspace.module.css";
 import { StockQuoteHeader } from "./stock-quote-header";
 import type { PublicStockQuote, StockQuoteLoader } from "@/lib/services/public-stock-quote";
+import type { SavedAnalysisDecision } from "@/lib/services/finance-history-service";
 
 import { formatMoney } from "@/lib/finance/market-value-format";
 export type { StockHistoryLoader } from "@/components/finance/charts/stock-history-panel";
@@ -21,12 +22,13 @@ const asOf = (value: string | null | undefined) => value && Number.isFinite(Date
   ? new Date(value).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "Unavailable";
 
 /** The shared sheet owns focus/dismissal; this body owns only the selected quote. */
-export function StockDetailContent({ row, facts = row.company_facts, factsLoading = false, quoteCurrency, loadHistory, loadQuote, news = [], loadCompanyNews, market = "US", marketMover = false, onLiveQuote }: {
+export function StockDetailContent({ row, facts = row.company_facts, factsLoading = false, quoteCurrency, loadHistory, loadQuote, news = [], loadCompanyNews, market = "US", marketMover = false, onLiveQuote, savedDecision = null }: {
   row: KaiHomeRenaissanceItem; facts?: KaiMarketCompanyFacts; loadHistory?: StockHistoryLoader; loadQuote?: StockQuoteLoader; news?: KaiHomeNewsItem[];
   factsLoading?: boolean; quoteCurrency?: string | null;
   loadCompanyNews?: (symbol: string, signal: AbortSignal) => Promise<KaiHomeNewsItem[]>;
   market?: "US" | "IN"; marketMover?: boolean;
   onLiveQuote?: (quote: PublicStockQuote) => void;
+  savedDecision?: SavedAnalysisDecision | null;
 }) {
   const symbol = row.quote_symbol || row.symbol;
   const [liveQuote, setLiveQuote] = useState<PublicStockQuote | null>(null);
@@ -70,7 +72,7 @@ export function StockDetailContent({ row, facts = row.company_facts, factsLoadin
         ? row.change_pct
         : null;
   const biasRaw = String(row.recommendation_bias || "").trim().toLowerCase();
-  const verdictAction: "Buy" | "Hold" | "Sell" | null =
+  const curatedVerdictAction: "Buy" | "Hold" | "Sell" | null =
     biasRaw.includes("buy") || biasRaw.includes("bull") || biasRaw.includes("outperform")
       ? "Buy"
       : biasRaw.includes("sell") || biasRaw.includes("reduce") || biasRaw.includes("bear") || biasRaw.includes("avoid")
@@ -78,6 +80,28 @@ export function StockDetailContent({ row, facts = row.company_facts, factsLoadin
         : biasRaw.includes("hold") || biasRaw.includes("neutral") || biasRaw.includes("watch")
           ? "Hold"
           : null;
+  const savedDecisionRaw = String(savedDecision?.decision || "").trim().toLowerCase();
+  const savedVerdictAction: "Buy" | "Hold" | "Sell" | null =
+    savedDecisionRaw === "buy"
+      ? "Buy"
+      : savedDecisionRaw === "sell" || savedDecisionRaw === "reduce" || savedDecisionRaw === "avoid"
+        ? "Sell"
+        : savedDecisionRaw === "hold" || savedDecisionRaw === "watch"
+          ? "Hold"
+          : null;
+  const hasEffectivePrice = typeof effectivePrice === "number" && Number.isFinite(effectivePrice) && effectivePrice > 0;
+  // Every stock chart carries a plain Buy, Hold, or Sell decision (N11):
+  // prefer curated screening bias, then the user's latest completed analysis,
+  // then a preliminary Hold view aligned with One Chat's preliminary_decision.
+  const verdictAction: "Buy" | "Hold" | "Sell" | null =
+    curatedVerdictAction ?? savedVerdictAction ?? (hasEffectivePrice ? "Hold" : null);
+  const verdictSource: "curated" | "saved" | "preliminary" | null = curatedVerdictAction
+    ? "curated"
+    : savedVerdictAction
+      ? "saved"
+      : hasEffectivePrice
+        ? "preliminary"
+        : null;
   const peVal = typeof facts?.pe_ratio === "number" && Number.isFinite(facts.pe_ratio) && facts.pe_ratio > 0 ? facts.pe_ratio : null;
   const rawThesisFirstSentence = row.investment_thesis?.trim()
     ? row.investment_thesis.trim().split(/(?<=[.!?])\s+/)[0]
@@ -87,21 +111,27 @@ export function StockDetailContent({ row, facts = row.company_facts, factsLoadin
       ? rawThesisFirstSentence
       : `${rawThesisFirstSentence}.`
     : null;
-  const soWhatLine: string | null = verdictAction
-    ? thesisFirstSentence
-      ? `${thesisFirstSentence}${effectiveChangePct !== null ? ` Session move: ${effectiveChangePct >= 0 ? "+" : ""}${effectiveChangePct.toFixed(2)}%.` : ""}`
-      : effectiveChangePct !== null
-        ? effectiveChangePct >= 2
-          ? `${row.company_name || symbol} is up +${effectiveChangePct.toFixed(2)}% today${peVal ? ` at ${peVal.toFixed(1)}x earnings` : ""}; consider spacing out buys or run full analysis below.`
-          : effectiveChangePct <= -2
-            ? `${row.company_name || symbol} pulled back ${effectiveChangePct.toFixed(2)}% today${peVal ? ` (${peVal.toFixed(1)}x P/E)` : ""}; review fundamentals before adding.`
-            : `${row.company_name || symbol} is trading steady (${effectiveChangePct >= 0 ? "+" : ""}${effectiveChangePct.toFixed(2)}% today${peVal ? `, ${peVal.toFixed(1)}x P/E` : ""}); run full analysis below for a deeper Buy/Sell call.`
-        : `${row.company_name || symbol} is priced at ${formatMoney(effectivePrice, { region: market === "IN" ? "IN" : "US", rate: null }, { source: market === "IN" ? "INR" : "USD" })}; run full analysis below for a full Buy, Hold, or Sell call.`
-    : typeof effectivePrice === "number" && Number.isFinite(effectivePrice) && effectivePrice > 0
-      ? effectiveChangePct !== null
-        ? `${row.company_name || symbol} is ${effectiveChangePct >= 0 ? `up +${effectiveChangePct.toFixed(2)}%` : `down ${effectiveChangePct.toFixed(2)}%`} today${peVal ? ` (${peVal.toFixed(1)}x P/E)` : ""}. Run full analysis below for a Buy, Hold, or Sell call.`
-        : `Run full analysis below to get a Buy, Hold, or Sell call on ${row.company_name || symbol}.`
-      : null;
+  const savedSummaryFirstSentence = savedDecision?.summary?.trim()
+    ? savedDecision.summary.trim().split(/(?<=[.!?])\s+/)[0]
+    : null;
+  const soWhatLine: string | null =
+    verdictSource === "saved" && savedVerdictAction
+      ? savedSummaryFirstSentence || `Your latest analysis on ${row.company_name || symbol} recommends ${savedVerdictAction}.`
+      : verdictSource === "curated" && verdictAction
+        ? thesisFirstSentence
+          ? `${thesisFirstSentence}${effectiveChangePct !== null ? ` Session move: ${effectiveChangePct >= 0 ? "+" : ""}${effectiveChangePct.toFixed(2)}%.` : ""}`
+          : effectiveChangePct !== null
+            ? effectiveChangePct >= 2
+              ? `${row.company_name || symbol} is up +${effectiveChangePct.toFixed(2)}% today${peVal ? ` at ${peVal.toFixed(1)}x earnings` : ""}; consider spacing out buys or run full analysis below.`
+              : effectiveChangePct <= -2
+                ? `${row.company_name || symbol} pulled back ${effectiveChangePct.toFixed(2)}% today${peVal ? ` (${peVal.toFixed(1)}x P/E)` : ""}; review fundamentals before adding.`
+                : `${row.company_name || symbol} is trading steady (${effectiveChangePct >= 0 ? "+" : ""}${effectiveChangePct.toFixed(2)}% today${peVal ? `, ${peVal.toFixed(1)}x P/E` : ""}); run full analysis below for a deeper Buy/Sell call.`
+            : `${row.company_name || symbol} is priced at ${formatMoney(effectivePrice, { region: market === "IN" ? "IN" : "US", rate: null }, { source: market === "IN" ? "INR" : "USD" })}; run full analysis below for a full Buy, Hold, or Sell call.`
+        : hasEffectivePrice
+          ? effectiveChangePct !== null
+            ? `${row.company_name || symbol} is ${effectiveChangePct >= 0 ? `up +${effectiveChangePct.toFixed(2)}%` : `down ${effectiveChangePct.toFixed(2)}%`} today${peVal ? ` (${peVal.toFixed(1)}x P/E)` : ""}. Preliminary Hold view; run full analysis below for a full Buy, Hold, or Sell call.`
+            : `Preliminary Hold view on ${row.company_name || symbol}; run full analysis below for a full Buy, Hold, or Sell call.`
+          : null;
   const showHistoryWithDecision = Boolean(
     (verdictAction && soWhatLine) ||
       (typeof effectivePrice === "number" && Number.isFinite(effectivePrice) && effectivePrice > 0),

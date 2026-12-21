@@ -1545,10 +1545,24 @@ async def _load_stream_committee_dossier(
     renaissance_context: Dict[str, Any],
 ) -> Dict[str, Any]:
     """Assemble shared cached filings, news, quotes, ratios, and peer quotes for the stream committee."""
+    from api.routes.market_quotes import (
+        LIVE_FRESH_TTL_SECONDS,
+        _load_delta_backed_quotes,
+    )
     from hushh_mcp.one_adk.finance_market_tools import get_cached_stock_verdict
 
-    verdict_bundle, shared_sec, shared_news = await asyncio.gather(
+    async def _load_live_public_quote() -> dict[str, Any] | None:
+        try:
+            batch = await _load_delta_backed_quotes([ticker], fresh_ttl=LIVE_FRESH_TTL_SECONDS)
+            quotes = batch.get("quotes") if isinstance(batch, dict) else None
+            row = quotes.get(ticker) if isinstance(quotes, dict) else None
+            return dict(row) if isinstance(row, dict) else None
+        except Exception:  # noqa: BLE001 - fall back cleanly to verdict bundle quote
+            return None
+
+    verdict_bundle, live_public_quote, shared_sec, shared_news = await asyncio.gather(
         get_cached_stock_verdict(ticker),
+        _load_live_public_quote(),
         fetch_shared_sec_facts(
             ticker,
             user_id=user_id,
@@ -1560,7 +1574,39 @@ async def _load_stream_committee_dossier(
             consent_token=consent_token,
         ),
     )
-    raw_quote = verdict_bundle.get("quote") if isinstance(verdict_bundle, dict) else None
+    raw_quote_candidate = verdict_bundle.get("quote") if isinstance(verdict_bundle, dict) else None
+    raw_quote = dict(raw_quote_candidate) if isinstance(raw_quote_candidate, dict) else None
+    # Keep analysis narrative aligned to the exact same live public quote shown on
+    # Stocks list, Quick View, and Analysis header (N5 single-price parity).
+    if isinstance(live_public_quote, dict):
+        live_price_val = live_public_quote.get("price")
+        if (
+            isinstance(live_price_val, (int, float))
+            and not isinstance(live_price_val, bool)
+            and math.isfinite(live_price_val)
+            and live_price_val > 0
+        ):
+            merged_quote = dict(raw_quote or {})
+            merged_quote["ticker"] = ticker
+            merged_quote["price"] = round(float(live_price_val), 2)
+            live_chg = live_public_quote.get("change_percent")
+            if live_chg is None:
+                live_chg = live_public_quote.get("change_pct")
+            if (
+                isinstance(live_chg, (int, float))
+                and not isinstance(live_chg, bool)
+                and math.isfinite(live_chg)
+            ):
+                merged_quote["change_percent_today"] = round(float(live_chg), 4)
+            live_as_of = live_public_quote.get("quoted_at") or live_public_quote.get("fetched_at")
+            if live_as_of:
+                merged_quote["as_of"] = str(live_as_of)[:40]
+            if live_public_quote.get("market_state"):
+                merged_quote["market_state"] = (
+                    str(live_public_quote["market_state"]).strip().lower()[:24]
+                )
+            merged_quote["is_stale"] = bool(live_public_quote.get("is_stale", False))
+            raw_quote = merged_quote
     verdict_screening = (
         verdict_bundle.get("screening") if isinstance(verdict_bundle, dict) else None
     )
