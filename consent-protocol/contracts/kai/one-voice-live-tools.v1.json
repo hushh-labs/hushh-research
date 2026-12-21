@@ -2292,7 +2292,8 @@
               "manage_geofences",
               "block_location_peer",
               "refer_location_share",
-              "stop_viewing"
+              "stop_viewing",
+              "invite_to_one"
             ],
             "title": "Action",
             "type": "string"

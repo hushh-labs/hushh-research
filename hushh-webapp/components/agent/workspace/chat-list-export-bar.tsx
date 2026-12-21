@@ -217,6 +217,17 @@ export function extractStructuredChatExport(markdown: string): StructuredChatExp
   const detailsCount = items.filter((entry) => entry.details.length > 0).length;
   const includeDetails = detailsCount >= Math.ceil(items.length / 2);
 
+  // Avoid attaching a noisy PDF/Sheet export bar to short status checks or plain
+  // circle/location member rosters without structured detail pairs.
+  if (
+    !includeDetails &&
+    /(?:circle members|location|trusted|sms circle|everything is clear|sharing)/i.test(
+      `${title} ${sanitized.slice(0, 220)}`,
+    )
+  ) {
+    return null;
+  }
+
   const headers = ["#"];
   if (includeSection) headers.push("Section");
   headers.push("Item");

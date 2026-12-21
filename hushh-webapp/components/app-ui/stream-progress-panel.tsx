@@ -591,9 +591,9 @@ export function AppStreamPanel({
   // or whenever a step needs attention, and collapse to one summary pill on done.
   const activityNeedsAttention = progressItems.some(
     (item) =>
-      item.status === "waiting" ||
       item.status === "error" ||
-      item.attentionOnDone === true,
+      item.attentionOnDone === true ||
+      (showActivityTrace && item.status === "waiting"),
   );
   const showActivity = progressItems.length > 0 &&
     (showActivityTrace || (!isStreaming && activityNeedsAttention));
@@ -639,7 +639,7 @@ export function AppStreamPanel({
         : formatConciseStepSummary(liveFocusStep)
       : undefined;
   const finishedSummaryTitle =
-    !isStreaming && progressItems.length > 0
+    !isStreaming && progressItems.length > 0 && showActivityTrace
       ? `Used ${progressItems.length} ${progressItems.length === 1 ? "tool" : "tools"}${
           totalToolDurationMs > 0 ? ` · ${(totalToolDurationMs / 1000).toFixed(1)}s` : ""
         }${summaryDomains.length > 0 && progressItems.length >= 2 ? ` · ${summaryDomains.join(", ")}` : ""}`
@@ -669,6 +669,7 @@ export function AppStreamPanel({
               )
             ) : null}
             {showActivity ? (
+              showActivityTrace ? (
                 <AppStreamSection
                   title="Activity"
                   summaryTitle={finishedSummaryTitle ?? liveFocusSummary}
@@ -680,6 +681,21 @@ export function AppStreamPanel({
                   settledClosed={!isStreaming && !resolvedActivityOpen}
                   onOpenChange={(next) => setActivityToggle({ basis: activityBasis, open: next })}
                 />
+              ) : (
+                <div className="space-y-1">
+                  {progressItems
+                    .filter((item) => item.status === "error" || item.attentionOnDone === true)
+                    .map((item) => (
+                      <p
+                        key={item.id}
+                        role="status"
+                        className="text-xs text-muted-foreground"
+                      >
+                        {item.message || item.label}
+                      </p>
+                    ))}
+                </div>
+              )
             ) : null}
           </div>
         ) : null}

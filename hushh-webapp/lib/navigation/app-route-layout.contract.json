@@ -1556,6 +1556,7 @@
   {
     "route": "/one/location/view/[token]",
     "mode": "hidden",
+    "persistentChrome": "none",
     "exemptionReason": "Public one-location live-location view is a standalone recipient page outside the signed-in app shell.",
     "voicePlaybook": {
       "playbookId": "route.one.location.view.token",
