@@ -6,6 +6,7 @@ import { extractStructuredChatExport } from "@/components/agent/workspace/chat-l
 import {
   formatLocationClockTime,
   locationPlanSentence,
+  preserveLiveLocationMessages,
 } from "@/lib/agent/main-chat-location-conversation";
 import {
   isLocationProposalDismissed,
@@ -145,5 +146,43 @@ describe("Wave 9 Jhumma Green-Flag Closure Contracts", () => {
     const recalled = recallLearnedDirectoryPerson("owner-w9", "girisangar");
     expect(recalled?.userId).toBe("uid-giri");
     expect(recalled?.displayName).toBe("Girisangar J");
+  });
+
+  it("suppresses PDF/Sheet export bar on 6-part Location status confirmations with colons (C7 / B4-4b)", () => {
+    const statusReply = [
+      "Everything is currently clear on your location:",
+      "- **Active location shares:** None (nobody is seeing your location right now).",
+      "- **Active public links:** None.",
+      "- **Pending location requests:** None (neither incoming nor outgoing).",
+      "- **Active check-in:** None.",
+      "- **Active Save My Soul alerts:** None.",
+      "",
+      "**Circles:**",
+      "- **Trusted:** Neelesh Meena (You) as owner, and Neelesh Meena as a member.",
+      "- **SMS Circle:** Neelesh Meena (You) as owner, and Neelesh Meena as a member.",
+    ].join("\n");
+    expect(extractStructuredChatExport(statusReply)).toBeNull();
+  });
+
+  it("preserves multi-clause locationChatProposals across live message reconciliation (C8 / Row 52)", () => {
+    const p0 = { id: "prop-share" };
+    const p1 = { id: "prop-ask" };
+    const p2 = { id: "prop-checkin" };
+    const merged = preserveLiveLocationMessages(
+      [{ id: "msg-1", role: "assistant", text: "", locationChatProposal: p0 }],
+      [
+        {
+          id: "msg-1",
+          role: "assistant",
+          text: "",
+          restoredFromHistory: false,
+          locationChatProposal: p0,
+          locationChatProposals: [p0, p1, p2],
+          locationComposerProposal: true,
+        },
+      ],
+      p0.id,
+    );
+    expect(merged[0]?.locationChatProposals).toEqual([p0, p1, p2]);
   });
 });

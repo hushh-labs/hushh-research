@@ -199,6 +199,7 @@ export type LiveLocationMessageLike = {
   text?: string;
   restoredFromHistory?: boolean;
   locationChatProposal?: { id: string } | null;
+  locationChatProposals?: readonly { id: string }[];
   locationChatText?: string;
   locationTextScope?: LocationConversationScope;
   locationComposerProposal?: boolean;
@@ -241,6 +242,8 @@ export function preserveLiveLocationMessages<T extends LiveLocationMessageLike>(
         !existing.restoredFromHistory,
     );
     const keepText = !incoming.locationChatText && Boolean(existing.locationChatText);
+    const keepProposals =
+      !incoming.locationChatProposals?.length && Boolean(existing.locationChatProposals?.length);
     const keepNativeSurfaces = !incoming.nativeSurfaces?.size && Boolean(existing.nativeSurfaces?.size);
     const keepFollowUps = !incoming.followUps?.length && Boolean(existing.followUps?.length);
     const keepExperiences = !incoming.structuredExperiences?.length && Boolean(existing.structuredExperiences?.length);
@@ -249,6 +252,7 @@ export function preserveLiveLocationMessages<T extends LiveLocationMessageLike>(
     if (
       !isActiveLiveProposal &&
       !keepText &&
+      !keepProposals &&
       !keepNativeSurfaces &&
       !keepFollowUps &&
       !keepExperiences &&
@@ -265,6 +269,7 @@ export function preserveLiveLocationMessages<T extends LiveLocationMessageLike>(
             locationTextScope: incoming.locationTextScope ?? existing.locationTextScope,
           }
         : {}),
+      ...(keepProposals ? { locationChatProposals: existing.locationChatProposals } : {}),
       ...(keepNativeSurfaces ? { nativeSurfaces: existing.nativeSurfaces } : {}),
       ...(keepFollowUps ? { followUps: existing.followUps } : {}),
       ...(keepExperiences ? { structuredExperiences: existing.structuredExperiences } : {}),
