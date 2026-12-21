@@ -10,6 +10,7 @@ import { KaiFinancialResourceService } from "@/lib/finance/finance-financial-res
 import { formatSavedPortfolioMoney, resolvePortfolioCurrency } from "@/lib/finance/market-value-format";
 import { rankMovers, sinceBought } from "@/lib/finance/portfolio-performance";
 import {
+  isLiveQuotableHolding,
   repricePortfolioWithLiveQuotes,
   usePortfolioLiveQuotes,
 } from "@/lib/finance/use-portfolio-live-quotes";
@@ -125,19 +126,10 @@ export function FinanceMoneySummaryCard({
   const hasQuotableHoldings = useMemo(
     () =>
       Boolean(
-        loadedPortfolio?.holdings?.some(
-          (row) => !row.is_cash_equivalent && typeof row.symbol === "string" && row.symbol.trim().length > 0 && row.symbol.trim().toUpperCase() !== "CASH",
-        ),
+        loadedPortfolio?.holdings?.some((row) => isLiveQuotableHolding(row)),
       ),
     [loadedPortfolio?.holdings],
   );
-  const [quoteWaitExpired, setQuoteWaitExpired] = useState(false);
-  useEffect(() => {
-    if (portfolioOverride !== undefined || !hasQuotableHoldings) return;
-    if (Object.keys(liveQuotes).length > 0) return;
-    const timer = window.setTimeout(() => setQuoteWaitExpired(true), 1200);
-    return () => window.clearTimeout(timer);
-  }, [hasQuotableHoldings, liveQuotes, portfolioOverride]);
 
   const summary = useMemo(() => {
     if (!loadedPortfolio || !Array.isArray(loadedPortfolio.holdings) || loadedPortfolio.holdings.length === 0) {
@@ -167,17 +159,25 @@ export function FinanceMoneySummaryCard({
     };
   }, [liveQuotes, loadedPortfolio]);
 
+  const [quoteWaitExpired, setQuoteWaitExpired] = useState(false);
+  const summaryHasLivePricing = Boolean(summary?.hasLivePricing);
+  const needsLiveQuoteWait =
+    portfolioOverride === undefined &&
+    Boolean(summary) &&
+    hasQuotableHoldings &&
+    !summaryHasLivePricing;
+
+  useEffect(() => {
+    if (!needsLiveQuoteWait || quoteWaitExpired) return;
+    const timer = window.setTimeout(() => setQuoteWaitExpired(true), 1200);
+    return () => window.clearTimeout(timer);
+  }, [needsLiveQuoteWait, quoteWaitExpired]);
+
   if (!userId && portfolioOverride === undefined) {
     return null;
   }
 
-  if (
-    summary &&
-    portfolioOverride === undefined &&
-    hasQuotableHoldings &&
-    !summary.hasLivePricing &&
-    !quoteWaitExpired
-  ) {
+  if (needsLiveQuoteWait && !quoteWaitExpired) {
     return (
       <SurfaceCard className="mb-4" data-testid="finance-home-money-summary-loading">
         <SurfaceCardContent className="space-y-2 p-4">
