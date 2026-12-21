@@ -319,8 +319,28 @@ export function useFeedPushPrompt(context: FeedPushPromptContext = "app") {
   };
 }
 
-export function FeedPushPrompt({ context = "settings" }: { context?: FeedPushPromptContext } = {}) {
-  return <FeedPushPromptView model={useFeedPushPrompt(context)} />;
+export function FeedPushPrompt({
+  context = "settings",
+  dismissible = false,
+}: {
+  context?: FeedPushPromptContext;
+  dismissible?: boolean;
+} = {}) {
+  const { userId } = useAuth();
+  const model = useFeedPushPrompt(context);
+  const dismissKey = bannerDismissKey(userId, model?.reasonKey ?? "default");
+  const dismissed = useSyncExternalStore(
+    subscribeBannerDismissal,
+    () => isBannerDismissed(dismissKey),
+    () => false,
+  );
+  if (dismissible && dismissed) return null;
+  return (
+    <FeedPushPromptView
+      model={model}
+      onDismiss={dismissible ? () => dismissBanner(dismissKey) : undefined}
+    />
+  );
 }
 
 export function FeedPushPromptView({
@@ -410,11 +430,17 @@ export function FeedPushPromptView({
         className,
       )}
     >
-      <div className="flex min-w-[165px] flex-1 items-start gap-2.5">
+      <div
+        className={cn(
+          "flex min-w-[165px] flex-1 gap-2.5",
+          permission === "denied" && !Capacitor.isNativePlatform() ? "items-start" : "items-center",
+        )}
+      >
         <span
           aria-hidden="true"
           className={cn(
-            "mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full",
+            "flex size-7 shrink-0 items-center justify-center rounded-full",
+            permission === "denied" && !Capacitor.isNativePlatform() && "mt-0.5",
             muted
               ? "bg-muted text-[color:var(--app-secondary-label)]"
               : "bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] text-[color:var(--app-accent)]",
