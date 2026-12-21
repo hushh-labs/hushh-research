@@ -3623,6 +3623,51 @@ describe("Connect — Circles", () => {
     ]);
   });
 
+  it("ignores a stale tab=circles route echo after rapidly switching back to Find people", async () => {
+    const { rerender } = render(<ConnectPageClient />);
+    await waitFor(() => expect(mocks.searchDirectory).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByRole("tab", { name: "Circles" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Find people", exact: true }));
+    expect(screen.getByRole("tab", { name: "Find people", exact: true })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(mocks.routerPush.mock.calls.length).toBeGreaterThanOrEqual(2);
+
+    // Simulate the earlier Circles router.push resolving after the user already moved back.
+    mocks.searchParams = new URL(
+      String(mocks.routerPush.mock.calls[0][0]),
+      "http://localhost",
+    ).searchParams;
+    rerender(<ConnectPageClient />);
+
+    expect(screen.getByRole("tab", { name: "Find people", exact: true })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByRole("tab", { name: "Circles" })).toHaveAttribute(
+      "aria-selected",
+      "false",
+    );
+
+    // Once the latest tab=all route settles, browser navigation can still move to Circles later.
+    mocks.searchParams = new URL(
+      String(mocks.routerPush.mock.calls[1][0]),
+      "http://localhost",
+    ).searchParams;
+    rerender(<ConnectPageClient />);
+    mocks.searchParams = new URL(
+      String(mocks.routerPush.mock.calls[0][0]),
+      "http://localhost",
+    ).searchParams;
+    rerender(<ConnectPageClient />);
+    expect(screen.getByRole("tab", { name: "Circles" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+
   it("keeps directory tab switches local while Circles stays linkable", async () => {
     // People / RIAs / Around you answer "which directory" inside the hub. Only
     // Circles writes the route-backed surface, so ordinary directory switches
