@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent, subscribeAuthSessionGeneration, getAuthSessionGeneration, type AuthSessionOwnerSnapshot } from "@/lib/auth/session-owner";
 import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { DirectMessagesService, type DirectMessage, type DirectMessageConversation, type DirectMessageInboxFilter } from "@/lib/services/direct-messages-service";
+import { trackCacheResourceResolved } from "@/lib/observability/client";
 import { subscribeToDirectMessagesUpdated } from "./direct-message-events";
 
 export type DirectMessageInboxPreview = DirectMessageConversation & { latestMessageRemoval?: { messageId: string } };
@@ -88,6 +89,7 @@ export function useFilteredMessageInbox({ ownerId, credentialScope, filter, enab
     if (more && !cursor) return;
     const controller = new AbortController(); life.request = controller;
     const current = () => admitted() && life.request === controller;
+    const startedAt = performance.now();
     publish({ ...previous, pending: true, error: null });
     try {
       const idToken = await token.current();
@@ -111,10 +113,28 @@ export function useFilteredMessageInbox({ ownerId, credentialScope, filter, enab
           nextCursor: page.nextCursor,
         });
       }
+      trackCacheResourceResolved({
+        routeId: "one_messages",
+        result: "success",
+        resourceClass: "realtime_stream",
+        cacheTier: warm ? "memory" : "network",
+        freshness: warm ? "stale" : "missing",
+        durationMs: Math.max(0, performance.now() - startedAt),
+      });
       publish({ scope, items: nextItems,
         nextCursor: page.nextCursor, pending: false, hydrated: true, error: null });
     } catch {
-      if (current()) publish({ ...previous, pending: false, error: "Chats could not be refreshed. Try again." });
+      if (current()) {
+        trackCacheResourceResolved({
+          routeId: "one_messages",
+          result: "error",
+          resourceClass: "realtime_stream",
+          cacheTier: warm ? "memory" : "network",
+          freshness: warm ? "stale" : "missing",
+          durationMs: Math.max(0, performance.now() - startedAt),
+        });
+        publish({ ...previous, pending: false, error: "Chats could not be refreshed. Try again." });
+      }
     } finally {
       if (life.request === controller) {
         life.request = null;
