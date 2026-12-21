@@ -108,11 +108,11 @@ def format_numeric_fee_summary(
         ]
     ).lower()
     if any(k in blob for k in ("cfp", "estate", "tax")):
-        benchmark = "0.85%–1.10% AUM or $2,500 flat (Form ADV)"
+        benchmark = "0.85%-1.10% AUM or $2,500 flat (Form ADV)"
     elif any(k in blob for k in ("chfc", "cross-border")):
-        benchmark = "0.65%–0.95% AUM (Form ADV)"
+        benchmark = "0.65%-0.95% AUM (Form ADV)"
     else:
-        benchmark = "0.75%–1.00% AUM (Form ADV)"
+        benchmark = "0.75%-1.00% AUM (Form ADV)"
     if clean_raw and re.search(r"\$\s*\d[\d,]*(?:\.\d+)?[kKmM]?\s*min", clean_raw, re.IGNORECASE):
         return f"{clean_raw} · {benchmark}"
     clean_modes = [
@@ -171,14 +171,69 @@ def _score_candidate_for_persona(candidate: dict[str, Any], persona: str) -> int
     return score
 
 
+def build_advisor_persona_fit_reason(candidate: dict[str, Any], persona: str | None) -> str:
+    """Build a distinct, advisor-specific fit rationale using each advisor's credentials and focus."""
+    clean_persona = str(persona or "").strip().lower()
+    persona_label = (
+        "Careful"
+        if clean_persona == "careful"
+        else "Growth"
+        if clean_persona == "growth"
+        else "Balanced"
+    )
+    certs = [str(c).strip() for c in (candidate.get("certifications") or []) if str(c).strip()]
+    services = [str(s).strip() for s in (candidate.get("servicesOffered") or []) if str(s).strip()]
+    firm = str(candidate.get("firmName") or "").strip()
+    locality = str(candidate.get("locality") or "").strip()
+    fee_summary = str(candidate.get("feeSummary") or "").strip()
+    bio = str(candidate.get("bio") or "").strip()
+    blob = " ".join([bio, " ".join(services), " ".join(certs), firm, fee_summary]).lower()
+
+    distinct_details: list[str] = []
+    if certs:
+        distinct_details.append(f"{certs[0]} credential")
+    if services:
+        distinct_details.append(" & ".join(services[:2]))
+    elif "cross-border" in blob or "international" in blob:
+        distinct_details.append("cross-border tax & multi-currency planning")
+    elif "estate" in blob:
+        distinct_details.append("estate & capital-gains planning")
+    elif "concentration" in blob or "equity" in blob:
+        distinct_details.append("single-stock concentration & equity risk")
+    elif "retirement" in blob or "income" in blob:
+        distinct_details.append("retirement income & downside pacing")
+    else:
+        distinct_details.append("fiduciary portfolio review")
+
+    if "$2,500" in fee_summary or "flat" in fee_summary.lower():
+        distinct_details.append("flat-fee plan option")
+    elif "fee-only" in blob:
+        distinct_details.append("fee-only fiduciary model")
+
+    if firm:
+        distinct_details.append(f"at {firm}")
+    elif locality:
+        distinct_details.append(f"based in {locality}")
+
+    summary = ", ".join(distinct_details[:3])
+    return f"{persona_label} fit: {summary}."
+
+
 def rank_candidates_by_persona(
     items: list[dict[str, Any]], persona: str | None
 ) -> list[dict[str, Any]]:
     """Deterministically rank verified advisor candidates by investing persona."""
     clean = str(persona or "").strip().lower()
-    if len(items) <= 1 or clean not in {"careful", "balanced", "growth"}:
-        return list(items)
-    indexed = list(enumerate(items))
+    enriched = [
+        {
+            **item,
+            "personaFitReason": build_advisor_persona_fit_reason(item, clean or None),
+        }
+        for item in items
+    ]
+    if len(enriched) <= 1 or clean not in {"careful", "balanced", "growth"}:
+        return enriched
+    indexed = list(enumerate(enriched))
     indexed.sort(
         key=lambda pair: (
             -_score_candidate_for_persona(pair[1], clean),

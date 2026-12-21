@@ -22,6 +22,17 @@ const DARK_BACKING_LOGO_SYMBOLS = new Set([
   "MCD",
   "BA",
   "IBM",
+  "QQQ",
+  "QQQM",
+  "VOO",
+  "VTI",
+  "IVV",
+  "DIA",
+  "IWM",
+  "SCHD",
+  "BND",
+  "VNQ",
+  "GLD",
 ]);
 
 

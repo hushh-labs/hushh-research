@@ -42,6 +42,11 @@ from hushh_mcp.agents.finance.stock_committee_adk import (
     prepare_ticker_dossier,
 )
 from hushh_mcp.agents.finance.valuation_agent import ValuationInsight
+from hushh_mcp.one_adk.live_portfolio_valuation import (
+    apply_live_quote_to_holding,
+    build_target_holding_live_position,
+    compute_canonical_asset_allocation,
+)
 from hushh_mcp.operons.finance.fetchers import RealtimeDataUnavailable
 from hushh_mcp.operons.finance.llm import (
     get_gemini_unavailable_reason,
@@ -1105,7 +1110,14 @@ def _resolve_symbol_eligibility(
     }
 
 
-def _build_canonical_portfolio_context(holdings: list[dict[str, Any]]) -> dict[str, Any]:
+def _build_canonical_portfolio_context(
+    holdings: list[dict[str, Any]],
+    *,
+    target_ticker: str | None = None,
+    extra_cash_value: float | None = None,
+    receivables_value: float | None = None,
+    explicit_allocation: Any = None,
+) -> dict[str, Any]:
     cleaned = [row for row in holdings if isinstance(row, dict)]
     non_cash = [row for row in cleaned if not _is_cash_equivalent_context_row(row)]
     investable = [
@@ -1121,12 +1133,16 @@ def _build_canonical_portfolio_context(holdings: list[dict[str, Any]]) -> dict[s
         if symbol and symbol not in investable_symbols:
             investable_symbols.append(symbol)
 
-    total_value = sum(_safe_float(row.get("market_value")) or 0.0 for row in cleaned)
-    cash_value = sum(
-        _safe_float(row.get("market_value")) or 0.0
-        for row in cleaned
-        if _is_cash_equivalent_context_row(row)
+    allocation = compute_canonical_asset_allocation(
+        cleaned,
+        cash_value=extra_cash_value,
+        receivables_value=receivables_value,
+        explicit_allocation=explicit_allocation,
     )
+    total_value = allocation["total_value"] or sum(
+        _safe_float(row.get("market_value")) or 0.0 for row in cleaned
+    )
+    cash_value = allocation["value_by_bucket"].get("cash", 0.0)
     losers = sum(
         1 for row in investable if (_safe_float(row.get("unrealized_gain_loss")) or 0.0) < 0
     )
@@ -1137,15 +1153,33 @@ def _build_canonical_portfolio_context(holdings: list[dict[str, Any]]) -> dict[s
         _safe_float(row.get("estimated_annual_income")) or 0.0 for row in cleaned
     )
 
+    sorted_rows = sorted(
+        cleaned,
+        key=lambda row: _safe_float(row.get("market_value")) or 0.0,
+        reverse=True,
+    )
+    summary_rows = sorted_rows[:64]
+    clean_target = str(target_ticker or "").strip().upper()
+    if clean_target and not any(
+        str(r.get("symbol") or r.get("ticker") or "").strip().upper() == clean_target
+        for r in summary_rows
+    ):
+        for row in cleaned:
+            if str(row.get("symbol") or row.get("ticker") or "").strip().upper() == clean_target:
+                summary_rows.append(row)
+                break
+
     return {
-        "holdings_summary": cleaned[:30],
+        "holdings_summary": summary_rows,
         "holdings_count": len(cleaned),
         "non_cash_holdings_count": len(non_cash),
         "investable_holdings_count": len(investable),
         "cash_positions_count": len(cleaned) - len(non_cash),
-        "eligible_symbols": investable_symbols[:30],
+        "eligible_symbols": investable_symbols[:64],
         "cash_value": round(cash_value, 2),
         "total_value": round(total_value, 2),
+        "asset_allocation": allocation,
+        "asset_allocation_pct": allocation["pct_by_bucket"],
         "estimated_annual_income": round(estimated_annual_income, 2),
         "losers_count": losers,
         "winners_count": winners,
@@ -1667,9 +1701,13 @@ def _insights_from_stream_committee(
     raw_news_items = dossier.get("news")
     news_items: list[Any] = raw_news_items if isinstance(raw_news_items, list) else []
 
-    def _rec(pillar: dict[str, Any]) -> str:
+    def _rec(pillar: dict[str, Any], round1_entry: dict[str, Any] | None = None) -> str:
         if str(pillar.get("status") or "").lower() == "unavailable":
             return "unavailable"
+        if isinstance(round1_entry, dict):
+            r1_stance = normalize_specialist_stance(round1_entry)
+            if r1_stance is not None:
+                return r1_stance.lower()
         raw = str(pillar.get("stance") or "").strip().lower()
         return raw if raw in {"buy", "hold", "reduce"} else "unavailable"
 
@@ -1705,11 +1743,11 @@ def _insights_from_stream_committee(
         bear_case=str(r1_fund.get("bear_case") or (key_risks[0] if key_risks else "")),
         sources=[str(sec_facts.get("source") or "SEC EDGAR")] if sec_facts else [],
         confidence=_conf(fund_p),
-        recommendation=_rec(fund_p),
+        recommendation=_rec(fund_p, r1_fund),
         analysis_degraded=fund_degraded,
     )
 
-    sent_stance = _rec(sent_p)
+    sent_stance = _rec(sent_p, r1_sent)
     sent_rec = (
         "bullish"
         if sent_stance == "buy"
@@ -1779,7 +1817,7 @@ def _insights_from_stream_committee(
             val_metrics[metric_key] = float(raw_val)
     if "price" in val_metrics:
         val_metrics["current_price"] = val_metrics["price"]
-    val_stance = _rec(val_p)
+    val_stance = _rec(val_p, r1_val)
     val_rec = str(
         r1_val.get("valuation_verdict") or val_p.get("valuation_verdict") or ""
     ).strip().lower() or (
@@ -2036,17 +2074,32 @@ async def analyze_stream_generator(
         }
 
         request_holdings = request_context.get("holdings")
+        extra_cash_hint = _safe_float(request_context.get("cash_balance"))
+        if extra_cash_hint is None and isinstance(request_context.get("account_summary"), dict):
+            extra_cash_hint = _safe_float(request_context["account_summary"].get("cash_balance"))
+        receivables_hint = _safe_float(request_context.get("receivables_value"))
         if isinstance(request_holdings, list):
-            canonical_portfolio_context = _build_canonical_portfolio_context(request_holdings)
+            canonical_portfolio_context = _build_canonical_portfolio_context(
+                request_holdings,
+                target_ticker=ticker,
+                extra_cash_value=extra_cash_hint,
+                receivables_value=receivables_hint,
+                explicit_allocation=request_context.get("asset_allocation"),
+            )
             full_user_context["holdings_summary"] = canonical_portfolio_context["holdings_summary"]
             full_user_context["holdings_count"] = canonical_portfolio_context["holdings_count"]
+            full_user_context["portfolio_allocation"] = canonical_portfolio_context[
+                "asset_allocation_pct"
+            ]
             full_user_context["portfolio_snapshot"] = {
+                "holdings_count": canonical_portfolio_context["holdings_count"],
                 "non_cash_holdings_count": canonical_portfolio_context["non_cash_holdings_count"],
                 "investable_holdings_count": canonical_portfolio_context[
                     "investable_holdings_count"
                 ],
                 "cash_positions_count": canonical_portfolio_context["cash_positions_count"],
                 "cash_value": canonical_portfolio_context["cash_value"],
+                "cash_balance": canonical_portfolio_context["cash_value"],
                 "total_value": canonical_portfolio_context["total_value"],
                 "estimated_annual_income": canonical_portfolio_context["estimated_annual_income"],
                 "losers_count": canonical_portfolio_context["losers_count"],
@@ -2081,7 +2134,9 @@ async def analyze_stream_generator(
             "quality_report_v2",
         ):
             value = request_context.get(rich_key)
-            if isinstance(value, dict):
+            if isinstance(value, dict) or (
+                rich_key == "asset_allocation" and isinstance(value, list)
+            ):
                 full_user_context[rich_key] = value
 
         total_value_context = _safe_float(request_context.get("total_value"))
@@ -2091,6 +2146,48 @@ async def analyze_stream_generator(
         cash_balance_context = _safe_float(request_context.get("cash_balance"))
         if cash_balance_context is not None:
             full_user_context["cash_balance"] = cash_balance_context
+
+        canonical_alloc_pct = full_user_context.get("portfolio_allocation")
+        if not isinstance(canonical_alloc_pct, dict) or not any(
+            (_safe_float(v) or 0.0) > 0 for v in canonical_alloc_pct.values()
+        ):
+            fallback_alloc = compute_canonical_asset_allocation(
+                request_holdings if isinstance(request_holdings, list) else [],
+                cash_value=cash_balance_context or extra_cash_hint,
+                receivables_value=receivables_hint,
+                explicit_allocation=request_context.get("asset_allocation"),
+            )
+            if fallback_alloc["total_value"] > 0:
+                full_user_context["portfolio_allocation"] = fallback_alloc["pct_by_bucket"]
+
+        resolved_alloc_pct = (
+            full_user_context.get("portfolio_allocation")
+            if isinstance(full_user_context.get("portfolio_allocation"), dict)
+            else {}
+        )
+        full_user_context["portfolio_facts"] = {
+            "total_holdings_count": int(full_user_context.get("holdings_count") or 0),
+            "non_cash_holdings_count": int(
+                (full_user_context.get("portfolio_snapshot") or {}).get("non_cash_holdings_count")
+                or 0
+            ),
+            "cash_positions_count": int(
+                (full_user_context.get("portfolio_snapshot") or {}).get("cash_positions_count") or 0
+            ),
+            "total_value": full_user_context.get("total_value")
+            or (full_user_context.get("portfolio_snapshot") or {}).get("total_value"),
+            "cash_balance": full_user_context.get("cash_balance")
+            if full_user_context.get("cash_balance") is not None
+            else (full_user_context.get("portfolio_snapshot") or {}).get("cash_value"),
+            "asset_allocation_pct": resolved_alloc_pct,
+            "is_100_percent_equities": bool(
+                (_safe_float(resolved_alloc_pct.get("equities")) or 0.0) >= 99.5
+                and (_safe_float(resolved_alloc_pct.get("cash")) or 0.0) <= 0.1
+                and (_safe_float(resolved_alloc_pct.get("fixed_income")) or 0.0) <= 0.1
+                and (_safe_float(resolved_alloc_pct.get("real_assets")) or 0.0) <= 0.1
+                and (_safe_float(resolved_alloc_pct.get("receivables")) or 0.0) <= 0.1
+            ),
+        }
 
         if wm_index and wm_index.domain_summaries:
             # Extract Financial Context
@@ -2104,7 +2201,12 @@ async def analyze_stream_generator(
             )
 
             requested_allocation = request_context.get("asset_allocation")
-            if isinstance(requested_allocation, dict):
+            if isinstance(full_user_context.get("portfolio_allocation"), dict) and any(
+                (_safe_float(v) or 0.0) > 0
+                for v in full_user_context["portfolio_allocation"].values()
+            ):
+                pass
+            elif isinstance(requested_allocation, dict):
                 full_user_context["portfolio_allocation"] = requested_allocation
             else:
                 full_user_context["portfolio_allocation"] = {
@@ -2112,6 +2214,14 @@ async def analyze_stream_generator(
                     "cash": fin_summary.get("cash_pct", 0),
                     "fixed_income": fin_summary.get("bonds_pct", 0),
                 }
+            if isinstance(full_user_context.get("portfolio_facts"), dict):
+                full_user_context["portfolio_facts"]["total_holdings_count"] = max(
+                    int(full_user_context["portfolio_facts"].get("total_holdings_count") or 0),
+                    int(full_user_context.get("holdings_count") or 0),
+                )
+                full_user_context["portfolio_facts"]["asset_allocation_pct"] = full_user_context[
+                    "portfolio_allocation"
+                ]
             full_user_context["financial_summary"] = fin_summary
 
             # Extract financial profile summary flags (stored from onboarding preferences flow)
@@ -2326,6 +2436,39 @@ async def analyze_stream_generator(
         )
         if canceled_during_load or dossier is None:
             return
+
+        # Reprice the target holding(s) against the live dossier quote so neither the
+        # committee specialists nor the chair ever argue from stale statement P&L (N3).
+        live_quote_for_target = dossier.get("quote") if isinstance(dossier, dict) else None
+        if isinstance(live_quote_for_target, dict) and live_quote_for_target.get("price"):
+            raw_holdings_source = (
+                request_holdings
+                if isinstance(request_holdings, list) and request_holdings
+                else full_user_context.get("holdings_summary")
+            )
+            all_holdings_for_target: list[dict[str, Any]] = (
+                [row for row in raw_holdings_source if isinstance(row, dict)]
+                if isinstance(raw_holdings_source, list)
+                else []
+            )
+            target_live_pos = build_target_holding_live_position(
+                ticker, all_holdings_for_target, live_quote_for_target
+            )
+            if target_live_pos is not None:
+                full_user_context["target_holding_live_position"] = target_live_pos
+            existing_summary = full_user_context.get("holdings_summary")
+            if isinstance(existing_summary, list):
+                full_user_context["holdings_summary"] = [
+                    (
+                        apply_live_quote_to_holding(row, live_quote_for_target)
+                        if isinstance(row, dict)
+                        and str(row.get("symbol") or row.get("ticker") or "").strip().upper()
+                        == ticker
+                        else row
+                    )
+                    for row in existing_summary
+                ]
+            debate_engine.user_context = full_user_context
 
         evidence = assess_committee_evidence(dossier)
         available_desks = [d for d in ALL_SPECIALIST_DESKS if evidence[d]["available"]]
@@ -2713,6 +2856,22 @@ async def analyze_stream_generator(
             )
 
         committee_summary = str(committee_payload.get("summary") or debate_result.final_statement)
+        try:
+            from hushh_mcp.one_adk.finance_domain_toolset import record_recent_committee_verdict
+
+            record_recent_committee_verdict(
+                owner_id=user_id,
+                ticker=ticker,
+                decision=str(debate_result.decision or ""),
+                summary=committee_summary,
+                price=_safe_float(
+                    (dossier.get("quote") or {}).get("price")
+                    if isinstance(dossier, dict) and isinstance(dossier.get("quote"), dict)
+                    else None
+                ),
+            )
+        except Exception:  # noqa: BLE001 - best-effort cross-surface verdict sync
+            pass
         raw_synth = committee_payload.get("synthesis")
         synth_map: dict[str, Any] = raw_synth if isinstance(raw_synth, dict) else {}
         persisted_artifact_id = (

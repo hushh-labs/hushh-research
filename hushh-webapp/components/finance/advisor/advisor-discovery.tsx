@@ -14,6 +14,7 @@ import {
   buildAdvisorPersonaFitLine,
   formatAdvisorNumericFee,
   formatAdvisorRatingState,
+  normalizeAdvisorPersona,
   rankAdvisorsForPersona,
   type AdvisorPersonaKind,
   type AdvisorPortfolioSignals,
@@ -125,7 +126,20 @@ export function AdvisorDiscovery({
     failed.current = null;
     if (page === 1) setResult(null);
     try {
-      const value = await advisorRequest<Result>(context, "/candidates", "POST", { ...criteria, page }, controller.signal);
+      const normalizedPersona = normalizeAdvisorPersona(persona);
+      const apiPersona =
+        normalizedPersona === "careful" ||
+        normalizedPersona === "balanced" ||
+        normalizedPersona === "growth"
+          ? normalizedPersona
+          : undefined;
+      const value = await advisorRequest<Result>(
+        context,
+        "/candidates",
+        "POST",
+        { ...criteria, ...(apiPersona ? { persona: apiPersona } : {}), page },
+        controller.signal,
+      );
       if (context.isCurrent() && run.current === version && !controller.signal.aborted) {
         setResult(previous => ({
           ...value,
@@ -146,7 +160,7 @@ export function AdvisorDiscovery({
         setBusy(false);
       }
     }
-  }, [context, dedupeAdvisors]);
+  }, [context, dedupeAdvisors, persona]);
   useEffect(() => {
     reset();
     if (!recommendations.enabled) {

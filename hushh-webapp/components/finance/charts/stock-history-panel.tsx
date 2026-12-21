@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { PriceHistoryChart } from "./price-history-chart";
+import { PriceHistoryChart, type PriceChartDecision } from "./price-history-chart";
 import type { PriceHistoryPoint, StockPriceHistory } from "@/lib/finance/price-history";
 import type { StockHistoryLoader } from "@/lib/finance/stock-history-resource";
 import { isMarketSessionOpen } from "@/lib/finance/use-live-market-quotes";
@@ -18,6 +18,7 @@ type PanelProps = {
   market?: "US" | "IN";
   liveQuote?: PublicStockQuote | null;
   enableLiveIntraday?: boolean;
+  decision?: PriceChartDecision | null;
   onLatestPoint?: (point: { price: number; date: string; isLive: boolean } | null) => void;
 };
 
@@ -28,6 +29,7 @@ export function StockHistoryPanel({
   loadHistory,
   liveQuote,
   enableLiveIntraday = false,
+  decision = null,
   onLatestPoint,
 }: PanelProps) {
   if (!active) return null;
@@ -39,6 +41,7 @@ export function StockHistoryPanel({
       loadHistory={loadHistory}
       liveQuote={liveQuote}
       enableLiveIntraday={enableLiveIntraday}
+      decision={decision}
       onLatestPoint={onLatestPoint}
     />
   );
@@ -50,6 +53,7 @@ function ActiveStockHistory({
   market = "US",
   liveQuote,
   enableLiveIntraday = false,
+  decision = null,
   onLatestPoint,
 }: PanelProps) {
   const [attempt, setAttempt] = useState(0);
@@ -248,6 +252,8 @@ function ActiveStockHistory({
         intradayData={mergedIntradayPoints}
         livePoint={livePoint}
         isLive={sessionLive}
+        officialDayChangePct={liveQuote?.changePct ?? null}
+        decision={decision}
         label="Price history"
         stockDetail
         currency={market === "IN" ? "INR" : "USD"}

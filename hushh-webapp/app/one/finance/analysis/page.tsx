@@ -1310,60 +1310,43 @@ export function KaiAnalysisPageContent() {
                 ) : liveStreamState !== "error" &&
                   (activeRunTask ?? focusedRunTask)?.status !== "failed" &&
                   (activeRunTask ?? focusedRunTask)?.status !== "canceled" ? (
-                  <SurfaceCard data-testid="analysis-initial-verdict-first">
+                  <SurfaceCard data-testid="analysis-in-progress-card">
                     <SurfaceCardContent className="space-y-3 p-4">
                       {(() => {
-                        const rawBias = String(stockPreview?.list_match?.recommendation_bias || "").trim().toLowerCase();
-                        const initialAction: "Buy" | "Hold" | "Sell" =
-                          rawBias.includes("buy") || rawBias.includes("bull") || rawBias.includes("outperform")
-                            ? "Buy"
-                            : rawBias.includes("sell") || rawBias.includes("reduce") || rawBias.includes("bear") || rawBias.includes("avoid")
-                              ? "Sell"
-                              : "Hold";
-                        const initialThesis =
-                          stockPreview?.list_match?.investment_thesis?.trim() ||
-                          (hasHeaderPrice && headerChangePct !== null
-                            ? `${activeCompanyName || activeTicker} is trading at ${headerPriceLabel} (${headerChangePct >= 0 ? "+" : ""}${headerChangePct.toFixed(2)}% today). Wait for the 3 specialist desks below to confirm fair value and risk sizing.`
+                        const progressSummary =
+                          hasHeaderPrice && headerChangePct !== null
+                            ? `${activeCompanyName || activeTicker} is trading at ${headerPriceLabel} (${headerChangePct >= 0 ? "+" : ""}${headerChangePct.toFixed(2)}% today). Checking filings, news, and valuation before issuing one final Buy, Hold, or Sell call.`
                             : hasHeaderPrice
-                              ? `${activeCompanyName || activeTicker} is currently trading at ${headerPriceLabel}. The 3 specialist desks are verifying fundamentals, sentiment, and valuation below.`
-                              : `The 3 specialist desks are checking live market pricing, fundamentals, sentiment, and valuation for ${activeCompanyName || activeTicker} below.`);
+                              ? `${activeCompanyName || activeTicker} is trading at ${headerPriceLabel}. Checking filings, news, and valuation before issuing one final Buy, Hold, or Sell call.`
+                              : `Checking live pricing, filings, news, and valuation for ${activeCompanyName || activeTicker} before issuing one final Buy, Hold, or Sell call.`;
                         return (
                           <div className="space-y-2">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="space-y-0.5">
                                 <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                                  Initial Verdict · {activeTicker || "Stock"}
+                                  Analysis in progress · {activeTicker || "Stock"}
                                 </p>
                                 <p className="text-base font-semibold leading-snug text-foreground">
-                                  {initialAction === "Buy"
-                                    ? `Lean Buy on ${activeTicker || "this stock"}`
-                                    : initialAction === "Sell"
-                                      ? `Lean Sell on ${activeTicker || "this stock"}`
-                                      : `Hold ${activeTicker || "this stock"} while specialists verify`}
+                                  Preparing your verdict on {activeTicker || "this stock"}
                                 </p>
                               </div>
                               <span
-                                data-testid="analysis-initial-verdict-badge"
-                                className={cn(
-                                  "inline-flex shrink-0 items-center rounded-full border px-3 py-1 text-xs font-bold tracking-wide",
-                                  initialAction === "Buy" && "border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
-                                  initialAction === "Sell" && "border-rose-500/30 bg-rose-500/15 text-rose-700 dark:text-rose-300",
-                                  initialAction === "Hold" && "border-amber-500/30 bg-amber-500/15 text-amber-800 dark:text-amber-300",
-                                )}
+                                data-testid="analysis-pending-badge"
+                                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border/70 bg-muted/60 px-3 py-1 text-xs font-semibold text-muted-foreground"
                               >
-                                {initialAction}
+                                <Icon
+                                  icon={Loader2}
+                                  size="xs"
+                                  className="shrink-0 animate-spin"
+                                  aria-hidden="true"
+                                />
+                                Checking
                               </span>
                             </div>
-                            <p className="text-sm leading-relaxed text-foreground/90">{initialThesis}</p>
+                            <p className="text-sm leading-relaxed text-foreground/90">{progressSummary}</p>
                             <div className="flex items-center gap-2 border-t border-border/60 pt-2 text-xs text-muted-foreground">
-                              <Icon
-                                icon={Loader2}
-                                size="xs"
-                                className="shrink-0 animate-spin text-muted-foreground"
-                                aria-hidden="true"
-                              />
                               <span>
-                                Analyzing {activeTicker || "stock"} across 3 specialist desks - full detail streaming below.
+                                Reviewing {activeTicker || "stock"} fundamentals, sentiment, and valuation - your final call will appear here once checks complete.
                               </span>
                             </div>
                           </div>

@@ -64,10 +64,10 @@ export function formatAdvisorNumericFee(advisor: AdvisorMetaLike): string {
 
   const benchmarkRange =
     combinedText.includes("cfp") || combinedText.includes("estate") || combinedText.includes("tax")
-      ? "0.85%–1.10% AUM or $2,500 flat (Form ADV)"
+      ? "0.85%-1.10% AUM or $2,500 flat (Form ADV)"
       : combinedText.includes("chfc") || combinedText.includes("cross-border")
-        ? "0.65%–0.95% AUM (Form ADV)"
-        : "0.75%–1.00% AUM (Form ADV)";
+        ? "0.65%-0.95% AUM (Form ADV)"
+        : "0.75%-1.00% AUM (Form ADV)";
 
   // Preserve explicit minimum engagement amount (e.g. "Fee-only · $500K min") when present.
   const hasMinAmount = /\$\s*\d[\d,]*(?:\.\d+)?[kKmM]?\s*min/i.test(rawSummary);
@@ -99,47 +99,88 @@ export function formatAdvisorRatingState(
     return `★ ${advisor.rating.toFixed(1)} (${count} ${count === 1 ? "review" : "reviews"})`;
   }
   if (notCurrentlyRegistered) {
-    return "New advisor · Record only";
+    return "IAPD record only · No client reviews yet";
   }
-  return "New advisor";
+  return "SEC/FINRA verified · No client reviews yet";
 }
 
 /**
- * Produce one concise, plain-English persona fit line for every advisor card.
+ * Produce one concise, distinct advisor-specific persona fit line using each
+ * advisor's actual credentials, firm, primary services, fees, and locality.
  */
 export function buildAdvisorPersonaFitLine(
-  advisor: AdvisorMetaLike,
+  advisor: AdvisorMetaLike & { personaFitReason?: string | null },
   persona?: AdvisorPersonaKind | string | null,
   signals?: AdvisorPortfolioSignals,
 ): string {
   const normalized = normalizeAdvisorPersona(persona);
+  const personaPrefix =
+    normalized === "careful"
+      ? "Careful fit"
+      : normalized === "growth"
+        ? "Growth fit"
+        : normalized === "balanced"
+          ? "Balanced fit"
+          : "Portfolio fit";
+
+  const certs = (advisor.certifications ?? []).map((item) => String(item || "").trim()).filter(Boolean);
+  const services = (advisor.servicesOffered ?? []).map((item) => String(item || "").trim()).filter(Boolean);
+  const firm = String(advisor.firmName || "").trim();
+  const locality = String(advisor.locality || "").trim();
+  const feeSummary = String(advisor.feeSummary || "").trim();
   const text = [
+    advisor.name,
     advisor.bio,
-    ...(advisor.servicesOffered ?? []),
-    ...(advisor.certifications ?? []),
+    firm,
+    feeSummary,
+    ...services,
+    ...certs,
   ]
     .filter(Boolean)
     .join(" ")
     .toLowerCase();
 
-  const specialtyCue = text.includes("tax") || text.includes("estate")
-    ? "tax-aware rebalancing and estate protection"
-    : text.includes("cross-border") || text.includes("retirement")
-      ? "long-horizon retirement and cross-border planning"
-      : text.includes("concentration") || text.includes("portfolio construction")
-        ? "equity concentration and fiduciary portfolio construction"
-        : "fiduciary wealth planning and fee-only portfolio reviews";
+  const details: string[] = [];
+  if (certs.length > 0) {
+    details.push(`${certs[0]} credential`);
+  }
+  if (services.length > 0) {
+    details.push(services.slice(0, 2).join(" & "));
+  } else if (text.includes("cross-border") || text.includes("international")) {
+    details.push("cross-border tax & multi-currency planning");
+  } else if (text.includes("estate")) {
+    details.push("estate & capital-gains planning");
+  } else if (text.includes("concentration") || text.includes("portfolio construction")) {
+    details.push("single-stock concentration & equity risk");
+  } else if (text.includes("retirement") || text.includes("income")) {
+    details.push("retirement income & downside pacing");
+  } else if (text.includes("tax")) {
+    details.push("tax-aware rebalancing");
+  } else {
+    details.push("fiduciary portfolio review");
+  }
 
-  if (normalized === "careful") {
-    return `Careful persona fit: ${specialtyCue}${signals?.losingCount ? " with downside review" : ""}.`;
+  if (/\$2,500|flat/i.test(feeSummary)) {
+    details.push("flat-fee plan option");
+  } else if (text.includes("fee-only")) {
+    details.push("fee-only fiduciary model");
   }
-  if (normalized === "growth") {
-    return `Growth-oriented persona fit: ${specialtyCue}${signals?.largestWeightPct && signals.largestWeightPct >= 15 ? " for concentrated growth" : ""}.`;
+
+  const isUnregisteredFirm = /\bnot\s+currently\s+registered\b|\bunregistered\b|\binactive\b/i.test(firm);
+  if (firm && !isUnregisteredFirm) {
+    details.push(`at ${firm}`);
+  } else if (locality) {
+    details.push(`based in ${locality}`);
   }
-  if (normalized === "balanced") {
-    return `Balanced persona fit: ${specialtyCue}.`;
-  }
-  return `Portfolio fit: ${specialtyCue}.`;
+
+  const suffix =
+    normalized === "careful" && signals?.losingCount
+      ? " with downside review"
+      : normalized === "growth" && signals?.largestWeightPct && signals.largestWeightPct >= 15
+        ? " for concentrated holdings"
+        : "";
+
+  return `${personaPrefix}: ${details.slice(0, 3).join(", ")}${suffix}.`;
 }
 
 function scoreAdvisorForPersona(

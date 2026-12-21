@@ -82,14 +82,16 @@ function extractDebatePortfolioContext(
       ? ((cached.portfolio as Record<string, unknown>).holdings as unknown[])
       : [];
 
-  const holdings = holdingsRaw
+  const allHoldings = holdingsRaw
     .filter((row): row is Record<string, unknown> => Boolean(row && typeof row === "object"))
-    .slice(0, 30)
     .map((row) => ({
       symbol: String(row.symbol ?? "").trim().toUpperCase(),
       name: String(row.name ?? "").trim(),
       quantity: toFiniteNumber(row.quantity),
+      price: toFiniteNumber(row.price),
       market_value: toFiniteNumber(row.market_value),
+      cost_basis: toFiniteNumber(row.cost_basis),
+      unrealized_gain_loss: toFiniteNumber(row.unrealized_gain_loss),
       position_side:
         typeof row.position_side === "string" &&
         ["long", "short", "liability"].includes(row.position_side.trim().toLowerCase())
@@ -126,7 +128,7 @@ function extractDebatePortfolioContext(
     }))
     .filter((row) => row.symbol.length > 0 || row.name.length > 0);
 
-  const nonCashHoldings = holdings.filter((row) => !isCashEquivalentRow(row));
+  const nonCashHoldings = allHoldings.filter((row) => !isCashEquivalentRow(row));
   const investableHoldings = nonCashHoldings.filter((row) => TICKER_SYMBOL_REGEX.test(row.symbol));
   const excludedPositions = nonCashHoldings
     .filter((row) => !TICKER_SYMBOL_REGEX.test(row.symbol))
@@ -135,7 +137,11 @@ function extractDebatePortfolioContext(
       symbol: row.symbol || row.name || "UNKNOWN",
       reason: "missing_ticker_alias",
     }));
-  const cashPositionsCount = holdings.length - nonCashHoldings.length;
+  const cashPositionsCount = allHoldings.length - nonCashHoldings.length;
+  const holdings = allHoldings
+    .slice()
+    .sort((a, b) => Math.abs(b.market_value || 0) - Math.abs(a.market_value || 0))
+    .slice(0, 64);
   const tickerCoveragePct =
     nonCashHoldings.length > 0 ? investableHoldings.length / nonCashHoldings.length : 0;
   const sectorCoveragePct =
@@ -147,7 +153,7 @@ function extractDebatePortfolioContext(
       ? nonCashHoldings.filter((row) => typeof row.unrealized_gain_loss_pct === "number").length /
         nonCashHoldings.length
       : 0;
-  const topPositions = holdings
+  const topPositions = allHoldings
     .slice()
     .sort((a, b) => Math.abs(b.market_value || 0) - Math.abs(a.market_value || 0))
     .slice(0, 8)
