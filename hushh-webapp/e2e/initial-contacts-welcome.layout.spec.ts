@@ -141,7 +141,7 @@ for (const width of [320, 393, 1440]) {
     await page.getByRole('button', { name: 'Invite someone, Invite' }).click();
     const invite = page.getByRole('dialog', { name: 'Invite someone' });
     await expect(invite.getByText('ABCD2345', { exact: true })).toBeVisible();
-    await expect(invite.getByRole('button', { name: 'Share circle link' })).toBeDisabled();
+    await expect(invite.getByRole('button', { name: 'Share Contacts link' })).toBeDisabled();
     await expect(invite.locator('.oc-invite-card').first().getByRole('button', { name: 'Invite' })).toBeEnabled();
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('fixture:back', { detail: 2 })));
     await proceed.click();
