@@ -422,6 +422,12 @@
           "name": "propose_calendar_cancellation",
           "py_func": "hushh_mcp.agents.calendar.tools.propose_calendar_cancellation",
           "required_scope": "cap.one.invoke"
+        },
+        {
+          "description": "Execute a previously staged server-sealed Calendar proposal after explicit owner confirmation in chat (refused during scheduled runs or after untrusted external reads in the same turn).",
+          "name": "confirm_prepared_calendar_proposal",
+          "py_func": "hushh_mcp.agents.calendar.tools.confirm_prepared_calendar_proposal",
+          "required_scope": "cap.one.invoke"
         }
       ],
       "ui_type": "chat",

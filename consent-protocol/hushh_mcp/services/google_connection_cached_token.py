@@ -16,9 +16,7 @@ def cached_bearer(
     now: Callable[[], datetime],
 ) -> str | None:
     expiry = row.get("access_token_expires_at")
-    ciphertext = row.get("access_token_ciphertext")
-    iv = row.get("access_token_iv")
-    if force_refresh or not expiry or not ciphertext or not iv:
+    if force_refresh or not expiry:
         return None
     try:
         parsed = (
@@ -34,8 +32,8 @@ def cached_bearer(
         if parsed > current + timedelta(seconds=90):
             return decrypt(
                 {
-                    "ciphertext": ciphertext,
-                    "iv": iv,
+                    "ciphertext": row.get("access_token_ciphertext"),
+                    "iv": row.get("access_token_iv"),
                 },
                 aad=aad,
             )
