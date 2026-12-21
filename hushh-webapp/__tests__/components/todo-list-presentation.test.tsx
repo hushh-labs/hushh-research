@@ -166,4 +166,30 @@ describe("TodoRows presentation", () => {
     fireEvent.click(restoreButton);
     expect(onToggle).toHaveBeenCalledExactlyOnceWith(doneTask, false);
   });
+
+  it("omits the duplicate inner Done heading when hideGroupHeader is set", () => {
+    const doneTask: TodoItem = {
+      id: "done-1",
+      title: "Completed check",
+      date: "2026-12-20",
+      status: "done",
+      type: "manual",
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+    };
+
+    render(
+      <TodoRows
+        workspaceGroups
+        hideGroupHeader
+        tasks={[doneTask]}
+        savingTaskIds={new Set()}
+        onToggle={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Completed check")).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Done" })).toBeNull();
+  });
 });

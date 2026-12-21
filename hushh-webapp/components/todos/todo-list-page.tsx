@@ -850,7 +850,8 @@ function OwnerTodoListPage({
             >
               {completedOpen ? (
                 <TodoRows
-            workspaceGroups
+                  workspaceGroups
+                  hideGroupHeader
                   tasks={completed}
                   savingTaskIds={savingTaskIds}
                   readOnly={!writeReady}
