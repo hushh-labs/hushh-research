@@ -131,8 +131,19 @@ for (const width of [320, 393, 1440]) {
     await page.getByRole('button', { name: 'Trusted, Choose' }).click();
     const trusted = page.getByRole('dialog', { name: 'Your trusted people' });
     await expect(trusted).toBeVisible();
-    await trusted.getByRole('button', { name: 'Choose trusted people' }).click();
-    await expect(page.getByRole('button', { name: 'Close people picker' })).toBeVisible();
+    const choose = trusted.getByRole('button', { name: 'Choose trusted people' });
+    const picker = page.getByRole('button', { name: 'Close people picker' });
+    // A failure still says so, and opens nothing.
+    await page.evaluate(() => { (window as Window & { __trustedFails?: boolean }).__trustedFails = true; });
+    await choose.click();
+    await expect(page.getByText('Could not open Trusted. Try again.')).toBeVisible();
+    await expect(picker).toHaveCount(0);
+    await page.evaluate(() => { (window as Window & { __trustedFails?: boolean }).__trustedFails = false; });
+    await expect(page.locator('[data-sonner-toast]')).toHaveCount(0, { timeout: 10_000 });
+    // Success closes the loading toast well before a 3s success toast would expire over the picker's title.
+    await choose.click();
+    await expect(picker).toBeVisible();
+    await expect(page.locator('[data-sonner-toast]')).toHaveCount(0, { timeout: 1_500 });
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('fixture:back', { detail: 3 })));
     await expect(page.getByRole('button', { name: 'Close people picker' })).toHaveCount(0);
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('fixture:back', { detail: 2 })));
