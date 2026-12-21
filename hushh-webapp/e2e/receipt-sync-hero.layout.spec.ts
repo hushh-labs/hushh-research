@@ -161,8 +161,12 @@ for (const width of [320, 390, 1440]) {
     await expect(
       recent.getByRole("searchbox", { name: "Search receipts" }),
     ).toBeVisible();
-    await expect(recent.getByTestId("receipt-type-filter")).toHaveValue("all");
-    await expect(recent.getByTestId("receipt-type-filter").getByRole("option", { name: "Due", exact: true })).toHaveCount(0);
+    const typeFilter = recent.getByTestId("receipt-type-filter");
+    await typeFilter.click();
+    const types = page.getByRole("listbox");
+    await expect(types.getByRole("option", { name: "All types", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(types.getByRole("option", { name: "Due", exact: true })).toHaveCount(0);
+    await page.keyboard.press("Escape");
     await expect(recent.getByText("October 2026", { exact: true })).toBeVisible();
     await expect(
       recent.getByText("September 2026", { exact: true }),
@@ -323,21 +327,24 @@ for (const width of [320, 390, 1440]) {
     await receiptSearch.fill("");
     await expect(recent.getByText("Myntra")).toHaveCount(3);
 
-    const typeFilter = recent.getByTestId("receipt-type-filter");
-    await typeFilter.selectOption("paid");
+    const chooseType = async (name: string) => {
+      await typeFilter.click();
+      await types.getByRole("option", { name, exact: true }).click();
+    };
+    await chooseType("Paid");
     await expect(receiptRows).toHaveCount(4);
 
-    await typeFilter.selectOption("overdue");
+    await chooseType("Overdue");
     await expect(receiptRows).toHaveCount(1);
     await expect(receiptRows.first().locator('[data-receipt-status="overdue"]')).toBeVisible();
 
-    await typeFilter.selectOption("upcoming");
+    await chooseType("Upcoming");
     await expect(receiptRows).toHaveCount(2);
 
-    await typeFilter.selectOption("cancelled");
+    await chooseType("Cancelled");
     await expect(receiptRows).toHaveCount(1);
 
-    await typeFilter.selectOption("all");
+    await chooseType("All types");
     await expect(receiptRows).toHaveCount(10);
     await recent.getByRole("button", { name: "Next" }).click();
     await expect(recent.getByText("2 / 2")).toBeVisible();

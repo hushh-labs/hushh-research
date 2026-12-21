@@ -1,13 +1,37 @@
 # Mail Subagent Product UI Contract
 
-Status: maintained current-source contract, refreshed from `origin/main`
-`dcc4f611e39c80a0001df0ada3f47e85b445421e` on 24 October 2026.
-The intervening commits since the initial `f68bb44c8dd8` inspection did not
-change mounted Mail owners; the presentation changes below are local to this task.
+Status: Mail workspace revision on dev, December 2026.
 Classification: `canonical`. This is the Mail product interaction contract;
 executable route, consent, provider, agent, schema and storage owners retain
 authority. Values describe source behavior, not measurements of a deployed
 account or physical device.
+
+## Current Mail workspace
+
+This section supersedes earlier descriptions of the connected Mail tabs and their
+controls. The shared top bar keeps the mailbox selector. Each panel immediately
+mounts its illustrated banner using the current unlocked mailbox. Headings use
+16px, secondary titles 14px and metadata 12px. Touch controls reserve at least
+44px of height. Larger onboarding and standalone KYC page titles keep their own
+scale.
+
+- Overview offers Review emails, the history window, Inbox, Sent, Drafts, Search
+  and Compose. Extend history continues a bounded older range alongside new mail.
+  Compose opens Gmail for the verified address on the private surface. Review and
+  writing instructions precede a proposed reply. Sending requires a visible Send.
+- Follow-ups counts the owner's active Tasks and those waiting on another person.
+  The two counts open filtered conversations. Each card retains its evidence.
+  High-confidence verified commitments can enter this board from an unlocked
+  session. The shared suggestions view never writes Tasks.
+- Receipts shows verified net amounts per currency, a monthly breakdown and
+  evidence-backed insights. All receipts, Recurring and History share a mailbox
+  boundary. A failed read cannot establish zero spending.
+- Overview can use the sealed pod summary. Task and receipt values come from
+  their existing owner-scoped snapshots. Empty banner shells preserve layout
+  during a cold read. Never infer a completed check from an empty snapshot.
+
+The Chromium layout specs for mail-overview, mail-overview-next, mail-followups,
+mail-review and receipts-workspace exercise this contract with synthetic mail.
 
 ## Visual Context
 

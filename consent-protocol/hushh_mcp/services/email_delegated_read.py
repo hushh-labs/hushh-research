@@ -419,6 +419,7 @@ def _normalize_raw_finding(entry: Any) -> Any:
 def _validate_extracted_findings(
     raw: Any,
     *,
+    rejected_items: list[str] | None = None,
     requested_categories: list[AnalysisCategory],
     rows: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
@@ -438,11 +439,13 @@ def _validate_extracted_findings(
     raw_findings: list[Any] = raw_dict["findings"]
     by_ref = {row["source_ref"]: row for row in rows}
     requested_set = set(requested_categories)
-    seen: set[tuple[str, str]] = set()
+    if len(raw_findings) > 60:
+        raise ValueError("too_many_mail_findings")
+    seen: set[tuple[str, ...]] = set()
     result: list[dict[str, Any]] = []
     rejected = 0
 
-    for entry in raw_findings[:60]:
+    for entry in raw_findings:
         try:
             finding = MailAnalysisFinding.model_validate(_normalize_raw_finding(entry))
         except ValidationError:
@@ -457,7 +460,13 @@ def _validate_extracted_findings(
             rejected += 1
             logger.warning("one_voice.mail.analysis_finding_skipped reason=invalid_time")
             continue
-        key = (finding.category, finding.source_ref)
+        key = (
+            finding.category,
+            finding.source_ref,
+            " ".join(finding.detail.split()).casefold(),
+            finding.due_at or "",
+            finding.event_at or "",
+        )
         if key in seen or len(set(finding.update_refs)) != len(finding.update_refs):
             rejected += 1
             logger.warning("one_voice.mail.analysis_finding_skipped reason=duplicate")
@@ -480,9 +489,22 @@ def _validate_extracted_findings(
         seen.add(key)
         result.append(finding.model_dump())
 
+    if rejected and rejected_items is not None:
+        rejected_items.append("invalid_findings")
     if raw_findings and not result and rejected > 0:
         raise ValueError("invalid_mail_sources")
     return result
+
+
+def _analysis_error(error: BaseException) -> str:
+    """Return only a bounded classification, never provider text or mailbox details."""
+    if isinstance(error, TimeoutError):
+        return "analysis_timeout"
+    if isinstance(error, (ValueError, ValidationError)):
+        return "analysis_invalid_output"
+    if isinstance(error, PermissionError):
+        return "analysis_denied"
+    return "analysis_unavailable"
 
 
 async def _analyze_rows(
@@ -495,6 +517,7 @@ async def _analyze_rows(
     consent_token: str,
     gene_runner: Callable[..., Awaitable[dict[str, Any]]],
     personal_assessor: Callable[[dict[str, Any]], Awaitable[SensitiveRequestAssessment]],
+    issues: list[str] | None = None,
 ) -> tuple[list[dict[str, Any]], list[AnalysisCategory]]:
     """Classify one bounded page in one shared analyzer pass plus optional personal classifier."""
     if not rows:
@@ -552,6 +575,7 @@ async def _analyze_rows(
         return _validate_extracted_findings(
             raw,
             requested_categories=target_categories,
+            rejected_items=issues,
             rows=rows,
         )
 
@@ -577,10 +601,14 @@ async def _analyze_rows(
                 if isinstance(outcome, BaseExceptionGroup) and outcome.exceptions
                 else outcome
             )
+            reason = _analysis_error(leaf_exc)
+            if issues is not None and reason not in issues:
+                issues.append(reason)
             logger.warning(
-                "one_voice.mail.analysis_failed categories=%s error=%s",
+                "one_voice.mail.analysis_failed categories=%s error=%s reason=%s",
                 ",".join(owned_categories),
                 type(leaf_exc).__name__,
+                reason,
             )
             failed.extend(owned_categories)
         else:
@@ -636,6 +664,11 @@ def _result(
         },
         "items": list(items),
         "coverage": dict(coverage) if coverage else None,
+        **(
+            {"may_be_partial": True, "partial_reasons": [failure_stage or "unavailable"]}
+            if status == "unavailable"
+            else {}
+        ),
         # Which messages the rows are, so a caller can bind "the second one" to
         # the message it named. Absent when the operation cannot name one per
         # row, which makes a later positional request refuse instead of guess.
@@ -1032,6 +1065,7 @@ async def run_delegated_mail_read(
                         failure_stage="analysis",
                         analysis_failed=analysis_categories,
                     )
+                issues: list[str] = []
                 with mail_latency("analyze") as span:
                     findings, failed = await _analyze_rows(
                         rows=readable,
@@ -1042,6 +1076,7 @@ async def run_delegated_mail_read(
                         consent_token=consent_token,
                         gene_runner=gene_runner,
                         personal_assessor=personal_assessor,
+                        issues=issues,
                     )
                     if failed:
                         span.status = "failed" if len(failed) == len(plan.categories) else "partial"
@@ -1055,6 +1090,10 @@ async def run_delegated_mail_read(
                         "unavailable",
                         failure_stage="analysis",
                         analysis_failed=analysis_categories,
+                        failure_reason=next(
+                            (issue for issue in issues if issue.startswith("analysis_")),
+                            "analysis_failed",
+                        ),
                     )
                 # Counts are code over the validated findings; see email_mail_brief.
                 outcome = mail_analysis_outcome(
@@ -1063,7 +1102,11 @@ async def run_delegated_mail_read(
                     findings=findings,
                     failed=failed,
                     requested=plan.categories,
-                    reader_coverage=metadata.get("coverage"),
+                    reader_coverage={
+                        **(metadata.get("coverage") or {}),
+                        "truncated": metadata["truncated"],
+                        **dict.fromkeys(issues, True),
+                    },
                     plan_source="offer" if read_ids else "planner",
                     checked_at=clock(),
                     checked_query=plan.query or str(arguments.get("query") or ""),

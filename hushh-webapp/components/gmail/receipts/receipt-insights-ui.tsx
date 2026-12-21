@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 
+import { HushhMark } from "@hushh/morphy/ui/hushh-mark";
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import { ChevronRight } from "@/components/icons";
 import { formatMinor } from "@/lib/mail/receipt-money";
@@ -111,47 +112,42 @@ export function InsightCard({
   onTryAgain?: (() => void) | null;
 }) {
   const [source, setSource] = useState<NoticeEvidence | null>(null);
-  // One email says it all for these: the provider's own notice, promise or announcement. Others list theirs in the sheet.
-  const linked = insight?.notice?.evidence.find((item) => ["provider_notice", "refund_promise", "announcement"].includes(item.role)) ?? null;
+  const evidence = insight?.notice?.evidence;
+  const linked = evidence?.find((item) => ["provider_notice", "refund_promise", "announcement"].includes(item.role)) ?? evidence?.[0];
   if (!insight && !waitingNote) return null;
   return (
-    <section aria-label="One noticed" className="rounded-[20px] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] p-4 shadow-[var(--shadow-xs)] sm:p-5" data-testid="insight-card">
+    <section aria-label="From One" className="rounded-[20px] bg-[color:var(--app-card-surface-default-solid)] px-4 pb-4 pt-2" data-testid="insight-card">
       <div className="flex items-center justify-between gap-3">
-        <p className="flex items-center gap-2 text-one-action font-semibold text-[color:var(--app-accent)]">
-          <span aria-hidden="true" className="size-2 rounded-full bg-[color:var(--app-accent)]" />
-          One noticed
+        <p className="flex items-center gap-2 text-[12px] font-semibold text-[color:var(--app-accent)]">
+          <HushhMark aria-hidden="true" className="size-6" />
+          From One
         </p>
-        <button type="button" onClick={onSeeAll} className="min-h-11 px-1 text-[14px] font-medium text-[color:var(--app-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]">
+        <button type="button" onClick={onSeeAll} className={mailStyles.utilityAction}>
           See all{total > 1 ? ` (${total})` : ""}
         </button>
       </div>
-      <div className="mt-1 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        {/* The whole text area opens the evidence; the button beside it is the same action for the keyboard. */}
-        <div className={cn("min-w-0", insight && "cursor-pointer")} onClick={insight ? () => onReview(insight) : undefined} data-testid="insight-card-body">
-          <h3 className={cn(styles.cardTitle, "text-foreground")}>{insight?.title ?? waitingNote?.title}</h3>
-          <p className="mt-1 text-[14px] leading-[21px] text-muted-foreground">{insight?.reason ?? waitingNote?.detail}</p>
+      <div className="relative [overflow-wrap:anywhere]" data-testid="insight-card-body" onClick={insight ? () => onReview(insight) : undefined}>
+        <h3 className={cn(styles.cardTitle, "text-[14px] font-semibold text-foreground")}>{insight?.title ?? waitingNote?.title}</h3>
+        <p className="mt-1 max-w-[64ch] text-[12px] leading-[18px] text-muted-foreground">{insight?.reason ?? waitingNote?.detail}</p>
+      </div>
+      {caption ? (
+        <p className="mt-1 text-[12px] leading-[18px] text-muted-foreground" data-testid="insight-caption" role="status">
+          {caption}
+          {onTryAgain ? <>{" "}<button type="button" onClick={onTryAgain} className={mailStyles.utilityAction}>Try again</button></> : null}
+        </p>
+      ) : null}
+      {insight ? (
+        <div className="mt-2 flex flex-wrap items-center gap-x-4">
+          <button type="button" onClick={() => onReview(insight)} className={styles.insightAction}>
+            {insight.action.label}
+          </button>
           {linked ? (
-            <button
-              type="button"
-              onClick={(event) => { event.stopPropagation(); setSource(linked); }}
-              className="-mb-1 mt-0.5 inline-flex min-h-11 items-center text-[14px] font-medium text-[color:var(--app-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
-            >
+            <button type="button" onClick={() => setSource(linked)} className={mailStyles.utilityAction}>
               View email
             </button>
           ) : null}
-          {caption ? (
-            <p className="mt-1.5 text-[12px] leading-[18px] text-muted-foreground" data-testid="insight-caption" role="status">
-              {caption}
-              {onTryAgain ? <>{" "}<button type="button" onClick={(event) => { event.stopPropagation(); onTryAgain(); }} className="font-medium text-[color:var(--app-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]">Try again</button></> : null}
-            </p>
-          ) : null}
         </div>
-        {insight ? (
-          <button type="button" onClick={() => onReview(insight)} className={cn(styles.primaryPill, "shrink-0")}>
-            {insight.action.label}
-          </button>
-        ) : null}
-      </div>
+      ) : null}
       <NoticeSourceSheet target={source} onClose={() => setSource(null)} />
     </section>
   );

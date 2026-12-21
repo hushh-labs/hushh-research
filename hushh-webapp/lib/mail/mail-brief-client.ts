@@ -69,6 +69,7 @@ export type DueRole = "promised" | "needed_by" | "due";
 
 /** One independent request or promise inside a conversation. A card holds all of its conversation's. */
 export type Obligation = {
+  autoTrack?: boolean;
   rescheduleMissed?: boolean;
   id: string;
   kind: AttentionKind;
@@ -188,7 +189,14 @@ export type MailBrief = {
   scanPaused?: boolean;
   /** Conversations read so far, and about how many the mailbox holds when that is known. */
   scanProgress?: { checked: number; total: number | null };
-  coverage: { messages: number; windowDays: number; mayBePartial: boolean };
+  lastSyncedAt?: number | null;
+  coverage: {
+    messages: number; windowDays: number; mayBePartial: boolean;
+    initialBootstrapCompleted?: boolean;
+    coveredSince?: number | null;
+    extendingSince?: number | null;
+    uncoveredGaps?: Array<{from: number; to: number}>;
+  };
   attention: AttentionItem[];
   updates: UpdateItem[];
   /** Upcoming dates the mail states. Empty from a source that does not offer them. */
@@ -312,6 +320,7 @@ function parseObligation(value: unknown): Obligation {
     due: parseDue(item.due),
     term,
     status: item.status,
+    ...(item.auto_track === true && item.status === "open" && { autoTrack: true }),
     ...(item.reschedule_missed === true && { rescheduleMissed: true }),
     evidence: parseEvidenceList(item.evidence),
     resolution,
@@ -586,10 +595,22 @@ export function parseMailBrief(body: unknown): MailBrief {
     ...(record(root.scan)?.complete === false && {scanInProgress: true}),
     ...(record(root.scan)?.paused === true && record(root.scan)?.complete === false && {scanPaused: true}),
     ...scanProgress(record(root.scan)),
+    ...(root.last_synced_at === null || typeof root.last_synced_at === "number"
+      ? { lastSyncedAt: root.last_synced_at } : {}),
     coverage: {
       messages: coverage.messages,
       windowDays: coverage.window_days,
       mayBePartial: coverage.may_be_partial,
+      ...(typeof coverage.initial_bootstrap_completed === "boolean" && {
+        initialBootstrapCompleted: coverage.initial_bootstrap_completed,
+        coveredSince: typeof coverage.covered_since === "number" ? coverage.covered_since : null,
+        extendingSince: typeof coverage.extending_since === "number" ? coverage.extending_since : null,
+        uncoveredGaps: Array.isArray(coverage.uncovered_gaps) ? coverage.uncovered_gaps.flatMap(value => {
+          const gap = record(value);
+          return typeof gap?.from === "number" && typeof gap.to === "number" && gap.to > gap.from
+            ? [{from: gap.from, to: gap.to}] : [];
+        }) : [],
+      }),
     },
     incomplete: Array.isArray(root.incomplete)
       ? root.incomplete.filter((key): key is "attention" | "updates" | "reminders" => key === "attention" || key === "updates" || key === "reminders")

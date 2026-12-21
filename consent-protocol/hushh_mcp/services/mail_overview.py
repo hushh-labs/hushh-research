@@ -43,6 +43,7 @@ from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from hushh_mcp.runtime_settings import get_core_security_settings
+from hushh_mcp.services.calendar_email_followup_reader import automated_signals
 from hushh_mcp.services.connector_feature_admission import connector_feature_enabled
 from hushh_mcp.services.gmail_delivery_service import GmailDeliveryError
 from hushh_mcp.services.gmail_message_text import (
@@ -62,6 +63,7 @@ from hushh_mcp.services.gmail_metadata_reader import (
     _extract_attachment_details,
     _label,
     _recipient_label,
+    _share_body_budget,
     _validate_message,
     in_listing_order,
 )
@@ -643,7 +645,7 @@ class OverviewMailReader(GmailMetadataReader):
     async def brief_batch(
         self, ids: list[str], *, text_bytes: dict[str, int] | None = None
     ) -> list[dict[str, Any]]:
-        """Up to six messages with their readable text, each cut at its own byte budget.
+        """Up to six messages sharing a single readable-text budget.
 
         `text_bytes` names the budget of a message by id; any other message gets
         `BRIEF_TEXT_BYTES`. A cut message says so (`text_cut`), and the model is told.
@@ -676,12 +678,25 @@ class OverviewMailReader(GmailMetadataReader):
         await self.require_current()
         payloads = await in_listing_order(ids, fetch)
         await self.require_current()
-        return [
-            row
-            for payload in payloads
-            if (row := self._brief_row(payload, (budgets or {}).get(str(payload.get("id")))))
-            is not None
-        ]
+        # Reserve the original newest-message allowance first. Short messages
+        # lend unused bytes to longer ones without growing the model packet.
+        reserved = [(budgets or {}).get(identity, BRIEF_TEXT_BYTES) for identity in ids]
+        total = sum(reserved)
+        rows = [row for payload in payloads if (row := self._brief_row(payload, total))]
+        spare = total
+        tails = []
+        for row in rows:
+            text = row["text"]
+            allowance = (budgets or {}).get(row["message_id"], BRIEF_TEXT_BYTES)
+            head, _ = cap_utf8(text, allowance)
+            spare -= len(head.encode())
+            row["text"] = head
+            tails.append({"body": text[len(head) :]})
+        _share_body_budget(tails, spare)
+        for row, tail in zip(rows, tails, strict=True):
+            row["text"] += tail["body"]
+            row["text_cut"] |= tail["body_truncated"]
+        return rows
 
     def _brief_row(
         self, payload: dict[str, Any], text_bytes: int | None = None
@@ -718,6 +733,16 @@ class OverviewMailReader(GmailMetadataReader):
             "to": _recipient_label(headers.get("to", "")) or None,
             # Who was copied, read from the Cc header and never guessed.
             "cc": _recipient_label(headers.get("cc", "")) if cc_addresses else None,
+            # Keep only the transport signal, never the list address or unsubscribe URL.
+            "automated": bool(
+                automated_signals(headers)
+                or {"CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_FORUMS"}.intersection(
+                    labels
+                )
+                or headers.get("x-github-reason")
+                or headers.get("x-auto-response-suppress")
+                or any(item.get("mime_type") == "text/calendar" for item in details)
+            ),
             # The message is from the owner's own address, whatever Gmail labelled it (a send-as
             # alias, a copy sent to oneself that arrived in the Inbox).
             "sender_is_owner": bool(me and (address or "").strip().lower() == me),

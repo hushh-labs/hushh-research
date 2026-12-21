@@ -37,7 +37,7 @@ export function GmailWorkspaceNavigation({
 }) {
   return (
     <TopBarRouteExtension width="agent">
-      <div data-top-chrome-collapse-consumer="">
+      <div className={styles.navigation} data-top-chrome-collapse-consumer="">
         <TopShellTabs
           ariaLabel="Gmail workspace"
           tabSet={{
@@ -72,6 +72,7 @@ export function GmailWorkspacePanels({
   return (
     <SwipeViews
       disabled
+      instantSelection
       options={OPTIONS}
       tabSetId={TAB_SET_ID}
       activeValue={gmailWorkspaceTab(value)}

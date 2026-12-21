@@ -335,7 +335,9 @@ for (const width of [375, 1000]) {
     await expect(list).toContainText("₹24,899");
     await expect(list).toContainText("₹1,450");
     await expect(list.getByRole("button", { name: /Cursor/ })).toContainText("AI Tools");
-    await expect(list.getByTestId("receipt-category-filter")).toContainText("AI Tools");
+    await list.getByTestId("receipt-category-filter").click();
+    await expect(page.getByRole("option", { name: /AI Tools/ })).toBeVisible();
+    await page.keyboard.press("Escape");
 
     // Re-open Apollo Clinic detail after reload -> deep-resolved fields & line items still persisted.
     await list.getByRole("button", { name: /Apollo Clinic/ }).click();

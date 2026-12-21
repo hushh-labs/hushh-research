@@ -173,7 +173,7 @@ describe("receipt merchant logo", () => {
       screen.getAllByTestId("receipt-month-group").map(group => group.querySelector("h3")?.textContent),
     ).toEqual(["October 2026", "September 2026"]);
     expect(screen.getAllByTestId("receipt-row")[0]).toHaveAccessibleName(
-      /Supabase.*Cloud & Infra.*124\.01.*Overdue/i,
+      /Supabase.*Cloud & Infra.*Overdue.*124\.01/i,
     );
     for (const summary of screen.getAllByTestId("receipt-month-summary")) expect(summary).toHaveTextContent(/payments?/);
 
@@ -1438,9 +1438,9 @@ describe("receipt merchant logo", () => {
       />,
     );
 
-    // Calendar date "2026-10-01" renders "1 Oct" inside October 2026 without UTC-to-local backward shift.
+    // Calendar date "2026-10-01" renders "Oct 1" inside October 2026 without UTC-to-local backward shift.
     expect(screen.getByText(/October 2026/)).toBeVisible();
-    expect(screen.getAllByTestId("receipt-row")[0]).toHaveTextContent("1 Oct");
+    expect(screen.getAllByTestId("receipt-row")[0]).toHaveTextContent("Oct 1");
 
     // Open Detail -> synchronous double-click dispatches only ONCE, then 503 busy copy surfaces!
     fireEvent.click(screen.getByRole("button", { name: /Apollo Clinic/ }));

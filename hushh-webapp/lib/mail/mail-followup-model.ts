@@ -18,6 +18,14 @@ export const attachmentSchema = z.object({
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
 });
 export type MailAttachment = z.infer<typeof attachmentSchema>;
+/** The latest verified change of actor, separate from the original obligation. */
+export const nextActionSchema = z.object({
+  source,
+  waiting_on: z.enum(["owner", "participant"]),
+  title: z.string().min(1).max(160),
+  quote: z.string().min(3).max(500),
+  due_date: z.string().date().nullish(),
+});
 export const followupSchema = mailboxSchema.omit({ address: true }).extend({
   source_kind: z.literal("mail_thread"),
   key: z.string().regex(/^[a-f0-9]{64}$/),
@@ -55,6 +63,11 @@ export const followupSchema = mailboxSchema.omit({ address: true }).extend({
     .optional(),
   draftPlan: z.object({ dueAt: z.string().datetime(), instruction: z.string().trim().min(1).max(240) }).optional(),
   watching: z.boolean().optional(),
+  next: nextActionSchema.optional(),
+  lastReplySource: source.optional(),
+  manualColumn: z.enum(["To Do", "In Progress"]).optional(),
+  snoozedUntil: z.string().datetime().optional(),
+  automatic: z.boolean().optional(),
   reviewed: z.boolean().optional(),
   /** The reply the owner sent from here, once Gmail confirmed it. Never set before. */
   sent: z.object({ source: source.optional(), at: z.string().datetime() }).optional(),
@@ -146,6 +159,7 @@ export function mailboxTasks(
     if (
       !item ||
       task.status === "deleted" ||
+      (task.status === "pending" && item.snoozedUntil && Date.parse(item.snoozedUntil) > Date.now()) ||
       task.sourceAgent !== "gmail" ||
       !mailboxes.some(
         (box) =>
@@ -159,16 +173,17 @@ export function mailboxTasks(
         ? { kind: "sent", at: Math.floor(Date.parse(item.sent.at) / 1000) }
         : undefined;
     // A file that arrived and could not be read needs the owner, whatever became of the send before it.
-    const column =
-      task.status === "done"
-        ? "Done"
-        : item.arrived
-          ? "To Do"
-          : send?.kind === "sending" || send?.kind === "sent"
-            ? "In Progress"
-            : item.draft || item.waiting_on === "owner"
-              ? "To Do"
-              : "In Progress";
-    return [{ task, item, column, send } as const];
+    const column = task.status === "done" ? "Done"
+      : item.arrived ? "To Do"
+      : item.manualColumn ?? (
+        item.next ? (item.next.waiting_on === "owner" ? "To Do" : "In Progress")
+          : send?.kind === "sending" || send?.kind === "sent" ? "In Progress"
+          : item.draft || item.waiting_on === "owner" ? "To Do" : "In Progress"
+      );
+    const latest = item.next && task.status === "pending" ? {
+      ...item, source: item.next.source, quote: item.next.quote,
+      waiting_on: item.next.waiting_on, title: item.next.title, reason: item.next.quote,
+    } : item;
+    return [{ task, item: latest, column, send: item.next ? undefined : send } as const];
   });
 }

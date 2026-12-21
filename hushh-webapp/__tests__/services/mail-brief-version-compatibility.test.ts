@@ -79,3 +79,24 @@ describe("Mail Brief across pod releases", () => {
     expect(requests()).toEqual([selected]);
   });
 });
+
+it("uses a non-streaming summary and sends the older boundary only on an explicit request", async () => {
+  const coverage = {
+    ...wire(7).coverage, initial_bootstrap_completed: true, covered_since: 800, extending_since: 200,
+    may_be_partial: true, uncovered_gaps: [{ from: 820, to: 840 }],
+  };
+  const snapshot = { ...wire(7), overviewBanner: { needsInput: 3 }, last_synced_at: 900, coverage };
+  pod.mockResolvedValueOnce(Response.json(snapshot)).mockResolvedValueOnce(stream(snapshot));
+  expect(await MailFollowupsService.overviewBanner(mailbox, signal())).toEqual({
+    needsInput: 3, initialBootstrapCompleted: true, coveredSince: 800, lastSyncedAt: 900,
+  });
+  const result = await MailFollowupsService.brief(mailbox, signal(), undefined, 200);
+  expect(result.coverage).toMatchObject({
+    initialBootstrapCompleted: true, coveredSince: 800, extendingSince: 200,
+    uncoveredGaps: [{ from: 820, to: 840 }], mayBePartial: true,
+  });
+  expect(requests()).toEqual([{ ...selected, summary_only: true }, { ...selected, extend_since: 200 }]);
+  expect(pod.mock.calls[0][1].headers.Accept).toBeUndefined();
+  pod.mockResolvedValueOnce(Response.json({ ...snapshot, account: "other" }));
+  await expect(MailFollowupsService.overviewBanner(mailbox, signal())).rejects.toThrow();
+});

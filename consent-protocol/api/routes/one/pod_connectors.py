@@ -268,12 +268,12 @@ async def _connection_result(recorded: Any, opened: Any, cleanup_confirmed: bool
         result["accountId"] = public_account_id(recorded)
     if not cleanup_confirmed:
         result["legacyCleanup"] = "unconfirmed"
-    elif recorded.connector_id == "gmail" and not recorded.account_id:
+    elif recorded.connector_id == "gmail":
         from hushh_mcp.services.pod_gmail_doorbell import arm_watch_after_connect
 
         # A notification cannot precede confirmed custody transition. Failure
         # leaves the connection intact; authenticated maintenance retries watch.
-        await arm_watch_after_connect()
+        await arm_watch_after_connect(account_id=recorded.account_id)
     return result
 
 

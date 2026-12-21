@@ -65,12 +65,23 @@ class GmailReplySelection(GmailMessageSelection):
     hand_over: bool = False
 
 
+class MailSender(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    owner: str = Field(min_length=1, max_length=256)
+    account: str = Field(pattern=r"^[a-f0-9]{32}$")
+    connection: str = Field(pattern=r"^[a-f0-9-]{36}$")
+    address: str = Field(min_length=3, max_length=320)
+
+
 class GmailProposalRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     action: Literal["save_draft", "send_email", "trash"]
     draft: dict[str, Any]
     reply: GmailReplySelection | None = None
+    mailbox: MailSender | None = None
+    source_mail_ref: str | None = Field(default=None, pattern=r"^rs1\.[A-Za-z0-9_-]{16,2044}$")
     message: GmailMessageSelection | None = None
 
 
@@ -94,6 +105,7 @@ class ActionConfirmation(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     review_contract: StrictInt | None = Field(default=None, ge=1, le=1)
+    review_hash: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     account_id: str | None = Field(default=None, min_length=1, max_length=128)
 
 
@@ -331,6 +343,31 @@ async def run_gmail_proposal(
     owner = str((await require_access())["user_id"])
     service: _GmailProposalPort = mailbox if mailbox is not None else PodGmailMailboxActions(owner)
     try:
+        if payload.mailbox or payload.source_mail_ref:
+            if (
+                mailbox is not None
+                or payload.action not in {"save_draft", "send_email"}
+                or payload.message
+            ):
+                raise _refused(422, "GMAIL_DELIVERY_INVALID")
+            await _require_reply_runtime()
+            if payload.reply and (
+                payload.source_mail_ref
+                or not payload.mailbox
+                or (payload.reply.account, payload.reply.connection)
+                != (payload.mailbox.account, payload.mailbox.connection)
+            ):
+                raise _refused(422, "GMAIL_DELIVERY_INVALID")
+            if not payload.reply:
+                email_proposal: dict[str, Any] = await PodGmailMailboxActions(owner).propose_email(
+                    user_id=owner,
+                    action=payload.action,
+                    draft_payload=payload.draft,
+                    require_access=require_access,
+                    mailbox=payload.mailbox.model_dump() if payload.mailbox else None,
+                    source_mail_ref=payload.source_mail_ref,
+                )
+                return email_proposal
         if payload.action == "trash":
             if (
                 mailbox is not None
@@ -387,6 +424,7 @@ async def run_gmail_proposal(
                 cc=extras["cc"],
                 bcc=extras["bcc"],
                 attachments=files,
+                mailbox=payload.mailbox.model_dump() if payload.mailbox else None,
                 require_access=require_reply_access,
             )
             return proposal
@@ -689,6 +727,7 @@ async def _run(
     require_access: Callable[[], Awaitable[None]] | None = None,
     account_id: str | None = None,
     received_at: float | None = None,
+    review_hash: str | None = None,
 ) -> Any:
     if kind == "calendar":
         from hushh_mcp.services.pod_google_connections import pod_calendar_service
@@ -718,6 +757,7 @@ async def _run(
             proposal_id=proposal_id,
             require_access=require_access,
             received_at=received_at,
+            review_hash=review_hash,
         )
     from hushh_mcp.services.pod_drive import execute_drive_review
 
@@ -774,6 +814,7 @@ async def run_action_confirm(
     client_review_contract: int | None = None,
     account_id: str | None = None,
     received_at: float | None = None,
+    review_hash: str | None = None,
 ) -> dict:
     """Admit the owner's own session, then claim and run the one prepared change."""
     from hushh_mcp.services.pod_action_proposals import kind_of
@@ -817,6 +858,7 @@ async def run_action_confirm(
             require_access,
             account_id,
             received_at,
+            review_hash,
         )
     except HTTPException:
         raise
@@ -896,11 +938,38 @@ async def run_email_send_status(
             else reader.email_send_status
         )
         result = await read(proposal_id=proposal_id, owner_id=owner)
+        if (
+            store is None
+            and result
+            and result.get("state") == "outcome_unknown"
+            and result.get("review_hash")
+            and proposal_id.startswith("gmod_")
+        ):
+            from hushh_mcp.services.pod_mail_delivery import sent_copy
+
+            async def current() -> None:
+                active = await admit_owner_local(
+                    consent_token, verifier=verifier, session=session, scope=SCOPE_POD_ACT
+                )
+                if active.get("user_id") != owner:
+                    raise _refused(403, "OWNER_MISMATCH")
+
+            ledger = pod_action_proposals()
+            pending = await ledger.unresolved_mail(proposal_id=proposal_id, owner_id=owner)
+            if pending:
+                try:
+                    receipt = await sent_copy(owner, pending, current)
+                except Exception:
+                    receipt = None
+                await current()
+                if receipt:
+                    await ledger.settle(proposal_id=proposal_id, status="executed", receipt=receipt)
+                    result = await ledger.email_send_status(proposal_id=proposal_id, owner_id=owner)
     except Exception as exc:
         raise _explain(exc) from None
     if result is None:
         raise _refused(404, "ACTION_UNKNOWN")
-    return result
+    return dict(result)
 
 
 @router.get("/actions/{proposal_id}/status")
@@ -952,6 +1021,7 @@ async def pod_action_confirm_route(
         client_review_contract=payload.review_contract,
         account_id=payload.account_id,
         received_at=received_at,
+        review_hash=payload.review_hash,
         **door,
     )
 

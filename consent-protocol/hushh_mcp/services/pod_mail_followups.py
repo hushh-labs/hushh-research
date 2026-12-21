@@ -57,6 +57,9 @@ class Selection(BaseModel):
 
 
 class BriefSelection(Selection):
+    extend_since: int | None = Field(default=None, gt=0, le=253402300799)
+    summary_only: bool = False
+
     # Keep accepting submitted choices until old tabs and old pod images have drained.
     scan_window_days: Literal[1, 7, 30, 90] | None = None
 
@@ -183,8 +186,80 @@ class Match(BaseModel):
     filename: str | None = Field(default=None, max_length=255)
 
 
+class ReplyAction(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    ref: str = Field(max_length=20)
+    quote: str = Field(min_length=3, max_length=500)
+    title: str = Field(min_length=1, max_length=160)
+    promised_wording: str | None = Field(default=None, max_length=80)
+
+
+class Responsibility(ReplyAction):
+    waiting_on: Literal["owner", "participant"]
+
+
 class Completion(BaseModel):
     match: Match | None
+    next: Responsibility | None = None
+    asks: list[ReplyAction] = Field(default_factory=list)
+
+
+def reply_changes(answer, candidates, selection, thread, source_ref, owner_address):
+    """Apply only direct participant evidence in this thread. No model-generated identifiers."""
+    from hushh_mcp.services.mail_followup_qualification import answerable
+
+    updates = {}
+    requests = {}
+    if not answerable(selection.debtor):
+        return updates
+    for action in [answer.next, *answer.asks]:
+        if action is None:
+            continue
+        evidence = Match(ref=action.ref, quote=action.quote)
+        identity = verified_match(evidence, candidates, False)
+        if not identity:
+            raise _refuse(422, "MAIL_MATCH_UNVERIFIED")
+        row = candidates[action.ref][1]
+        headers = row.get("headers_metadata") or {}
+        if "SENT" in (headers.get("labels") or []) or headers.get("list_id"):
+            continue
+        source = source_ref(identity)
+        wording = action.promised_wording
+        if wording and wording not in action.quote:
+            wording = None
+        due, clock = promise_deadline(wording, row["received_at"], headers.get("date_header", ""))
+        fields = dict(source=source, title=action.title, quote=action.quote, due_date=due)
+        key = obligation_key(selection.connection, source, action.quote)
+        if action is answer.next:
+            if not answer.match:
+                updates["next"] = {**fields, "waiting_on": action.waiting_on}
+            continue
+        if answer.next and (action.ref, action.quote) == (answer.next.ref, answer.next.quote):
+            continue
+        owner = owner_address()
+        if not owner or owner.casefold() not in {
+            addr.casefold() for _, addr in getaddresses([headers.get("to") or ""])
+        }:
+            continue
+        who = getaddresses([headers.get("from") or ""])[0]
+        requests[key] = dict(
+            **fields,
+            key=key,
+            thread=source_ref(thread),
+            account=selection.account,
+            connection=selection.connection,
+            source_kind="mail_thread",
+            waiting_on="owner",
+            participant=(who[0] or selection.debtor.split("@")[0])[:160],
+            debtor=owner,
+            fulfilment=action.title,
+            document=None,
+            promised_wording=wording,
+            due_time=clock,
+        )
+    if requests:
+        updates["asks"] = list(requests.values())
+    return updates
 
 
 def eligible_replies(rows, ids, threads, source, debtor):
@@ -516,6 +591,40 @@ async def run_mail(
                 _SAVED_FINDINGS.pop(next(iter(_SAVED_FINDINGS)))
         return cached[1].settlement_of(key)
 
+    if operation == "brief" and getattr(selection, "summary_only", False):
+        from hushh_mcp.services.pod_mail_sync_state import (
+            fingerprint,
+            model_identity,
+            resolve_store,
+        )
+
+        if (
+            progressive
+            or selection.extend_since is not None
+            or selection.scan_window_days is not None
+        ):
+            raise _refuse(422, "INVALID_MAIL_REQUEST")
+        ledger = await resolve_store(owner, require_durable=True).load(
+            held.gmail_mailbox_id, held.account_subject, fingerprint(model_identity()), time.time()
+        )
+        await current()
+        banner = ledger.banner
+        return {
+            "account": selection.account,
+            "overviewBanner": {"needsInput": banner["needsInput"]} if banner else None,
+            "last_synced_at": int(ledger.history["at"]) or None,
+            "coverage": ledger.coverage(
+                complete=bool(
+                    banner and ledger.scan["state"] == "ready" and not ledger.history["page"]
+                ),
+                unverified=bool(banner and banner["unverified"]),
+            ),
+        }
+
+    if operation == "brief" and getattr(selection, "extend_since", None) is not None:
+        if not progressive or selection.extend_since >= time.time():
+            raise _refuse(422, "INVALID_MAIL_RANGE")
+
     if progressive and operation == "brief":
         from hushh_mcp.services.pod_mail_sync_state import resolve_store
         from hushh_mcp.services.private_mail_brief_batches import brief_batches
@@ -532,6 +641,8 @@ async def run_mail(
             subject=held.account_subject,
             store=resolve_store(owner, require_durable=True),
             window_days=getattr(selection, "scan_window_days", None),
+            extend_since=getattr(selection, "extend_since", None),
+            notification_slot=(held.account_id, held.credential_id),
         )
 
     return await assess_mail(
@@ -1099,6 +1210,8 @@ async def assess_mail(
             "items": [
                 {
                     "source": source_ref(identity),
+                    "to": (row.get("headers_metadata") or {}).get("to") or None,
+                    "files": [file["filename"] for file in row.get("attachment_details", [])],
                     **{
                         field: row.get(field)
                         for field in (
@@ -1128,6 +1241,7 @@ async def assess_mail(
         found = None
         match = None
         arrived = None
+        changes = {}
         judged = obligation_key(credential_id, selection.source, selection.quote)
 
         async def judge(scope, candidates):
@@ -1154,6 +1268,9 @@ async def assess_mail(
                             {
                                 "ref": ref,
                                 "body": row["body"],
+                                "received_at": row.get("received_at"),
+                                "sent_by_owner": "SENT"
+                                in (row.get("headers_metadata", {}).get("labels") or []),
                                 "files": row.get("attachment_details", []),
                             }
                             for ref, (_, row) in candidates.items()
@@ -1167,9 +1284,16 @@ async def assess_mail(
                 timeout_seconds=25,
                 retry_on_failure=False,
             )
-            answered = Completion.model_validate(answer).match
+            assessment = Completion.model_validate(answer)
+            if scope == judged:
+                changes.update(
+                    reply_changes(
+                        assessment, candidates, selection, origin_thread, source_ref, owner_address
+                    )
+                )
+            answered = assessment.match
             verified = verified_match(answered, candidates, selection.document)
-            if not verified:
+            if not verified and not changes and not answered:
                 # These replies were read and do not settle the promise. They are not read again
                 # until another reply arrives.
                 _remember_judged(credential_id, scope, digest)
@@ -1224,10 +1348,16 @@ async def assess_mail(
             # withdrawn or done elsewhere, or its date moved. That was proved when the mailbox was read.
             later = await settlement(selection.source)
             if later and "outcome" in later:
-                return {"source": later["source"], "filename": None, "outcome": later["outcome"]}
+                return {
+                    "source": later["source"],
+                    "filename": None,
+                    "outcome": later["outcome"],
+                    **({"asks": changes["asks"]} if changes.get("asks") else {}),
+                }
             if later and "due" in later:
-                return {"source": None, "filename": None, "due": later}
+                return {"source": None, "filename": None, "due": later, **changes}
         return {
+            **changes,
             "source": source_ref(found) if found else None,
             "filename": match.filename if found else None,
             **({"arrived": arrived} if arrived and not found else {}),
