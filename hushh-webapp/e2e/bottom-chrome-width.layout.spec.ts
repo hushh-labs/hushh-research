@@ -353,8 +353,16 @@ test("Chat controls and transcript align to the composer and bottom navigation",
           left: document.querySelector("[data-agent-history-close]")!.getBoundingClientRect().left,
           right: document.querySelector('[data-native-panel-group="profile"] .profile-pane-close')!.getBoundingClientRect().right,
         },
+        paneOffsets: {
+          historyDetail: document.querySelector("[data-chat-detail-pane]")!.getBoundingClientRect().left
+            - document.querySelector("[data-agent-history-drawer]")!.getBoundingClientRect().left,
+          profilePreview: document.querySelector("[data-profile-preview]")!.getBoundingClientRect().right
+            - document.querySelector('[data-native-panel-group="profile"]')!.getBoundingClientRect().right,
+        },
       };
     });
+    expect(Math.abs(frame.paneOffsets.historyDetail)).toBeLessThanOrEqual(EDGE_TOLERANCE_PX);
+    expect(Math.abs(frame.paneOffsets.profilePreview)).toBeLessThanOrEqual(EDGE_TOLERANCE_PX);
     for (const edge of ["left", "right"] as const) {
       for (const slot of ["header", "transcript", "composer", "closeControls"] as const) {
         expect(Math.abs(frame[slot][edge] - frame.navigation[edge]), `${slot} ${edge} at ${width}px`)
