@@ -688,6 +688,7 @@ tests/services/test_location_chat_plans_postgres.py
 tests/test_agui_turn_timing.py
 tests/test_premodel_session_writes.py
 tests/test_workspace_settle_prefetch.py
+tests/test_market_calendar_prewarm.py
 tests/test_pod_agui_lifetime.py
 # Startup warmup: a worker's first chat turn imports nothing before its model call.
 tests/test_one_turn_warmup.py
