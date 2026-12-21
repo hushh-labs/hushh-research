@@ -198,3 +198,25 @@ def test_a_warm_spare_claim_clears_the_cache_explicitly() -> None:
     activation = inspect.getsource(virgin_standby.VirginStandbyRuntime)
     assert "clear_pod_log_key_cache()" in launcher
     assert "clear_pod_log_key_cache()" in activation
+
+
+async def test_the_boot_unwrap_runs_off_the_loop_and_fills_the_cache(
+    port: _CountingPort, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Live 2026-12-21: every startup stall was a later step unwrapping again on the loop."""
+    import asyncio
+
+    from hushh_mcp.services import pod_storage
+
+    loop_thread = threading.get_ident()
+    threads: list[int] = []
+    port.during.append(lambda: threads.append(threading.get_ident()))
+    monkeypatch.setenv("POD_STORAGE_BACKEND", "commit_log")
+    monkeypatch.setattr(pod_storage, "resolve_pod_storage", lambda log_key=None: object())
+
+    _storage, boot_key = await pod_storage.resolve_boot_custody()
+    assert threads and threads[0] != loop_thread  # the round trip never ran on the loop
+    await asyncio.sleep(0)
+    assert resolve_pod_log_key() == boot_key  # Gmail resume, Memory Bank, admission
+    assert resolve_pod_memory_key() == derive_memory_key(boot_key)
+    assert port.calls == 1
