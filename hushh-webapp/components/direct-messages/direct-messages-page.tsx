@@ -612,7 +612,24 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const reactionPickerTarget = useRef<string | null>(null);
   const [openReactionPicker, setOpenReactionPicker] = useState<string | null>(null);
   const reactionPending = useRef(new Set<string>());
-  const [activeMessageActions, setActiveMessageActions] = useState<string | null>(null);
+  const activeMessageActionsRef = useRef<string | null>(null);
+  const messageArticleNodesRef = useRef(new Map<string, HTMLElement>());
+  const setActiveMessageActions = useCallback(
+    (next: string | null | ((current: string | null) => string | null)) => {
+      const previous = activeMessageActionsRef.current;
+      const resolved = typeof next === "function" ? next(previous) : next;
+      if (resolved === previous) return;
+      if (previous) {
+        messageArticleNodesRef.current.get(previous)?.removeAttribute("data-actions-visible");
+      }
+      activeMessageActionsRef.current = resolved;
+      if (resolved) {
+        messageArticleNodesRef.current.get(resolved)?.setAttribute("data-actions-visible", "true");
+      }
+    },
+    [],
+  );
+  const scrollingToBottomRef = useRef(false);
   const [replyingTo, setReplyingTo] = useState<DirectMessage | null>(null);
   const [forwardRequest, setForwardRequest] = useState<{ message: DirectMessage; ownerId: string; selection: string; generation: number; principal: NonNullable<ReturnType<typeof snapshotValidatedAuthSessionOwner>> } | null>(null);
   const forwardBusy = useRef(false);
@@ -826,8 +843,9 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setMessageSearchTarget(null);
     setMediaGalleryOpen(false);
     setBookmarks(EMPTY_CONVERSATION_BOOKMARKS);
+    scrollingToBottomRef.current = false;
     return invalidateOperations;
-  }, [invalidateOperations, readScope, setMessageSearchOpen]);
+  }, [invalidateOperations, readScope, setActiveMessageActions, setMessageSearchOpen]);
 
   useLayoutEffect(() => {
     invalidateInboxRead();
@@ -1074,8 +1092,9 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       setThread(cached?.thread ?? (known ? threadFromConversation(known) : EMPTY_THREAD));
       settleReadScope(null);
     }
+    scrollingToBottomRef.current = false;
     return invalidateSelection;
-  }, [invalidateSelection, routeSelection, draftScope, userId, ownerId, readScope, requestedConversationId, requestedPersonRef, selectedRouteKey, resolvingSelection, settleReadScope, cancelMessageLongPress]);
+  }, [invalidateSelection, routeSelection, draftScope, userId, ownerId, readScope, requestedConversationId, requestedPersonRef, selectedRouteKey, resolvingSelection, settleReadScope, cancelMessageLongPress, setActiveMessageActions]);
 
   useLayoutEffect(() => {
     const input = composerRef.current;
@@ -1514,7 +1533,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     const bottom = bottomRef.current;
     if (!node || !bottom) return;
     const resize = new ResizeObserver(() => {
-      if (atBottomRef.current) node.scrollTop = node.scrollHeight;
+      if (atBottomRef.current && !scrollingToBottomRef.current) node.scrollTop = node.scrollHeight;
       scrollMetrics.current = { top: node.scrollTop, height: node.scrollHeight };
     });
     resize.observe(node);
@@ -2992,13 +3011,24 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   const previous = scrollMetrics.current;
                   // Image layout can dispatch scroll before its load callback.
                   // Keep an existing bottom pin; an upward reader scroll still wins.
-                  if (atBottomRef.current && !prependPosition.current && previous &&
+                  if (atBottomRef.current && !scrollingToBottomRef.current && !prependPosition.current && previous &&
                       node.scrollHeight > previous.height && node.scrollTop + 1 >= previous.top) {
                     node.scrollTop = node.scrollHeight;
                   }
                   const next = node.scrollHeight - node.scrollTop - node.clientHeight <= 8;
+                  const scrolledUp = Boolean(previous && node.scrollTop < previous.top - 1);
                   scrollMetrics.current = { top: node.scrollTop, height: node.scrollHeight };
-                  atBottomRef.current = next; setAtBottom(next); if (next) setReadRevision((value) => value + 1);
+                  if (scrollingToBottomRef.current) {
+                    if (next || scrolledUp) {
+                      scrollingToBottomRef.current = false;
+                    } else {
+                      return;
+                    }
+                  }
+                  const wasAtBottom = atBottomRef.current;
+                  atBottomRef.current = next;
+                  if (next !== wasAtBottom) setAtBottom(next);
+                  if (next && !wasAtBottom) setReadRevision((value) => value + 1);
                 }}
                 aria-label={`${selectedLabel} message feed`}
               >
@@ -3101,6 +3131,18 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         </div>
                       ) : null}
                       <article
+                        ref={(node) => {
+                          if (node) {
+                            messageArticleNodesRef.current.set(message.id, node);
+                            if (activeMessageActionsRef.current === message.id) {
+                              node.setAttribute("data-actions-visible", "true");
+                            } else {
+                              node.removeAttribute("data-actions-visible");
+                            }
+                          } else {
+                            messageArticleNodesRef.current.delete(message.id);
+                          }
+                        }}
                         className={cn(
                           "flex w-full items-end gap-2",
                           message.senderIsViewer ? "justify-end" : "justify-start",
@@ -3110,9 +3152,6 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         aria-current={message.id === activeSearchMessageId ? "true" : undefined}
                         data-message-role={message.senderIsViewer ? "user" : "peer"}
                         data-message-sent-at={message.createdAt}
-                        data-actions-visible={
-                          activeMessageActions === message.id ? "true" : undefined
-                        }
                         data-swipe-releasing={swipeReleasing || undefined}
                         style={
                           swipeOffsetX > 0 || swipeReleasing
@@ -3487,6 +3526,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   const list = messageListRef.current;
                   if (list) {
                     const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+                    scrollingToBottomRef.current = behavior === "smooth" && typeof list.scrollTo === "function";
                     if (typeof list.scrollTo === "function") list.scrollTo({ top: list.scrollHeight, behavior });
                     else list.scrollTop = list.scrollHeight;
                   }
