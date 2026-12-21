@@ -703,19 +703,25 @@ def _build_preliminary_decision(
         stance = "REDUCE"
         headline = f"Sell {symbol}. Its price looks high for the upside left."
     elif (
-        (
-            bias in {"STRONG_BUY", "BUY"}
-            or (implied_upside_pct is not None and implied_upside_pct >= 12.0)
+        bias in {"STRONG_BUY", "BUY"}
+        or (
+            implied_upside_pct is not None
+            and implied_upside_pct >= 12.0
+            and (change_pct is None or change_pct < 3.0)
         )
-        and (change_pct is None or change_pct < 3.0)
-        and (is_investable or pe_ratio is None or pe_ratio <= 38.0)
-    ):
+    ) and (is_investable or pe_ratio is None or pe_ratio <= 38.0):
         stance = "BUY"
-        headline = (
-            f"Buy {symbol}, a little at a time. The business and its price target support it."
-            if staged_pullback_level is None
-            else f"Buy {symbol}. The business is strong; a better price to buy at is near ${staged_pullback_level:,.2f}."
-        )
+        if change_pct is not None and change_pct >= 2.5 and staged_pullback_level is not None:
+            headline = (
+                f"Buy {symbol}. The business is strong; consider buying gradually or near "
+                f"${staged_pullback_level:,.2f} after today's {change_pct:+.2f}% move."
+            )
+        elif staged_pullback_level is None:
+            headline = (
+                f"Buy {symbol}, a little at a time. The business and its price target support it."
+            )
+        else:
+            headline = f"Buy {symbol}. The business is strong; a better price to buy at is near ${staged_pullback_level:,.2f}."
     else:
         stance = "HOLD"
         if change_pct is not None and change_pct >= 2.5 and staged_pullback_level is not None:

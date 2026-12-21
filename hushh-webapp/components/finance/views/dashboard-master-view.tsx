@@ -2229,9 +2229,18 @@ export function DashboardMasterView({
 
   if (section === "overview") {
     const statement = statementSnapshots.find(snapshot => snapshot.id === activeStatementSnapshotId);
+    const statementBalanceDate = formatStatementBalanceDate(
+      statement,
+      displayedPortfolio.account_info?.statement_period_end,
+    );
+    const isStatementLiveRepriced =
+      activeSource === "statement" && livePortfolioValuation.hasLivePricing;
+    const overviewSourceLabel = isStatementLiveRepriced ? "Live" : sourceDisplayLabel;
     const balanceDate = activeSource === "plaid"
       ? <PortfolioPlaidSyncDate syncedAt={freshness?.lastSyncedAt ?? null} />
-      : formatStatementBalanceDate(statement, displayedPortfolio.account_info?.statement_period_end);
+      : isStatementLiveRepriced
+        ? `Live market prices · Holdings from ${statementBalanceDate}`
+        : statementBalanceDate;
     return (
       <div className={cn(financeStyles.detail, "w-full min-w-0 max-w-full")}>
         <KaiWorkspaceHeader
@@ -2242,7 +2251,7 @@ export function DashboardMasterView({
           <PortfolioOverview
             model={model}
             portfolio={livePortfolioData}
-            source={sourceDisplayLabel}
+            source={overviewSourceLabel}
             importLabel={portfolioImportLabel(activeSource, statementSnapshots, activeStatementSnapshotId)}
             onImport={onReupload}
             briefing={<PortfolioBriefing

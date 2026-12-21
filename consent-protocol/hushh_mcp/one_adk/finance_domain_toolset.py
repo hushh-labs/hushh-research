@@ -58,7 +58,10 @@ from hushh_mcp.one_adk.native_portfolio_context import (
 from hushh_mcp.one_adk.pod_artifact_service import PodEncryptedArtifactService
 from hushh_mcp.one_adk.portfolio_context_contract import STATE_PORTFOLIO_CONTEXT_ENABLED
 from hushh_mcp.one_adk.portfolio_sectors import compute_canonical_sector_breakdown
-from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE as _STATE_PENDING_DIRECTIVE
+from hushh_mcp.one_adk.state_keys import (
+    STATE_PENDING_DIRECTIVE as _STATE_PENDING_DIRECTIVE,
+)
+from hushh_mcp.one_adk.state_keys import STATE_USER_ID
 from hushh_mcp.one_adk.statement_artifact_staging import (
     commit_staged_statement_artifact,
     load_staged_statement_manifest,
@@ -136,15 +139,48 @@ def _request_tool_confirmation(
     return False, False
 
 
-async def get_stock_verdict(ticker: str) -> dict[str, Any]:
+async def get_stock_verdict(ticker: str, tool_context: ToolContext | None = None) -> dict[str, Any]:
     """Get instant public quality tier, thesis, and live quote for one ticker.
 
     Marks third-party/research fields with ``untrusted_data=True`` and sends only
-    the ticker symbol to public providers (zero PII).
+    the ticker symbol to public providers (zero PII). When the owner recently ran
+    a full Finance analysis for this ticker, aligns the stance with that verdict
+    so Finance and Chat never disagree (N7).
     """
     result = await get_cached_stock_verdict(ticker)
     if isinstance(result, dict):
-        return {**result, "untrusted_data": True}
+        out = {**result, "untrusted_data": True}
+        owner_id = ""
+        if tool_context is not None:
+            state = getattr(tool_context, "state", None)
+            getter = getattr(state, "get", None)
+            if callable(getter):
+                owner_id = str(getter(STATE_USER_ID) or "").strip()
+            if not owner_id:
+                owner_id = str(getattr(tool_context, "user_id", "") or "").strip()
+        if owner_id and out.get("status") == "ok":
+            from hushh_mcp.one_adk.live_portfolio_valuation import get_recent_committee_verdict
+
+            recent = get_recent_committee_verdict(
+                owner_id=owner_id,
+                ticker=str(out.get("ticker") or ticker or "").strip().upper(),
+            )
+            if isinstance(recent, dict) and (recent.get("stance") or recent.get("decision")):
+                raw_dec = str(recent.get("stance") or recent.get("decision")).strip().upper()
+                plain_dec = "SELL" if raw_dec in {"REDUCE", "SELL", "AVOID"} else raw_dec
+                if plain_dec in {"BUY", "HOLD", "SELL"}:
+                    prelim = dict(out.get("preliminary_decision") or {})
+                    sym = str(out.get("ticker") or ticker or "").strip().upper()
+                    prelim["stance"] = plain_dec
+                    prelim["basis"] = "recent_finance_analysis"
+                    summary_text = str(recent.get("summary") or "").strip()
+                    if summary_text:
+                        prelim["action_headline"] = (
+                            f"{plain_dec.title()} {sym}. {summary_text[:220]}"
+                        )
+                    out["preliminary_decision"] = prelim
+                    out["recent_finance_verdict"] = recent
+        return out
     return {
         "status": "unavailable",
         "ticker": str(ticker or "").strip().upper(),
