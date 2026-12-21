@@ -1374,3 +1374,58 @@ async def test_account_reads_only_requested_grant_projection(monkeypatch, counts
         profile.assert_awaited_once()
         labels.assert_not_awaited()
         load.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["recent", "search"])
+async def test_lists_group_a_conversation_and_date_it_without_its_thread_id(monkeypatch, operation):
+    held = SimpleNamespace(
+        credential_id="slot-c",
+        account_subject="subject-c",
+        account_id="mail-c",
+        gmail_mailbox_id="mailbox-c",
+        status="connected",
+    )
+    monkeypatch.setattr(mail.credentials, "active_mail_account", lambda _slot: held)
+    monkeypatch.setattr(mail, "resolve_pod_log_key", lambda: KEY)
+    threads = {"aa01": "cafe01", "aa02": "beef02", "aa03": "cafe01"}
+    listed = []
+
+    async def get(_self, _client, _token, path, params, **_kwargs):
+        if path == "/messages":
+            listed.append((params.get("labelIds"), params.get("q")))
+            return {"messages": [{"id": i, "threadId": t} for i, t in threads.items()]}
+        identity = path.rsplit("/", 1)[1]
+        return {
+            "id": identity,
+            "threadId": threads[identity],
+            "internalDate": "1797606000000",
+            "labelIds": [],
+            "payload": {
+                "headers": [
+                    {"name": "Subject", "value": "Head start"},
+                    {"name": "From", "value": "Priya <priya@example.test>"},
+                ]
+            },
+        }
+
+    async def session(_self, body, **_kwargs):
+        return await body(None, "token")
+
+    monkeypatch.setattr(mail.GmailMetadataReader, "_get", get)
+    monkeypatch.setattr(mail.GmailMetadataReader, "_session", session)
+    monkeypatch.setattr(mail.GmailMetadataReader, "require_current", AsyncMock())
+    chosen = {"account": "mail-c", "connection": "slot-c"}
+    result = await mail.run_mail(
+        operation,
+        mail.Search(**chosen, query="priya") if operation == "search" else mail.Selection(**chosen),
+        owner="owner",
+        check=AsyncMock(),
+        consent_token=None,
+        model_factory=lambda: object(),
+    )
+    # Recent is the Inbox alone; a search covers all mail.
+    assert listed == [("INBOX", None) if operation == "recent" else (None, "priya")]
+    assert [item["thread_ref"] for item in result["items"]] == ["thread:1", "thread:2", "thread:1"]
+    assert all(item["received_at"].startswith("2026-12-18") for item in result["items"])
+    assert "cafe01" not in str(result) and "beef02" not in str(result)
