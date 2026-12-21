@@ -131,6 +131,43 @@ async def _pod_provider_connected(provider: WorkspaceDomain, state: Any) -> bool
     return bool(bridged is not None and bridged.status == credentials.STATUS_CONNECTED)
 
 
+_WORKSPACE_DOMAINS: tuple[WorkspaceDomain, ...] = ("calendar", "gmail", "drive", "contacts")
+
+
+async def settle_pod_workspace_providers(callback_context: Any) -> None:
+    """Decide once, at the start of an agent turn, which Workspace apps are connected.
+
+    The instruction is built before ADK asks the toolsets for their tools, so
+    without this the prompt read "no list" as "every app present" and named
+    Gmail tools a disconnected owner was never given. Writing the toolsets' own
+    answer into the turn's explicit list makes both read the same fact. A list
+    a caller already set wins; outside an agent the toolsets keep deciding.
+    """
+    if not pod_mode():
+        return
+    state = getattr(callback_context, "state", None)
+    getter = getattr(state, "get", None)
+    if state is None or not callable(getter):
+        return
+    if getter(STATE_CONNECTED_WORKSPACE_PROVIDERS) is not None:
+        return
+    if not personal_sandbox_workspace_runtime():
+        state[STATE_CONNECTED_WORKSPACE_PROVIDERS] = []
+        return
+    enabled = [
+        domain
+        for domain in _WORKSPACE_DOMAINS
+        if (domain != "calendar" or one_calendar_enabled())
+        and (domain != "gmail" or one_mail_enabled())
+    ]
+    connected = await asyncio.gather(
+        *(_pod_provider_connected(domain, state) for domain in enabled)
+    )
+    state[STATE_CONNECTED_WORKSPACE_PROVIDERS] = [
+        domain for domain, is_connected in zip(enabled, connected, strict=True) if is_connected
+    ]
+
+
 class WorkspaceDomainToolset(BaseToolset):
     """Native ADK ``BaseToolset`` gating one Google Workspace domain on live connection."""
 
@@ -262,6 +299,7 @@ __all__ = [
     "DriveToolset",
     "GmailToolset",
     "STATE_CONNECTED_WORKSPACE_PROVIDERS",
+    "settle_pod_workspace_providers",
     "WorkspaceDomain",
     "WorkspaceDomainToolset",
     "expand_declared_tool_names",
