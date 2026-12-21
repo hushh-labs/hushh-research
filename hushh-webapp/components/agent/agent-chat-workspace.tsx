@@ -4716,7 +4716,12 @@ export function AgentChatWorkspace({
       if (!answer || answer.locationChatText === text || answer.receiptRedacted) return current;
       return current.map(message => message === answer ? { ...message, locationChatText: text,
         locationTextScope: scope,
-        ...(message.locationReplyFor ? { text } : {}) } : message);
+        ...(message.locationReplyFor ||
+          (message.locationChatProposal?.action === "stop" &&
+            message.locationChatProposal?.stopAll &&
+            message.locationChatProposal?.autoExecute)
+          ? { text }
+          : {}) } : message);
     };
     const activeSession = applicationOwnerId
       ? peekActiveAgentTurnSession<AgentMessage>(applicationOwnerId, vaultSessionEpoch)
@@ -13865,8 +13870,10 @@ export function AgentChatWorkspace({
         id: crypto.randomUUID(),
         role: "assistant",
         ...stampNow(),
-        text: "Stopping active location sharing…",
+        text: "",
+        locationChatText: "Stopping active location sharing…",
         locationChatProposal: stopProposal,
+        locationComposerProposal: true,
         status: "done",
         renderAsPlainAssistantMessage: true,
       };
