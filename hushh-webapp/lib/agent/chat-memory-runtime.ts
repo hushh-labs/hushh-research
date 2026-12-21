@@ -43,8 +43,8 @@ const MAX_BATCH_MESSAGES = 2048;
 const MAX_PENDING_CHARS = 1_000_000;
 const MAX_REJECTED_RUNS = 3;
 const MAX_RETRY_MS = 60 * 60_000;
-/** Default post-turn idle debounce so durable facts commit quickly without 60s stalls. */
-export const DEFAULT_CHAT_MEMORY_IDLE_MS = 4_000;
+/** Default post-turn idle debounce for ordinary non-mutation turns; explicit/declarative mutations flush immediately (0ms). */
+export const DEFAULT_CHAT_MEMORY_IDLE_MS = 60_000;
 /** Base backoff after a failed v2 rewrite so provider outages do not spin rapidly. */
 const DEFAULT_CHAT_MEMORY_RETRY_BACKOFF_MS = 60_000;
 const key = (message: Pick<ChatMemoryMessage, "conversationId" | "id">) => JSON.stringify([message.conversationId, message.id]);
@@ -709,9 +709,17 @@ export function createChatMemoryRuntime(deps: {
     if (!(await waitBounded(serial, deadline - Date.now()))) return false;
     if (disposed || !current()) return true;
     if (timer && pending.messages.length > 0) {
-      clearTimeout(timer);
-      timer = undefined;
-      void trigger(pendingReason === "remember" ? "remember" : "idle").catch(() => undefined);
+      const hasImmediateMutation = pending.messages.some(
+        (message) =>
+          message.role === "user" &&
+          !message.consentDerived &&
+          hasImmediateMemoryMutationCue(message.content),
+      );
+      if (pendingReason === "remember" || hasImmediateMutation) {
+        clearTimeout(timer);
+        timer = undefined;
+        void trigger("remember").catch(() => undefined);
+      }
     }
     while (running && !disposed) {
       const remaining = deadline - Date.now();
