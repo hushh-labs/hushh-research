@@ -488,6 +488,13 @@ import type { PodScheduleReview } from "@/lib/agent/pod-schedule-proposal";
 import { calendarSlotInstruction, calendarSlotProposalError, calendarSlotStarts, type CalendarSlotHandoff } from "@/lib/calendar/calendar-slot-handoff";
 import { isCalendarDaySearchRequest } from "@/lib/calendar/calendar-day-search-request";
 import { clearInAppChatSelection, rememberInAppChat, selectedInAppChat } from "@/lib/agent/in-app-chat-selection";
+import { awaitOwnerChatMemorySettled } from "@/lib/agent/chat-memory-owner";
+import {
+  removeChatTaskFromTodoList,
+  syncChatCompletedTaskToTodoList,
+  syncChatCreatedTaskToTodoList,
+  type ChatPodTaskPayload,
+} from "@/lib/todos/chat-task-sync";
 import {
   AGENT_TURN_DETACH_REASON,
   AGENT_TURN_STOP_SENT_REASON,
@@ -6455,12 +6462,15 @@ export function AgentChatWorkspace({
         // turns before the server thread exists); never overwrite it.
         return;
       }
-      // A first turn the person left may not be in a cached list yet; its
-      // history load below is still owner-checked by the server.
+      // A selected thread from this tab (or an explicit reload + unlock) may not
+      // be in a stale device cache or first focused page yet; load it directly
+      // and let the 404 guard below clear selection if it no longer exists.
       const hasValidSelected =
         Boolean(selectedId) &&
-        (snapshot.conversations.some((item) => item.id === selectedId) ||
-          isAgentTurnWatched(applicationOwnerId, selectedId!));
+        (!refresh ||
+          snapshot.conversations.some((item) => item.id === selectedId) ||
+          isAgentTurnWatched(applicationOwnerId, selectedId!) ||
+          selectedId === conversationIdRef.current);
       const canonicalMainId = snapshotMainId ?? pendingMainChatIdRef.current;
       const targetConversationId = hasValidSelected
         ? selectedId!
@@ -6586,7 +6596,15 @@ export function AgentChatWorkspace({
           setIsLoadingHistory(true);
         }
         if (effectiveCached) {
-          const needsRefresh = !effectiveCached.isFresh || isAgentTurnWatched(applicationOwnerId, selectedInAppChat(applicationOwnerId) || "");
+          const currentSelectedId = selectedInAppChat(applicationOwnerId);
+          const selectedMissingFromCache = Boolean(
+            currentSelectedId &&
+              !effectiveCached.conversations.some((item) => item.id === currentSelectedId),
+          );
+          const needsRefresh =
+            !effectiveCached.isFresh ||
+            selectedMissingFromCache ||
+            isAgentTurnWatched(applicationOwnerId, currentSelectedId || "");
           await applySnapshot(effectiveCached);
           if (!restoreCurrent()) return;
           if (!isAgentChatHistorySnapshotCurrent(applicationOwnerId, effectiveCached)) throw new Error("Chat history was invalidated.");
@@ -9295,11 +9313,34 @@ export function AgentChatWorkspace({
       }
 
       if (toolEvent.actionId === "tasks.remove") {
-        // The Pod only proposed removal. A confirmation tap has no deletion receipt.
-        const summary = "I couldn’t remove this task from Chat.";
-        toast.error(summary);
+        const taskId = String(
+          toolEvent.slots?.taskId ?? toolEvent.slots?.task_id ?? "",
+        ).trim();
+        const title = String(toolEvent.slots?.title ?? "").trim();
+        const removal = await removeChatTaskFromTodoList({
+          taskId: taskId || null,
+          title: title || null,
+          userId,
+          vaultKey,
+          vaultOwnerToken: token,
+        });
+        if (!removal.removed) {
+          // Never report a confirmed removal proposal as a completed deletion
+          // unless a real deletion receipt succeeded.
+          const summary = "I couldn’t remove this task from Chat.";
+          toast.error(summary);
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: summary,
+          };
+        }
+        const summary = title ? `Removed task: ${title}.` : "Task removed.";
+        toast.success(summary);
         return {
-          status: "failed",
+          status: "succeeded",
           actionId: toolEvent.actionId,
           label: toolEvent.label,
           routeBefore: pathname,
@@ -9308,7 +9349,41 @@ export function AgentChatWorkspace({
       }
 
       if (toolEvent.actionId === "tasks.create" || toolEvent.actionId === "tasks.complete") {
+        const rawTaskSlot =
+          toolEvent.slots?.task && typeof toolEvent.slots.task === "object"
+            ? (toolEvent.slots.task as ChatPodTaskPayload)
+            : null;
         const title = String(toolEvent.slots?.title ?? "").trim();
+        if (toolEvent.actionId === "tasks.create") {
+          const podTask: ChatPodTaskPayload = rawTaskSlot ?? {
+            id: typeof toolEvent.slots?.taskId === "string" ? toolEvent.slots.taskId : undefined,
+            task_id: typeof toolEvent.slots?.task_id === "string" ? toolEvent.slots.task_id : undefined,
+            title,
+            due_at: typeof toolEvent.slots?.due_at === "string" ? toolEvent.slots.due_at : undefined,
+            dueAt: typeof toolEvent.slots?.dueAt === "string" ? toolEvent.slots.dueAt : undefined,
+            notes: typeof toolEvent.slots?.notes === "string" ? toolEvent.slots.notes : undefined,
+            priority: typeof toolEvent.slots?.priority === "string" ? toolEvent.slots.priority : undefined,
+          };
+          await syncChatCreatedTaskToTodoList({
+            task: podTask,
+            userId,
+            vaultKey,
+            vaultOwnerToken: token,
+          }).catch(() => undefined);
+        } else {
+          const taskId = String(
+            toolEvent.slots?.taskId ?? toolEvent.slots?.task_id ?? rawTaskSlot?.task_id ?? "",
+          ).trim();
+          const resolvedTitle = title || String(rawTaskSlot?.title ?? "").trim();
+          await syncChatCompletedTaskToTodoList({
+            taskId: taskId || null,
+            title: resolvedTitle || null,
+            completed: toolEvent.slots?.completed !== false,
+            userId,
+            vaultKey,
+            vaultOwnerToken: token,
+          }).catch(() => undefined);
+        }
         const summary =
           toolEvent.actionId === "tasks.create"
             ? title
@@ -10449,6 +10524,11 @@ export function AgentChatWorkspace({
           "Your vault must remain unlocked while One prepares your private memory.",
         );
       }
+
+      // Read-Your-Own-Writes (RYOW) barrier: wait for any pending or in-flight
+      // background memory.md save, correction, or forget to commit before
+      // reading private memory for the next turn.
+      await awaitOwnerChatMemorySettled(userId, 12_000);
 
       const cachedContext = peekAgentPkmContext({
         userId,
