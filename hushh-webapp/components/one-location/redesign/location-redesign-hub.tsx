@@ -2364,7 +2364,7 @@ function NowHub({
   ];
   return (
     <NativeLocationLayer tab="now" title="Location" sections={nativeSections}>
-    <div className="space-y-2.5" data-testid="one-location-now-hub">
+    <div className="space-y-2.5 pb-[calc(var(--app-scroll-bottom-pad,96px)+16px)]" data-testid="one-location-now-hub">
       {/* Sharing is the one thing on this screen that keeps running after you
           leave it, so it reports itself first and keeps its own clock. */}
       {vm.liveShare ? (
