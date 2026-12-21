@@ -167,13 +167,18 @@ export interface ReceiptLineItem {
 }
 
 export type ReceiptExtractionTier = "tier0_structured" | "tier1_adk_fast" | "tier2_adk_deep";
-export type ReceiptAmountProvenance =
+export type SavedReceiptAmountProvenance =
   | "structured_jsonld"
   | "pdf_attachment"
   | "email_body"
   | "subject"
   | "thread"
   | "attachment_ocr";
+/** Live sources include attachment formats outside the closed v3 snapshot enum. */
+export type ReceiptAmountProvenance =
+  | SavedReceiptAmountProvenance
+  | "docx_attachment"
+  | "txt_attachment";
 export type ReceiptResolvableSignal =
   | "thread_context"
   | "attachment_ocr"
@@ -686,7 +691,16 @@ function parseLiveReceiptItem(value: unknown): GmailLiveReceiptItem {
   ) {
     throw invalidLiveReceiptResponse();
   }
-  return value as unknown as GmailLiveReceiptItem;
+  // The wire keeps the legacy enum closed for older clients. Normalize once
+  // so scan, detail and resolution use the same source and settlement checks.
+  const { amount_document_format: format, ...item } = value;
+  if (format != null) {
+    if ((format !== "docx" && format !== "txt") || item.amount_provenance != null) {
+      throw invalidLiveReceiptResponse();
+    }
+    item.amount_provenance = `${format}_attachment`;
+  }
+  return item as unknown as GmailLiveReceiptItem;
 }
 
 function parseLiveReceiptScanResponse(

@@ -196,6 +196,8 @@ export function receiptAmountProvenanceLabel(
   return (
     {
       pdf_attachment: "PDF attachment",
+      docx_attachment: "Word attachment",
+      txt_attachment: "Text attachment",
       thread: "Order thread",
       attachment_ocr: "Scanned attachment",
       structured_jsonld: "Structured receipt",
@@ -463,8 +465,9 @@ function groupAmount(
       amountDecimal: chosen.receipt.amount_decimal ?? null,
       currency: String(chosen.receipt.currency).trim(),
       sourceKey: receiptSelectionKey(chosen.receipt),
-      extractionTier: chosen.receipt.extraction_tier ?? representative.receipt.extraction_tier ?? null,
-      amountProvenance: chosen.receipt.amount_provenance ?? representative.receipt.amount_provenance ?? null,
+      // An absent saved source must not inherit another document's label.
+      extractionTier: chosen.receipt.extraction_tier ?? null,
+      amountProvenance: chosen.receipt.amount_provenance ?? null,
     };
   }
   const own = representative.receipt;

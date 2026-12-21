@@ -43,9 +43,17 @@ the existing bounded sync. The updated app can open earlier saved snapshots.
 An earlier app that cannot read the settlement fields leaves the snapshot
 intact and needs the updated app for receipt details.
 
-Text PDFs use the isolated parser. The existing receipt resolver can check
-supported images and scanned PDFs. The original Gmail message remains available
-for attachments the receipt viewer cannot read.
+When an email lacks a clear total, Mail can read up to two documents through
+the isolated parser. It accepts text PDFs and Word (.docx) or UTF-8 text (.txt)
+attachments with invoice or receipt in the filename and a matching content type.
+The parser skips incomplete Word and text files. The receipt resolver can check
+supported images and scanned PDFs.
+
+For Word and text amounts, scan, detail and resolve keep the existing
+`amount_provenance` field null and return `amount_document_format` as `docx`
+or `txt`. The app shows that source on live details. The saved receipt retains
+the verified amount and payment evidence state. Only PDFs support inline preview.
+Open the original Gmail message to view other attachments.
 
 ## Visual Map
 

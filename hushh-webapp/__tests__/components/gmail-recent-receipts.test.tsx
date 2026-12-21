@@ -61,6 +61,22 @@ describe("receipt merchant logo", () => {
     await screen.findByTestId("receipt-detail");
     expect(screen.getByRole("dialog")).toHaveAccessibleName("Subscription");
   });
+  it.each([
+    ["docx_attachment", "Word attachment"],
+    ["txt_attachment", "Text attachment"],
+    ["pdf_attachment", "PDF attachment"],
+  ] as const)("shows the live %s source when saved provenance is absent", async (source, label) => {
+    const item: ReceiptListItem = {
+      id: 8, source_id: "document-source", gmail_message_id: "document-message",
+      merchant_name: "Book Shop", amount: 20, currency: "USD", amount_provenance: null,
+    };
+    render(<GmailRecentReceipts accountKey="test" receipts={[item]}
+      loadReceiptDetail={detailLoader([{ ...item, amount_provenance: source }])} />);
+    fireEvent.click(screen.getByRole("button", { name: /Book Shop/ }));
+    const detail = within(await screen.findByTestId("receipt-detail"));
+    expect(await detail.findByText(label)).toBeVisible();
+  });
+
   it("shows enriched metadata from the selected backend receipt", async () => {
     const receipts: ReceiptListItem[] = [{
       ...settledReceipt("USD 20"), source_kind: "gmail_live", id: 1, source_id: "rich-source", gmail_message_id: "rich-message",
