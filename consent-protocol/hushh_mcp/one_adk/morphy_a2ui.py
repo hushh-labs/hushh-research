@@ -3183,12 +3183,15 @@ def build_drive_share_review_surface(
     recipient_label: str,
     role_label: str = "Viewer",
     file_count: int = 1,
+    proposal_id: str | None = None,
     surface_id: str | None = None,
 ) -> dict[str, Any]:
     """Compose a Drive Share Review A2UI v1.0 surface."""
     sid = surface_id or f"drive_share_{uuid4().hex[:12]}"
     safe_count = max(1, int(file_count))
     badge = f"{safe_count} Drive files" if safe_count > 1 else "Google Drive"
+    clean_proposal_id = proposal_id.strip()[:128] if proposal_id and proposal_id.strip() else ""
+    suffix = f":{clean_proposal_id}" if clean_proposal_id else ""
     return _compose_card_surface(
         surface_id=sid,
         title=f"Share with {recipient_label.strip()[:80]}",
@@ -3215,19 +3218,23 @@ def build_drive_share_review_surface(
         footer_actions=[
             {
                 "label": "Cancel",
-                "intent": "drive.cancel_share",
+                "intent": f"drive.cancel_share{suffix}",
                 "variant": "outline",
                 "density": "default",
             },
             {
                 "label": "Review and share",
-                "intent": "drive.confirm_share",
+                "intent": f"drive.confirm_share{suffix}",
                 "variant": "primary",
                 "semanticRole": "action",
                 "density": "default",
             },
         ],
-        data_model={"surfaceKind": "drive_share_review", "fileCount": safe_count},
+        data_model={
+            "surfaceKind": "drive_share_review",
+            "fileCount": safe_count,
+            **({"proposalId": clean_proposal_id} if clean_proposal_id else {}),
+        },
     )
 
 
@@ -3237,10 +3244,14 @@ def build_goal_plan_surface(
     target_date: str | None = None,
     approaches: Sequence[dict[str, str]] = (),
     milestones: Sequence[str] = (),
+    proposal_id: str | None = None,
     surface_id: str | None = None,
 ) -> dict[str, Any]:
     """Compose a Goal Plan Review A2UI v1.0 surface."""
     sid = surface_id or f"goal_plan_{uuid4().hex[:12]}"
+    clean_title = (title or "Goal plan").strip()[:140]
+    clean_proposal_id = proposal_id.strip()[:128] if proposal_id and proposal_id.strip() else ""
+    suffix = f":{clean_proposal_id}" if clean_proposal_id else ""
     body_ids: list[str] = []
     components: list[dict[str, Any]] = []
     if target_date and target_date.strip():
@@ -3306,7 +3317,7 @@ def build_goal_plan_surface(
         )
     return _compose_card_surface(
         surface_id=sid,
-        title=(title or "Goal plan").strip()[:140],
+        title=clean_title,
         subtitle="Saved to your private goals workspace once you confirm.",
         capability_accent="pkm",
         body_ids=body_ids,
@@ -3315,19 +3326,28 @@ def build_goal_plan_surface(
         footer_actions=[
             {
                 "label": "Adjust details",
-                "intent": "goals.edit_plan",
+                "intent": f"goals.edit_plan{suffix}",
                 "variant": "outline",
                 "density": "default",
             },
             {
                 "label": "Save goal",
-                "intent": "goals.confirm_plan",
+                "intent": f"goals.confirm_plan{suffix}",
                 "variant": "primary",
                 "semanticRole": "action",
                 "density": "default",
             },
         ],
-        data_model={"surfaceKind": "goal_plan"},
+        data_model={
+            "surfaceKind": "goal_plan",
+            "title": clean_title,
+            **(
+                {"targetDate": target_date.strip()[:80]}
+                if target_date and target_date.strip()
+                else {}
+            ),
+            **({"proposalId": clean_proposal_id} if clean_proposal_id else {}),
+        },
     )
 
 
@@ -3338,13 +3358,18 @@ def build_schedule_proposal_surface(
     instruction_summary: str,
     timezone_label: str = "UTC",
     target_label: str = "Scheduled task",
+    proposal_id: str | None = None,
     surface_id: str | None = None,
 ) -> dict[str, Any]:
     """Compose a Recurring Scheduled Task A2UI v1.0 proposal surface (file or general schedule)."""
     sid = surface_id or f"schedule_{uuid4().hex[:12]}"
+    clean_title = (title or "Recurring schedule").strip()[:140]
+    clean_cadence = (cadence_label or "Scheduled").strip()[:60]
+    clean_proposal_id = proposal_id.strip()[:128] if proposal_id and proposal_id.strip() else ""
+    suffix = f":{clean_proposal_id}" if clean_proposal_id else ""
     return _compose_card_surface(
         surface_id=sid,
-        title=(title or "Recurring schedule").strip()[:140],
+        title=clean_title,
         subtitle="Runs automatically on the schedule you approve.",
         capability_accent="pkm",
         body_ids=["schedule_metrics", "schedule_details"],
@@ -3353,7 +3378,7 @@ def build_schedule_proposal_surface(
                 "id": "schedule_metrics",
                 "component": "MetricStrip",
                 "items": [
-                    {"label": "Cadence", "value": (cadence_label or "Scheduled").strip()[:60]},
+                    {"label": "Cadence", "value": clean_cadence},
                     {"label": "Timezone", "value": (timezone_label or "UTC").strip()[:60]},
                     {"label": "Type", "value": (target_label or "Scheduled task").strip()[:60]},
                 ],
@@ -3372,19 +3397,24 @@ def build_schedule_proposal_surface(
         footer_actions=[
             {
                 "label": "Cancel",
-                "intent": "schedules.dismiss_proposal",
+                "intent": f"schedules.dismiss_proposal{suffix}",
                 "variant": "outline",
                 "density": "default",
             },
             {
                 "label": "Activate schedule",
-                "intent": "schedules.confirm_proposal",
+                "intent": f"schedules.confirm_proposal{suffix}",
                 "variant": "primary",
                 "semanticRole": "action",
                 "density": "default",
             },
         ],
-        data_model={"surfaceKind": "schedule_proposal"},
+        data_model={
+            "surfaceKind": "schedule_proposal",
+            "title": clean_title,
+            "cadence": clean_cadence,
+            **({"proposalId": clean_proposal_id} if clean_proposal_id else {}),
+        },
     )
 
 
