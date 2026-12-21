@@ -3641,7 +3641,6 @@ class ConnectionsService:
             mutual_target_user_id=target_id,
             page=page,
             limit=limit,
-            include_recommendations=False,
         )
         metadata = ConnectionRowMetadata(self, user_id, result["items"], self._directory_profiles)
         from hushh_mcp.services.connection_mutuals import MUTUAL_DIRECTORY_FILTER_SQL
@@ -3804,7 +3803,6 @@ class ConnectionsService:
                      CASE WHEN c.user_a_id = :user_id THEN c.user_b_id ELSE c.user_a_id END AS user_id
               FROM connections c
               WHERE c.status = 'active'
-                AND COALESCE(c.source, 'request') <> 'named_circle'
                 AND (c.user_a_id = :user_id OR c.user_b_id = :user_id)
                 AND (CASE WHEN c.user_a_id = :user_id THEN c.user_b_id ELSE c.user_a_id END) <> :user_id
                 AND NOT EXISTS (
@@ -3941,7 +3939,6 @@ class ConnectionsService:
                   ELSE connection.user_a_id
                 END
               WHERE connection.status = 'active'
-                AND COALESCE(connection.source, 'request') <> 'named_circle'
                 AND (
                   connection.user_a_id = :user_id
                   OR connection.user_b_id = :user_id
