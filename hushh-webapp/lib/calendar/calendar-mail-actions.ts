@@ -8,10 +8,11 @@ export async function readMailActions(userId: string, accountId: string, token: 
   const status = await readMonitor(userId, accountId, token, signal);
   const actions: MeetingAction[] = [];
   const titles: Record<string, string> = {};
-  const result = { accountId, actions, titles, connected: status.mail_connected, partial: false };
+  const result = { accountId, actions, titles, connected: status.mail_connected, partial: false, checking: false };
   if (!status.mail_connected || !status.monitoring_enabled) return result;
   if (status.monitor_current === false) return { ...result, partial: true };
   result.partial = status.coverage?.coverage === "needs_attention" || status.scan_state === "partial";
+  result.checking = !result.partial && (status.scan_state === "pending" || status.coverage?.coverage === "catching_up");
   let offset: number | null = 0;
   for (let page = 0; page < 3 && offset !== null && !signal.aborted; page++) {
     try {

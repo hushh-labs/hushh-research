@@ -309,6 +309,12 @@ describe("three-account Calendar board", () => {
       expect(actions.getByText("Bring documents")).toBeVisible();
       expect(actions.getByText("Discuss plans")).toBeVisible();
       expect(actions.queryByText("Settled")).toBeNull();
+      fireEvent.click(actions.getAllByRole("button", { name: "View request" })[1]!);
+      const review = within(await screen.findByRole("dialog", { name: "Mail follow-up" }));
+      const search = review.getByRole("button", { name: "Search Drive with One" });
+      expect(search).toBeDisabled();
+      fireEvent.change(review.getByRole("searchbox"), { target: { value: "application" } });
+      expect(search).toBeEnabled();
       mocks.mailSession.mockReturnValue({ ...session, owner: "another-owner" });
       view.rerender(page());
       expect(screen.queryByText("Bring documents")).toBeNull();

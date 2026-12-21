@@ -1,6 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- SPDX-FileCopyrightText: 2026 Hussh
-BEGIN;
 
 -- Stop affected monitors before withdrawing support for their grant.
 LOCK TABLE calendar_email_followup_monitors IN SHARE ROW EXCLUSIVE MODE;
@@ -56,5 +55,3 @@ CREATE OR REPLACE FUNCTION calendar_email_followup_grant_current(
       ] && regexp_split_to_array(a.scope_csv,'[ ,]+')
   ) END;
 $$;
-
-COMMIT;
