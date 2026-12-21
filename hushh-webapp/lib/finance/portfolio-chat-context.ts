@@ -373,7 +373,7 @@ export async function readPortfolioContext(
   // Reprice holdings with live quotes across holdings, allocation, and performance so Chat
   // prose and inline cards share the exact same live totals and buckets (N1, N8, R22).
   let effectivePortfolio = portfolio;
-  if (request.section !== "sources" && Array.isArray(portfolio.holdings) && portfolio.holdings.length > 0) {
+  if (Array.isArray(portfolio.holdings) && portfolio.holdings.length > 0) {
     const cachedQuotes = getCachedPublicStockQuotesSnapshot();
     const missingSymbols = Array.from(
       new Set(
