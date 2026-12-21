@@ -97,8 +97,8 @@ function Page() {
               <button data-agent-history-close>Close history</button>
             </div>
           </aside>
-          <aside data-app-side-pane className="one-agent-profile-pane fixed">
-            <button className="app-side-pane-close absolute">Close profile</button>
+          <aside data-app-side-pane data-native-panel-group="profile" className="profile-pane-sheet fixed">
+            <button className="profile-pane-close absolute">Close profile</button>
           </aside>
         </>
       ) : null}
