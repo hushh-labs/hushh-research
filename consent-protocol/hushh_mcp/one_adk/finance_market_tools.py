@@ -692,7 +692,7 @@ def _build_preliminary_decision(
 
     if is_avoid:
         stance = "AVOID"
-        headline = f"Avoid {symbol} — flagged on fundamental quality risk."
+        headline = f"Sell {symbol}, or skip buying it. Its business quality raised red flags."
     elif (implied_upside_pct is not None and implied_upside_pct <= -10.0 and not is_investable) or (
         pe_ratio is not None
         and pe_ratio >= 55.0
@@ -701,7 +701,7 @@ def _build_preliminary_decision(
         and not is_investable
     ):
         stance = "REDUCE"
-        headline = f"Reduce {symbol} — valuation looks stretched relative to upside."
+        headline = f"Sell {symbol}. Its price looks high for the upside left."
     elif (
         (
             bias in {"STRONG_BUY", "BUY"}
@@ -712,26 +712,24 @@ def _build_preliminary_decision(
     ):
         stance = "BUY"
         headline = (
-            f"Buy {symbol} in staged tranches — supported by fundamentals and target upside."
+            f"Buy {symbol}, a little at a time. The business and its price target support it."
             if staged_pullback_level is None
-            else f"Buy {symbol} — strong fundamentals; consider staged adds near ${staged_pullback_level:,.2f}."
+            else f"Buy {symbol}. The business is strong; a better price to buy at is near ${staged_pullback_level:,.2f}."
         )
     else:
         stance = "HOLD"
         if change_pct is not None and change_pct >= 2.5 and staged_pullback_level is not None:
             headline = (
                 f"Hold {symbol}. Do not chase today's {change_pct:+.2f}% move; "
-                f"staged buys make more sense on a pullback toward ${staged_pullback_level:,.2f}."
+                f"buying more makes more sense if it falls back toward ${staged_pullback_level:,.2f}."
             )
         elif staged_pullback_level is not None:
             headline = (
-                f"Hold {symbol} — maintain existing exposure and look for staged adds near "
-                f"${staged_pullback_level:,.2f} if fundamentals stay intact."
+                f"Hold {symbol}. Keep what you have, and consider buying more near "
+                f"${staged_pullback_level:,.2f} if the business stays strong."
             )
         else:
-            headline = (
-                f"Hold {symbol} — keep position sized sensibly while tracking upcoming catalysts."
-            )
+            headline = f"Hold {symbol}. Keep what you have and watch its next earnings and news."
 
     return {
         "stance": stance,
@@ -744,19 +742,19 @@ def _build_preliminary_decision(
         "basis": "preliminary_public_research",
         "disclaimer": (
             "Preliminary research view based on your portfolio and public market data "
-            "(not a completed 3-specialist committee debate or personal financial advice)."
+            "(not a full stock analysis or personal financial advice)."
         ),
     }
 
 
 async def get_cached_stock_verdict(ticker: str) -> dict[str, Any]:
-    """Get instant public research screening, valuation, and a decisive preliminary Buy/Hold/Reduce view for one ticker.
+    """Get instant public research screening, valuation, and a decisive preliminary Buy/Hold/Sell view for one ticker.
 
     Use this for buy/hold/sell questions, stock comparisons, investment thesis,
     free-cash-flow quality, avoid-list status, and valuation snapshots.
     Pass one ticker symbol only, for example "NVDA"; never pass personal details.
     This returns a grounded preliminary view without running a full multi-agent debate.
-    For a full 3-specialist committee debate, offer the stock preview in typed Chat or use
+    For a full stock analysis, offer the stock preview in typed Chat or use
     start_app_goal for the app journey.
     """
     symbols = normalize_tickers(ticker, limit=1)

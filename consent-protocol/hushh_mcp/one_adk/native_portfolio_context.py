@@ -15,6 +15,7 @@ from google.adk.events import Event
 from google.adk.tools import ToolContext
 
 from hushh_mcp.one_adk.agui_turn_timing import record_finance_stage
+from hushh_mcp.one_adk.finance_live_valuation import mark_portfolio_read_live
 from hushh_mcp.one_adk.portfolio_context_contract import (
     PORTFOLIO_CONTEXT_TOOL,
     Section,
@@ -371,6 +372,7 @@ class NativePortfolioContext:
             if in_pod is not None:
                 if registry.stop_requested(self.owner, self.thread, self.run):
                     return {"status": "unavailable", "reason": "source_unavailable"}
+                in_pod = await mark_portfolio_read_live(in_pod)
                 self._handoff = store_request_secret(
                     json.dumps(
                         {
@@ -431,6 +433,7 @@ class NativePortfolioContext:
                 return {"status": "unavailable", "reason": "source_unavailable"}
             # Only the existing ephemeral receipt callback gives values to the
             # model. The ADK FunctionResponse itself remains value-free.
+            result = await mark_portfolio_read_live(result)
             self._handoff = store_request_secret(
                 json.dumps(
                     {

@@ -305,10 +305,7 @@ class DebateEngine:
                 "event": "kai_thinking",
                 "data": {
                     "phase": "round1",
-                    "message": (
-                        "All 3 specialist desks reached unanimous high-conviction alignment in "
-                        "Round 1; fast-tracking final synthesis."
-                    ),
+                    "message": ("All three reviews agree, so the final answer is ready sooner."),
                     "tokens": [
                         "Unanimous",
                         "Round",
