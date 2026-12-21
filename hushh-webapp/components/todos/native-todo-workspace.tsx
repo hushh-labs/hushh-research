@@ -12,6 +12,7 @@ import type { NativeDrawerRow, NativeDrawerSection } from "@/lib/capacitor/nativ
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { normalizeStaticExportPathname, ROUTES } from "@/lib/navigation/routes";
 import { TODO_SOURCE_LABELS, type TodoItem } from "@/lib/todos/todo-list-model";
+import { todoDueDateError } from "@/lib/todos/todo-due-date";
 import { groupTasksForWorkspace, type DueReceiptItem } from "./todo-list-presentation";
 
 export type NativeTodoModel = {
@@ -131,9 +132,12 @@ function NativeTodoBody({ model, presentation, fallback }: { model: NativeTodoMo
       if (model.overflowHref) section("requests", [action("requests", "View all pending requests", () => open(model.overflowHref!), { chevron: true })]);
     }
   }
+  const draftDueError = editing && (model.draft.date || model.draft.time)
+    ? todoDueDateError(model.draft.date || null, model.draft.time || null)
+    : null;
   const editor = editing ? {
     destinationId: editing, draft: model.draft, current: () => latest.current.model.editorCurrent(editing), inputRevision: model.inputRevision, mutationPending: () => saving.current || latest.current.model.busy,
-    changeDraft: model.changeDraft, busy: model.busy, canSave: !!model.draft.title.trim(), error: null,
+    changeDraft: model.changeDraft, busy: model.busy, canSave: !!model.draft.title.trim() && !draftDueError, error: draftDueError,
     save: async () => {
       if (!current() || saving.current) return false;
       saving.current = true;
