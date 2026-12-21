@@ -1,6 +1,6 @@
 "use client";
 
-import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { CircleChatSession } from "@/lib/services/circle-chat-service";
 import Link from "next/link";
 import Image from "next/image";
@@ -58,7 +58,7 @@ function writeCircleRowPrefs(ownerId: string | null | undefined, prefs: CircleRo
   } catch { /* Ignore when storage is unavailable. */ }
 }
 
-function CircleInboxRow({
+const CircleInboxRow = memo(function CircleInboxRow({
   circle,
   selected,
   pinned,
@@ -154,7 +154,7 @@ function CircleInboxRow({
       </DropdownMenuContent>
     </DropdownMenu>
   );
-}
+});
 
 function GroupAvatar({ photoUrl, header = false }: { photoUrl?: string | null; header?: boolean }) {
   return <span className={`${styles.groupAvatar} ${header ? styles.headerAvatar : ""}`} aria-hidden="true">
@@ -163,7 +163,7 @@ function GroupAvatar({ photoUrl, header = false }: { photoUrl?: string | null; h
 }
 
 /** The Chat lane reuses the same Circle membership and encrypted thread as Connect. */
-export function CircleMessagesPane({ active = true, initialCircleId = null, onThreadOpenChange, onCircleCountChange, laneSwitcher, headerActions, profileAction, theme = "light" }: {
+export const CircleMessagesPane = memo(function CircleMessagesPane({ active = true, initialCircleId = null, onThreadOpenChange, onCircleCountChange, laneSwitcher, headerActions, profileAction, theme = "light" }: {
   active?: boolean;
   initialCircleId?: string | null;
   onThreadOpenChange?: (open: boolean) => void;
@@ -636,4 +636,4 @@ export function CircleMessagesPane({ active = true, initialCircleId = null, onTh
       />
     ) : null}
   </div>;
-}
+});
