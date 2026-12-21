@@ -2,6 +2,7 @@ import { settledReceipt } from "@/__tests__/fixtures/receipt-proof";
 import { AppPageShell, AppPageContentRegion } from '@/components/app-ui/app-page-shell';
 import { TopShellTabs } from '@/components/app-ui/top-shell-tabs';
 import { TOP_SHELL_TAB_REGISTRY } from '@/lib/navigation/top-shell-tabs';
+import { resolveAppRouteLayout } from '@/lib/navigation/app-route-layout';
 import { LocationPrimaryShareCard } from '@/components/one-location/redesign/location-hub-summary';
 import React from 'react';
 import { MailWhySheet } from '../../components/gmail/mail-brief-why';
@@ -144,8 +145,11 @@ function Fixture() {
  const reference = document.documentElement.dataset.reference === 'location';
  const route = reference ? '/one/location' : workspace === 'setup' || workspace === 'intro' ? '/one/setup/gmail' : workspace.startsWith('callback') ? '/one/profile/gmail/oauth/return' : workspace === 'kyc' ? '/one/kyc' : '/one/gmail';
  const style = {...resolveSignedInShellContentOffset({shellVisible:true, routeLayoutMode:'standard'}).style,...resolveTopShellGeometryStyle({hasTabs:false})} as React.CSSProperties;
- return <div data-app-shell-root="true" style={style}>
-  <div data-app-scroll-root="true" style={{position:'fixed',inset:0,overflowY:'auto',paddingBottom:'120px'}}>
+ const inlineMeasure = document.documentElement.dataset.dockWidthProof === '1'
+  ? resolveAppRouteLayout(route, 'web').inlineMeasure
+  : undefined;
+ return <div data-app-shell-root="true" data-app-inline-measure={inlineMeasure} style={style}>
+  <div data-app-scroll-root="true" data-app-scroll-mode="standard" style={{position:'fixed',inset:0,overflowY:'auto',paddingBottom:'120px'}}>
    <div data-app-shell-top-spacer="true" aria-hidden="true" />
    <div data-app-shell-content="true">{reference ? <AppPageShell width="reading" fitContent data-location-page headerContentSpacing="compact">
      <AppPageContentRegion className="min-w-0 space-y-4 overflow-x-hidden"><TopShellTabs tabSet={{...TOP_SHELL_TAB_REGISTRY.location, activeValue: 'now'}}/><LocationPrimaryShareCard onClick={() => {}}/></AppPageContentRegion>
