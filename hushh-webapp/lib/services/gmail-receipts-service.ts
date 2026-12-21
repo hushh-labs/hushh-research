@@ -10,6 +10,7 @@ import { snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { CACHE_TTL, CacheService } from "@/lib/services/cache-service";
 import { clearCachedGmailReceipts } from "@/lib/profile/gmail-receipts-cache";
 import { type NoticeCheck, type NoticeSource, parseNoticeResponse, parseNoticeSource } from "@/lib/mail/receipt-notice";
+import { OWNER_SETTLEMENTS, type OwnerSettlement } from "@/lib/mail/receipt-settlement";
 import { DECIMAL_AMOUNT_PATTERN, isValidIso4217Currency } from "@/lib/mail/receipt-money";
 import {
   isReceiptIconHint,
@@ -195,6 +196,7 @@ export interface ReceiptListItem {
   /** Stable, account-bound identity used for backend detail selection. */
   source_id?: string;
   receipt_key?: string;
+  owner_settlement?: OwnerSettlement | null;
   invoice_pdf_count?: number;
   source_kind?: "gmail_live" | "gmail_device" | "legacy_read_only";
   sender_domain?: string | null;
@@ -649,6 +651,9 @@ function parseLiveReceiptItem(value: unknown): GmailLiveReceiptItem {
     value.source_id.length > 340 ||
     value.receipt_key !== value.source_id ||
     value.source_kind !== "gmail_live" ||
+    (value.owner_settlement != null &&
+      (!OWNER_SETTLEMENTS.includes(value.owner_settlement as OwnerSettlement) ||
+       (value.owner_settlement !== value.status && value.owner_settlement !== `${value.status}_unpriced`))) ||
     "invoice_pdf" in value ||
     (value.invoice_pdf_count !== undefined && !isIntegerInRange(value.invoice_pdf_count, 0, 2)) ||
     typeof value.gmail_message_id !== "string" ||

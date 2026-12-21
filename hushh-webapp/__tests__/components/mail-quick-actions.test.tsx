@@ -9,13 +9,16 @@ const external = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/services/mail-followups-service", () => ({ MailFollowupsService: service }));
 vi.mock("@/lib/utils/browser-navigation", () => ({ openExternalUrl: external }));
 
-const box = { account: "account-a", connection: "grant-a", address: "owner+work@example.test" };
+const box = { windowDays: 7, account: "account-a", connection: "grant-a", address: "owner+work@example.test" };
+const rolling = (days: number) => Math.floor(Date.now() / 1000) - days * 86400;
+const lastWeek = rolling(7) - 45;
 const item = { source: "ms1.abcdefghijklmnop", sender: "Lee", subject: "Project brief" };
 const gmail = "https://mail.google.com/mail/?authuser=owner%2Bwork%40example.test";
 const button = (name: string) => screen.getByRole("button", { name });
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.clearAllMocks();
 });
 
@@ -36,7 +39,8 @@ describe("Mail shortcuts", () => {
     render(<MailQuickActions mailbox={box} />);
     fireEvent.click(button(name));
     expect(await screen.findByText("No messages found.")).toBeTruthy();
-    expect(service.search).toHaveBeenCalledWith(box, `in:${name.toLowerCase()}`, expect.any(AbortSignal));
+    const query = name === "Inbox" ? expect.stringMatching(/^in:inbox after:\d+$/) : `in:${name.toLowerCase()}`;
+    expect(service.search).toHaveBeenCalledWith(box, query, expect.any(AbortSignal));
     expect(external).not.toHaveBeenCalled();
   });
 
@@ -122,8 +126,9 @@ describe("Mail shortcuts", () => {
   });
 
   it("adds verified folder counts, routes All Mail results to their origin and chooses a sender", async () => {
-    const other = { account: "account-b", connection: "grant-b", address: "other@example.test" };
-    service.folderCounts.mockResolvedValueOnce({ inbox: 10, drafts: 2 }).mockResolvedValueOnce({ inbox: 4, drafts: 1 });
+    const other = { windowDays: 30, account: "account-b", connection: "grant-b", address: "other@example.test", historySince: 1700000000 };
+    service.folderCounts.mockResolvedValueOnce({ inbox: 10, drafts: 2, inbox_after: lastWeek, inbox_days: 7 })
+      .mockResolvedValueOnce({ inbox: 4, drafts: 1, inbox_after: 1700000000, inbox_days: null });
     service.search.mockResolvedValueOnce({ items: [] }).mockResolvedValueOnce({ items: [item] });
     service.open.mockResolvedValue({ ...item, body: "Read with the second grant.", body_truncated: false, files: [] });
     render(<MailQuickActions mailbox={box} mailboxes={[box, other]} />);
@@ -142,7 +147,7 @@ describe("Mail shortcuts", () => {
   });
 
   it("hides incomplete counts and marks partial All Mail results", async () => {
-    const other = { account: "account-b", connection: "grant-b", address: "other@example.test" };
+    const other = { windowDays: 30, account: "account-b", connection: "grant-b", address: "other@example.test" };
     service.folderCounts.mockResolvedValueOnce({ inbox: 10, drafts: 2 }).mockRejectedValueOnce(new Error());
     service.search.mockResolvedValueOnce({ items: [item] }).mockRejectedValueOnce(new Error());
     render(<MailQuickActions mailbox={box} mailboxes={[box, other]} />);
@@ -150,6 +155,80 @@ describe("Mail shortcuts", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Some mailboxes");
     expect(screen.queryByText("10")).toBeNull();
     expect(screen.getByText(item.subject)).toBeVisible();
+  });
+
+  it("queries each Inbox within its own proven history, keeping the badge unread-only", async () => {
+    const other = { ...box, account: "other", connection: "grant-b", historySince: 1700000000 };
+    service.folderCounts.mockResolvedValueOnce({ inbox: 1, drafts: 3, inbox_after: lastWeek, inbox_days: 7 })
+      .mockResolvedValueOnce({ inbox: 4, drafts: 1, inbox_after: 1700000000, inbox_days: null });
+    service.search.mockResolvedValue({ items: [] });
+    render(<MailQuickActions mailbox={box} mailboxes={[box, other]} />);
+    expect(await screen.findByText("5")).toBeVisible();
+    expect(button("Inbox")).toHaveAccessibleDescription("5 unread messages within the selected history");
+    fireEvent.click(button("Inbox"));
+    expect(await screen.findByText("No messages found.")).toBeVisible();
+    expect(service.search).toHaveBeenCalledWith(box, `in:inbox after:${lastWeek}`, expect.any(AbortSignal));
+    expect(service.search).toHaveBeenCalledWith(other, "in:inbox after:1700000000", expect.any(AbortSignal));
+  });
+
+  it.each([
+    { inbox: 789, drafts: 2 },
+    { inbox: 789, drafts: 2, inbox_after: rolling(30), inbox_days: 30 },
+    { inbox: 789, drafts: 2, inbox_after: rolling(30), inbox_days: 7 },
+    { inbox: null, drafts: 2, inbox_after: lastWeek, inbox_days: 7 },
+  ])("keeps all drafts and omits unverified or incomplete unread counts (%#)", async counts => {
+    const other = { ...box, account: "other", connection: "grant-b" };
+    service.folderCounts.mockResolvedValueOnce(counts)
+      .mockResolvedValueOnce({ inbox: 5, drafts: 1, inbox_after: lastWeek, inbox_days: 7 });
+    render(<MailQuickActions mailbox={box} mailboxes={[box, other]} />);
+    expect(await screen.findByText("3")).toBeVisible();
+    expect(button("Inbox")).toHaveTextContent(/^Inbox$/);
+  });
+
+  it("discards old ranges immediately and coalesces frames for the same sync minute", async () => {
+    service.folderCounts.mockResolvedValueOnce({ inbox: 14, drafts: 2, inbox_after: lastWeek, inbox_days: 7 })
+      .mockResolvedValueOnce({ inbox: 93, drafts: 2, inbox_after: rolling(30), inbox_days: 30 });
+    const props = (windowDays: number, lastSyncedAt: number) =>
+      <MailQuickActions mailbox={box} mailboxes={[{ ...box, windowDays, lastSyncedAt }]} />;
+    const { rerender } = render(props(7, 120));
+    expect(await screen.findByText("14")).toBeVisible();
+    const signal = service.folderCounts.mock.calls[0]![1];
+    rerender(props(7, 121));
+    expect(service.folderCounts).toHaveBeenCalledTimes(1);
+    rerender(props(30, 122));
+    expect(signal.aborted).toBe(true);
+    expect(screen.queryByText("14")).toBeNull();
+    expect(await screen.findByText("93")).toBeVisible();
+  });
+
+  it("shows the first mailbox immediately and marks partial results when another times out", async () => {
+    vi.useFakeTimers();
+    const other = { ...box, account: "other", connection: "grant-b" };
+    service.folderCounts.mockReturnValueOnce(new Promise(() => {}));
+    service.search.mockResolvedValueOnce({ items: [item] }).mockReturnValueOnce(new Promise(() => {}));
+    render(<MailQuickActions mailbox={box} mailboxes={[box, other]} />);
+    fireEvent.click(button("Inbox"));
+    expect(screen.getByText("Loading mail…")).toBeVisible();
+    await act(async () => {});
+    expect(screen.getByText("Checking remaining mailboxes…")).toBeVisible();
+    expect(screen.getByRole("status").querySelector("svg")).toBeVisible();
+    expect(screen.getByText(item.subject)).toBeVisible();
+    act(() => vi.advanceTimersByTime(25_000));
+    expect(service.search.mock.calls[1]![2].aborted).toBe(true);
+    expect(screen.getByRole("alert")).toHaveTextContent("Some mailboxes");
+    expect(screen.getByText(item.subject)).toBeVisible();
+  });
+
+  it("shows a retry for a stalled shortcut without waiting for counts", () => {
+    vi.useFakeTimers();
+    service.folderCounts.mockReturnValueOnce(new Promise(() => {}));
+    service.search.mockReturnValueOnce(new Promise(() => {}));
+    render(<MailQuickActions mailbox={box} />);
+    fireEvent.click(button("Drafts"));
+    expect(screen.getByText("Loading mail…")).toBeVisible();
+    act(() => vi.advanceTimersByTime(25_000));
+    expect(button("Try again")).toBeVisible();
+    expect(screen.queryByText("No messages found.")).toBeNull();
   });
 
   it("opens compose for the verified private address alone", () => {

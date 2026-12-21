@@ -85,6 +85,8 @@ for (const width of [360, 390, 744, 760, 768, 812, 1280]) {
       const banner = page.locator('[data-mail-hero="followups"]');
       const links = banner.getByRole("button");
       await expect(links).toHaveCount(2);
+      await expect(links.first()).toHaveCSS("font-size", "16px");
+      await expect(links.last()).toHaveCSS("font-size", "12px");
       const first = (await links.first().boundingBox())!;
       const second = (await links.last().boundingBox())!;
       expect(second.y).toBeGreaterThanOrEqual(first.y + first.height);
@@ -104,6 +106,8 @@ for (const width of [360, 390, 744, 760, 768, 812, 1280]) {
           left: row.left, width: row.width, top: row.top, bottom: row.bottom,
           line: getComputedStyle(element).borderTopWidth,
           titleSize: getComputedStyle(summary).fontSize,
+          bodySize: getComputedStyle(description).fontSize,
+          pillSize: getComputedStyle(pill).fontSize,
           actionSize: Math.min(...buttons.map(button => Math.min(button.height, button.width))),
           pillHeight: pill.getBoundingClientRect().height,
           radius: getComputedStyle(pill).borderRadius,
@@ -120,6 +124,8 @@ for (const width of [360, 390, 744, 760, 768, 812, 1280]) {
         if (index) expect(row.top).toBeCloseTo(rows[index - 1]!.bottom, 1);
         expect(row.line).toBe("1px");
         expect(row.titleSize).toBe("14px");
+        expect(row.bodySize).toBe("12px");
+        expect(row.pillSize).toBe("12px");
         expect(row.actionSize).toBeGreaterThanOrEqual(44);
         expect(row.pillHeight).toBe(32);
         expect(row.overlap).toBe(false);

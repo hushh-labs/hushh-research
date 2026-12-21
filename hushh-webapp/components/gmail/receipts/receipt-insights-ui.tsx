@@ -219,12 +219,12 @@ export function InsightsSheet({
             </p>
           ) : null}
           {savings.length ? (
-            <p className="rounded-xl bg-emerald-500/10 px-4 py-3 text-[14px] leading-[21px] text-foreground" role="status">
+            <p className="rounded-xl bg-emerald-500/10 px-4 py-3 text-[12px] leading-[18px] text-foreground" role="status">
               Saved {savings.map(([currency, minor]) => `${formatMinor(minor, currency)} a month`).join(" and ")}, confirmed by the provider.
             </p>
           ) : null}
           {waiting.length ? (
-            <p className="rounded-xl bg-muted/60 px-4 py-3 text-[14px] leading-[21px] text-muted-foreground" role="status">
+            <p className="rounded-xl bg-muted/60 px-4 py-3 text-[12px] leading-[18px] text-muted-foreground" role="status">
               Waiting for {waiting.map((item) => item.plan.label).join(", ")} to confirm the cancellation. Savings count only after they do.
             </p>
           ) : null}
@@ -241,7 +241,7 @@ export function InsightsSheet({
               </span>
               <span className="flex shrink-0 items-center gap-1 text-one-action font-medium text-[color:var(--app-accent)]">{insight.action.label}<ChevronRight aria-hidden="true" className="size-4" /></span>
             </button>
-          )) : <p className="text-[14px] leading-[21px] text-muted-foreground" role="status">Nothing needs a look. One checks again when your mail changes.</p>}
+          )) : <p className="text-[12px] leading-[18px] text-muted-foreground" role="status">Nothing needs a look. One checks again when your mail changes.</p>}
           {settled.length ? (
             <div className="space-y-2 pt-1" data-testid="insights-settled">
               <p className="text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Settled</p>
@@ -249,7 +249,7 @@ export function InsightsSheet({
                 <div key={item.priorId} className="rounded-2xl border border-[color:var(--app-card-border-standard)] px-4 py-3">
                   <p className="text-[14px] leading-[21px] text-foreground">{item.headline}</p>
                   <p className="text-[12px] leading-[18px] text-muted-foreground">{item.evidence.from} wrote on {shortDate(item.evidence.on)}: “{item.evidence.quote}”</p>
-                  <button type="button" onClick={() => setSource(item.evidence)} className="min-h-11 text-[14px] font-medium text-[color:var(--app-accent)]">View email</button>
+                  <button type="button" onClick={() => setSource(item.evidence)} className="min-h-11 text-[12px] font-medium text-[color:var(--app-accent)]">View email</button>
                 </div>
               ))}
             </div>
@@ -475,7 +475,7 @@ function ReceiptsInsightReview({
         <div className="space-y-4" data-testid="insight-review">
           {insight.kind === "overlapping_plans" && insight.plans ? (
             <>
-              <p className="text-[14px] leading-[21px] text-muted-foreground">Choose what to keep. Each plan links its latest receipt.</p>
+              <p className="text-[12px] leading-[18px] text-muted-foreground">Choose what to keep. Each plan links its latest receipt.</p>
               <ul className="divide-y divide-border/60 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)]">
                 {insight.plans.map((plan) => {
                   const choice = choices[plan.key] ?? "keep";
@@ -516,7 +516,7 @@ function ReceiptsInsightReview({
                   {riseFacts(insight.rise).map((fact) => <div key={fact.label} className="flex justify-between gap-3 py-2"><dt className="text-muted-foreground">{fact.label}</dt><dd className="font-medium tabular-nums">{fact.value}</dd></div>)}
                 </dl>
               ) : null}
-              <p className="text-[14px] leading-[21px] text-muted-foreground">These are the receipts behind this. Open one to see its source email.</p>
+              <p className="text-[12px] leading-[18px] text-muted-foreground">These are the receipts behind this. Open one to see its source email.</p>
               <ul className="divide-y divide-border/60 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)]">
                 {supporting.map((row) => (
                   <li key={row.id}>

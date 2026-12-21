@@ -19,8 +19,8 @@ An incomplete sync keeps the affected mailbox out of automatic discovery.
 
 | Owner-pod route | Request and effect |
 | --- | --- |
-| `POST /api/one/pod/gmail/followups/account` | With `folder_counts: true`, read only Inbox unread and Drafts total for the selected grant. The default profile response is unchanged. All Mail hides incomplete totals. |
-| `POST /api/one/pod/gmail/followups/draft` | For a sealed source, `guidance: true` asks for two thread-based directions in the selected `tone`. A separate draft request takes `purpose`, `tone` and optional `owner_note` for review. Neither operation sends. |
+| `POST /api/one/pod/gmail/followups/account` | With `folder_counts: true`, count unread Inbox messages after the saved Mail history boundary and read the full Drafts count for the selected grant. `inbox_after` is an epoch-second boundary. `inbox_days` is the configured rolling range or null for a custom date. An unfinished count returns null. All Mail shows an Inbox count when every displayed mailbox returns proof for its current range. |
+| `POST /api/one/pod/gmail/followups/draft` | For a sealed source, `guidance: true` asks for two thread-based directions in the selected `tone`. Choosing a direction in an interactive reply or follow-up immediately requests a review draft. The draft request takes `purpose`, `tone` and optional `owner_note`. Sending requires a separate review and confirmation. |
 | `POST /api/one/pod/gmail/followups/{brief,recent,overview-search,thread}` | `account` and `connection`, plus `query` or sealed `source` where required. Read-only owner-pod evidence and bounded results. |
 | `POST /api/one/pod/connectors/gmail/accounts/{account}/receipts/{scan,detail,notice,notice-source}` | Current `credential_id`, with bounded scan or evidence terms. Reads and verifies sources under the selected provider grant. |
 | Receipt detail in either hosting mode | Optional `invoice_index` (0 or 1) opens one PDF advertised by `invoice_pdf_count`. Only that scoped detail response may return `invoice_pdf`. Attachment bytes stay out of scans, saved rows and caches. |
@@ -31,6 +31,21 @@ An incomplete sync keeps the affected mailbox out of automatic discovery.
 | `POST /api/one/pod/actions/{proposal}/confirm` | Claims the sealed reply once. Rechecks the held owner session, credential, source and reviewed envelope before dispatch. |
 | `GET /api/one/pod/actions/{proposal}/status` | Reads the sealed send outcome without dispatching. |
 
+### Mail receipt amounts
+
+A receipt can show a source amount from an email or a supported attachment.
+Monthly spending requires evidence that the mailbox holder made the payment or
+received the refund. The same source must support the amount and currency.
+An overdue invoice, a notification that someone else paid, and a document
+explicitly marked as fictional do not count toward spending. An encrypted saved
+receipt keeps its source link. Previous records can be checked again through
+the existing bounded sync. The updated app can open earlier saved snapshots.
+An earlier app that cannot read the settlement fields leaves the snapshot
+intact and needs the updated app for receipt details.
+
+Text PDFs use the isolated parser. The existing receipt resolver can check
+supported images and scanned PDFs. The original Gmail message remains available
+for attachments the receipt viewer cannot read.
 
 ## Visual Map
 

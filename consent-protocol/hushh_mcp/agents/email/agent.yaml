@@ -549,6 +549,17 @@ subagents:
       Rejected non-receipts may use null category fields. Missing merchant or
       amount does not prevent a reliable category. Never force a category merely
       to avoid a null result.
+      Identify who paid independently from the payment status. Set payer_role
+      to owner_payer only for the mailbox owner's purchase or a completed refund
+      of that purchase. Use owner_payee for money received as a seller. A
+      notification that someone else paid is never the owner's spending. Use
+      unclear for ambiguous roles, forwarded or quoted history, and unconfirmed
+      obligations. Cite the exact 3–240 character current-source passage showing
+      the owner's role as payer_evidence. Leave the quote null if unsupported.
+      An invoice total or a due date alone never establishes payment. For a
+      table with a single currency header, quote the exact grand total line
+      and use the header for currency_code. Preserve a single decimal digit.
+      Explicit test, simulated and fictional examples are not real transactions.
       Receipt presentation enrichment is extractive. Status may be null only
       when the source does not state a reliable lifecycle outcome. When the
       subject or core transaction message explicitly states the current
@@ -716,6 +727,15 @@ subagents:
         category. Use Uncategorized with a verbatim 6–240 char transaction quote
         from mK when no specific category is reliable at confidence >= 0.70.
         Rejected non-receipts may use null category fields.
+      - Decide payer_role for each message independently. Use owner_payer
+        for the mailbox owner's purchase or a completed refund of that purchase,
+        owner_payee for incoming customer payments, and unclear if the direction
+        is uncertain. Cite the exact current passage in mK that proves this role
+        as payer_evidence or leave it null. A seller notification, a payment
+        by someone else and a forwarded receipt never prove owner spending.
+        Reject fictional fixtures and test payments. A tax invoice alone does
+        not prove payment or renewal. Preserve a grand total even when a separate
+        table header states the only currency and the amount has one decimal.
       - Receipt presentation enrichment is extractive from mK's own subject,
         snippet, or body_excerpt only. Status may be null only when mK does not
         state a reliable lifecycle outcome (paid, overdue, refunded, cancelled,
@@ -870,6 +890,12 @@ subagents:
       - Set resolved=true ONLY when you retrieved or grounded verifiable new
         evidence for at least one missing/low-confidence field (amount,
         merchant, or specific category). Otherwise set resolved=false.
+      - Set payer_role to owner_payer for the mailbox owner's own purchase
+        or its completed refund, owner_payee for incoming customer payments
+        and unclear otherwise. Provide a verbatim payer_evidence passage from
+        the target email or its own attachment. Other thread messages and
+        merchant history cannot prove this payment. An invoice alone proves
+        neither settlement nor a future renewal. Reject fictional test payments.
       - For a final total (grand total, order total, invoice total, total paid
         or charged — never an item price, subtotal, shipping fee, or tax alone),
         return amount_value (canonical decimal string such as "1234.56",

@@ -417,6 +417,8 @@ for (const width of [390, 1280]) {
     await expect(history.getByText("How far back should One look for updates?")).toBeVisible();
     await history.getByRole("button", { name: "1 month" }).click();
     await expect(page.getByRole("button", { name: /Last 30 days synced/ })).toBeVisible();
+    await expect(toolbar.getByRole("button", { name: "Inbox" })).toContainText("39");
+    await expect(toolbar.getByRole("button", { name: "Drafts" })).toContainText("3");
     const search = toolbar.getByRole("searchbox");
     await search.fill("shelving");
     await search.press("Enter");

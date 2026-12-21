@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from hushh_mcp.operons.mail.currency import VALID_ISO4217_CODES, currency_matches_source
 from hushh_mcp.services.gmail_message_text import message_text
 
 MAX_PDF_BYTES = 2 * 1024 * 1024
@@ -111,6 +112,17 @@ def pdf_candidates(
         elif not named_only and (allow_generic or _OPAQUE_PDF_ID.search(filename)):
             fallback.append(body)
     return (primary + fallback)[:_MAX_PDF_CANDIDATES]
+
+
+def invoice_currency(text: str) -> str | None:
+    """Only a unique, explicit currency header in this PDF can price a bare total."""
+    codes = {code.upper() for code in re.findall(r"\bcurrency\s*:?\s*([a-z]{3})\b", text, re.I)}
+    if len(codes) != 1:
+        return None
+    code = codes.pop()
+    if code not in VALID_ISO4217_CODES or not currency_matches_source(code, "", text)[0]:
+        return None
+    return code
 
 
 def invoice_excerpt(text: str) -> str:

@@ -124,7 +124,7 @@ function MailboxControls({
             <DropdownMenuRadioItem
               value="all"
               disabled={busy}
-              className={`${styles.accountRow} min-h-12 rounded-[16px] px-3.5 pl-3.5 text-[16px] [&>span:first-child]:hidden`}
+              className={`${styles.accountRow} min-h-12 rounded-[16px] px-3.5 pl-3.5 text-sm [&>span:first-child]:hidden`}
               data-testid="mail-account-all"
             >
               <span className={styles.accountEmail}>All Mail</span>
@@ -141,7 +141,7 @@ function MailboxControls({
               key={account.id}
               value={account.id}
               disabled={busy}
-              className={`${styles.accountRow} min-h-12 rounded-[16px] px-3.5 pl-3.5 text-[16px] [&>span:first-child]:hidden`}
+              className={`${styles.accountRow} min-h-12 rounded-[16px] px-3.5 pl-3.5 text-sm [&>span:first-child]:hidden`}
               data-testid="mail-account-option"
             >
               <span className={styles.accountEmail}>{account.email}</span>
@@ -159,7 +159,7 @@ function MailboxControls({
           <DropdownMenuItem
             key={account.id}
             disabled={busy}
-            className={`${styles.accountRow} min-h-12 rounded-[16px] px-3.5 text-[16px]`}
+            className={`${styles.accountRow} min-h-12 rounded-[16px] px-3.5 text-sm`}
             onSelect={() => onReconnectAccount?.(account.id)}
             data-testid="mail-account-lapsed"
           >
@@ -175,7 +175,7 @@ function MailboxControls({
             <DropdownMenuSeparator className={styles.menuRule} />
             <DropdownMenuItem
               disabled={busy}
-              className={`${styles.accountRow} ${styles.addRow} min-h-12 rounded-[16px] px-3.5 text-[16px]`}
+              className={`${styles.accountRow} ${styles.addRow} min-h-12 rounded-[16px] px-3.5 text-sm`}
               onSelect={() => onAddAccount?.()}
               data-testid="mail-add-account"
             >

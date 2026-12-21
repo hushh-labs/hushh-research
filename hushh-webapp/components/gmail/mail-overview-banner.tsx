@@ -6,6 +6,7 @@ import { Check, ChevronRight, ChevronDown } from "@/components/icons";
 import { mailSyncComplete } from "@/lib/mail/mail-all-mail";
 import type { MailBrief, MailHistoryChoice, SharedMailHistoryDays } from "@/lib/mail/mail-brief-client";
 import { MailHero } from "./mail-hero";
+import mailStyles from "./mail-workspace.module.css";
 import styles from "./mail-hero.module.css";
 
 export type OverviewBannerProps = {
@@ -114,6 +115,7 @@ export function MailOverviewBanner({
           open
           onOpenChange={setOpen}
           title="Mail history"
+          surfaceClassName={`${mailStyles.typography} ${mailStyles.portal}`}
           mobilePresentation="sheet"
           desktopMaxWidthClassName="sm:!max-w-[480px]"
         >
@@ -149,7 +151,7 @@ export function MailOverviewBanner({
                       Custom date
                       <input
                         type="date"
-                        className="block min-h-11 w-full rounded-xl border px-3 text-sm"
+                        className="block min-h-11 w-full rounded-xl border px-3 ui-text-input-value"
                         max={new Date().toISOString().slice(0, 10)}
                         value={custom}
                         onChange={(event) => setCustom(event.target.value)}
@@ -157,7 +159,7 @@ export function MailOverviewBanner({
                     </label>
                     <button
                       type="button"
-                      className="min-h-11 rounded-full bg-[var(--app-accent)] px-4 text-sm text-white disabled:opacity-50"
+                      className="min-h-11 rounded-[var(--app-radius-pill)] bg-[var(--app-accent)] px-4 text-xs text-white disabled:opacity-50"
                       disabled={!(customEpoch > 0 && customEpoch < Date.now() / 1000)}
                       onClick={() => {
                         extendHistory({ since: customEpoch });
