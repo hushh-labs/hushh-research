@@ -12,6 +12,9 @@ import { resolveCircleRecipientSelection, sourceCircleIdForRecipient } from "@/l
 import { executePrivateCheckIn } from "@/lib/one-location/command-private-check-in";
 import { ONE_LOCATION_SHARE_NOTE_MAX_LENGTH } from "@/lib/one-location/message-limits";
 import { isOneLocationNearbyCheckInAvailable } from "@/lib/one-location/nearby-check-in-availability";
+import { LocationBus } from "@/lib/one-location/location-bus";
+import { haversineMeters } from "@/lib/one-location/marker-interpolation";
+import { loadSavedLocations, type SavedLocation } from "@/lib/one-location/saved-locations";
 import { OneLocationService } from "@/lib/one-location/service";
 import { isShareReadyRecipient } from "@/lib/one-location/share-recipient-selection";
 import { isShareableLocationCircle, isSmsSystemCircle } from "@/lib/one-location/system-circles";
@@ -81,7 +84,7 @@ function formatRemainingTime(expiresAt?: string | null): string | null {
   return rem ? `${hrs}h ${rem}m left` : `${hrs} ${hrs === 1 ? "hour" : "hours"} left`;
 }
 
-export function LocationChatCheckIn({ proposal, ownerId, token, capturePoint, sendHost, onBack, onChanged, onFinished, onContinuationChange, renderPoint, onConversationText, onConversationReply }: {
+export function LocationChatCheckIn({ proposal, ownerId, token, vaultKey, capturePoint, sendHost, onBack, onChanged, onFinished, onContinuationChange, renderPoint, onConversationText, onConversationReply }: {
   proposal: MainLocationProposal;
   ownerId: string;
   token: string;
@@ -115,7 +118,7 @@ export function LocationChatCheckIn({ proposal, ownerId, token, capturePoint, se
   if (proposal.action === "nearby_check_in") {
     return <NearbyReview token={token} onBack={onBack} onChanged={onChanged} onFinished={onFinished} onConversationText={onConversationText} />;
   }
-  return <PrivateCheckIn proposal={proposal} ownerId={ownerId} token={token}
+  return <PrivateCheckIn proposal={proposal} ownerId={ownerId} token={token} vaultKey={vaultKey}
     capturePoint={capturePoint} onBack={onBack} onChanged={onChanged} onFinished={onFinished}
     onContinuationChange={onContinuationChange}
     renderPoint={renderPoint} onConversationText={onConversationText} onConversationReply={onConversationReply} />;
@@ -708,10 +711,14 @@ function significantPlaceTokens(raw: string): string[] {
     .filter((token) => token.length >= 3 && !CHECK_IN_PLACE_STOP_WORDS.has(token));
 }
 
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 /**
  * Verifies whether a user-typed check-in place name (e.g. "Taj Hotel") plausibly
  * aligns with the device's reverse-geocoded GPS address before sending a check-in.
- * Generic labels like "Office" or "Home" always pass without warning.
+ * Generic labels like "Office" or "Home" pass unless matched against a distant saved place.
  */
 export function checkInPlaceMatchesAddress(
   typedPlace: string,
@@ -721,10 +728,36 @@ export function checkInPlaceMatchesAddress(
   if (!detectedNorm.trim()) return true;
   const typedTokens = significantPlaceTokens(typedPlace);
   if (!typedTokens.length) return true;
-  return typedTokens.some((token) => detectedNorm.includes(token));
+  return typedTokens.some((token) => new RegExp(`\\b${escapeRegex(token)}\\b`, "i").test(detectedNorm));
 }
 
-function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChanged, onFinished, onContinuationChange, renderPoint, onConversationText, onConversationReply }: Omit<Parameters<typeof LocationChatCheckIn>[0], "vaultKey">) {
+function evaluateCheckInPlaceMismatch(
+  typedPlace: string,
+  detectedAddress: string,
+  hasGeocodedAddress: boolean,
+  point: PlainLocationPoint,
+  savedLocations: readonly SavedLocation[],
+): boolean {
+  const normalizedTyped = normalizeName(typedPlace);
+  if (!normalizedTyped) return false;
+  const matchingSaved = savedLocations.find((loc) => {
+    const labelNorm = normalizeName(loc.label);
+    if (labelNorm && labelNorm === normalizedTyped) return true;
+    if (loc.category === "home" && normalizedTyped === "home") return true;
+    if (loc.category === "work" && (normalizedTyped === "work" || normalizedTyped === "office")) return true;
+    return false;
+  });
+  if (matchingSaved) {
+    const distance = haversineMeters(
+      { lat: matchingSaved.latitude, lng: matchingSaved.longitude },
+      { lat: point.latitude, lng: point.longitude },
+    );
+    return distance > 300;
+  }
+  return Boolean(hasGeocodedAddress && !checkInPlaceMatchesAddress(typedPlace, detectedAddress));
+}
+
+function PrivateCheckIn({ proposal, ownerId, token, vaultKey, capturePoint, onBack, onChanged, onFinished, onContinuationChange, renderPoint, onConversationText, onConversationReply }: Parameters<typeof LocationChatCheckIn>[0]) {
   const initialNote = proposal.checkInMessage?.trim()
     || (proposal.checkInPlace?.trim() ? `Checked in at ${proposal.checkInPlace.trim()}` : "");
   const savedSettlement = readLocationProposalSettlement(ownerId, proposal.id);
@@ -941,13 +974,11 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ownerId, proposal.checkInPlace, proposal.circles, proposal.people, token]);
 
-  // Resolve individual recipient names for Circle targets (Sheet Row 7) and run a
-  // lightweight mount-time GPS pin-vs-place pre-check (Sheet Row 21 / 29) before tap.
+  // Resolve individual recipient names for Circle targets (Sheet Row 7).
   useEffect(() => {
     if (!choices.length) {
       setExpandedRecipientNames([]);
       setExpandingAudience(false);
-      setPrecheckGps(null);
       return;
     }
     let active = true;
@@ -969,38 +1000,88 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
       setExpandingAudience(false);
       setExpandedRecipientNames(choices.map((choice) => choice.label));
     }
+    return () => { active = false; };
+  }, [choices, ownerId, token]);
+
+  // Mount-time GPS pin-vs-place pre-check (Sheet Row 21 / 29): runs immediately
+  // whenever a check-in place is named (even before recipient/circle selection)
+  // and compares against saved places + reverse-geocoded device GPS without
+  // hard-failing on strict measurement freshness gates.
+  useEffect(() => {
     const typedPlace = proposal.checkInPlace?.trim();
-    if (typeof OneLocationService.getPermissionState === "function") {
-      void OneLocationService.getPermissionState()
-        .then(async (perm) => {
-          if (!active || perm?.state !== "granted") return;
-          const pt = await capturePoint().catch(() => null);
-          if (!active || !pt) return;
-          let detected = `${pt.latitude.toFixed(4)}, ${pt.longitude.toFixed(4)}`;
-          let hasGeocodedAddress = false;
-          if (typeof OneLocationService.reverseGeocode === "function") {
-            const geocoded = await OneLocationService.reverseGeocode({
+    if (!typedPlace && !choices.length) {
+      setPrecheckGps(null);
+      return;
+    }
+    let active = true;
+    const resolvePreviewPoint = async (): Promise<PlainLocationPoint | null> => {
+      const recentSos =
+        typeof OneLocationService.getRecentSosPosition === "function"
+          ? OneLocationService.getRecentSosPosition(ownerId)
+          : null;
+      if (recentSos) return recentSos;
+      const busSnap =
+        typeof LocationBus.getState === "function" ? LocationBus.getState().snapshot : null;
+      if (busSnap) {
+        const snapMs = Date.parse(busSnap.capturedAt);
+        if (Number.isFinite(snapMs) && Date.now() - snapMs <= 15 * 60_000) {
+          return {
+            latitude: busSnap.latitude,
+            longitude: busSnap.longitude,
+            accuracyM: busSnap.accuracyM ?? null,
+            capturedAt: busSnap.capturedAt,
+            sourcePlatform: busSnap.sourcePlatform ?? "web",
+          };
+        }
+      }
+      if (typeof OneLocationService.getPermissionState === "function") {
+        const perm = await OneLocationService.getPermissionState().catch(() => null);
+        if (!active || perm?.state !== "granted") return null;
+      }
+      if (typeof OneLocationService.captureCurrentPosition === "function") {
+        const fastPt = await OneLocationService.captureCurrentPosition({
+          maxAgeMs: 60_000,
+          fastNetworkFallback: true,
+        }).catch(() => null);
+        if (fastPt) return fastPt;
+      }
+      return capturePoint().catch(() => null);
+    };
+    void (async () => {
+      const pt = await resolvePreviewPoint();
+      if (!active || !pt) return;
+      let detected = `${pt.latitude.toFixed(4)}, ${pt.longitude.toFixed(4)}`;
+      let hasGeocodedAddress = false;
+      const [geocoded, savedLocations] = await Promise.all([
+        typeof OneLocationService.reverseGeocode === "function"
+          ? OneLocationService.reverseGeocode({
               vaultOwnerToken: token,
               lat: pt.latitude,
               lng: pt.longitude,
-            }).catch(() => null);
-            if (!active) return;
-            const addr = (geocoded?.formattedAddress || geocoded?.name || "").trim();
-            if (addr) {
-              detected = addr;
-              hasGeocodedAddress = true;
-            }
-          }
-          const mismatch = Boolean(
-            typedPlace && hasGeocodedAddress && !checkInPlaceMatchesAddress(typedPlace, detected),
-          );
-          setPrecheckGps({ detected, point: pt, mismatch });
-        })
-        .catch(() => undefined);
-    }
+            }).catch(() => null)
+          : Promise.resolve(null),
+        vaultKey
+          ? loadSavedLocations({
+              userId: ownerId,
+              vaultKey,
+              vaultOwnerToken: token,
+            }).catch(() => [] as SavedLocation[])
+          : Promise.resolve([] as SavedLocation[]),
+      ]);
+      if (!active) return;
+      const addr = (geocoded?.formattedAddress || geocoded?.name || "").trim();
+      if (addr) {
+        detected = addr;
+        hasGeocodedAddress = true;
+      }
+      const mismatch = typedPlace
+        ? evaluateCheckInPlaceMismatch(typedPlace, detected, hasGeocodedAddress, pt, savedLocations)
+        : false;
+      setPrecheckGps({ detected, point: pt, mismatch });
+    })();
     return () => { active = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [choices, ownerId, proposal.checkInPlace, token]);
+  }, [choices.length, ownerId, proposal.checkInPlace, token, vaultKey]);
 
   function clearReview() {
     envelopeCache.current.clear();
@@ -1180,10 +1261,16 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
           <strong className="text-foreground">Pin:</strong>{" "}
           {precheckGps?.detected
             ? precheckGps.detected
-            : proposal.checkInPlace?.trim()
-              ? `${proposal.checkInPlace.trim()} (device GPS pin attached on Send)`
-              : "Your current device GPS pin will be attached when you tap Send check-in"}
+            : "Your current device GPS pin will be attached when you tap Send check-in"}
         </p>
+        {precheckGps?.mismatch && proposal.checkInPlace?.trim() ? (
+          <div
+            role="alert"
+            className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-800 dark:text-amber-200"
+          >
+            Location mismatch: your current device GPS is near {precheckGps.detected}, which doesn’t look like “{proposal.checkInPlace.trim()}”. Check-ins always pin your real device location.
+          </div>
+        ) : null}
         {note.trim() ? (
           <p className="text-muted-foreground">
             <strong className="text-foreground">Message:</strong> {note.trim()}
@@ -1248,10 +1335,14 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
       <LocationChatActionCard
         model={{
           phase: "recovery",
-          title: proposal.checkInPlace?.trim()
-            ? `Check in at ${proposal.checkInPlace.trim()}`
-            : "Private check-in",
-          description: `You have ${contextualCircles[0]!.name}. Tap below to inform them you reached ${proposal.checkInPlace?.trim() || "this place"}, or pick someone else.`,
+          title: precheckGps?.mismatch && proposal.checkInPlace?.trim()
+            ? `Check your check-in location (${proposal.checkInPlace.trim()})`
+            : proposal.checkInPlace?.trim()
+              ? `Check in at ${proposal.checkInPlace.trim()}`
+              : "Private check-in",
+          description: precheckGps?.mismatch && proposal.checkInPlace?.trim()
+            ? `Heads up: your current device GPS is near ${precheckGps.detected}, which doesn’t look like “${proposal.checkInPlace.trim()}”. Check-ins always pin your real device location. Tap below if you still want to inform ${contextualCircles[0]!.name}, or pick someone else.`
+            : `You have ${contextualCircles[0]!.name}. Tap below to inform them you reached ${proposal.checkInPlace?.trim() || "this place"}, or pick someone else.`,
           actions: [
             ...contextualCircles.map((circle, idx) => ({
               id: `circle:${circle.id}`,

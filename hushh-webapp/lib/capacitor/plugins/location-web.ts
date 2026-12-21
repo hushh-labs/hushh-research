@@ -171,13 +171,29 @@ export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
     const EARLY_NETWORK_READ_DELAY_MS = 1_000;
     const EARLY_NETWORK_ACCURACY_M = 250;
 
+    // Clamp OS Wi-Fi cache timestamp lag or minor future clock skew on a freshly
+    // returned browser geolocation callback so desktop/laptop Location Services
+    // returning a valid stationary fix with an older cached `position.timestamp`
+    // doesn't trip downstream 55s-90s measurement freshness gates.
+    const resolveFreshCapturedAt = (rawTimestamp: number | undefined | null): string => {
+      const nowMs = Date.now();
+      if (typeof rawTimestamp !== "number" || !Number.isFinite(rawTimestamp) || rawTimestamp <= 0) {
+        return new Date(nowMs).toISOString();
+      }
+      const ageMs = nowMs - rawTimestamp;
+      if (ageMs < 0 || ageMs > LAST_RESORT_MAX_AGE_MS) {
+        return new Date(nowMs).toISOString();
+      }
+      return new Date(rawTimestamp).toISOString();
+    };
+
     const toFix = (position: GeolocationPosition): WebFix => ({
       latitude: position.coords.latitude,
       longitude: position.coords.longitude,
       accuracyM: Number.isFinite(position.coords.accuracy)
         ? position.coords.accuracy
         : null,
-      capturedAt: new Date(position.timestamp || Date.now()).toISOString(),
+      capturedAt: resolveFreshCapturedAt(position.timestamp),
       sourcePlatform: "web",
     });
 
@@ -520,6 +536,16 @@ export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
 
     const watchId = navigator.geolocation.watchPosition(
       (position) => {
+        const nowMs = Date.now();
+        const rawTs = position.timestamp;
+        const clampedMs =
+          typeof rawTs === "number" &&
+          Number.isFinite(rawTs) &&
+          rawTs > 0 &&
+          nowMs - rawTs >= 0 &&
+          nowMs - rawTs <= 30_000
+            ? rawTs
+            : nowMs;
         callback(
           {
             latitude: position.coords.latitude,
@@ -527,7 +553,7 @@ export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
             accuracyM: Number.isFinite(position.coords.accuracy)
               ? position.coords.accuracy
               : null,
-            capturedAt: new Date(position.timestamp || Date.now()).toISOString(),
+            capturedAt: new Date(clampedMs).toISOString(),
             sourcePlatform: "web",
           },
           null,

@@ -24,6 +24,8 @@ import { useRouter } from "next/navigation";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 
 import { StarRatingInput } from "@/components/one-location/nearby-check-in/star-rating-input";
+import { PrivateCheckInPanel } from "@/components/one-location/nearby-check-in/private-check-in-panel";
+import { LocationAccountSettingsResource, resumeLocationUpdates } from "@/lib/location/account-settings";
 import { LocationPermissionRecoveryCard } from "@/components/one-location/location-permission-recovery-card";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -85,6 +87,7 @@ import { LocationBus } from "@/lib/one-location/location-bus";
 import {
   readOneLocationControlState,
   subscribeOneLocationControlState,
+  updateOneLocationControlState,
 } from "@/lib/one-location/location-control-state";
 import {
   readLastKnownFix,
@@ -690,6 +693,7 @@ export function NearbyCheckInSheet({
     maxAgeMs?: number;
     fresh?: boolean;
     requireMeasurement?: boolean;
+    fastNetworkFallback?: boolean;
   }) => Promise<PlainLocationPoint>;
   onOpenChange: (open: boolean) => void;
   onExit?: () => void;
@@ -740,6 +744,18 @@ export function NearbyCheckInSheet({
   const [state, setState] =
     useState<OneLocationNearbyPresenceState>(EMPTY_NEARBY_STATE);
   const [durationMinutes, setDurationMinutes] = useState<30 | 60 | 120>(60);
+  const [checkInMode, setCheckInMode] = useState<"nearby" | "private">(() => {
+    if (typeof window === "undefined") return "nearby";
+    try {
+      return new URLSearchParams(window.location.search).get("mode") === "private"
+        ? "private"
+        : "nearby";
+    } catch {
+      return "nearby";
+    }
+  });
+  const [resumingPausedUpdates, setResumingPausedUpdates] = useState(false);
+  const [pauseResumeRev, setPauseResumeRev] = useState(0);
   const [allowConnectionRequests, setAllowConnectionRequests] = useState(false);
   const [addTimeOpen, setAddTimeOpen] = useState(false);
   const [addTimeBusy, setAddTimeBusy] = useState<30 | 60 | null>(null);
@@ -1132,7 +1148,7 @@ export function NearbyCheckInSheet({
           return;
         }
 
-        const nextPoint = await captureCurrentPosition();
+        const nextPoint = await captureCurrentPosition({ fastNetworkFallback: true });
         if (
           ownerEpochRef.current !== expectedOwnerEpoch ||
           requestGenerationRef.current !== generation
@@ -1789,8 +1805,8 @@ export function NearbyCheckInSheet({
         capture: async (forceNew) => {
           try {
             const sample = await captureCurrentPosition(forceNew
-              ? { maxAgeMs: 0, requireMeasurement: true }
-              : { fresh: true, requireMeasurement: true });
+              ? { maxAgeMs: 0, requireMeasurement: true, fastNetworkFallback: true }
+              : { maxAgeMs: 30_000, requireMeasurement: true, fastNetworkFallback: true });
             if (!hasCheckInAccuracy(sample)) {
               captureError = "Turn on precise location, then try again.";
               throw new Error(captureError);
@@ -2008,8 +2024,8 @@ export function NearbyCheckInSheet({
           current,
           capture: async (forceNew) => {
             const point = await captureCurrentPosition(forceNew
-              ? { maxAgeMs: 0, requireMeasurement: true }
-              : { fresh: true, requireMeasurement: true });
+              ? { maxAgeMs: 0, requireMeasurement: true, fastNetworkFallback: true }
+              : { maxAgeMs: 30_000, requireMeasurement: true, fastNetworkFallback: true });
             if (!hasCheckInAccuracy(point)) {
               accuracyUnavailable = true;
               throw Error(
@@ -2671,18 +2687,128 @@ export function NearbyCheckInSheet({
                 </h1>
               </SheetTitle>
               {!state.presence && viewState !== "completed" ? (
-                <SheetDescription
-                  data-location-type-role="row-description"
-                  className="text-sm leading-5 text-muted-foreground"
-                >
-                  Check in to let people nearby know you are here.
-                </SheetDescription>
+                <>
+                  <SheetDescription
+                    data-location-type-role="row-description"
+                    className="text-sm leading-5 text-muted-foreground"
+                  >
+                    {checkInMode === "private"
+                      ? "Check in privately with selected people or a Circle."
+                      : "Check in to let people nearby know you are here."}
+                  </SheetDescription>
+                  <div
+                    role="tablist"
+                    aria-label="Check-in audience"
+                    data-testid="one-location-check-in-mode-tabs"
+                    className="mt-2 inline-flex w-fit rounded-full bg-muted p-0.5 text-xs font-medium"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={checkInMode === "nearby"}
+                      onClick={() => setCheckInMode("nearby")}
+                      className={cn(
+                        "rounded-full px-3 py-1 transition-colors",
+                        checkInMode === "nearby"
+                          ? "bg-background text-foreground shadow-xs"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      Nearby
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={checkInMode === "private"}
+                      onClick={() => setCheckInMode("private")}
+                      className={cn(
+                        "rounded-full px-3 py-1 transition-colors",
+                        checkInMode === "private"
+                          ? "bg-background text-foreground shadow-xs"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      Private
+                    </button>
+                  </div>
+                </>
               ) : null}
             </div>
           </SheetHeader>
 
           <TaskSurfaceBody className={sheetStyles.body}>
             {rendererAccess}
+            {(() => {
+              void pauseResumeRev;
+              const accountPaused = Boolean(
+                ownerId &&
+                  typeof LocationAccountSettingsResource.peek === "function" &&
+                  LocationAccountSettingsResource.peek(ownerId).settings?.is_paused,
+              );
+              const localPaused = Boolean(
+                ownerId && readOneLocationControlState(ownerId).paused,
+              );
+              if (!accountPaused && !localPaused) return null;
+              return (
+                <div
+                  role="status"
+                  data-testid="one-location-check-in-paused-banner"
+                  className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-200"
+                >
+                  <span>Location updates are paused. Resume updates to check in.</span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    className="h-7 rounded-full px-3 text-xs"
+                    disabled={resumingPausedUpdates}
+                    onClick={() => {
+                      if (!ownerId || resumingPausedUpdates) return;
+                      setResumingPausedUpdates(true);
+                      updateOneLocationControlState(ownerId, (current) => ({
+                        ...current,
+                        paused: false,
+                        selfPreviewEnabled: true,
+                      }));
+                      const prev =
+                        typeof LocationAccountSettingsResource.peek === "function"
+                          ? LocationAccountSettingsResource.peek(ownerId).settings
+                          : null;
+                      if (prev?.is_paused) {
+                        LocationAccountSettingsResource.write(ownerId, {
+                          ...prev,
+                          is_paused: false,
+                          paused_until: null,
+                        });
+                      }
+                      void (vaultOwnerToken && prev?.is_paused
+                        ? resumeLocationUpdates(vaultOwnerToken)
+                            .then((updated) => {
+                              LocationAccountSettingsResource.write(ownerId, updated);
+                            })
+                            .catch(() => undefined)
+                        : Promise.resolve()
+                      ).finally(() => {
+                        setResumingPausedUpdates(false);
+                        setPauseResumeRev((value) => value + 1);
+                      });
+                    }}
+                  >
+                    {resumingPausedUpdates ? "Resuming…" : "Resume"}
+                  </Button>
+                </div>
+              );
+            })()}
+            {checkInMode === "private" && !state.presence && viewState !== "completed" ? (
+              <PrivateCheckInPanel
+                ownerId={ownerId}
+                vaultOwnerToken={vaultOwnerToken}
+                initialPlaceName={selectedPlace?.name}
+                captureCurrentPosition={captureCurrentPosition}
+                onDone={() => onOpenChange(false)}
+              />
+            ) : (
+            <>
             <p data-location-type-role="helper" className="sr-only" aria-live="polite" aria-atomic="true">
               {state.presence
                 ? `Checked in. ${state.attendees.length} ${
@@ -3543,6 +3669,8 @@ export function NearbyCheckInSheet({
                   Check in
                 </Button>
               </div>
+            )}
+            </>
             )}
           </TaskSurfaceBody>
         </TaskSheetContent>

@@ -16,7 +16,9 @@ import { formatLocationDurationLabel } from "@/lib/one-location/duration-copy";
 import { useLocationConversationTurn, type LocationConversationProps } from "./use-location-conversation-turn";
 import type { OneLocationPublicInvite, OneLocationState, PlainLocationPoint } from "@/lib/one-location/types";
 
-const PUBLIC_MINUTES = [15, 30, 60, 120];
+const PUBLIC_MINUTES = [15, 30, 60, 120, 180];
+const PUBLIC_LINK_MAX_HOURS = 3;
+const PUBLIC_LINK_MAX_MINUTES = PUBLIC_LINK_MAX_HOURS * 60;
 
 function activeLink(state: OneLocationState, ownerId: string) {
   return state.publicInvites?.find((entry) => entry.ownerUserId === ownerId && entry.status === "active" &&
@@ -150,12 +152,12 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, proposalId, 
   }
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [durationCapNotice, setDurationCapNotice] = useState<string | undefined>(() =>
-    initialHours !== undefined && initialHours > 2
-      ? `Public links run for up to 2 hours (${formatLocationDurationLabel(initialHours)} was adjusted to 2 hours). For longer sharing up to 8 hours, share privately with a connection or Circle.`
+    initialHours !== undefined && initialHours > PUBLIC_LINK_MAX_HOURS
+      ? `Public links run for up to ${PUBLIC_LINK_MAX_HOURS} hours (${formatLocationDurationLabel(initialHours)} was adjusted to ${PUBLIC_LINK_MAX_HOURS} hours). For longer sharing up to 8 hours, share privately with a connection or Circle.`
       : undefined,
   );
-  const hours = minutes === undefined ? (initialHours !== undefined ? Math.min(2, Math.max(0.25, initialHours)) : undefined) : minutes / 60;
-  const validHours = hours !== undefined && hours >= 0.25 && hours <= 2;
+  const hours = minutes === undefined ? (initialHours !== undefined ? Math.min(PUBLIC_LINK_MAX_HOURS, Math.max(0.25, initialHours)) : undefined) : minutes / 60;
+  const validHours = hours !== undefined && hours >= 0.25 && hours <= PUBLIC_LINK_MAX_HOURS;
   useEffect(() => {
     onFinished?.(Boolean(active || cancelled));
   }, [active, cancelled, onFinished]);
@@ -167,18 +169,18 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, proposalId, 
   const text = cancelled ? "Cancelled. No public link was created." : active ? `Your public location link${labelBit}${audienceBit} is active${expiryClockLabel ? ` until ${expiryClockLabel}` : ""}. Anyone with the link can see your location until it expires.`
     : error ? `${error}${validHours ? " Tap Try again to retry." : ""}` : busy ? "Preparing your public location link…" : !loaded ? "Checking your public links…"
       : validHours ? `${durationCapNotice ? `${durationCapNotice} ` : ""}Create a public link${labelBit}${audienceBit} to your location for ${formatLocationDurationLabel(hours)}? Anyone who has it can see your location. Tap Create public link to confirm, or Cancel.`
-        : "How long should the public link last? Choose between 15 minutes and 2 hours.";
+        : `How long should the public link last? Choose between 15 minutes and ${PUBLIC_LINK_MAX_HOURS} hours.`;
   useLocationConversationTurn({ onConversationReply, onConversationText }, text, (reply) => {
     if (!loaded || active || cancelled || busy || inFlight.current) return false;
     const decision = locationReviewDecision(reply);
     if (decision === "cancel") { cancelShare(); return true; }
     const requested = locationDurationReply(reply);
     if (requested !== undefined) {
-      if (requested > 2) {
-        setMinutes(120);
-        onDurationChange?.(120);
+      if (requested > PUBLIC_LINK_MAX_HOURS) {
+        setMinutes(PUBLIC_LINK_MAX_MINUTES);
+        onDurationChange?.(PUBLIC_LINK_MAX_MINUTES);
         setDurationCapNotice(
-          `Public links cap at 2 hours (${formatLocationDurationLabel(requested)} is over the public-link limit). Set to 2 hours, or share privately with a Circle for up to 8 hours.`,
+          `Public links cap at ${PUBLIC_LINK_MAX_HOURS} hours (${formatLocationDurationLabel(requested)} is over the public-link limit). Set to ${PUBLIC_LINK_MAX_HOURS} hours, or share privately with a Circle for up to 8 hours.`,
         );
         setError(undefined);
         return true;
@@ -336,7 +338,7 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, proposalId, 
     });
   }} />;
   const defaultMinutes = initialHours ? Math.round(initialHours * 60) : 60;
-  const validDefault = defaultMinutes > 120 ? 120 : defaultMinutes >= 15 ? defaultMinutes : 60;
+  const validDefault = defaultMinutes > PUBLIC_LINK_MAX_MINUTES ? PUBLIC_LINK_MAX_MINUTES : defaultMinutes >= 15 ? defaultMinutes : 60;
   const reviewFacts = [
     ...(effectiveLinkLabel ? [{ label: "Name", value: effectiveLinkLabel }] : []),
     ...(effectiveIntendedAudience ? [{ label: "Intended for", value: effectiveIntendedAudience }] : []),
