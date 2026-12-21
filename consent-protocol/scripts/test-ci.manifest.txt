@@ -780,6 +780,7 @@ tests/test_one_adk_harness_perf.py
 tests/test_one_acts_when_asked.py
 # Finance market tools: providers receive the ticker only, never owner identity.
 tests/test_one_finance_market_tools.py
+tests/test_pod_market_screening_route.py
 
 # Market price sessions, cache reopening and owner validation before runtime ports.
 tests/test_market_refresh_policy.py

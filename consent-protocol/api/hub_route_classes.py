@@ -445,6 +445,7 @@ GET /api/finance/market/company-facts/{user_id}
 GET /api/finance/market/fx/usd-inr/{user_id}
 GET /api/finance/market/history/{user_id}
 GET /api/kai/market/company-facts/{user_id}
+GET /api/one/pod/market/screening
 GET /api/kai/market/fx/usd-inr/{user_id}
 GET /api/kai/market/history/{user_id}
 GET /api/one/wallet/card-access/artwork/assets/{digest}
