@@ -606,13 +606,30 @@ export default function ConnectPageClient() {
   );
   const [surface, setSurface] = useState<ConnectSurface>(routeSurface);
   const requestedSurfaceRef = useRef<ConnectSurface | null>(null);
+  const requestedSurfaceTimerRef = useRef<number | null>(null);
   useEffect(() => {
     if (customNativePresentationEnabled() && routeSurface !== readConnectSurface(
       new URLSearchParams(window.location.search).get(CONNECT_SURFACE_PARAM),
     )) return;
-    setSurface(routeSurface);
+    if (
+      requestedSurfaceRef.current !== null &&
+      routeSurface !== requestedSurfaceRef.current
+    ) {
+      return;
+    }
     requestedSurfaceRef.current = null;
+    if (requestedSurfaceTimerRef.current !== null) {
+      window.clearTimeout(requestedSurfaceTimerRef.current);
+      requestedSurfaceTimerRef.current = null;
+    }
+    setSurface(routeSurface);
   }, [routeSurface]);
+  useEffect(() => () => {
+    if (requestedSurfaceTimerRef.current !== null) {
+      window.clearTimeout(requestedSurfaceTimerRef.current);
+      requestedSurfaceTimerRef.current = null;
+    }
+  }, []);
   const mutualPersonRef = surface === "all" ? searchParams.get(CONNECT_MUTUALS_PARAM)?.trim() || null : null;
   /** Which Circle flow, if any, the URL is asking for. Part of the scroll key
    *  below, because opening one is a new screen even though the path is not. */
@@ -1629,8 +1646,19 @@ export default function ConnectPageClient() {
 
   const selectSurface = useCallback(
     (next: ConnectSurface) => {
-      if (next === (requestedSurfaceRef.current ?? surface)) return;
+      const committedSurface = requestedSurfaceRef.current ?? routeSurface;
+      if (next === committedSurface && next === surface) return;
       requestedSurfaceRef.current = next;
+      if (requestedSurfaceTimerRef.current !== null) {
+        window.clearTimeout(requestedSurfaceTimerRef.current);
+        requestedSurfaceTimerRef.current = null;
+      }
+      if (typeof window !== "undefined") {
+        requestedSurfaceTimerRef.current = window.setTimeout(() => {
+          requestedSurfaceRef.current = null;
+          requestedSurfaceTimerRef.current = null;
+        }, 1200);
+      }
       setSurface(next);
       const params = new URLSearchParams(searchParams.toString());
       // The default is written out explicitly. The App Router refuses a
@@ -1664,7 +1692,7 @@ export default function ConnectPageClient() {
         beginRouteTransition(href, () => router.push(href, { scroll: false }), "programmatic", "contextual");
       }
     },
-    [router, searchParams, surface],
+    [routeSurface, router, searchParams, surface],
   );
 
   const loadNextDirectoryBatch = useCallback(() => {
@@ -2376,6 +2404,52 @@ export default function ConnectPageClient() {
   const commitSurface = useCallback((value: string) => {
     if (value === "all" || value === "circles") selectSurface(value);
   }, [selectSurface]);
+  const activeUnifiedConnectTab =
+    surface === "circles" ? "circles" : connectionView;
+  const connectionsTabLabel =
+    connectionsHeadingLabel === "My connections"
+      ? "Connections"
+      : connectionsHeadingLabel;
+  const unifiedConnectTabOptions = useMemo(
+    () => connectUnifiedTabs("connections", connectionsTabLabel).tabs,
+    [connectionsTabLabel],
+  );
+  const unifiedConnectTabSet = useMemo(
+    () => ({
+      id: "connect-views" as const,
+      label: "Connection views",
+      queryParam: null,
+      activeValue: activeUnifiedConnectTab,
+      tabs: unifiedConnectTabOptions,
+    }),
+    [activeUnifiedConnectTab, unifiedConnectTabOptions],
+  );
+  const handleUnifiedConnectTab = useCallback(
+    (value: string) => {
+      if (value === "circles") {
+        commitSurface("circles");
+        return;
+      }
+      const nextView = value === "discover" ? "discover" : "connections";
+      setConnectionView(nextView);
+      if (
+        surface === "circles" ||
+        requestedSurfaceRef.current === "circles" ||
+        routeSurface === "circles"
+      ) {
+        commitSurface("all");
+      }
+    },
+    [commitSurface, routeSurface, surface],
+  );
+  const handleUnifiedConnectSwipeChange = useCallback((value: string) => {
+    if (value === "circles") {
+      setSurface("circles");
+      return;
+    }
+    setConnectionView(value === "discover" ? "discover" : "connections");
+    setSurface("all");
+  }, []);
   // Profile Back returns to the authored local view, directory and search.
   const connectReturnParams = new URLSearchParams({ [CONNECT_SURFACE_PARAM]: "all",
     [CONNECT_CONNECTION_VIEW_PARAM]: connectionView, [CONNECT_DIRECTORY_PARAM]: tab });
@@ -3414,26 +3488,6 @@ export default function ConnectPageClient() {
                   ref={connectStackRef}
                   className="relative space-y-3 sm:space-y-4"
                 >
-                  {(() => {
-                    const activeUnifiedConnectTab =
-                      surface === "circles" ? "circles" : connectionView;
-                    const unifiedConnectTabSet = connectUnifiedTabs(
-                      activeUnifiedConnectTab,
-                      "Connections",
-                    );
-                    const handleUnifiedConnectTab = (value: string) => {
-                      if (value === "circles") {
-                        commitSurface("circles");
-                        return;
-                      }
-                      const nextView = value === "discover" ? "discover" : "connections";
-                      setConnectionView(nextView);
-                      if (surface === "circles") {
-                        commitSurface("all");
-                      }
-                    };
-                    return (
-                      <>
                   <TopBarRouteExtension width="connect">
                     <div
                       ref={setStickyHeader}
@@ -3553,7 +3607,8 @@ export default function ConnectPageClient() {
                     className={CONNECT_SWIPE_CLIP_GUARD_CLASSNAME}
                     tabSetId={unifiedConnectTabSet.id}
                     activeValue={activeUnifiedConnectTab}
-                    options={unifiedConnectTabSet.tabs}
+                    options={unifiedConnectTabOptions}
+                    onSelectionChange={handleUnifiedConnectSwipeChange}
                     onSelectionCommit={handleUnifiedConnectTab}
                     panelInset="none"
                     viewportMinHeight="fill"
@@ -4180,9 +4235,6 @@ export default function ConnectPageClient() {
                       <div hidden={circleSearchActive}><CircleDiscoveryCardBody model={circleIdeas} /></div>
                     </div>
                   </SwipeViews>
-                      </>
-                    );
-                  })()}
                 </div>
               </SurfaceStack>
             </AppPageContentRegion>
