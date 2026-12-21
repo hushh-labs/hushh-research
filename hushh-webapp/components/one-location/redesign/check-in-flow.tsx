@@ -67,7 +67,7 @@ import {
   mergeRecipientsByUserId,
   type CircleRecipientSelection,
 } from "@/lib/one-location/circle-recipient-selection";
-import { isForeignSmsSystemCircle } from "@/lib/one-location/system-circles";
+import { isShareableLocationCircle } from "@/lib/one-location/system-circles";
 import { CircleGrowActions } from "@/components/one-location/redesign/circles/circle-grow-actions";
 
 import { TaskFlowHeader } from "./primitives";
@@ -186,12 +186,7 @@ export function CheckInFlow({
   // contacts are selectable here. Someone else's SMS Circle cannot authorize
   // recipients, so it is hidden rather than offered and refused.
   const selectableCircles = useMemo(
-    () =>
-      vm.circles.filter(
-        (circle) =>
-          circle.systemKind !== "trusted" &&
-          !isForeignSmsSystemCircle(circle),
-      ),
+    () => vm.circles.filter((circle) => isShareableLocationCircle(circle)),
     [vm.circles],
   );
   const [confirmedPoint, setConfirmedPoint] =
@@ -409,7 +404,7 @@ export function CheckInFlow({
         commandSignal: commandContext?.signal,
         commandOwner: commandContext ? vm.userId ?? undefined : undefined,
         confirmedAt: confirmationTime,
-        sourceCircleId: retained ? retained.sourceCircleId : circleSelection?.circle.id ?? null,
+        sourceCircleId: retained ? retained.sourceCircleId : circleSelection?.circle.systemKind === "trusted" ? null : circleSelection?.circle.id ?? null,
         recipientSnapshots: contacts.filter((recipient) => recipientIds.includes(recipient.userId)),
       });
       if (result.succeededRecipientIds.length > 0) {
@@ -470,7 +465,7 @@ export function CheckInFlow({
       reviewedAt:reviewTime || (sameDraft ? previous.reviewedAt : new Date().toISOString()),
       recipientIds:continuation ? previous?.recipientIds || selectedIds : [...selectedIds],
       recipientKeys:Object.fromEntries(currentContacts.filter((person)=>selectedIds.includes(person.userId)).map((person)=>[person.userId,person.keyId ?? null])),
-      duration, sourceCircleId:currentCircle?.circle.id ?? null,
+      duration, sourceCircleId: currentCircle?.circle.systemKind === "trusted" ? null : currentCircle?.circle.id ?? null,
     };
     if (continuation && previous) retained.recipientKeys = previous.recipientKeys;
     if (!readPrivateCheckInDraft(retained,vm.userId)) return review("Refresh and review your location before sending another check-in.");

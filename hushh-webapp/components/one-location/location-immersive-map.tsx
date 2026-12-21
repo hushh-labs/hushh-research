@@ -3669,11 +3669,7 @@ export function LocationImmersiveMap({
     }
     return markers.length > 0
       ? `${markers.length} on your map`
-      : // The subtitle that made this read as a contradiction ("Sharing with
-        // 1" under "No one sharing yet") is gone, and the row below states
-        // the incoming audience in full -- so the header stays the shorter of
-        // the two rather than printing that sentence twice on one screen.
-        "No one sharing yet";
+      : "No one sharing with you";
   }, [markers.length, nearbyAttendees.length, nearbyPresenceState.presence]);
 
   // Only when it adds something the title cannot. Restating the title in
@@ -4999,12 +4995,14 @@ export function LocationImmersiveMap({
                       htmlFor="one-location-map-ghost-toggle"
                     >
                       <span data-location-type-role="row-title" className="block truncate text-sm font-medium">
-                        Hide my location
+                        {isGhostMode && privateShareCount > 0 ? "Hidden on general map" : "Hide my location"}
                       </span>
-                      <span data-location-type-role="row-description" className="block truncate text-xs text-muted-foreground">
+                      <span data-location-type-role="row-description" className="block whitespace-normal leading-snug text-xs text-muted-foreground">
                         {isGhostMode && privateShareCount > 0
-                          ? "Your live location stays hidden. Active private shares continue."
-                          : "Your live location stays hidden."}
+                          ? `General map visibility is off. You are still sharing live with ${privateShareCount} ${privateShareCount === 1 ? "person" : "people"}.`
+                          : isGhostMode
+                            ? "Your live location stays hidden."
+                            : "Visible on general map to eligible connections."}
                       </span>
                     </label>
                     <Switch

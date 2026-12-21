@@ -226,6 +226,7 @@ function LocationControlReview({
   );
   const [receipt, setReceipt] = useState<{ title?: string; text: string; until?: string }>();
   const [uncertain, setUncertain] = useState(false);
+  const [activeSmsRecipientNames, setActiveSmsRecipientNames] = useState<string[]>([]);
   const onConversationTextRef = useRef(onConversationText);
   onConversationTextRef.current = onConversationText;
   const invalidPause = pause && (!Number.isFinite(hours) || hours < 0.25 || hours > 24 || proposal.durationMode === "until_stopped");
@@ -274,6 +275,15 @@ function LocationControlReview({
           const msg = "You have no active SMS alert right now.";
           setReceipt({ title: "SMS alert", text: msg });
           onConversationTextRef.current?.(msg);
+        } else {
+          const names = Array.from(
+            new Set(
+              activeSos
+                .map((grant) => grant.recipientDisplayName?.trim())
+                .filter((name): name is string => Boolean(name)),
+            ),
+          );
+          if (names.length > 0) setActiveSmsRecipientNames(names);
         }
       } catch {
         // Fail-safe: keep Stop SMS alert review card available on status read error.
@@ -365,7 +375,7 @@ function LocationControlReview({
         );
         const result = await OneLocationService.stopEmergencySos(token);
         if (authority.current !== review) return;
-        const { revokedCount, revokedGrantIds, notifiedRecipients } = result;
+        const { revokedCount, revokedGrantIds, notifiedRecipients, notifiedRecipientNames } = result;
         if (result.status !== "sos_stopped" || !Array.isArray(revokedGrantIds) ||
             revokedGrantIds.length !== revokedCount || new Set(revokedGrantIds).size !== revokedCount ||
             revokedGrantIds.some(id => typeof id !== "string" || !id.trim()) ||
@@ -375,9 +385,20 @@ function LocationControlReview({
         clearSosIncident();
         announce();
         const safeClock = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-        const notifiedLabel = smsRecipientNames.length
-          ? `${smsRecipientNames.join(", ")} notified you are safe (${safeClock}).`
-          : "Trusted contacts notified you are safe.";
+        const resolvedNotifiedNames = Array.from(
+          new Set(
+            [
+              ...(Array.isArray(notifiedRecipientNames) ? notifiedRecipientNames : []),
+              ...activeSmsRecipientNames,
+              ...smsRecipientNames,
+            ]
+              .map((name) => name.trim())
+              .filter(Boolean),
+          ),
+        );
+        const notifiedLabel = resolvedNotifiedNames.length
+          ? `${resolvedNotifiedNames.join(", ")} notified you are safe (${safeClock}).`
+          : `Your SMS contacts notified you are safe (${safeClock}).`;
         const text = result.revokedCount > 0
           ? `SMS alert stopped (${result.revokedCount} active ${result.revokedCount === 1 ? "share" : "shares"} ended).${result.notifiedRecipients > 0 ? ` ${notifiedLabel}` : ""}`
           : "No active SMS alert was running.";
@@ -407,7 +428,9 @@ function LocationControlReview({
       phase: "review", title,
       description: pause
         ? `Pause updates for ${formatDurationMinutes(hours)}. Active shares stay in place. The account pause ends automatically.`
-        : "End emergency location sharing and notify trusted contacts that you are safe.",
+        : activeSmsRecipientNames.length > 0
+          ? `End emergency location sharing and notify ${activeSmsRecipientNames.join(", ")} that you are safe.`
+          : "End emergency location sharing and notify your SMS contacts that you are safe.",
       confirmLabel: pause ? "Pause updates" : "Stop SMS alert",
     }}
     busy={busy}
@@ -461,9 +484,16 @@ export function LocationChatE2eActions({
   const savedSettlement = readLocationProposalSettlement(ownerId, proposal.id);
   const [settled, setSettled] = useState(() => Boolean(savedSettlement));
   const [activeSmsCountOnStopAll, setActiveSmsCountOnStopAll] = useState(0);
+  const [stopAllRecipientNames, setStopAllRecipientNames] = useState<string[]>([]);
+  const [stopAllSmsRecipientNames, setStopAllSmsRecipientNames] = useState<string[]>([]);
+  const [stopAllNearbyPlace, setStopAllNearbyPlace] = useState<string | null>(null);
+  const [stopAllLinkCount, setStopAllLinkCount] = useState(0);
+  const [emergencyRecipientNames, setEmergencyRecipientNames] = useState<string[]>([]);
+  const [emergencyPreviewPlace, setEmergencyPreviewPlace] = useState<string | null>(null);
   const [loadingLinks, setLoadingLinks] = useState(
     () => proposal.action === "manage_links" && allowReview && !savedSettlement,
   );
+  const [linksRetryTick, setLinksRetryTick] = useState(0);
   const [emergencyStopped, setEmergencyStopped] = useState(false);
   const [dismissed, setDismissed] = useState(() =>
     !onConversationText && isLocationProposalDismissed(ownerId, proposal.id),
@@ -517,16 +547,38 @@ export function LocationChatE2eActions({
     dispatchFeedStateChanged("arrived");
   }, [ownerId]);
 
+  const proposalRef = useRef(proposal);
+  proposalRef.current = proposal;
+  const onConversationTextRef = useRef(onConversationText);
+  onConversationTextRef.current = onConversationText;
+  const proposalEffectKey = JSON.stringify([
+    proposal.id,
+    proposal.action,
+    proposal.stopAll ?? null,
+    proposal.taskLabel ?? null,
+    proposal.historyDays ?? null,
+    proposal.circleMemberOp ?? null,
+    proposal.newCircleName ?? null,
+    proposal.smsContactOp ?? null,
+    proposal.sourceOwner ?? null,
+    proposal.geofencePlace ?? null,
+    proposal.geofencePlaceKind ?? null,
+    proposal.people ?? null,
+    proposal.circles ?? null,
+  ]);
+
   useEffect(() => {
     if (control) return;
     let active = true;
+    const currentProposal = proposalRef.current;
+    const emitConversationText = (text: string) => onConversationTextRef.current?.(text);
     async function runInitial() {
       setError(undefined);
-      if (proposal.action === "stop" && proposal.stopAll) {
+      if (currentProposal.action === "stop" && currentProposal.stopAll) {
         if (
           !allowReview ||
-          Boolean(readLocationProposalSettlement(ownerId, proposal.id)) ||
-          (!onConversationText && isLocationProposalDismissed(ownerId, proposal.id))
+          Boolean(readLocationProposalSettlement(ownerId, currentProposal.id)) ||
+          (!onConversationTextRef.current && isLocationProposalDismissed(ownerId, currentProposal.id))
         ) {
           setCheckingStopAll(false);
           return;
@@ -534,10 +586,32 @@ export function LocationChatE2eActions({
         setCheckingStopAll(true);
         let hasActiveShares = true;
         let activeSmsCount = 0;
+        let resolvedRecipientNames: string[] = [];
+        let resolvedSmsNames: string[] = [];
+        let resolvedNearbyPlace: string | null = null;
+        let resolvedLinkCount = 0;
         try {
-          const state = await OneLocationService.getState(token);
+          const [stateSettled, nearbySettled] = await Promise.allSettled([
+            OneLocationService.getState(token),
+            typeof OneLocationService.getNearbyPresence === "function"
+              ? OneLocationService.getNearbyPresence({ vaultOwnerToken: token })
+              : Promise.resolve({ presence: null }),
+          ]);
           if (!active) return;
-          if (state && Array.isArray(state.ownerGrants)) {
+          const nearbyPresence =
+            nearbySettled.status === "fulfilled" ? nearbySettled.value?.presence : null;
+          if (
+            nearbyPresence &&
+            nearbyPresence.status === "active" &&
+            (!nearbyPresence.expiresAt || Date.parse(nearbyPresence.expiresAt) > Date.now())
+          ) {
+            resolvedNearbyPlace = nearbyPresence.placeLabel?.trim() || "Nearby check-in";
+            setStopAllNearbyPlace(resolvedNearbyPlace);
+          } else {
+            setStopAllNearbyPlace(null);
+          }
+          if (stateSettled.status === "fulfilled" && stateSettled.value && Array.isArray(stateSettled.value.ownerGrants)) {
+            const state = stateSettled.value;
             const nowMs = Date.now();
             const allLiveGrants = state.ownerGrants.filter(
               (grant) =>
@@ -548,21 +622,38 @@ export function LocationChatE2eActions({
             const liveSmsGrants = allLiveGrants.filter((grant) => isSmsTriggeredGrant(grant));
             activeSmsCount = liveSmsGrants.length;
             setActiveSmsCountOnStopAll(activeSmsCount);
+            resolvedRecipientNames = Array.from(
+              new Set(
+                allLiveGrants
+                  .map((grant) => grant.recipientDisplayName?.trim())
+                  .filter((name): name is string => Boolean(name)),
+              ),
+            );
+            resolvedSmsNames = Array.from(
+              new Set(
+                liveSmsGrants
+                  .map((grant) => grant.recipientDisplayName?.trim())
+                  .filter((name): name is string => Boolean(name)),
+              ),
+            );
+            setStopAllRecipientNames(resolvedRecipientNames);
+            setStopAllSmsRecipientNames(resolvedSmsNames);
             const liveLinks = Array.isArray(state.publicInvites)
               ? state.publicInvites.filter(
                   (invite) =>
-                    invite.ownerUserId === ownerId &&
-                    invite.status === "active" &&
-                    (!invite.expiresAt || Date.parse(invite.expiresAt) > nowMs),
+                    (!invite.ownerUserId || invite.ownerUserId === ownerId) &&
+                    invite.status === "active",
                 )
               : [];
-            if (allLiveGrants.length === 0 && liveLinks.length === 0) {
+            resolvedLinkCount = liveLinks.length;
+            setStopAllLinkCount(resolvedLinkCount);
+            if (allLiveGrants.length === 0 && liveLinks.length === 0 && !resolvedNearbyPlace) {
               hasActiveShares = false;
-              const msg = "You’re not actively sharing your location, any Save My Soul alerts, or any public links right now.";
+              const msg = "You’re not actively sharing your location, any Save My Soul alerts, check-ins, or public links right now.";
               setResultTitle("Location sharing");
               setStatus(msg);
               setSettled(true);
-              onConversationText?.(msg);
+              emitConversationText(msg);
             }
           }
         } catch {
@@ -571,23 +662,82 @@ export function LocationChatE2eActions({
           if (active) setCheckingStopAll(false);
         }
         if (active && hasActiveShares) {
-          onConversationText?.(
-            activeSmsCount > 0
-              ? `Review stopping all active location shares, public links, and ${activeSmsCount} active Save My Soul ${activeSmsCount === 1 ? "alert" : "alerts"} below.`
-              : "Review stopping all active location shares and public links below.",
-          );
+          const scopeBits: string[] = [];
+          if (resolvedRecipientNames.length > 0) {
+            scopeBits.push(`sharing with ${resolvedRecipientNames.join(", ")}`);
+          } else {
+            scopeBits.push("all active location shares and check-ins");
+          }
+          if (activeSmsCount > 0) {
+            scopeBits.push(
+              `${activeSmsCount} active Save My Soul ${activeSmsCount === 1 ? "alert" : "alerts"}${resolvedSmsNames.length ? ` (${resolvedSmsNames.join(", ")})` : ""}`,
+            );
+          }
+          if (resolvedNearbyPlace) {
+            scopeBits.push(`nearby check-in at ${resolvedNearbyPlace}`);
+          }
+          if (resolvedLinkCount > 0) {
+            scopeBits.push(`${resolvedLinkCount} public ${resolvedLinkCount === 1 ? "link" : "links"}`);
+          }
+          emitConversationText(`Review stopping ${scopeBits.join(", ")} below.`);
         }
         return;
       }
 
-      if (proposal.action === "emergency_share") {
-        if (allowReview) {
-          onConversationText?.("Review starting SMS alert below.");
+      if (currentProposal.action === "emergency_share") {
+        if (!allowReview) return;
+        emitConversationText("Review starting Save My Soul (SMS) alert below.");
+        try {
+          const [state, directoryRecipients] = await Promise.all([
+            OneLocationService.getState(token).catch(() => null),
+            typeof OneLocationService.listRecipients === "function"
+              ? OneLocationService.listRecipients(token).catch(() => [] as OneLocationRecipient[])
+              : Promise.resolve([] as OneLocationRecipient[]),
+          ]);
+          if (!active) return;
+          if (state) {
+            const merged = mergeLocationRecipients(directoryRecipients, state.recipients, ownerId);
+            const byId = indexRecipientsByUserId(merged);
+            const smsIds = Array.isArray(state.smsContactUserIds) ? state.smsContactUserIds : [];
+            const smsNames = smsIds
+              .map((uid) => byId.get(uid)?.displayName?.trim())
+              .filter((name): name is string => Boolean(name));
+            const fallbackNames = merged
+              .filter((rec) => rec.canReceiveLocation)
+              .map((rec) => rec.displayName?.trim())
+              .filter((name): name is string => Boolean(name));
+            const uniqueNames = Array.from(new Set(smsNames.length ? smsNames : fallbackNames));
+            setEmergencyRecipientNames(uniqueNames);
+          }
+          if (typeof OneLocationService.getPermissionState === "function") {
+            const perm = await OneLocationService.getPermissionState().catch(() => null);
+            if (active && perm?.state === "granted" && typeof OneLocationService.captureCurrentPosition === "function") {
+              const point = await OneLocationService.captureCurrentPosition({
+                maxAgeMs: 60_000,
+                fastNetworkFallback: true,
+              }).catch(() => null);
+              if (active && point) {
+                let placeLabel = `${point.latitude.toFixed(4)}, ${point.longitude.toFixed(4)}`;
+                if (typeof OneLocationService.reverseGeocode === "function") {
+                  const geo = await OneLocationService.reverseGeocode({
+                    vaultOwnerToken: token,
+                    lat: point.latitude,
+                    lng: point.longitude,
+                  }).catch(() => null);
+                  const geoLabel = (geo?.formattedAddress || geo?.name || "").trim();
+                  if (active && geoLabel) placeLabel = geoLabel;
+                }
+                if (active) setEmergencyPreviewPlace(placeLabel);
+              }
+            }
+          }
+        } catch {
+          // Best-effort pre-review preview only.
         }
         return;
       }
 
-      if (proposal.action === "withdraw_request") {
+      if (currentProposal.action === "withdraw_request") {
         if (!allowReview) return;
         setBusy(true);
         try {
@@ -600,7 +750,7 @@ export function LocationChatE2eActions({
               req.status === "pending" &&
               (!req.expiresAt || Date.parse(req.expiresAt) > nowMs),
           );
-          const wantedPeople = (proposal.people ?? []).map((name) => normalizeLabel(name)).filter(Boolean);
+          const wantedPeople = (currentProposal.people ?? []).map((name) => normalizeLabel(name)).filter(Boolean);
           const matched = wantedPeople.length
             ? outgoingPending.filter((req) => {
                 const ownerName = normalizeLabel(req.ownerDisplayName ?? "");
@@ -611,16 +761,16 @@ export function LocationChatE2eActions({
             : outgoingPending;
           setPendingOutgoingRequests(matched);
           if (matched.length === 0) {
-            const targetHint = proposal.people?.[0];
+            const targetHint = currentProposal.people?.[0];
             const msg = targetHint
               ? `You have no pending outgoing location request to ${targetHint}.`
               : "You have no pending outgoing location requests to cancel.";
             setResultTitle("Location requests");
             setStatus(msg);
             setSettled(true);
-            onConversationText?.(msg);
+            emitConversationText(msg);
           } else {
-            onConversationText?.("Review cancelling your outgoing location request below.");
+            emitConversationText("Review cancelling your outgoing location request below.");
           }
         } catch (err) {
           if (active) setError(err instanceof Error ? err.message : "Could not load your pending location requests.");
@@ -630,24 +780,25 @@ export function LocationChatE2eActions({
         return;
       }
 
-      if (proposal.action === "stop_viewing") {
+      if (currentProposal.action === "stop_viewing") {
         if (allowReview && typeof window !== "undefined") {
           window.dispatchEvent(
             new CustomEvent("hushh:location-stop-viewing", {
-              detail: { ownerId, people: proposal.people ?? [] },
+              detail: { ownerId, people: currentProposal.people ?? [] },
             }),
           );
         }
-        const who = proposal.people?.[0] || "this contact";
+        const who = currentProposal.people?.[0] || "this contact";
         const msg = `Stopped viewing ${who}’s share here. Their sharing to you continues until it expires or they revoke it.`;
         setStatus(msg);
         setSettled(true);
-        if (allowReview) onConversationText?.(msg);
+        if (allowReview) emitConversationText(msg);
         return;
       }
 
-      if (proposal.action === "manage_links") {
-        if (!allowReview || Boolean(readLocationProposalSettlement(ownerId, proposal.id))) {
+      if (currentProposal.action === "manage_links") {
+        if (!allowReview || Boolean(readLocationProposalSettlement(ownerId, currentProposal.id))) {
+          setBusy(false);
           setLoadingLinks(false);
           return;
         }
@@ -656,21 +807,24 @@ export function LocationChatE2eActions({
         try {
           const state = await OneLocationService.getState(token);
           if (!active) return;
-          const nowMs = Date.now();
           const liveLinks = (state.publicInvites ?? []).filter(
             (invite) =>
-              invite.ownerUserId === ownerId &&
-              invite.status === "active" &&
-              Boolean(invite.expiresAt && Date.parse(invite.expiresAt) > nowMs),
+              (!invite.ownerUserId || invite.ownerUserId === ownerId) &&
+              invite.status === "active",
           );
           setActiveLinks(liveLinks);
-          onConversationText?.(
-            liveLinks.length
-              ? "Review revoking your public location link below."
-              : "You have no active public location links right now.",
-          );
+          if (liveLinks.length === 0) {
+            const msg = "You have no active public location links right now.";
+            setStatus(msg);
+            setSettled(true);
+            emitConversationText(msg);
+          } else {
+            emitConversationText("Review revoking your public location link below.");
+          }
         } catch (err) {
-          if (active) setError(err instanceof Error ? err.message : "Could not load active public links.");
+          if (active) {
+            setError(err instanceof Error ? err.message : "Could not load active public links.");
+          }
         } finally {
           if (active) {
             setBusy(false);
@@ -680,10 +834,10 @@ export function LocationChatE2eActions({
         return;
       }
 
-      if (proposal.action === "sharing_history") {
+      if (currentProposal.action === "sharing_history") {
         setBusy(true);
         try {
-          const days = proposal.historyDays ?? 7;
+          const days = currentProposal.historyDays ?? 7;
           const range = days <= 7 ? "7d" : "30d";
           const cutoffMs = Date.now() - days * 86_400_000;
           const activity = await OneLocationService.getActivity({
@@ -705,7 +859,7 @@ export function LocationChatE2eActions({
         return;
       }
 
-      if (proposal.action === "manage_geofences") {
+      if (currentProposal.action === "manage_geofences") {
         setBusy(true);
         try {
           const res = await OneLocationService.listGeofences({
@@ -724,19 +878,19 @@ export function LocationChatE2eActions({
       }
 
       if (
-        proposal.action === "set_geofence" ||
-        proposal.action === "block_location_peer" ||
-        proposal.action === "manage_circles" ||
-        proposal.action === "sms_contacts" ||
-        proposal.action === "refer_location_share"
+        currentProposal.action === "set_geofence" ||
+        currentProposal.action === "block_location_peer" ||
+        currentProposal.action === "manage_circles" ||
+        currentProposal.action === "sms_contacts" ||
+        currentProposal.action === "refer_location_share"
       ) {
         if (!allowReview) return;
         setBusy(true);
         try {
           const needsCircles =
-            proposal.action === "manage_circles" ||
-            ((proposal.action === "set_geofence" || proposal.action === "sms_contacts") &&
-              Boolean(proposal.circles?.length));
+            currentProposal.action === "manage_circles" ||
+            ((currentProposal.action === "set_geofence" || currentProposal.action === "sms_contacts") &&
+              Boolean(currentProposal.circles?.length));
           const [state, directoryRecipients, circles] = await Promise.all([
             OneLocationService.getState(token),
             typeof OneLocationService.listRecipients === "function"
@@ -752,7 +906,7 @@ export function LocationChatE2eActions({
             state.recipients,
             ownerId,
           );
-          const rawPeople = (proposal.people ?? [])
+          const rawPeople = (currentProposal.people ?? [])
             .map((name) => name.trim())
             .filter(Boolean);
           const orderedPeers: OneLocationRecipient[] = [];
@@ -799,11 +953,11 @@ export function LocationChatE2eActions({
           setCandidatePeers(allCandidates);
 
           if (
-            (proposal.action === "set_geofence" || proposal.action === "sms_contacts") &&
-            proposal.circles?.length
+            (currentProposal.action === "set_geofence" || currentProposal.action === "sms_contacts") &&
+            currentProposal.circles?.length
           ) {
             const recipientById = indexRecipientsByUserId(allRecipients);
-            const wantedCircles = proposal.circles.map((c) =>
+            const wantedCircles = currentProposal.circles.map((c) =>
               normalizeLabel(c.replace(/\s+circle$/i, "")),
             );
             const matchingCircles = circles.filter((c) => {
@@ -833,8 +987,8 @@ export function LocationChatE2eActions({
           setMatchedPeers(orderedPeers);
           setUnmatchedPeople(missingPeople);
 
-          if (proposal.action === "refer_location_share") {
-            const sourceQuery = normalizeLabel(proposal.sourceOwner ?? "");
+          if (currentProposal.action === "refer_location_share") {
+            const sourceQuery = normalizeLabel(currentProposal.sourceOwner ?? "");
             const nowMs = Date.now();
             const activeIncoming = (state.receivedGrants ?? []).filter(
               (grant) =>
@@ -853,14 +1007,14 @@ export function LocationChatE2eActions({
                 );
               }) ?? (activeIncoming.length === 1 && !sourceQuery ? activeIncoming[0]! : null);
             setMatchedIncomingGrant(grantMatch);
-            onConversationText?.("Review sending this location referral below.");
+            emitConversationText("Review sending this location referral below.");
             return;
           }
 
-          if (proposal.action === "sms_contacts") {
+          if (currentProposal.action === "sms_contacts") {
             setSmsContactIds(state.smsContactUserIds ?? []);
-            const smsOp = proposal.smsContactOp ?? "priority";
-            onConversationText?.(
+            const smsOp = currentProposal.smsContactOp ?? "priority";
+            emitConversationText(
               smsOp === "add"
                 ? "Review adding emergency contacts below."
                 : smsOp === "remove"
@@ -870,8 +1024,8 @@ export function LocationChatE2eActions({
             return;
           }
 
-          if (proposal.action === "manage_circles") {
-            const wantedCircles = (proposal.circles ?? []).map((c) =>
+          if (currentProposal.action === "manage_circles") {
+            const wantedCircles = (currentProposal.circles ?? []).map((c) =>
               normalizeLabel(c.replace(/\s+circle$/i, "")),
             );
             // Exact normalized match only so a deleted or differently named Circle
@@ -883,7 +1037,7 @@ export function LocationChatE2eActions({
             // Never silently fall back to an unrelated circle when the user explicitly named one.
             const fallback =
               exact ??
-              (proposal.circleMemberOp === "create" || wantedCircles.length > 0
+              (currentProposal.circleMemberOp === "create" || wantedCircles.length > 0
                 ? null
                 : circles.find((c) => c.systemKind !== "trusted" && c.kind === "family") ??
                   circles.find((c) => c.systemKind !== "trusted") ??
@@ -892,10 +1046,10 @@ export function LocationChatE2eActions({
             return;
           }
 
-          if (proposal.action === "set_geofence") {
-            const label = proposal.geofencePlace?.trim() || (proposal.geofencePlaceKind === "saved_home" ? "Home" : "");
+          if (currentProposal.action === "set_geofence") {
+            const label = currentProposal.geofencePlace?.trim() || (currentProposal.geofencePlaceKind === "saved_home" ? "Home" : "");
             const isHome =
-              proposal.geofencePlaceKind === "saved_home" ||
+              currentProposal.geofencePlaceKind === "saved_home" ||
               normalizeLabel(label) === "home" ||
               normalizeLabel(label) === "my home";
             if (isHome) {
@@ -1004,8 +1158,10 @@ export function LocationChatE2eActions({
     void runInitial();
     return () => {
       active = false;
+      setBusy(false);
+      setLoadingLinks(false);
     };
-  }, [allowReview, announce, control, onConversationText, ownerId, proposal, token]);
+  }, [allowReview, announce, control, linksRetryTick, ownerId, proposalEffectKey, token]);
 
   if (control) {
     return <LocationControlReview
@@ -1070,15 +1226,42 @@ export function LocationChatE2eActions({
         />
       );
     }
+    const stopAllFacts = [
+      ...(stopAllRecipientNames.length > 0
+        ? [{ label: "People", value: stopAllRecipientNames.join(", ") }]
+        : []),
+      ...(activeSmsCountOnStopAll > 0
+        ? [
+            {
+              label: "Save My Soul alert",
+              value: stopAllSmsRecipientNames.length
+                ? `Active (${stopAllSmsRecipientNames.join(", ")})`
+                : `${activeSmsCountOnStopAll} active`,
+            },
+          ]
+        : []),
+      ...(stopAllNearbyPlace
+        ? [{ label: "Nearby check-in", value: stopAllNearbyPlace }]
+        : []),
+      ...(stopAllLinkCount > 0
+        ? [
+            {
+              label: "Public links",
+              value: `${stopAllLinkCount} active`,
+            },
+          ]
+        : []),
+    ];
     return (
       <LocationChatActionCard
         model={{
           phase: "review",
           title: "Stop all location sharing",
+          ...(stopAllFacts.length > 0 ? { facts: stopAllFacts } : {}),
           description:
             activeSmsCountOnStopAll > 0
-              ? `Ends all active live location shares, temporary public links, and ${activeSmsCountOnStopAll} active Save My Soul ${activeSmsCountOnStopAll === 1 ? "alert" : "alerts"} immediately.`
-              : "Ends all active live location shares, temporary public links, and any active Save My Soul alerts immediately.",
+              ? `Ends all active live location shares, check-ins, temporary public links, and ${activeSmsCountOnStopAll} active Save My Soul ${activeSmsCountOnStopAll === 1 ? "alert" : "alerts"} immediately.`
+              : "Ends all active live location shares, check-ins, temporary public links, and any active Save My Soul alerts immediately.",
           confirmLabel: "Stop all shares",
           confirmTone: "destructive",
           error,
@@ -1090,23 +1273,70 @@ export function LocationChatE2eActions({
           setBusy(true);
           setError(undefined);
           try {
-            const shouldStopSos = activeSmsCountOnStopAll > 0;
             const result = await OneLocationService.revokeAllOwnerGrants({
               vaultOwnerToken: token,
-              includeSos: shouldStopSos,
+              includeSos: true,
               includePublicLinks: true,
+              includeNearbyCheckIn: true,
             });
-            if (shouldStopSos) {
-              clearSosIncident();
+            let endedNearbyPlace = result.checkedOutPlace?.trim() || null;
+            if (!endedNearbyPlace && stopAllNearbyPlace && typeof OneLocationService.checkoutNearby === "function") {
+              await OneLocationService.checkoutNearby({ vaultOwnerToken: token }).catch(() => undefined);
+              endedNearbyPlace = stopAllNearbyPlace;
             }
+            clearSosIncident();
             announce();
-            const total = result.revokedCount + result.revokedLinkIds.length;
+            const namedRecipients = Array.from(
+              new Set(
+                [
+                  ...(Array.isArray(result.revokedRecipientNames) ? result.revokedRecipientNames : []),
+                  ...stopAllRecipientNames,
+                ]
+                  .map((name) => name.trim())
+                  .filter(Boolean),
+              ),
+            );
+            const namedSms = Array.from(
+              new Set(
+                [
+                  ...(Array.isArray(result.revokedSosRecipientNames)
+                    ? result.revokedSosRecipientNames
+                    : []),
+                  ...stopAllSmsRecipientNames,
+                ]
+                  .map((name) => name.trim())
+                  .filter(Boolean),
+              ),
+            );
+            const total =
+              result.revokedCount + result.revokedLinkIds.length + (endedNearbyPlace ? 1 : 0);
+            const summaryParts: string[] = [];
+            if (result.revokedCount > 0) {
+              summaryParts.push(
+                namedRecipients.length > 0
+                  ? `Stopped ${result.revokedCount} active ${result.revokedCount === 1 ? "share" : "shares"} with ${namedRecipients.join(", ")}`
+                  : `Stopped ${result.revokedCount} active ${result.revokedCount === 1 ? "share" : "shares"}`,
+              );
+            }
+            if (namedSms.length > 0 || activeSmsCountOnStopAll > 0) {
+              summaryParts.push(
+                namedSms.length > 0
+                  ? `ended your Save My Soul alert (${namedSms.join(", ")} notified you are safe)`
+                  : "ended your Save My Soul alert",
+              );
+            }
+            if (endedNearbyPlace) {
+              summaryParts.push(`ended your nearby check-in at ${endedNearbyPlace}`);
+            }
+            if (result.revokedLinkIds.length > 0) {
+              summaryParts.push(
+                `revoked ${result.revokedLinkIds.length} public ${result.revokedLinkIds.length === 1 ? "link" : "links"}`,
+              );
+            }
             const msg =
               total === 0
-                ? "No active location shares, Save My Soul alerts, or public links were running."
-                : shouldStopSos
-                  ? `Stopped ${result.revokedCount} active ${result.revokedCount === 1 ? "share" : "shares"} (including Save My Soul)${result.revokedLinkIds.length ? ` and ${result.revokedLinkIds.length} public ${result.revokedLinkIds.length === 1 ? "link" : "links"}` : ""}. Nothing is sharing your location now.`
-                  : `Stopped ${result.revokedCount} live ${result.revokedCount === 1 ? "share" : "shares"}${result.revokedLinkIds.length ? ` and ${result.revokedLinkIds.length} public ${result.revokedLinkIds.length === 1 ? "link" : "links"}` : ""}. Nothing is sharing your location now.`;
+                ? "No active location shares, Save My Soul alerts, check-ins, or public links were running."
+                : `${summaryParts.join("; ")}. Nothing is sharing your location now.`;
             setStatus(msg);
             setSettled(true);
             onConversationText?.(msg);
@@ -1140,11 +1370,25 @@ export function LocationChatE2eActions({
             setBusy(true);
             setError(undefined);
             try {
-              await OneLocationService.stopEmergencySos(token);
+              const stopRes = await OneLocationService.stopEmergencySos(token);
               clearSosIncident();
               announce();
               const stopTime = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-              const stopMsg = `SMS alert stopped. SMS contacts notified you are safe (${stopTime}).`;
+              const stopNames = Array.from(
+                new Set(
+                  [
+                    ...(Array.isArray(stopRes?.notifiedRecipientNames)
+                      ? stopRes.notifiedRecipientNames
+                      : []),
+                    ...emergencyRecipientNames,
+                  ]
+                    .map((name) => name.trim())
+                    .filter(Boolean),
+                ),
+              );
+              const stopMsg = stopNames.length
+                ? `SMS alert stopped. ${stopNames.join(", ")} notified you are safe (${stopTime}).`
+                : `SMS alert stopped. Your SMS contacts notified you are safe (${stopTime}).`;
               setEmergencyStopped(true);
               setStatus(stopMsg);
               onConversationText?.(stopMsg);
@@ -1157,14 +1401,26 @@ export function LocationChatE2eActions({
         />
       );
     }
+    const recipientsLabel = emergencyRecipientNames.length
+      ? emergencyRecipientNames.join(", ")
+      : "Your saved SMS contacts";
     return (
       <LocationChatActionCard
         model={{
           phase: "review",
           mode: "live",
-          title: "Start SMS alert",
-          facts: [{ label: "Duration", value: formatDurationMinutes(durationHours) }],
-          description: `Immediately shares your precise live location with your emergency and trusted contacts for ${formatDurationMinutes(durationHours)}. Nothing is sent until you confirm.`,
+          title: "Start Save My Soul (SMS) alert",
+          facts: [
+            { label: "Recipients", value: recipientsLabel },
+            {
+              label: "Pin / Place",
+              value: emergencyPreviewPlace ?? "Will capture your current device pin when confirmed",
+            },
+            { label: "Duration", value: formatDurationMinutes(durationHours) },
+          ],
+          description: emergencyRecipientNames.length
+            ? `Immediately shares your precise live location with ${emergencyRecipientNames.join(", ")} for ${formatDurationMinutes(durationHours)}. Nothing is sent until you confirm.`
+            : `Immediately shares your precise live location with your saved SMS contacts for ${formatDurationMinutes(durationHours)}. Nothing is sent until you confirm.`,
           confirmLabel: "Start SMS alert",
           confirmTone: "destructive",
           error,
@@ -1176,59 +1432,62 @@ export function LocationChatE2eActions({
           setBusy(true);
           setError(undefined);
           try {
-            let initialEnvelopes: Record<string, OneLocationEncryptedEnvelope> | undefined;
-            try {
-              const [{ point }, state, directoryRecipients] = await Promise.all([
-                captureChatLocation(),
-                OneLocationService.getState(token),
-                typeof OneLocationService.listRecipients === "function"
-                  ? OneLocationService.listRecipients(token).catch(() => [] as OneLocationRecipient[])
-                  : Promise.resolve([] as OneLocationRecipient[]),
-              ]);
-              const precise = coarsenPoint(point, "precise", { sos: true });
-              const mergedRecipients = mergeLocationRecipients(
-                directoryRecipients,
-                state.recipients,
-                ownerId,
-              );
-              const byId = indexRecipientsByUserId(mergedRecipients);
-              const built: Record<string, OneLocationEncryptedEnvelope> = {};
-              const targetIds = [
-                ...(state.smsContactUserIds ?? []),
-                ...mergedRecipients.filter((r) => r.canReceiveLocation).map((r) => r.userId),
-              ].slice(0, 25);
-              await Promise.all(
-                Array.from(new Set(targetIds)).map(async (uid) => {
-                  const rec = byId.get(uid);
-                  if (!rec?.keyId || !rec.publicKeyJwk) return;
-                  const enc = await encryptLocationForRecipient({
-                    point: precise,
-                    recipientKeyId: rec.keyId,
-                    recipientPublicKeyJwk: rec.publicKeyJwk,
-                  });
-                  built[uid] = {
-                    ...enc,
-                    publicationContext: "foreground_map_visible",
-                    metadata: { precision: "precise" },
-                  };
-                }),
-              );
-              initialEnvelopes = built;
-            } catch {
-              // Still establish SMS alert grants even if initial GPS capture is delayed.
+            const [{ point }, state, directoryRecipients] = await Promise.all([
+              captureChatLocation(),
+              OneLocationService.getState(token),
+              typeof OneLocationService.listRecipients === "function"
+                ? OneLocationService.listRecipients(token).catch(() => [] as OneLocationRecipient[])
+                : Promise.resolve([] as OneLocationRecipient[]),
+            ]);
+            const precise = coarsenPoint(point, "precise", { sos: true });
+            const mergedRecipients = mergeLocationRecipients(
+              directoryRecipients,
+              state.recipients,
+              ownerId,
+            );
+            const byId = indexRecipientsByUserId(mergedRecipients);
+            const built: Record<string, OneLocationEncryptedEnvelope> = {};
+            const targetIds = [
+              ...(state.smsContactUserIds ?? []),
+              ...mergedRecipients.filter((r) => r.canReceiveLocation).map((r) => r.userId),
+            ].slice(0, 25);
+            const resolvedNames: string[] = [];
+            await Promise.all(
+              Array.from(new Set(targetIds)).map(async (uid) => {
+                const rec = byId.get(uid);
+                if (!rec?.keyId || !rec.publicKeyJwk) return;
+                if (rec.displayName?.trim()) resolvedNames.push(rec.displayName.trim());
+                const enc = await encryptLocationForRecipient({
+                  point: precise,
+                  recipientKeyId: rec.keyId,
+                  recipientPublicKeyJwk: rec.publicKeyJwk,
+                });
+                built[uid] = {
+                  ...enc,
+                  publicationContext: "foreground_map_visible",
+                  metadata: { precision: "precise" },
+                };
+              }),
+            );
+            if (resolvedNames.length > 0) {
+              setEmergencyRecipientNames(Array.from(new Set(resolvedNames)));
             }
             const result = await OneLocationService.startEmergencyOverride({
               vaultOwnerToken: token,
-              initialEnvelopes,
+              initialEnvelopes: built,
               durationHours,
             });
             announce();
-            const msg = `SMS alert started with ${result.recipientCount} trusted ${result.recipientCount === 1 ? "contact" : "contacts"} for ${formatDurationMinutes(result.durationHours)}.`;
+            const sentClock = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+            const confirmedNames = Array.from(new Set(resolvedNames.length ? resolvedNames : emergencyRecipientNames));
+            const msg = confirmedNames.length
+              ? `SMS alert sent to ${confirmedNames.join(", ")} at ${sentClock}. Live location is active for ${formatDurationMinutes(result.durationHours)}.`
+              : `SMS alert sent to ${result.recipientCount} SMS ${result.recipientCount === 1 ? "contact" : "contacts"} at ${sentClock}. Live location is active for ${formatDurationMinutes(result.durationHours)}.`;
             setStatus(msg);
             setSettled(true);
             onConversationText?.(msg);
           } catch (err) {
-            setError(err instanceof Error ? err.message : "Could not start SMS alert.");
+            setError(err instanceof Error ? err.message : "Could not get your location to start the SMS alert.");
           } finally {
             setBusy(false);
           }
@@ -1643,7 +1902,9 @@ export function LocationChatE2eActions({
     const taskNeedle = normalizeLabel(proposal.taskLabel ?? "");
     const matchedByLabel = taskNeedle
       ? activeLinks.filter((link) => {
-          const hay = normalizeLabel(`${link.ownerLabel ?? ""} ${link.id}`);
+          const hay = normalizeLabel(
+            `${link.linkLabel ?? ""} ${link.intendedAudience ?? ""} ${link.ownerLabel ?? ""} ${link.id}`,
+          );
           return hay.includes(taskNeedle);
         })
       : [];
@@ -1651,11 +1912,10 @@ export function LocationChatE2eActions({
       ? activeLinks
       : matchedByLabel.length > 0
         ? matchedByLabel
-        : activeLinks.length === 1
-          ? activeLinks
-          : activeLinks;
+        : activeLinks;
     const needsLinkChoice = !revokeAll && matchedByLabel.length === 0 && activeLinks.length > 1;
     if (settled) {
+      if (onConversationText && activeLinks.length === 0 && !error) return null;
       return (
         <LocationChatActionCard
           model={{
@@ -1678,18 +1938,41 @@ export function LocationChatE2eActions({
         />
       );
     }
-    if (!busy && activeLinks.length === 0) {
+    if (error && activeLinks.length === 0) {
+      return (
+        <LocationChatActionCard
+          model={{
+            phase: "recovery",
+            title: "Public location links",
+            description: error,
+            actions: [
+              { id: "retry", label: "Try again", variant: "primary" },
+              { id: "cancel", label: "Cancel" },
+            ],
+          }}
+          onRecover={(actionId) => {
+            if (actionId === "retry") setLinksRetryTick((value) => value + 1);
+            else dismiss();
+          }}
+        />
+      );
+    }
+    if (activeLinks.length === 0) {
+      if (onConversationText) return null;
       return (
         <LocationChatActionCard
           model={{
             phase: "result",
             title: "Public location links",
             status: "You have no active public location links right now.",
-            error,
           }}
         />
       );
     }
+    const formatLinkTitle = (link: OneLocationPublicInvite, idx: number) => {
+      const base = link.linkLabel?.trim() || (link.ownerLabel ? `${link.ownerLabel} (Link ${idx + 1})` : `Active link ${idx + 1}`);
+      return link.intendedAudience?.trim() ? `${base} (for ${link.intendedAudience.trim()})` : base;
+    };
     return (
       <LocationChatActionCard
         model={{
@@ -1704,13 +1987,13 @@ export function LocationChatE2eActions({
                 choiceLabel: "Select public link to revoke",
                 choices: activeLinks.map((link, idx) => ({
                   id: link.id,
-                  label: link.ownerLabel ? `${link.ownerLabel} (Link ${idx + 1})` : `Active link ${idx + 1}`,
+                  label: formatLinkTitle(link, idx),
                   detail: link.expiresAt ? `Expires ${new Date(link.expiresAt).toLocaleTimeString()}` : "Active",
                 })),
               }
             : {
                 facts: targets.slice(0, 5).map((link, idx) => ({
-                  label: `Active link ${idx + 1}`,
+                  label: formatLinkTitle(link, idx),
                   value: link.expiresAt
                     ? `Expires ${new Date(link.expiresAt).toLocaleTimeString()}`
                     : "Active",

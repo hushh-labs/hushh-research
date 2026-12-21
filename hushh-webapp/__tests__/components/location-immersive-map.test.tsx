@@ -1264,7 +1264,7 @@ describe("LocationImmersiveMap demo experience", () => {
     // Named audience. The header used to read "No one sharing yet" over a
     // subtitle reading "Sharing with 1", which is two true statements about
     // two different audiences stacked as though they were one.
-    expect(screen.getByText("No one sharing yet")).toBeInTheDocument();
+    expect(screen.getByText("No one sharing with you")).toBeInTheDocument();
     expect(
       screen.getByText("Pins appear when someone shares."),
     ).toBeInTheDocument();
@@ -3121,10 +3121,10 @@ describe("LocationImmersiveMap reported map defects", () => {
     expect(ghost).toHaveAttribute("role", "switch");
     expect(ghost).toHaveAttribute("data-state", "checked");
     expect(screen.getByTestId("one-location-map-ghost")).toHaveTextContent(
-      "Hide my location",
+      "Hidden on general map",
     );
     expect(screen.getByTestId("one-location-map-ghost")).toHaveTextContent(
-      "Your live location stays hidden.",
+      "General map visibility is off. You are still sharing live with 2 people.",
     );
 
     const checkIn = screen.getByTestId("one-location-map-nearby-check-in");
@@ -3429,7 +3429,7 @@ describe("LocationImmersiveMap reported map defects", () => {
 
     await renderReadyMap();
 
-    expect(screen.getByText("No one sharing yet")).toBeInTheDocument();
+    expect(screen.getByText("No one sharing with you")).toBeInTheDocument();
     expect(
       screen.getByText("Pins appear when someone shares."),
     ).toBeInTheDocument();

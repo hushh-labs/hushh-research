@@ -13,6 +13,7 @@ import {
 
 import { driveEtaText } from "@/app/one/location/drive-eta";
 import { LiveMap } from "@/components/one-location/live-map";
+import { preloadGoogleMaps } from "@/lib/one-location/use-google-maps";
 import {
   AgentTitle,
   BodyText,
@@ -279,15 +280,16 @@ function PublicLocationMap({
     <div className="overflow-hidden rounded-[20px] border border-[color:var(--app-separator)] bg-[color:var(--app-card-surface-default-solid)] shadow-[var(--app-card-shadow-standard)]">
       <div className="relative h-[clamp(232px,48vw,320px)] overflow-hidden bg-[color:var(--app-card-surface-compact)]">
         <div
-          key={`live-location-map:${viewportResetKey}`}
           title="Live location map"
           data-map-query={coordinateQuery(mapPoint)}
+          data-viewport-reset-key={String(viewportResetKey)}
           className="h-full w-full"
         >
           <LiveMap
             point={mapPoint}
             viewportResetKey={viewportResetKey}
-            displayName={ownerName || "Live"}
+            displayName={ownerName || ""}
+            hideRecenterControl
             className="h-full w-full"
           />
         </div>
@@ -419,6 +421,11 @@ export default function PublicLocationViewPageClient() {
   );
   const { invite, publicLocation, loading, error, confirmedExpired, trustedUntilMonoMs } =
     usePublicLocationInvite(publicToken);
+  // Start downloading Google Maps JS immediately in parallel with invite resolution
+  // so the interactive map renders as soon as the location snapshot lands.
+  useEffect(() => {
+    preloadGoogleMaps();
+  }, []);
   const openedTrackedRef = useRef(false);
   const viewedTrackedRef = useRef(false);
 
