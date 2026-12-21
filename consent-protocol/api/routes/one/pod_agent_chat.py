@@ -951,6 +951,22 @@ async def history(
             _safe_agent_history_metadata(event, submitted, providers),
         ),
     )
+    from hushh_mcp.services.pod_chat_message_delete import (
+        deleted_message_ids_for_conversation,
+    )
+
+    deleted_ids = await deleted_message_ids_for_conversation(
+        getattr(owner, "log", None), owner_id=owner.owner, conversation_id=conversation_id
+    )
+    if deleted_ids and isinstance(result.get("messages"), list):
+        result["messages"] = [
+            item
+            for item in result["messages"]
+            if not (
+                isinstance(item, dict)
+                and str(item.get("id") or item.get("message_id") or "") in deleted_ids
+            )
+        ]
     # A completion can commit while this read holds an older snapshot. Keep it
     # pending for one more read rather than offering a duplicate turn.
     result["turn"] = {
@@ -1107,6 +1123,53 @@ async def delete(conversation_id: str, owner: PodChatContext = Depends(context))
     if not deleted:
         raise HTTPException(404, detail="Conversation not found.")
     return {"conversation_id": conversation_id, "deleted": True}
+
+
+@router.delete("/conversations/{conversation_id}/messages/{message_id}")
+async def delete_message(
+    conversation_id: str,
+    message_id: str,
+    owner: PodChatContext = Depends(owner_context),
+):
+    """Record an encrypted per-message tombstone for one owner conversation."""
+    from hushh_mcp.services.pod_chat_message_delete import tombstone_chat_message
+    from hushh_mcp.services.pod_upgrade_admission import ADMISSION, pod_incarnation
+
+    exists = False
+    projection = getattr(owner, "projection", None)
+    if projection is not None:
+        _, entries = await projection.snapshot()
+        row = entries.get((ONE_APP_NAME, conversation_id))
+        exists = bool(row) and not row.get("deleted")
+    elif getattr(owner, "sessions", None) is not None:
+        session = await owner.sessions.get_session(
+            app_name=ONE_APP_NAME, user_id=owner.owner, session_id=conversation_id
+        )
+        exists = session is not None
+    if not exists:
+        raise HTTPException(404, detail="Conversation not found.")
+
+    permit = await ADMISSION.acquire_turn(incarnation=pod_incarnation())
+    try:
+        await owner.require_access()
+        try:
+            receipt = await tombstone_chat_message(
+                owner.log,
+                owner_id=owner.owner,
+                conversation_id=conversation_id,
+                message_id=message_id,
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                400, detail={"code": "POD_CHAT_MESSAGE_ID_INVALID", "message": str(exc)}
+            ) from None
+    finally:
+        await permit.release()
+    return {
+        "conversation_id": receipt["conversation_id"],
+        "message_id": receipt["message_id"],
+        "deleted": True,
+    }
 
 
 def _turn_running(owner: PodChatContext, conversation_id: str) -> bool:

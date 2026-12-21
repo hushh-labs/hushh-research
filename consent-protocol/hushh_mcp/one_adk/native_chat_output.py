@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import re
 import time
@@ -64,6 +65,8 @@ from hushh_mcp.one_adk.pod_schedule_proposal import (
 from hushh_mcp.one_adk.state_keys import STATE_GMAIL_TODO_REVIEW, STATE_PENDING_DIRECTIVE
 from hushh_mcp.services.chat_key import current_chat_key_markers
 from hushh_mcp.services.email_mail_brief import MailBrief
+
+logger = logging.getLogger(__name__)
 
 A2UI_TOOL_NAME = "send_a2ui_json_to_client"
 STATE_NATIVE_VISUAL_CHAT = "temp:one_native_visual_chat"
@@ -872,11 +875,18 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
             ]
 
         if tool_name in {"calendar_summary", "calendar_events"} and status == "ok":
+            if payload.get("suppress_surface") is True or payload.get("silent") is True:
+                return []
             raw_events = payload.get("events") or payload.get("items")
-            if isinstance(raw_events, list) and raw_events:
+            valid_events = (
+                [e for e in raw_events if isinstance(e, dict)]
+                if isinstance(raw_events, list)
+                else []
+            )
+            if valid_events:
                 return [
                     build_calendar_schedule_surface(
-                        events=[e for e in raw_events if isinstance(e, dict)],
+                        events=valid_events,
                         conflict_count=int(payload.get("conflict_count") or 0),
                         free_window_summary=str(payload.get("next_free_slot") or "") or None,
                     )
@@ -887,13 +897,21 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
             "synced",
             "ready",
         }:
+            connected = payload.get("connected", True) is not False
             inst_count = int(
                 payload.get("institution_count") or len(payload.get("institutions") or ())
             )
             acct_count = int(payload.get("account_count") or len(payload.get("accounts") or ()))
+            if (
+                not connected
+                and inst_count == 0
+                and acct_count == 0
+                and payload.get("explicit_connect_prompt") is not True
+            ):
+                return []
             return [
                 build_plaid_cashflow_surface(
-                    connected=payload.get("connected", True) is not False,
+                    connected=connected,
                     institution_count=inst_count,
                     account_count=acct_count,
                 )
@@ -1083,6 +1101,7 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
         if finance_surfaces:
             return finance_surfaces
     except ValueError:
+        logger.warning("one_adk.a2ui_projection_value_error tool=%s", tool_name, exc_info=True)
         return []
 
     return []
@@ -1362,26 +1381,36 @@ def _finance_tool_a2ui_surfaces(
             if clean_fee_terms:
                 brief_kwargs["fee_terms"] = clean_fee_terms
             surfaces.append(build_advisor_review_brief_surface(**brief_kwargs))
-        elif tool_name in {"search_verified_advisors", "list_verified_advisors"} and named_advisors:
-            surfaces.append(
-                build_verified_advisors_surface(
-                    advisors=named_advisors,
-                    query=str(payload.get("query") or ""),
+        elif tool_name in {"search_verified_advisors", "list_verified_advisors"}:
+            if named_advisors:
+                surfaces.append(
+                    build_verified_advisors_surface(
+                        advisors=named_advisors,
+                        query=str(payload.get("query") or ""),
+                    )
                 )
-            )
-        else:
+            elif int(payload.get("count") or 0) > 0 or bool(payload.get("share_ready")):
+                surfaces.append(build_finance_share_surface(audience="verified_advisor"))
+        elif tool_name == "prepare_advisor_brief" or bool(payload.get("share_ready")):
             surfaces.append(build_finance_share_surface(audience="verified_advisor"))
 
     elif tool_name == "read_plaid_financial_posture" and status in {"ok", "synced", "ready"}:
+        connected = payload.get("connected", True) is not False
         inst_count = int(payload.get("institution_count") or len(payload.get("institutions") or ()))
         acct_count = int(payload.get("account_count") or len(payload.get("accounts") or ()))
-        surfaces.append(
-            build_plaid_cashflow_surface(
-                connected=payload.get("connected", True) is not False,
-                institution_count=inst_count,
-                account_count=acct_count,
+        if (
+            connected
+            or inst_count > 0
+            or acct_count > 0
+            or payload.get("explicit_connect_prompt") is True
+        ):
+            surfaces.append(
+                build_plaid_cashflow_surface(
+                    connected=connected,
+                    institution_count=inst_count,
+                    account_count=acct_count,
+                )
             )
-        )
 
     if surfaces:
         record_finance_stage("a2ui_emit", (time.perf_counter() - started) * 1000.0)
@@ -1440,6 +1469,13 @@ def project_durable_post_tool_a2ui_surfaces(
         redacted_plaid = {
             "status": payload.get("status"),
             "connected": payload.get("connected", True),
+            "institution_count": int(
+                payload.get("institution_count") or len(payload.get("institutions") or ())
+            ),
+            "account_count": int(
+                payload.get("account_count") or len(payload.get("accounts") or ())
+            ),
+            "explicit_connect_prompt": payload.get("explicit_connect_prompt") is True,
         }
         return _enriched_tool_a2ui_surfaces(tool_name, redacted_plaid)
     if tool_name in _FINANCE_PORTFOLIO_TOOLS:
@@ -1608,6 +1644,7 @@ def _structured_review_response(tool_name: str, raw: Any) -> dict[str, Any] | No
     try:
         sanitized = _sanitize_directive_value(raw)
     except ValueError:
+        logger.warning("one_adk.a2ui_projection_value_error tool=%s", tool_name, exc_info=True)
         return None
     return sanitized if isinstance(sanitized, dict) else None
 
