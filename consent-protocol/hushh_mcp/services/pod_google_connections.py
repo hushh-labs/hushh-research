@@ -821,7 +821,7 @@ class PodCalendarService(GoogleCalendarService):
         try:
             await credentials.read_login(self.connections.require_current)
         except GoogleConnectionError:
-            if options.get("method") != "GET":
+            if options.get("method") != "GET" and options.get("access") != "read":
                 raise GoogleConnectionError(
                     "Calendar change outcome is unknown; check Calendar before retrying",
                     status_code=502,

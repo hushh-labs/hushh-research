@@ -7,6 +7,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefOb
 
 import { RetainedSidePane } from "@/components/app-ui/retained-side-pane";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
+import { humanizeToolBadge } from "@/components/app-ui/stream-progress-panel";
 import headerStyles from "@/components/app-ui/profile-pane-header-controls.module.css";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { LiveMirrorPreview } from "@/components/profile/live-mirror-preview";
@@ -430,8 +431,11 @@ function ExpandableActionRunRow({ run }: { run: AgentActionRun }) {
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="font-medium text-foreground">{sub.label}</span>
                     {sub.toolBadge ? (
-                      <span className="rounded-md bg-foreground/[0.05] px-1.5 py-px font-mono text-[10px] text-muted-foreground dark:bg-white/[0.07]">
-                        {sub.toolBadge}
+                      <span
+                        data-adk-tool-badge={sub.toolBadge}
+                        className="rounded-md bg-foreground/[0.05] px-1.5 py-px text-[10px] text-muted-foreground dark:bg-white/[0.07]"
+                      >
+                        {humanizeToolBadge(sub.toolBadge)}
                       </span>
                     ) : null}
                     {sub.tag ? (
