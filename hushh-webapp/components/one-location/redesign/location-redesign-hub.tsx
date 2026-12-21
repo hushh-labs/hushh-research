@@ -140,7 +140,6 @@ import type { CircleRecipientSelection } from "@/lib/one-location/circle-recipie
 import type { AutoApproveScope } from "@/lib/one-location/location-control-state";
 import {
   isForeignSmsSystemCircle,
-  isShareableLocationCircle,
   resolveOwnSmsSystemCircleId,
 } from "@/lib/one-location/system-circles";
 
@@ -5973,7 +5972,11 @@ function ShareFlow({
   // offering it only sets up a refusal. The viewer's own SMS Circle stays
   // under "Your circles" and remains fully shareable.
   const shareableCircles = useMemo(
-    () => vm.circles.filter((circle) => isShareableLocationCircle(circle)),
+    () =>
+      vm.circles.filter(
+        (circle) =>
+          circle.systemKind !== "trusted" && !isForeignSmsSystemCircle(circle),
+      ),
     [vm.circles],
   );
   const shareCircleGroups = useMemo(() => {

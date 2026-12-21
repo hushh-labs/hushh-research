@@ -1021,20 +1021,20 @@ def propose_location_action(
             parsed = datetime.fromisoformat(probe_text)
         except ValueError:
             return text
-        if parsed.tzinfo is None:
-            tz_name = (
-                str(tool_context.state.get("hussh:timezone") or "").strip()
-                if tool_context is not None and getattr(tool_context, "state", None) is not None
-                else ""
-            )
-            tz_obj: Any = timezone.utc
-            if tz_name:
-                try:
-                    tz_obj = ZoneInfo(tz_name)
-                except (ZoneInfoNotFoundError, ValueError):
-                    tz_obj = timezone.utc
-            parsed = parsed.replace(tzinfo=tz_obj)
-        return parsed.astimezone(timezone.utc).isoformat()
+        if parsed.tzinfo is not None:
+            return text
+        tz_name = (
+            str(tool_context.state.get("hussh:timezone") or "").strip()
+            if tool_context is not None and getattr(tool_context, "state", None) is not None
+            else ""
+        )
+        tz_obj: Any = timezone.utc
+        if tz_name:
+            try:
+                tz_obj = ZoneInfo(tz_name)
+            except (ZoneInfoNotFoundError, ValueError):
+                tz_obj = timezone.utc
+        return parsed.replace(tzinfo=tz_obj).astimezone(timezone.utc).isoformat()
 
     starts_at = _normalize_proposal_timestamp(starts_at)
     ends_at = _normalize_proposal_timestamp(ends_at)
