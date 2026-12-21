@@ -8,6 +8,9 @@ import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge
 import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
 import { getFinancialCompatibilityView } from "@/lib/finance/brokerage/financial-sources";
 import type { PortfolioSource } from "@/lib/finance/brokerage/portfolio-sources";
+import { getCachedPublicStockQuotesSnapshot } from "@/lib/finance/public-quote-cache";
+import { repricePortfolioWithLiveQuotes } from "@/lib/finance/use-portfolio-live-quotes";
+import type { PortfolioData } from "@/components/finance/types/portfolio";
 
 const TICKER_SYMBOL_REGEX = /^[A-Z][A-Z0-9.\-]{0,5}$/;
 
@@ -68,10 +71,19 @@ function extractDebatePortfolioContext(
         return compat.activePortfolio ?? compat.statementPortfolio ?? compat.plaidPortfolio;
       })()
     : null;
-  const cached: Record<string, unknown> =
+  const baseCached: Record<string, unknown> =
     resolvedActive && typeof resolvedActive === "object"
       ? (resolvedActive as unknown as Record<string, unknown>)
       : rawCached;
+  const cachedQuotes = getCachedPublicStockQuotesSnapshot();
+  const repricedActive =
+    Object.keys(cachedQuotes).length > 0 && Array.isArray(baseCached.holdings)
+      ? repricePortfolioWithLiveQuotes(baseCached as unknown as PortfolioData, cachedQuotes)
+      : null;
+  const cached: Record<string, unknown> =
+    repricedActive?.hasLivePricing
+      ? (repricedActive.portfolio as unknown as Record<string, unknown>)
+      : baseCached;
 
   const holdingsRaw = Array.isArray(cached.holdings)
     ? cached.holdings

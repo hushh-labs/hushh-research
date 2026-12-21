@@ -167,3 +167,76 @@ def test_r26_preliminary_decision_exposes_plain_pullback_price_and_wording_rule(
     assert decision["stance"] == "BUY"
     assert decision["pullback_entry_price"] == decision["staged_pullback_level"]
     assert "staged entry level" in decision["plain_wording_rule"].lower()
+
+
+@pytest.mark.asyncio
+async def test_r24_cash_equivalent_never_priced_as_nasdaq_cash_stock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cash sweep rows (symbol=CASH, qty=12345.67) must NEVER be priced as NASDAQ:CASH ($64.50)."""
+    from hushh_mcp.one_adk import finance_live_valuation as flv
+
+    flv.clear_live_quotes_for_tests()
+    fetched_symbols: list[str] = []
+
+    async def _fake_fetch(symbols: list[str]) -> dict[str, dict[str, object]]:
+        fetched_symbols.extend(symbols)
+        return {
+            "CASH": {"price": 64.50, "currency": "USD"},
+            "SBSI": {"price": 28.56, "currency": "USD"},
+        }
+
+    monkeypatch.setattr(flv, "_fetch_quote_payload", _fake_fetch)
+    mirror = {
+        "currency": "USD",
+        "total_value": 19743.16,
+        "cash_value": 12345.67,
+        "holding_count": 2,
+        "holdings": [
+            {
+                "symbol": "CASH",
+                "name": "U S Dollar",
+                "quantity": 12345.67,
+                "price": 1.0,
+                "market_value": 12345.67,
+                "is_cash_equivalent": True,
+            },
+            {
+                "symbol": "SBSI",
+                "name": "Southside Bancshares Inc.",
+                "quantity": 213.0,
+                "price": 34.73,
+                "market_value": 7397.49,
+                "cost_basis": 6390.0,
+            },
+        ],
+    }
+    live = await flv.mark_mirror_live(mirror)
+    assert "CASH" not in fetched_symbols
+    assert fetched_symbols == ["SBSI"]
+    assert live["total_value"] == pytest.approx(18428.95, abs=0.05)
+    cash_row = next(row for row in live["holdings"] if row["symbol"] == "CASH")
+    assert cash_row["market_value"] == pytest.approx(12345.67, abs=0.01)
+
+
+def test_r26_unrated_stock_card_uses_preliminary_hold_badge_not_unrated_public_equity() -> None:
+    import json
+
+    surfaces = nco._finance_tool_a2ui_surfaces(
+        "get_cached_stock_verdict",
+        {
+            "status": "ok",
+            "ticker": "TSLA",
+            "screening": {
+                "tier": None,
+                "recommendation_bias": None,
+                "quality_verdict": "unrated_public_equity",
+            },
+            "quote": {"price": 394.27, "change_percent_today": 0.24},
+            "preliminary_decision": {"stance": "HOLD", "action_headline": "Hold TSLA."},
+        },
+        "ok",
+    )
+    serialized = json.dumps(surfaces)
+    assert '"Hold"' in serialized
+    assert "Unrated Public Equity" not in serialized
