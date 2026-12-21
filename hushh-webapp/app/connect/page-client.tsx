@@ -2406,13 +2406,9 @@ export default function ConnectPageClient() {
   }, [selectSurface]);
   const activeUnifiedConnectTab =
     surface === "circles" ? "circles" : connectionView;
-  const connectionsTabLabel =
-    connectionsHeadingLabel === "My connections"
-      ? "Connections"
-      : connectionsHeadingLabel;
   const unifiedConnectTabOptions = useMemo(
-    () => connectUnifiedTabs("connections", connectionsTabLabel).tabs,
-    [connectionsTabLabel],
+    () => connectUnifiedTabs("connections", "Connections").tabs,
+    [],
   );
   const unifiedConnectTabSet = useMemo(
     () => ({
