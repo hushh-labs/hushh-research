@@ -545,12 +545,14 @@ export function TodoRows({
   dueReceipts = [],
   readOnly = false,
   workspaceGroups = false,
+  hideGroupHeaders = false,
   onToggle,
   onDelete,
   onOpen,
 }: {
   tasks: TodoItem[];
   workspaceGroups?: boolean;
+  hideGroupHeaders?: boolean;
   savingTaskIds: ReadonlySet<string>;
   dueReceipts?: DueReceiptItem[];
   readOnly?: boolean;
@@ -573,22 +575,24 @@ export function TodoRows({
               : anytimeGroup.label
           }
         >
-          <div className="mb-2 flex items-center justify-between gap-3 px-1">
-            <SectionLabel as="h2" data-profile-role="group-label" compact>
-              <span
-                className={
-                  anytimeGroup.overdue ? "text-destructive" : undefined
-                }
-              >
-                {anytimeGroup.overdue
-                  ? `${anytimeGroup.label} · Overdue`
-                  : anytimeGroup.label}
-              </span>
-            </SectionLabel>
-            <CaptionText data-profile-role="group-label" className="tabular-nums !text-[color:var(--app-secondary-label)]">
-              {anytimeGroup.tasks.length}
-            </CaptionText>
-          </div>
+          {!hideGroupHeaders ? (
+            <div className="mb-2 flex items-center justify-between gap-3 px-1">
+              <SectionLabel as="h2" data-profile-role="group-label" compact>
+                <span
+                  className={
+                    anytimeGroup.overdue ? "text-destructive" : undefined
+                  }
+                >
+                  {anytimeGroup.overdue
+                    ? `${anytimeGroup.label} · Overdue`
+                    : anytimeGroup.label}
+                </span>
+              </SectionLabel>
+              <CaptionText data-profile-role="group-label" className="tabular-nums !text-[color:var(--app-secondary-label)]">
+                {anytimeGroup.tasks.length}
+              </CaptionText>
+            </div>
+          ) : null}
           <SurfaceInset className="divide-y divide-border/60 p-0">
             {anytimeGroup.tasks.map((task) => (
               <TodoRow
@@ -612,16 +616,18 @@ export function TodoRows({
           key={group.id}
           aria-label={group.overdue ? `${group.label}, overdue` : group.label}
         >
-          <div className="mb-2 flex items-center justify-between gap-3 px-1">
-            <SectionLabel as="h2" data-profile-role="group-label" compact>
-              <span className={group.overdue ? "text-destructive" : undefined}>
-                {group.overdue ? `${group.label} · Overdue` : group.label}
-              </span>
-            </SectionLabel>
-            <CaptionText data-profile-role="group-label" className="tabular-nums !text-[color:var(--app-secondary-label)]">
-              {group.tasks.length}
-            </CaptionText>
-          </div>
+          {!hideGroupHeaders ? (
+            <div className="mb-2 flex items-center justify-between gap-3 px-1">
+              <SectionLabel as="h2" data-profile-role="group-label" compact>
+                <span className={group.overdue ? "text-destructive" : undefined}>
+                  {group.overdue ? `${group.label} · Overdue` : group.label}
+                </span>
+              </SectionLabel>
+              <CaptionText data-profile-role="group-label" className="tabular-nums !text-[color:var(--app-secondary-label)]">
+                {group.tasks.length}
+              </CaptionText>
+            </div>
+          ) : null}
           <SurfaceInset className="divide-y divide-border/60 p-0">
             {group.tasks.map((task) => (
               <TodoRow
