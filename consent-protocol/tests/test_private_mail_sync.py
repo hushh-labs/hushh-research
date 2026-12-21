@@ -2534,3 +2534,64 @@ async def test_brief_acknowledges_only_matching_read_ids_and_the_observed_grant(
     box.add("not-offered", "second", days=1, text="Synthetic question")
     await sync(box, store, notification_slot=("named", "next-grant"))
     bell.acknowledge_read.assert_not_awaited()
+
+
+@pytest.mark.parametrize("days", [30, 90, 180, 365])
+async def test_change_history_after_bootstrap_uses_only_the_missing_interval_and_keeps_findings(
+    monkeypatch, shipped_default, days
+):
+    model = Model(monkeypatch)
+    box, (log, store) = Mailbox(), pod()
+    box.add("new", "new-thread", days=2, text="Synthetic question")
+    box.add("old", "older-thread", days=20, text="Synthetic question")
+    first = (await sync(box, store, wall=lambda: NOW))[-1]
+    assert first["coverage"]["sync_complete"]
+    assert first["coverage"]["window_days"] == 7
+    box.queries.clear()
+    widened = (await sync(box, store, wall=lambda: NOW, history_days=days))[-1]
+    assert len(widened["attention"]) == 2
+    assert len(box.queries) == 1
+    assert f"after:{int(NOW - DAY * days)} before:{int(NOW - DAY * 7) + 1}" in box.queries[0]
+    assert widened["coverage"]["window_days"] == days
+    assert widened["coverage"]["sync_complete"]
+    restarted = SealedStore(log, owner="owner", hushh_id="hid")
+    box.queries.clear()
+    assert (await sync(box, restarted, wall=lambda: NOW))[-1]["coverage"]["window_days"] == days
+    narrowed = (await sync(box, restarted, wall=lambda: NOW, history_days=7))[-1]
+    assert len(narrowed["attention"]) == 2 and model.messages == 2
+    assert narrowed["coverage"]["window_days"] == 7
+    assert narrowed["coverage"]["covered_since"] == int(NOW - DAY * days)
+    assert not box.queries
+    assert (await sync(box, store, wall=lambda: NOW))[-1]["coverage"]["window_days"] == 7
+
+
+async def test_narrowing_stops_outstanding_older_pages_without_resetting_history(
+    monkeypatch, shipped_default
+):
+    Model(monkeypatch)
+    box, (_, store) = Mailbox(page=1), pod()
+    questions(box, 3, days=12)
+    await sync(box, store, wall=lambda: NOW)
+    page = (await sync(box, store, wall=lambda: NOW, history_since=int(NOW - 60 * DAY)))[-1]
+    assert page["scan"]["paused"] and not page["coverage"]["sync_complete"]
+    assert page["coverage"]["history_since"] == int(NOW - 60 * DAY)
+    box.queries.clear()
+    box.add("live", "new-thread", days=0, text="Synthetic question")
+    narrowed = (await sync(box, store, wall=lambda: NOW + 1, history_days=7))[-1]
+    assert narrowed["coverage"]["sync_complete"]
+    assert narrowed["coverage"]["history_since"] is None
+    assert narrowed["coverage"]["extending_since"] is None
+    assert narrowed["scan"]["mode"] == "update"
+    assert len(narrowed["attention"]) == 2 and not box.queries
+
+
+def test_unverified_analysis_is_distinct_from_gaps_and_unfinished_sync():
+    ledger = state.MailboxLedger("mailbox", "subject", "model")
+    ledger.initial_bootstrap_completed = True
+    ledger.history["id"] = "9"
+    ledger.scan["state"] = "ready"
+    complete = ledger.coverage(complete=True, unverified=True)
+    assert complete["may_be_partial"] and complete["sync_complete"]
+    assert not ledger.coverage(complete=False, unverified=True)["sync_complete"]
+    ledger.uncovered_gaps.append({"from": 5, "to": 10})
+    assert not ledger.coverage(complete=True, unverified=False)["sync_complete"]

@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import type { RecentReceiptRow } from "@/lib/profile/gmail-receipt-presentation";
 import { receiptAttentionLabel, receiptStatusLabel } from "@/lib/profile/gmail-receipt-presentation";
 import { ChevronRight, Loader2, Search } from "@/components/icons";
@@ -24,8 +25,9 @@ import styles from "./receipts.module.css";
 import { ReceiptMerchantLogo } from "../gmail-recent-receipts";
 
 export function ReceiptControls({
-  search, onSearch, selection, onSelection, categoryOptions = [],
+  search, onSearch, selection, onSelection, categoryOptions = [], compact = false,
 }: {
+  compact?: boolean;
   search: string;
   onSearch: (value: string) => void;
   selection: ReceiptFilterSelection;
@@ -34,7 +36,9 @@ export function ReceiptControls({
 }) {
   const filterClass =
     "h-11 min-h-11 w-full rounded-xl border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] px-3.5 text-[12px] leading-[18px] text-foreground focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]";
-  const showCategoryFilter = categoryOptions.length > 0;
+  const [categoryExpanded, setCategoryExpanded] = useState(false);
+  const showCategoryFilter = categoryOptions.length > 0 &&
+    (!compact || categoryExpanded || (selection.category != null && selection.category !== "all"));
   const categoryComboboxOptions: readonly MorphyComboboxOption[] = [
     { value: "all", label: "All categories" },
     ...categoryOptions.map((option) => ({
@@ -79,10 +83,13 @@ export function ReceiptControls({
         data-testid="receipt-type-filter"
         className={filterClass}
         value={selection.type}
-        onValueChange={(nextType) =>
-          onSelection({ ...selection, type: nextType as TypeFilter })
-        }
-        options={TYPE_FILTERS}
+        onValueChange={(nextType) => {
+          if (nextType === "show-category") setCategoryExpanded(true);
+          else onSelection({ ...selection, type: nextType as TypeFilter });
+        }}
+        options={categoryOptions.length && !showCategoryFilter
+          ? [...TYPE_FILTERS, { value: "show-category", label: "Filter by category" }]
+          : TYPE_FILTERS}
       />
       {showCategoryFilter ? (
         <MorphyCombobox
@@ -93,9 +100,10 @@ export function ReceiptControls({
           className={cn(filterClass, "col-span-2 sm:col-span-1")}
           align="end"
           value={selection.category ?? "all"}
-          onValueChange={(nextCategory) =>
-            onSelection({ ...selection, category: nextCategory })
-          }
+          onValueChange={(nextCategory) => {
+            if (nextCategory === "all") setCategoryExpanded(false);
+            onSelection({ ...selection, category: nextCategory });
+          }}
           options={categoryComboboxOptions}
         />
       ) : null}
@@ -114,7 +122,7 @@ export function MonthHeader({ label, summary, headingId }: { label: string; summ
   const money = net(summary);
   const caption = ["After refunds", summary.unknownAmountCount ? `${summary.unknownAmountCount} amount${summary.unknownAmountCount === 1 ? "" : "s"} unknown` : null].filter(Boolean).join(" · ");
   return (
-    <div className="flex min-w-0 items-start justify-between gap-3 px-4 pb-3 pt-4" data-testid="receipt-month-summary">
+    <div className="flex min-w-0 items-start justify-between gap-3 px-5 py-4" data-testid="receipt-month-summary">
       <div className="min-w-0 flex-1">
         <h3 id={headingId} className={cn(styles.monthTitle, "text-foreground")}>{label}</h3>
         <p className="text-[12px] leading-[18px] text-muted-foreground">
@@ -166,7 +174,7 @@ export function ReceiptRowButton({
     <li className="border-t border-border/60 first:border-t-0">
       <button
         type="button"
-        className="grid min-h-[72px] w-full cursor-pointer grid-cols-[minmax(0,1fr)_fit-content(43%)] items-center gap-2 px-4 py-3 text-left transition-colors duration-150 hover:bg-foreground/[0.04] active:bg-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-accent-ring)]"
+        className="grid min-h-[72px] w-full cursor-pointer grid-cols-[minmax(0,1fr)_fit-content(43%)] items-center gap-2 px-2 py-3 text-left transition-colors duration-150 hover:bg-foreground/[0.04] active:bg-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-accent-ring)]"
         data-receipt-row-id={row.id}
         data-testid="receipt-row"
         aria-busy={resolving || undefined}
@@ -190,7 +198,7 @@ export function ReceiptRowButton({
               </span>
             ) : info ? (
               <span data-receipt-status={row.status || undefined}
-                className={cn("block text-[12px] leading-[18px] [overflow-wrap:anywhere]", status.tone === "bad"
+                className={cn(!third && !filed && status.text === "Paid" ? "sr-only" : "block text-[12px] leading-[18px] [overflow-wrap:anywhere]", status.tone === "bad"
                   ? "text-[color:var(--app-destructive-deep)] dark:text-[color:var(--app-destructive-bright)]"
                   : "text-muted-foreground")}>
                 {info}

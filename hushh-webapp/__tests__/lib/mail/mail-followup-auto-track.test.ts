@@ -59,3 +59,51 @@ it("refuses a different quote or revoked mailbox grant before persisting", async
   await expect(run(brief([ask]))).rejects.toThrow("access changed");
   expect(api.promoteMail).not.toHaveBeenCalled();
 });
+
+it("promotes a verified ask on a completed sync even when other threads are recovering", async () => {
+  const data = brief([ask, { ...ask, auto_track: undefined }]);
+  const partial = {
+    ...data,
+    verification: { recovering: true, threads: 2 },
+    incomplete: ["attention" as const],
+    coverage: { ...data.coverage, mayBePartial: true, syncComplete: true },
+  };
+  await run({ ...partial, scanInProgress: true });
+  await run({ ...partial, scanPaused: true });
+  await run({ ...partial, coverage: { ...partial.coverage, syncComplete: false } });
+  await run({ ...data, coverage: { ...data.coverage, syncComplete: false } });
+  expect(api.track).not.toHaveBeenCalled();
+  await run(partial);
+  expect(api.track).toHaveBeenCalledOnce();
+  expect(api.promoteMail).toHaveBeenCalledOnce();
+});
+
+it("honors an exact Overview dismissal or active snooze, scoped to mailbox and message", async () => {
+  const decision = {
+    sourceAgent: "gmail", status: "deleted",
+    mailReminder: { account: box.account, connection: box.connection, subject: "attention", state: "dismissed", item: ask.id, stamp: source },
+  };
+  api.load.mockResolvedValueOnce({ tasks: [decision] });
+  await run(brief([ask]));
+  api.load.mockResolvedValueOnce({ tasks: [{ ...decision, status: "pending",
+    personalReminder: { state: "pending", dueAt: new Date(Date.now() + 60_000).toISOString() },
+    mailReminder: { ...decision.mailReminder, state: "snoozed" } }] });
+  await run(brief([ask]));
+  expect(api.track).not.toHaveBeenCalled();
+  api.load.mockResolvedValueOnce({ tasks: [
+    { ...decision, mailReminder: { ...decision.mailReminder, connection: "old" } },
+    { ...decision, mailReminder: { ...decision.mailReminder, stamp: "another-source" } },
+  ] });
+  await run(brief([ask]));
+  expect(api.track).toHaveBeenCalledOnce();
+});
+
+it("does not write verified requests after the unlocked session or grant changes", async () => {
+  const controller = new AbortController();
+  api.track.mockImplementationOnce(async () => {
+    controller.abort();
+    return { ...box, source, title: ask.title, quote: evidence.quote, waiting_on: "owner" };
+  });
+  await promoteBrief(brief([ask]), box, session, controller.signal, () => true);
+  expect(api.promoteMail).not.toHaveBeenCalled();
+});

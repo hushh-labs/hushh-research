@@ -6,7 +6,10 @@ import { awaitProductFont } from "./fixtures/product-font";
 let fixture: Awaited<ReturnType<typeof buildMailWorkspaceFixture>>;
 
 test.beforeAll(async () => {
-  fixture = await buildMailWorkspaceFixture(false, { entry: "e2e/fixtures/mail-review.tsx" });
+  fixture = await buildMailWorkspaceFixture(false, {
+    entry: "e2e/fixtures/mail-review.tsx",
+    aliases: { "@/lib/services/mail-followups-service": "e2e/fixtures/mail-review-directions.ts" },
+  });
 });
 
 test.afterAll(() => fixture?.dispose());
@@ -26,8 +29,22 @@ async function checkLayout(dialog: Locator) {
   for (const { label, size } of dimensions.buttons) expect(size, label).toBeGreaterThanOrEqual(44);
 }
 
-for (const width of [360, 1280]) {
-  test(`Mail review, drafting and conversation dialogs fit ${width}px`, async ({ page }) => {
+const choices = {
+  Professional: ["Request a date for the signed document", "Clarify who needs to sign the document"],
+  Friendly: ["Gently check how the signed document is coming along", "Offer help with the lab document"],
+  Firm: ["Ask for a clear deadline for the signed document", "Flag that the lab needs the signed copy to proceed"],
+  Brief: ["Get the signed copy", "Check the lab deadline"],
+};
+
+for (const theme of ["light", "dark"]) for (const width of [360, 390, 1280]) {
+  test(`Mail review, drafting and conversation dialogs fit ${width}px in ${theme}`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+    await page.exposeFunction("mailReviewChoices", (request: { tone: keyof typeof choices }) => {
+      expect(request).toMatchObject({ source: "0", purpose: "follow_up", box: { account: "lab", connection: "grant" } });
+      return choices[request.tone];
+    });
     await page.setViewportSize({ width, height: 800 });
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.route(/\/(?:_next\/image.*|brand\/)hushh-mark\.png/, route =>
@@ -36,7 +53,7 @@ for (const width of [360, 1280]) {
       route.fulfill({ contentType: "application/javascript; charset=utf-8", body: fixture.script }));
     await page.route("http://localhost/mail-review", route => route.fulfill({
       contentType: "text/html; charset=utf-8",
-      body: `<!doctype html><html class="light"><head><meta charset="utf-8">
+      body: `<!doctype html><html class="${theme}"><head><meta charset="utf-8">
         <meta name="viewport" content="width=device-width,initial-scale=1">
         <style>${fixture.css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
     }));
@@ -53,7 +70,24 @@ for (const width of [360, 1280]) {
     await expect.poll(() => guidance.locator("[data-hushh-mark] img")
       .evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
     await expect(guidance.getByRole("button", { name: "Professional" })).toHaveAttribute("aria-pressed", "true");
-    await guidance.getByRole("button", { name: "Write my follow-up" }).click();
+    for (const [style, options] of Object.entries(choices)) {
+      const button = guidance.getByRole("button", { name: style, exact: true });
+      await button.hover();
+      await button.click();
+      await expect(button).toHaveAttribute("aria-pressed", "true");
+      await expect(guidance.getByRole("textbox")).toHaveValue("");
+      await expect(guidance.getByRole("button", { name: options[0], exact: true })).toBeVisible();
+      await guidance.getByRole("button", { name: options[1], exact: true }).click();
+      await expect(guidance.getByRole("textbox")).toHaveValue(options[1]);
+      await checkLayout(guidance);
+      if (style === "Firm") await page.screenshot({ path: test.info().outputPath("guidance.png") });
+    }
+    await expect(page.locator("select")).toHaveCount(0);
+    const write = guidance.getByRole("button", { name: "Write my follow-up" });
+    await expect(write).toHaveCSS("border-radius", "9999px");
+    await write.click();
+    await expect(page.locator("html")).toHaveAttribute("data-selection",
+      JSON.stringify({ source: "0", note: choices.Brief[1], tone: "Brief" }));
 
     await page.getByRole("button", { name: "View sent email" }).click();
     const conversation = page.getByRole("dialog", { name: "Conversation" });
@@ -63,5 +97,6 @@ for (const width of [360, 1280]) {
     await conversation.getByRole("button", { name: /Sam/ }).click();
     await expect(attachment).toBeHidden();
     await expect(conversation.getByText("Please send the pricing sheet to Priya.")).toBeVisible();
+    expect(errors).toEqual([]);
   });
 }

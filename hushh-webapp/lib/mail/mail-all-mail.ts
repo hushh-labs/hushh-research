@@ -84,6 +84,18 @@ export function mergeReminderRows(lanes: readonly Lane<ReminderRow>[]): Reminder
     .sort((a, b) => a.effectiveAt.getTime() - b.effectiveAt.getTime() || (a.key < b.key ? -1 : 1));
 }
 
+/** A finished Gmail read can have findings still waiting for verification. */
+export function mailSyncComplete(brief: MailBrief): boolean {
+  const { coverage } = brief;
+  if (!brief.lastSyncedAt || brief.scanInProgress || brief.scanPaused ||
+      coverage.initialBootstrapCompleted === false || coverage.extendingSince ||
+      coverage.uncoveredGaps?.length || coverage.syncComplete === false) return false;
+  // Older agents combined analysis and coverage. Only infer success when a
+  // completed history position and a specific analysis failure are both present.
+  return coverage.syncComplete === true || !coverage.mayBePartial ||
+    (coverage.initialBootstrapCompleted === true && !!brief.incomplete?.length);
+}
+
 /**
  * One brief for the sections to draw: every mailbox's updates and reminders, and the honest sum of
  * what was read. It is incomplete or still checking when any mailbox is, so one mailbox that could
@@ -93,14 +105,22 @@ export function mergeBriefs(
   lanes: readonly { origin: MailOrigin; brief: MailBrief }[],
   attention: readonly AttentionItem[],
   updates: readonly UpdateItem[],
+  unavailable = false,
 ): MailBrief {
   const briefs = lanes.map((lane) => lane.brief);
+  const complete = !unavailable && briefs.length > 0 && briefs.every(mailSyncComplete);
+  const ranges = new Set(briefs.map(({ coverage }) => coverage.historySince
+    ? "date:" + coverage.historySince : "days:" + coverage.windowDays));
+  const starts = briefs.flatMap(b => b.coverage.coveredSince ? [b.coverage.coveredSince] : []);
+  const backfills = briefs.flatMap(b => b.coverage.extendingSince ? [b.coverage.extendingSince] : []);
   const oldest = briefs.map((brief) => brief.generatedAt).sort()[0] ?? new Date(0).toISOString();
   const incomplete = [...new Set(briefs.flatMap((brief) => brief.incomplete ?? []))];
   const progress = briefs.flatMap((brief) => (brief.scanProgress ? [brief.scanProgress] : []));
   return {
     account: "all",
     generatedAt: oldest,
+    lastSyncedAt: !unavailable && briefs.length && briefs.every(b => b.lastSyncedAt)
+      ? Math.min(...briefs.map(b => b.lastSyncedAt!)) : null,
     ...(briefs.some((brief) => brief.scanInProgress) ? { scanInProgress: true } : {}),
     ...(briefs.some((brief) => brief.scanPaused) ? { scanPaused: true } : {}),
     ...(progress.length
@@ -113,8 +133,15 @@ export function mergeBriefs(
       : {}),
     coverage: {
       messages: briefs.reduce((sum, brief) => sum + brief.coverage.messages, 0),
-      windowDays: Math.max(0, ...briefs.map((brief) => brief.coverage.windowDays)),
-      mayBePartial: briefs.some((brief) => brief.coverage.mayBePartial),
+      windowDays: briefs.length ? Math.min(...briefs.map(b => b.coverage.windowDays)) : 0,
+      mixedWindows: ranges.size > 1,
+      historySince: ranges.size === 1 ? briefs[0]?.coverage.historySince : null,
+      initialBootstrapCompleted: briefs.every(b => b.coverage.initialBootstrapCompleted !== false),
+      coveredSince: !unavailable && starts.length && starts.length === briefs.length ? Math.max(...starts) : null,
+      extendingSince: backfills.length ? Math.min(...backfills) : null,
+      uncoveredGaps: briefs.flatMap(b => b.coverage.uncoveredGaps ?? []),
+      syncComplete: complete,
+      mayBePartial: unavailable || briefs.some((brief) => brief.coverage.mayBePartial),
     },
     attention: [...attention],
     updates: [...updates],

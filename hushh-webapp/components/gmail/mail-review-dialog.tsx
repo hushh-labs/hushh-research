@@ -7,17 +7,17 @@ import type { AttentionItem } from "@/lib/mail/mail-brief-client";
 import { MailDraftGuidance, type MailDraftGuidanceProps } from "./mail-draft-guidance";
 import styles from "./mail-review.module.css";
 
-type Props = Pick<MailDraftGuidanceProps, "address" | "onClose" | "onSelect"> & {
+type Props = Pick<MailDraftGuidanceProps, "address" | "mailbox" | "onClose" | "onSelect"> & {
   items: readonly AttentionItem[];
   guidance?: boolean;
 };
 
-export function MailReviewDialog({ items, address, onClose, onSelect, guidance }: Props) {
+export function MailReviewDialog({ items, address, mailbox, onClose, onSelect, guidance }: Props) {
   // Keep only the source key. A changed or disconnected lane cannot be selected from a stale snapshot.
   const [selected, setSelected] = useState<string>();
   const item = selected ? items.find(row => row.action.sourceId === selected) : undefined;
   if (item) {
-    return <MailDraftGuidance item={item} address={address} onClose={onClose}
+    return <MailDraftGuidance item={item} mailbox={mailbox} address={address} onClose={onClose}
       onBack={() => setSelected(undefined)} onSelect={onSelect} />;
   }
   const allMail = items.some(row => row.origin);

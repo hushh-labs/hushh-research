@@ -280,7 +280,13 @@ async function prepareDueDraft(
   const current = () => !signal.aborted && isVaultSessionEpochCurrent(epoch);
   const verify = () => requireCurrentGrant(box, signal);
   await verify();
-  const draft = await mail.draft(box, item.next?.source ?? item.source, item.draftPlan.instruction, signal);
+  const source = item.next?.source ?? item.source;
+  const { tone, instruction } = item.draftPlan;
+  const draft = tone
+    ? await mail.draft(box, source, item.next?.title ?? item.title, signal, {
+        writing: { tone, note: instruction, purpose: (item.next?.waiting_on ?? item.waiting_on) === "owner" ? "reply" : "follow_up" },
+      })
+    : await mail.draft(box, source, instruction, signal);
   if (current()) await tasks.updateMail(session, task, { draft }, current, verify);
 }
 

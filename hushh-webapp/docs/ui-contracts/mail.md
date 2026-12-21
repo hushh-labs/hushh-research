@@ -15,17 +15,28 @@ mounts its illustrated banner using the current unlocked mailbox. Headings use
 44px of height. Larger onboarding and standalone KYC page titles keep their own
 scale.
 
-- Overview offers Review emails, the history window, Inbox, Sent, Drafts, Search
-  and Compose. Extend history continues a bounded older range alongside new mail.
-  Compose opens Gmail for the verified address on the private surface. Review and
-  writing instructions precede a proposed reply. Sending requires a visible Send.
-- Follow-ups counts the owner's active Tasks and those waiting on another person.
-  The two counts open filtered conversations. Each card retains its evidence.
-  High-confidence verified commitments can enter this board from an unlocked
-  session. The shared suggestions view never writes Tasks.
+- Overview starts at seven days for new connections. The history control sits on
+  the right of the banner. A green dot confirms the mailbox sync. Pending analysis
+  has its own status. The shared service offers 7, 30 and 90 days. Private Mail
+  also offers 180 days, 365 days and a custom start date. Shortening the window
+  preserves existing findings.
+- The full-width toolbar keeps Inbox, Sent, Drafts, inline search and Compose
+  available. All Mail keeps each result tied to its original grant. Unread and
+  draft counts appear only when the label reads succeeded. Repeated quotes from
+  the same sender and day share one row with links to the individual messages.
+- Private Mail offers two thread-based writing suggestions per style when the
+  evidence supports them. Owners can also give their own instruction. A proposed
+  reply opens for review. Only an explicit send action can deliver it.
+- Follow-ups groups verified tasks into To Do, In Progress and Done. The two
+  banner counts open the corresponding lists. The row menu keeps conversation
+  evidence, moving and dismissal available. In an unlocked foreground session,
+  automatic tracking can run without opening Overview. All Mail uses readable
+  accounts only. The shared suggestions view never writes Tasks.
 - Receipts shows verified net amounts per currency, a monthly breakdown and
   evidence-backed insights. All receipts, Recurring and History share a mailbox
-  boundary. A failed read cannot establish zero spending.
+  boundary. An owner can open a supported invoice PDF from its matched receipt.
+  A failed read cannot establish zero spending. An invoice amount alone cannot
+  establish payment.
 - Overview can use the sealed pod summary. Task and receipt values come from
   their existing owner-scoped snapshots. Empty banner shells preserve layout
   during a cold read. Never infer a completed check from an empty snapshot.

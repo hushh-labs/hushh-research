@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MailQuickActions } from "@/components/gmail/mail-quick-actions";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
-const service = vi.hoisted(() => ({ search: vi.fn(), open: vi.fn() }));
+const service = vi.hoisted(() => ({ search: vi.fn(), open: vi.fn(), folderCounts: vi.fn().mockRejectedValue(new Error("Unavailable")) }));
 const external = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/services/mail-followups-service", () => ({ MailFollowupsService: service }));
 vi.mock("@/lib/utils/browser-navigation", () => ({ openExternalUrl: external }));
@@ -25,7 +25,7 @@ describe("Mail shortcuts", () => {
     const group = screen.getByRole("group", { name: "Mail shortcuts" });
     expect(within(group).getAllByRole("button")).toHaveLength(5);
     for (const name of ["Inbox", "Sent", "Drafts", "Search", "Compose"]) {
-      expect(button(name).className).toContain("min-h-11");
+      expect(button(name)).toBeVisible();
       expect(button(name).hasAttribute("disabled")).toBe(true);
     }
     expect(external).not.toHaveBeenCalled();
@@ -110,7 +110,7 @@ describe("Mail shortcuts", () => {
     expect(compose).toHaveBeenCalledTimes(1);
     fireEvent.click(button("Search"));
     fireEvent.change(await screen.findByRole("searchbox"), { target: { value: "report #1" } });
-    fireEvent.click(button("Search in Gmail"));
+    fireEvent.submit(screen.getByRole("search"));
     expect(external).toHaveBeenLastCalledWith(`${gmail}#search/report%20%231`);
     expect(service.search).not.toHaveBeenCalled();
   });
@@ -119,6 +119,37 @@ describe("Mail shortcuts", () => {
     render(<MailQuickActions accountEmail="unknown" />);
     fireEvent.click(button("Compose"));
     expect(external).not.toHaveBeenCalled();
+  });
+
+  it("adds verified folder counts, routes All Mail results to their origin and chooses a sender", async () => {
+    const other = { account: "account-b", connection: "grant-b", address: "other@example.test" };
+    service.folderCounts.mockResolvedValueOnce({ inbox: 10, drafts: 2 }).mockResolvedValueOnce({ inbox: 4, drafts: 1 });
+    service.search.mockResolvedValueOnce({ items: [] }).mockResolvedValueOnce({ items: [item] });
+    service.open.mockResolvedValue({ ...item, body: "Read with the second grant.", body_truncated: false, files: [] });
+    render(<MailQuickActions mailbox={box} mailboxes={[box, other]} />);
+    expect(await screen.findByText("14")).toBeVisible();
+    expect(within(button("Drafts")).getByText("3")).toBeVisible();
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "proposal" } });
+    fireEvent.submit(screen.getByRole("search"));
+    fireEvent.click(await screen.findByText(item.subject));
+    expect(service.open).toHaveBeenCalledWith(other, item.source, expect.any(AbortSignal));
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(button("Compose"));
+    expect(external).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByText(other.address));
+    expect(external).toHaveBeenCalledWith("https://mail.google.com/mail/?authuser=other%40example.test&view=cm&fs=1");
+  });
+
+  it("hides incomplete counts and marks partial All Mail results", async () => {
+    const other = { account: "account-b", connection: "grant-b", address: "other@example.test" };
+    service.folderCounts.mockResolvedValueOnce({ inbox: 10, drafts: 2 }).mockRejectedValueOnce(new Error());
+    service.search.mockResolvedValueOnce({ items: [item] }).mockRejectedValueOnce(new Error());
+    render(<MailQuickActions mailbox={box} mailboxes={[box, other]} />);
+    fireEvent.click(button("Inbox"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Some mailboxes");
+    expect(screen.queryByText("10")).toBeNull();
+    expect(screen.getByText(item.subject)).toBeVisible();
   });
 
   it("opens compose for the verified private address alone", () => {

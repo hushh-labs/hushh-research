@@ -7,7 +7,7 @@ import { productFontStyle, stripAppFontFaces } from "./product-font";
 export async function buildMailWorkspaceFixture(
   followups = false,
   /** Another entry, and modules replaced for it, for a fixture that shares this build (the private Overview). */
-  options: { entry?: string; aliases?: Record<string, string> } = {},
+  options: { entry?: string; aliases?: Record<string, string>; module?: boolean } = {},
 ) {
   let script: string;
   let css: string;
@@ -68,10 +68,13 @@ export async function buildMailWorkspaceFixture(
       copyPublicDir: false,
       outDir,
       emptyOutDir: false,
+      // An IIFE replaces import.meta.url with undefined. The PDF preview
+      // needs a real module URL to resolve its bundled, local PDF.js worker.
+      rolldownOptions: options.module ? { output: { codeSplitting: false } } : undefined,
       lib: {
         entry: path.join(root, options.entry ?? (followups ? "e2e/fixtures/mail-followups.tsx" : "e2e/fixtures/mail-workspace.tsx")),
         name: "Fixture",
-        formats: ["iife"],
+        formats: options.module ? ["es"] : ["iife"],
         fileName: () => "fixture.js",
       },
     },

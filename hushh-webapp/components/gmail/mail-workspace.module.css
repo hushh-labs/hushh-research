@@ -113,7 +113,7 @@
   height: 44px;
   padding-inline: 15px;
   border: 1px solid color-mix(in srgb, var(--app-accent) 32%, var(--app-card-surface-default-solid));
-  border-radius: 999px;
+  border-radius: var(--app-radius-pill, 9999px);
   background: var(--app-card-surface-default-solid);
   font: inherit;
 }
@@ -236,3 +236,15 @@
   --one-type-heading-size: 14px;
 }
 .navigation [role="tab"] { min-height:44px; }
+
+/* Mail starts 12px below its tab strip. Keep the shared shell and its sticky controls intact. */
+:global([data-app-scroll-root="true"]) .workspaceClearance:global(.app-page-shell) {
+  --page-header-section-gap: 0px;
+  margin-block-start: calc(4px - var(--top-fade-active, 22px));
+}
+.navigation [role="tab"][aria-selected="true"] [data-ui-role="agent-tab-label"] {
+  color: #205bb8;
+}
+:global(.dark) .navigation [role="tab"][aria-selected="true"] [data-ui-role="agent-tab-label"] {
+  color: #8cbaff;
+}

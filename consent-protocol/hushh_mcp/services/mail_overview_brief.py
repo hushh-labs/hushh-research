@@ -39,9 +39,10 @@ from typing import Any
 from db.connection import get_pool
 from hushh_mcp.agents.email.runtime import EMAIL_OVERVIEW_BRIEF_SCHEMA, run_email_gene
 from hushh_mcp.services import mail_card_copy, mail_related, mail_repeats, mail_roles
+from hushh_mcp.services.calendar_email_followup_relevance import quoted_or_signature_regions
 from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
 from hushh_mcp.services.gmail_receipts_service import GmailReceiptsService
-from hushh_mcp.services.mail_followup_qualification import direct_recipient, qualifies
+from hushh_mcp.services.mail_followup_qualification import direct_recipient, qualifies, source_quote
 from hushh_mcp.services.mail_overview import (
     BRIEF_MAX_MESSAGES,
     BRIEF_WINDOW_CHOICES,
@@ -862,6 +863,20 @@ def _reason_is_supported(
     return True
 
 
+def _authored_text(body: str) -> str:
+    """Uncited figures in a signature or quoted history cannot support a new summary."""
+    regions = quoted_or_signature_regions(body)
+    if not regions:
+        return body
+    parts = []
+    cursor = 0
+    for start, end in regions:
+        parts.append(body[cursor:start])
+        cursor = end
+    parts.append(body[cursor:])
+    return "\n".join(parts)
+
+
 def _verify_obligation(
     raw: Any,
     packet: Packet,
@@ -892,6 +907,8 @@ def _verify_obligation(
         raise Reject("evidence_count")
     evidence = [_quote(item, packet, thread) for item in evidence_raw]
     primary, first_quote = evidence[0]
+    first_quote = source_quote(primary.text, first_quote, _QUOTE_MAX)
+    evidence[0] = primary, first_quote
     recipient = direct_recipient(primary)
     if primary.direction != "received" and not (
         recipient
@@ -1010,8 +1027,10 @@ def _verify_obligation(
     )
     # A sum of money is shown only when the mail names exactly one: with two (a quote and a final invoice,
     # a subtotal and a total) nothing says which is owed, so no card line states any of them.
+    authored = _authored_text(primary.text)
+    current_text = f"{primary.subject or ''}\n{authored}"
     every_amount = mail_card_copy.stated_amounts(
-        " ".join([f"{primary.subject or ''}\n{primary.text}", *(quote for _m, quote in evidence)]),
+        " ".join([current_text, *(quote for _m, quote in evidence)]),
         limit=99,
     )
     several_amounts = len(every_amount) > 1
@@ -1031,8 +1050,8 @@ def _verify_obligation(
         _plain_clip(raw.get("summary"), mail_card_copy.SUMMARY_MAX) or ""
     )
     if proposed and not (
-        _numbers(proposed) <= (quoted | _numbers(primary.haystack))
-        and _reason_is_supported(proposed, [*evidence, (primary, primary.text)])
+        _numbers(proposed) <= (quoted | _numbers(current_text))
+        and _reason_is_supported(proposed, [*evidence, (primary, authored)], requester=author)
     ):
         proposed = None
     summary, summary_is_models = mail_card_copy.finished_summary(
@@ -1082,7 +1101,7 @@ def _verify_obligation(
         first_quote,
         priority=priority,
         members=members,
-        total=packet.sizes.get(thread, len(members)),
+        total=packet.sizes.get(primary.thread, len(members)),
     )
     return {
         "kind": kind,
@@ -1847,6 +1866,7 @@ async def build_brief(
     clock: Callable[[], datetime] | None = None,
     windows: WindowStore | None = None,
     scan_window_days: int | None = None,
+    history_days: int | None = None,
     on_stage: StageReporter | None = None,
 ) -> dict[str, Any]:
     """The verified attention items and updates for the connected mailbox.
@@ -1864,11 +1884,14 @@ async def build_brief(
     connected = await _connection_gate(gmail, user_id, expected_account)
     now = (clock or (lambda: datetime.now(timezone.utc)))()
     store = windows or ConnectionRowStore(gmail)
-    days = (
-        await store.load(user_id, connected)
-        if scan_window_days is None
-        else await store.load(user_id, connected, initial_days=scan_window_days)
-    )
+    if history_days is not None:
+        if expected_account != connected or scan_window_days is not None:
+            raise MailOverviewError("INVALID_MAIL_RANGE", "Select a mailbox and range.", 422)
+        days = await store.change(user_id, connected, history_days)
+    elif scan_window_days is not None:
+        days = await store.load(user_id, connected, initial_days=scan_window_days)
+    else:
+        days = await store.load(user_id, connected)
     await _report(on_stage, "reading")
     # Ask Gmail only where the mailbox stands (one small request). When nothing has changed since the last
     # brief for this window, that brief is the answer and the mailbox is not read at all.
@@ -1884,7 +1907,10 @@ async def build_brief(
     if history_key is not None:
         unchanged = _history_cache.get(history_key, time.monotonic())
         if unchanged is not None:
-            return copy.deepcopy(unchanged)
+            verified = copy.deepcopy(unchanged)
+            if verified["coverage"]["sync_complete"]:
+                verified["last_synced_at"] = int(now.timestamp())
+            return verified
     rows: list[dict[str, Any]] = []
     reader: OverviewMailReader | None = None
     # One pass at the full window, then one smaller pass if the provider's answer was too large to hold.
@@ -1917,21 +1943,28 @@ async def build_brief(
     coverage = {
         "messages": len(packet.messages),
         "window_days": days,
+        "sync_complete": not reader.brief_has_more,
         "may_be_partial": reader.brief_has_more or any(m.cut for m in packet.messages),
     }
     base = {
         "account": account,
         "generated_at": now.isoformat(),
+        "last_synced_at": None if reader.brief_has_more else int(now.timestamp()),
         "coverage": coverage,
     }
     if not packet.messages:
-        return base | {"attention": [], "updates": []}
+        empty = base | {"attention": [], "updates": []}
+        if history_key is not None:
+            _history_cache.put(history_key, time.monotonic(), copy.deepcopy(empty))
+        return empty
 
     key = (user_id, account, packet.digest)
     stamp = time.monotonic()
     cached = _cache.get(key, stamp)
     if cached is not None:
         coverage["may_be_partial"] |= bool(cached.get("incomplete"))
+        if history_key is not None:
+            _history_cache.put(history_key, stamp, copy.deepcopy(base | cached))
         return base | cached
     await _report(on_stage, "assessing", messages=len(packet.messages))
     if user_id in _active:

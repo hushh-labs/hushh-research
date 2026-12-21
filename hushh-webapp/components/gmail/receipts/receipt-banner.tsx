@@ -3,7 +3,6 @@
 import { useState } from "react";
 
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
-import { ChevronRight } from "@/components/icons";
 import type { ReceiptSnapshot } from "@/lib/mail/receipt-snapshot";
 import { receiptSpending } from "@/lib/mail/receipt-spending";
 import { MailHero } from "../mail-hero";
@@ -16,16 +15,23 @@ export function ReceiptBanner({ snapshot }: { snapshot: ReceiptSnapshot | null }
   const { title, months, partial } = receiptSpending(snapshot);
   return (
     <>
-      <MailHero variant="receipts">
-        <h2 className={styles.pageTitle}>{title}</h2>
-        <button
-          type="button"
-          className="inline-flex min-h-11 items-center gap-1 text-[14px] font-semibold text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent)]"
-          onClick={() => setOpen(true)}
-        >
-          See breakdown <ChevronRight aria-hidden="true" className="size-4" />
-        </button>
-      </MailHero>
+      <div className={styles.receiptHero}>
+        <MailHero variant="receipts">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className={styles.pageTitle}>{title}</h2>
+              {months[0] ? <p className="mt-1 text-[12px] leading-[18px]">{months[0].label}</p> : null}
+            </div>
+            <button
+              type="button"
+              className="inline-flex min-h-11 shrink-0 items-center text-[14px] font-medium"
+              onClick={() => setOpen(true)}
+            >
+              Breakdown
+            </button>
+          </div>
+        </MailHero>
+      </div>
       {open ? (
         <AdaptiveDetailSurface
           open={open}
