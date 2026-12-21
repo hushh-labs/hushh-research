@@ -8,7 +8,7 @@ import { customNativePresentationEnabled } from "@/lib/capacitor/native-presenta
 import { NativeWorkspaceRoute, type NativeWorkspaceSurfaceSection } from "@/lib/capacitor/native-workspace-surface";
 import { AppPageContentRegion, AppPageHeaderRegion, AppPageShell } from "@/components/app-ui/app-page-shell";
 import { PageHeader } from "@/components/app-ui/page-sections";
-import { Calendar } from "@/components/icons";
+import { Calendar, ChevronRight, ClipboardList } from "@/components/icons";
 import { SurfaceCard } from "@/components/app-ui/surfaces";
 import { HelperText } from "@/components/app-ui/typography";
 import { cn } from "@/lib/utils";
@@ -512,6 +512,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
   const changeStatusLabel = selected?.status === "active" ? "Mark complete" : "Reopen goal";
   const selectedDoneCount = selected ? selected.taskIds.filter(id => tasksById.get(id)?.status === "done").length : 0;
   const selectedTotalCount = selected ? selected.taskIds.length : 0;
+  const selectedRemainingCount = Math.max(0, selectedTotalCount - selectedDoneCount);
   const selectedProgressRatio = selected?.status === "completed"
     ? 1
     : selectedTotalCount > 0
@@ -648,10 +649,41 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
             onToggle={task => changeStep(task)} onRename={(task, title) => changeStep(task, title)}
             onAdd={title => saveSteps(selected, selected.taskIds, [title])}
             onRemoveUnavailable={id => saveSteps(selected, selected.taskIds.filter(value => value !== id))} />
+          <SurfaceCard className="overflow-hidden p-0">
+            <Link
+              href={tasksHref}
+              aria-label="Open Tasks"
+              data-one-type-role="action"
+              className="flex min-h-[60px] items-center gap-3.5 px-4 py-3 transition-colors hover:bg-[color:var(--app-neutral-fill)]/55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)] sm:px-5"
+            >
+              <span
+                aria-hidden="true"
+                className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent)]"
+              >
+                <ClipboardList className="size-5" aria-hidden="true" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[15px] font-semibold leading-5 text-foreground">
+                  Open Tasks
+                </span>
+                <span className="mt-0.5 block text-[13px] leading-4 text-[color:var(--app-secondary-label)]">
+                  {selectedRemainingCount === 0
+                    ? "Manage this goal’s steps in Tasks"
+                    : selectedRemainingCount === 1
+                      ? "1 remaining step in Tasks"
+                      : `${selectedRemainingCount} remaining steps in Tasks`}
+                </span>
+              </span>
+              <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            </Link>
+          </SurfaceCard>
+          {goalRuns.tasks.length ? (
+            <SurfaceCard className="p-4 sm:p-5">
+              <GoalScheduledRuns {...goalRuns} />
+            </SurfaceCard>
+          ) : null}
           <SurfaceCard>
             <div className="grid min-w-0 gap-5 p-4 sm:gap-6 sm:p-6">
-              <Link href={tasksHref} data-one-type-role="action" className="inline-flex min-h-11 items-center text-one-action font-medium text-primary hover:underline">Open Tasks</Link>
-              <GoalScheduledRuns {...goalRuns} />
               {error && !readbackPending ? <HelperText as="p" role="alert">{error}</HelperText> : null}
               <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-border pt-4">
                 <div className="flex flex-wrap items-center gap-2">
