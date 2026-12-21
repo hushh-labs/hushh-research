@@ -41,6 +41,7 @@ from hushh_mcp.one_adk.advisor_tools import (
     search_verified_advisors as _search_verified_advisors,
 )
 from hushh_mcp.one_adk.earnings_tools import get_my_earnings_summary
+from hushh_mcp.one_adk.finance_live_valuation import VALUATION_KEY, mark_mirror_live
 from hushh_mcp.one_adk.finance_market_tools import (
     get_cached_stock_verdict,
     get_market_movers,
@@ -173,6 +174,7 @@ def _normalize_holding_row(row: dict[str, Any]) -> dict[str, Any] | None:
         "cost_basis": cost_basis,
         "unrealized_gain_loss": gain_loss,
         "unrealized_gain_loss_pct": gain_pct,
+        "quantity": _safe_float(row.get("quantity") or row.get("shares")),
     }
 
 
@@ -309,6 +311,8 @@ def _normalize_financial_mirror(raw: dict[str, Any]) -> dict[str, Any]:
     }
     if nws_report is not None:
         out["nws_report"] = nws_report
+    if isinstance(raw.get(VALUATION_KEY), dict):
+        out[VALUATION_KEY] = raw[VALUATION_KEY]
     return out
 
 
@@ -319,7 +323,7 @@ async def _load_in_pod_financial_mirror(
     getter = getattr(state, "get", None)
     mirror = getter(STATE_IN_POD_PORTFOLIO_MIRROR) if callable(getter) else None
     if isinstance(mirror, dict):
-        return _normalize_financial_mirror(mirror)
+        return await mark_mirror_live(_normalize_financial_mirror(mirror))
 
     thread_id = str(getter(STATE_PORTFOLIO_THREAD_ID) or "").strip() if callable(getter) else ""
     if not thread_id:
@@ -329,7 +333,7 @@ async def _load_in_pod_financial_mirror(
     if thread_id:
         ephemeral = get_ephemeral_portfolio_mirror(owner_id, thread_id)
         if isinstance(ephemeral, dict):
-            return _normalize_financial_mirror(ephemeral)
+            return await mark_mirror_live(_normalize_financial_mirror(ephemeral))
 
     try:
         from hushh_mcp.services.pod_pkm_resolver import resolve_pod_pkm_store
@@ -340,7 +344,7 @@ async def _load_in_pod_financial_mirror(
                 owner_user_id=owner_id, expected_owner_id=owner_id
             )
             if isinstance(loaded, dict):
-                return _normalize_financial_mirror(loaded)
+                return await mark_mirror_live(_normalize_financial_mirror(loaded))
     except Exception:  # noqa: BLE001 - fail closed when mirror unavailable
         return None
     return None
@@ -435,6 +439,31 @@ _ETF_TECH_OVERLAP_WEIGHT: dict[str, float] = {
 }
 
 
+def _loser_next_step(
+    gain_pct: float | None, breakeven_pct: float | None, weight_pct: float
+) -> dict[str, str]:
+    """One plain next step for a holding below what was paid (R23, 21 Dec).
+
+    Buy or sell comes only from a stock analysis, as on the Finance screen;
+    from the numbers alone the honest steps are hold or watch.
+    """
+    down = f"Down {abs(gain_pct):.1f}%" if gain_pct is not None else "Below what you paid"
+    if gain_pct is not None and gain_pct > -10.0:
+        return {"action": "hold", "text": f"{down}. A small dip; nothing to do now."}
+    back = (
+        f" It needs to rise {breakeven_pct:.1f}% to get back to what you paid."
+        if breakeven_pct
+        else ""
+    )
+    share = f" It is {weight_pct:.1f}% of your portfolio." if weight_pct >= 10.0 else ""
+    deeper = (
+        " Check its stock analysis before deciding to sell."
+        if gain_pct is not None and gain_pct <= -25.0
+        else ""
+    )
+    return {"action": "watch", "text": f"{down}.{back}{share}{deeper}"}
+
+
 def compute_portfolio_analytics(mirror: dict[str, Any]) -> dict[str, Any]:
     """Compute pure <3ms look-through exposure, winners/losers, and concentration analytics."""
     holdings_raw = mirror.get("holdings") or mirror.get("top_holdings") or []
@@ -505,6 +534,7 @@ def compute_portfolio_analytics(mirror: dict[str, Any]) -> dict[str, Any]:
                     "unrealized_gain_loss": round(gl, 2) if gl is not None else None,
                     "unrealized_gain_loss_pct": round(gl_pct, 2) if gl_pct is not None else None,
                     "breakeven_pct": breakeven_pct,
+                    "next_step": _loser_next_step(gl_pct, breakeven_pct, weight),
                 }
             )
         elif (gl is not None and gl > 0) or (gl_pct is not None and gl_pct > 0):
@@ -540,10 +570,10 @@ def compute_portfolio_analytics(mirror: dict[str, Any]) -> dict[str, Any]:
     direct_tech_pct = pct(direct_tech_val)
     lookthrough_tech_pct = pct(direct_tech_val + etf_lookthrough_tech_val)
     taxable_note = (
-        f"Unrealized gains total {total_gain_loss:+,.2f}; trimming appreciated winners in a taxable "
-        "account may trigger capital gains tax, while losing positions may offset gains if harvested."
+        f"Gains not yet sold total {total_gain_loss:+,.2f}. Selling winners in a taxable account can "
+        "mean paying capital gains tax; selling holdings that are down can offset those gains."
         if gain_loss_present and total_gain_loss > 0
-        else "Check account tax status (taxable vs IRA/401k) before selling or harvesting losses."
+        else "Check whether the account is taxable or a retirement account (IRA or 401k) before selling."
     )
 
     sector_breakdown = compute_canonical_sector_breakdown(holdings)
@@ -612,6 +642,11 @@ async def read_portfolio_snapshot(
     return {
         "status": "ok",
         "authoritative_live_portfolio": True,
+        **(
+            {VALUATION_KEY: mirror[VALUATION_KEY]}
+            if isinstance(mirror.get(VALUATION_KEY), dict)
+            else {}
+        ),
         "grounding_note": (
             "Use ONLY these live portfolio totals, positions, cash, sectors, and unrealized "
             "gains/losses; never substitute older portfolio figures from AGENT MEMORY."
@@ -814,10 +849,18 @@ def _compute_portfolio_optimizer_payload(
         for row in (analytics.get("losers_summary", {}).get("top_losses_by_amount") or [])
         if isinstance(row, dict)
     }
+    step_by_sym = {
+        str(row.get("symbol") or "").upper(): row.get("next_step")
+        for row in (analytics.get("losers_summary", {}).get("top_losses_by_amount") or [])
+        if isinstance(row, dict)
+    }
     for loser in losers:
         be = breakeven_by_sym.get(str(loser.get("symbol") or "").upper())
         if be is not None:
             loser["breakeven_pct"] = be
+        step = step_by_sym.get(str(loser.get("symbol") or "").upper())
+        if step:
+            loser["next_step"] = step
 
     top5_weight = float(analytics.get("top5_weight_pct") or 0.0)
     lookthrough_tech_pct = float(analytics.get("lookthrough_tech_pct") or 0.0)
@@ -891,18 +934,18 @@ def _compute_portfolio_optimizer_payload(
     if top_weight >= 22.0 and weights:
         plans.append(
             {
-                "title": f"Trim concentration in {weights[0][0]}",
-                "detail": f"{weights[0][0]} represents {top_weight:.1f}% of portfolio value; consider staging trims toward <=15%.",
+                "title": f"Lower your stake in {weights[0][0]}",
+                "detail": f"{weights[0][0]} is {top_weight:.1f}% of your portfolio. Selling part of it over time would bring it under 15%.",
                 "priority": "high",
             }
         )
     if lookthrough_tech_pct >= 42.0:
         plans.append(
             {
-                "title": "Address look-through mega-cap tech overlap",
+                "title": "Too much in big tech",
                 "detail": (
-                    f"Direct tech ({analytics['direct_mega_cap_tech_pct']:.1f}%) plus ETF overlap puts "
-                    f"estimated tech exposure near {lookthrough_tech_pct:.1f}%. "
+                    f"Big tech stocks you own ({analytics['direct_mega_cap_tech_pct']:.1f}%) plus the tech "
+                    f"inside your funds come to about {lookthrough_tech_pct:.1f}% of your money. "
                     f"{analytics['taxable_rebalancing_note']}"
                 ),
                 "priority": "high",
@@ -912,27 +955,37 @@ def _compute_portfolio_optimizer_payload(
         top_loser = losers[0]
         plans.append(
             {
-                "title": f"Review losing holding {top_loser['symbol']} with a fiduciary advisor",
-                "detail": "Evaluate tax-loss harvesting vs. thesis hold before realizing losses.",
+                "title": f"Review {top_loser['symbol']}, which is down, with an advisor",
+                "detail": "Decide whether to sell it to offset taxes on gains, or keep holding it.",
                 "priority": "high",
             }
         )
     if cash_pct > 20.0:
         plans.append(
             {
-                "title": "Deploy excess idle cash gradually",
-                "detail": f"Cash sits at {cash_pct:.1f}% ({currency}); dollar-cost averaging can reduce cash drag.",
+                "title": "Put idle cash to work over time",
+                "detail": f"Cash is {cash_pct:.1f}% ({currency}). Investing a fixed amount each month avoids putting it all in at once.",
                 "priority": "medium",
             }
         )
     if not plans:
         plans.append(
             {
-                "title": "Maintain periodic rebalancing cadence",
-                "detail": "Portfolio concentration and drawdown posture sit within healthy bands.",
+                "title": "Keep checking your mix every few months",
+                "detail": "No single holding or loss stands out right now.",
                 "priority": "normal",
             }
         )
+
+    first_step, also_consider = _first_money_steps(
+        analytics,
+        top_symbol=weights[0][0] if weights else None,
+        top_weight=top_weight,
+        cash_pct=cash_pct,
+        losers=losers,
+        is_stale=is_stale_gt_30d,
+        observation_date=observation_date,
+    )
 
     advisor_brief = (
         {
@@ -967,11 +1020,95 @@ def _compute_portfolio_optimizer_payload(
         "cash_value": round(cash_value, 2),
         "cash_pct": round(cash_pct, 2),
         "health_radar": health_radar,
+        "first_step": first_step,
+        "also_consider": also_consider,
         "losers": losers[:6],
         "plans": plans[:4],
         "advisor_brief": advisor_brief,
         "analytics": analytics,
+        **(
+            {VALUATION_KEY: mirror[VALUATION_KEY]}
+            if isinstance(mirror.get(VALUATION_KEY), dict)
+            else {}
+        ),
     }
+
+
+def _first_money_steps(
+    analytics: dict[str, Any],
+    *,
+    top_symbol: str | None,
+    top_weight: float,
+    cash_pct: float,
+    losers: list[dict[str, Any]],
+    is_stale: bool,
+    observation_date: str | None,
+) -> tuple[dict[str, str], list[str]]:
+    """The single first step for "what should I do first with my money?" (R24, 21 Dec).
+
+    Ordered by how much of the person's money each one touches: a single
+    holding that dominates, then how much sits in stocks, then the biggest
+    loss, then an old statement. The rest are returned as also-consider lines.
+    """
+    bond_pct = float(analytics.get("bond_pct") or 0.0)
+    equity_pct = float(analytics.get("single_stock_pct") or 0.0) + max(
+        0.0, float(analytics.get("etf_pct") or 0.0) - bond_pct
+    )
+    candidates: list[dict[str, str]] = []
+    if top_symbol and top_weight >= 25.0:
+        candidates.append(
+            {
+                "kind": "one_holding",
+                "text": (
+                    f"{top_symbol} is {top_weight:.1f}% of your portfolio. Decide how much of it you "
+                    "want to keep, since that one stock drives most of your result."
+                ),
+            }
+        )
+    if equity_pct >= 85.0 and cash_pct + bond_pct < 10.0:
+        candidates.append(
+            {
+                "kind": "stock_share",
+                "text": (
+                    f"{equity_pct:.1f}% of your money is in stocks, with {cash_pct + bond_pct:.1f}% "
+                    "in cash or bonds. Decide whether some of it should be somewhere steadier."
+                ),
+            }
+        )
+    worst = next(
+        (
+            row
+            for row in sorted(losers, key=lambda r: r.get("unrealized_gain_loss") or 0.0)
+            if (row.get("unrealized_gain_loss_pct") or 0.0) <= -15.0
+        ),
+        None,
+    )
+    if worst is not None:
+        candidates.append(
+            {
+                "kind": "biggest_loss",
+                "text": (
+                    f"{worst['symbol']} is down {abs(float(worst['unrealized_gain_loss_pct'])):.1f}%, "
+                    "your biggest loss. Look at it first and decide whether to keep it."
+                ),
+            }
+        )
+    if is_stale:
+        candidates.append(
+            {
+                "kind": "old_statement",
+                "text": (
+                    f"Your statement is from {observation_date or 'over a month ago'}. Upload a newer "
+                    "one so the holdings are current."
+                ),
+            }
+        )
+    if not candidates:
+        return {
+            "kind": "nothing_urgent",
+            "text": "Nothing urgent stands out. Keep things as they are and check again next month.",
+        }, []
+    return candidates[0], [item["text"] for item in candidates[1:3]]
 
 
 def _infer_observed_risk_profile(

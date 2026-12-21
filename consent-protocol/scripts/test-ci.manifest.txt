@@ -231,6 +231,7 @@ tests/test_one_external_read_projection.py
 # Mail routing has one owner per request kind; named recipients resolve only from active connections.
 tests/test_one_mail_instruction.py
 tests/test_pod_workspace_providers_settled.py
+tests/test_finance_chat_live_prices.py
 tests/test_pod_first_reads_off_event_loop.py
 tests/test_one_email_draft_recipients.py
 tests/test_one_email_draft_readiness.py

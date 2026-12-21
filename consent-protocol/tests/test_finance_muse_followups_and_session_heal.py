@@ -814,7 +814,7 @@ def test_portfolio_analytics_lookthrough_tech_overlap_breakeven_and_realistic_op
     # Optimizer no longer inflates score to 91/100 on a >51% look-through tech book with no bonds/intl.
     opt = fdt._compute_portfolio_optimizer_payload(mirror, risk_profile="balanced")
     assert opt["overall_score"] < 80
-    assert any("look-through" in p["title"].lower() for p in opt["plans"])
+    assert any("big tech" in p["title"].lower() for p in opt["plans"])
 
 
 def test_a2ui_surface_fixes_cost_basis_four_indices_and_no_card_tier_jargon(
