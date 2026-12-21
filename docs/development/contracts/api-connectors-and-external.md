@@ -11,12 +11,19 @@ Lifecycle contracts for owner-authorized personal Mail and Drive connectors, own
 The private agent checks the held owner session and the exact current Gmail
 credential before reading. Mail source references bind to that credential.
 All Mail calls the selected-mailbox service for each admitted mailbox and
-keeps each result tied to its source.
+keeps each result tied to its source. The [Mail sync contract](../../architecture/one/private-mail-sync.md)
+describes the seven-day default and how each grant records a new range.
+While the app is visible and the vault unlocked, verified commitments can enter
+Follow-ups without opening Overview. Evidence still being checked cannot start a task.
+An incomplete sync keeps the affected mailbox out of automatic discovery.
 
 | Owner-pod route | Request and effect |
 | --- | --- |
+| `POST /api/one/pod/gmail/followups/account` | With `folder_counts: true`, read only Inbox unread and Drafts total for the selected grant. The default profile response is unchanged. All Mail hides incomplete totals. |
+| `POST /api/one/pod/gmail/followups/draft` | For a sealed source, `guidance: true` asks for two thread-based directions in the selected `tone`. A separate draft request takes `purpose`, `tone` and optional `owner_note` for review. Neither operation sends. |
 | `POST /api/one/pod/gmail/followups/{brief,recent,overview-search,thread}` | `account` and `connection`, plus `query` or sealed `source` where required. Read-only owner-pod evidence and bounded results. |
 | `POST /api/one/pod/connectors/gmail/accounts/{account}/receipts/{scan,detail,notice,notice-source}` | Current `credential_id`, with bounded scan or evidence terms. Reads and verifies sources under the selected provider grant. |
+| Receipt detail in either hosting mode | Optional `invoice_index` (0 or 1) opens one PDF advertised by `invoice_pdf_count`. Only that scoped detail response may return `invoice_pdf`. Attachment bytes stay out of scans, saved rows and caches. |
 | `POST /api/one/pod/connectors/gmail/accounts/{account}/state/{tracking,topics}/{read,write}` | Read uses `pkm.read`. Write uses `pod.act`, a client-encrypted envelope, and the expected revision. Separate owner, mailbox and credential bindings fence replays. |
 | `POST /api/one/pod/actions/gmail/proposals` | Optional `reply` includes the selected mailbox, credential and source. The private agent derives the recipient and thread, seals the edited body and returns the exact review. A reply may also carry `draft.attachments` (up to 10 `{id, sha256, size}` references to files already held by the route below); the review names each file by id, name, type, size and SHA-256, never its bytes, and an expired or changed file is refused (`GMAIL_ATTACHMENT_EXPIRED`, `GMAIL_ATTACHMENT_CHANGED`) before anything is prepared or sent. An older agent refuses the field (`GMAIL_DELIVERY_INVALID`), so a file is never silently dropped. |
 | `POST /api/one/pod/actions/gmail/attachments` | Owner app session (`pod.act`). Holds one file for a reply: `{name, mime, content}` with `content` base64 (3 MiB per file, 3 MiB and 10 files per email, a few executable types refused). The file lives only in the agent's memory (never on disk, in Drive or in the sealed log) for at most 6 hours, until the email is sent or the file is discarded, and not across a restart. Returns `{attachment: {id, name, mime, size, sha256}}`. |

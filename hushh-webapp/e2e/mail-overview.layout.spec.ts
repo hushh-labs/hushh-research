@@ -73,6 +73,8 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
           await expect(page.getByTestId("mail-attention-count")).toHaveText("4");
           await expect(page.getByRole("heading", { name: "Needs your attention" })).toBeVisible();
           const overviewPanel = page.getByRole("tabpanel", { name: "Overview" });
+          const banner = (await overviewPanel.locator('[data-mail-hero="overview"]').boundingBox())!;
+          expect(banner.y - strip.y - strip.height).toBeCloseTo(12, 0);
           // The four-card preview is fully available without the Show all control.
           await expect(overviewPanel.getByTestId("attention-card")).toHaveCount(4);
           await expect(page.getByRole("button", { name: /in Follow-ups$/ })).toHaveCount(0);
@@ -88,7 +90,7 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
           }
           for (const name of ["Inbox","Sent","Drafts","Search","Compose","Review emails"]) await expect(overviewPanel.getByRole("button",{name,exact:true})).toBeVisible();
           await expect(overviewPanel.getByTestId("mail-write")).toHaveCount(0);
-          await expect(page.getByRole("searchbox", { name: "Search mail" })).toHaveCount(0);
+          await expect(page.getByRole("searchbox", { name: "Search mail" })).toBeVisible();
           await expect(page.getByRole("heading", { name: "Recent mail" })).toHaveCount(0);
           await expect(page.getByTestId("mail-row")).toHaveCount(0);
           await expect(overviewPanel.getByRole("button", { name: "Refresh", exact: true })).toHaveCount(0);
@@ -209,8 +211,8 @@ for (const size of [{ width: 1280, height: 900 }, { width: 393, height: 852 }, {
     await openOverview(page, { ...size, shell: true, attrs: REFERENCE_ATTRS });
     const overview = page.getByRole("tabpanel", { name: "Overview" });
     await expect(overview.getByTestId("attention-card").first()).toBeVisible();
-    // Search opens on demand. The inbox and refresh controls stay out of the brief.
-    await expect(page.getByRole("searchbox", { name: "Search mail" })).toHaveCount(0);
+    // The search field is always ready. Message results stay out of the brief.
+    await expect(page.getByRole("searchbox", { name: "Search mail" })).toBeVisible();
     const shortcuts = overview.getByRole("group", { name: "Mail shortcuts" });
     for (const name of ["Inbox", "Sent", "Drafts", "Search", "Compose"]) {
       await expect(shortcuts.getByRole("button", { name, exact: true })).toBeVisible();

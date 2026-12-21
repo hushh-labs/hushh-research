@@ -56,14 +56,20 @@ class Selection(BaseModel):
     connection: str = Field(min_length=1, max_length=256)
 
 
+class AccountSelection(Selection):
+    folder_counts: bool = False
+
+
 class BriefSelection(Selection):
+    history_days: Literal[7, 30, 90, 180, 365] | None = None
+    history_since: int | None = Field(default=None, gt=0, le=253402300799)
     extend_since: int | None = Field(default=None, gt=0, le=253402300799)
     summary_only: bool = False
 
     # Keep accepting submitted choices until old tabs and old pod images have drained.
     scan_window_days: Literal[1, 7, 30, 90] | None = None
 
-    @field_validator("scan_window_days", mode="before")
+    @field_validator("scan_window_days", "history_days", mode="before")
     @classmethod
     def _a_whole_number(cls, value: Any) -> Any:
         if value is not None and type(value) is not int:
@@ -150,6 +156,15 @@ class Track(Source):
     known: KnownPromise | None = None
     # The owner asked for a new draft: the one kept for this conversation and ask is not reused.
     fresh: bool = False
+
+
+class Draft(Track):
+    """A read-only draft request. The same source may also supply writing choices."""
+
+    tone: Literal["Professional", "Friendly", "Firm", "Brief"] | None = None
+    purpose: Literal["reply", "follow_up"] = "reply"
+    guidance: bool = False
+    owner_note: str | None = Field(default=None, max_length=240)
 
 
 class Promise(BaseModel):
@@ -591,6 +606,18 @@ async def run_mail(
                 _SAVED_FINDINGS.pop(next(iter(_SAVED_FINDINGS)))
         return cached[1].settlement_of(key)
 
+    if operation == "brief" and isinstance(selection, BriefSelection):
+        if selection.history_days is not None or selection.history_since is not None:
+            if (
+                not progressive
+                or selection.summary_only
+                or selection.extend_since is not None
+                or selection.scan_window_days is not None
+                or (selection.history_days is not None and selection.history_since is not None)
+                or (selection.history_since is not None and selection.history_since >= time.time())
+            ):
+                raise _refuse(422, "INVALID_MAIL_RANGE")
+
     if operation == "brief" and getattr(selection, "summary_only", False):
         from hushh_mcp.services.pod_mail_sync_state import (
             fingerprint,
@@ -642,6 +669,8 @@ async def run_mail(
             store=resolve_store(owner, require_durable=True),
             window_days=getattr(selection, "scan_window_days", None),
             extend_since=getattr(selection, "extend_since", None),
+            history_days=getattr(selection, "history_days", None),
+            history_since=getattr(selection, "history_since", None),
             notification_slot=(held.account_id, held.credential_id),
         )
 
@@ -667,6 +696,7 @@ async def _draft_reply(selection, source, **context):
     `fresh` is the owner's own "write a new one": it skips what was kept and replaces it.
     """
     from hushh_mcp.services import pod_mail_draft as drafting
+    from hushh_mcp.services.pod_ai_selection import ai_selection_revision
 
     if source.message_id not in context["ids"]:
         raise _refuse(409, "MAIL_SOURCE_CHANGED")
@@ -678,9 +708,17 @@ async def _draft_reply(selection, source, **context):
         "signer": getattr(selection, "signer", None),
         "today": drafting.local_now(selection.timezone)["date"],
     }
+    if isinstance(selection, Draft):
+        ask.update(
+            tone=selection.tone,
+            purpose=selection.purpose,
+            guidance=selection.guidance,
+            owner_note=selection.owner_note,
+            model_revision=ai_selection_revision(),
+        )
     lookup = context.pop("free_time", None)
     proposals = None
-    if any(
+    if not ask.get("guidance") and any(
         getattr(item, "reschedule_missed", False) and item.status == "open"
         for item in selection.obligations
     ):
@@ -745,16 +783,22 @@ async def _write_draft_reply(
         # Only when nothing verified names the sender: the From header of the owner's latest sent mail.
         return await drafting.owner_voice_from_sent_mail(new_reader, owner_email)
 
+    guidance = isinstance(selection, Draft) and selection.guidance
     fresh = new_reader()
     # Gmail's own display name for this mailbox is read alongside the email and remembered per
     # mailbox, so a burst of drafts makes one lookup. It is used whatever the One account is.
-    message, gmail_name = await asyncio.gather(
-        fresh.reply_source(source.message_id, include_cc=True),
-        drafting.gmail_display_name(new_reader, owner_email, credential_id),
-    )
+    if guidance:
+        # Choices use the thread and verified envelope only. No identity or Sent lookup.
+        message = await fresh.reply_source(source.message_id, include_cc=True)
+        gmail_name = None
+    else:
+        message, gmail_name = await asyncio.gather(
+            fresh.reply_source(source.message_id, include_cc=True),
+            drafting.gmail_display_name(new_reader, owner_email, credential_id),
+        )
     signer = drafting.clean_person_name(getattr(selection, "signer", None))
     named = gmail_name or signer or drafting.clean_person_name(voice["sender"].get("name")) or None
-    if named is None and known is None:
+    if not guidance and named is None and known is None:
         more = await look_at_sent_mail()
         if more:
             voice["sender"].setdefault("name", more["sender"].get("name"))
@@ -764,7 +808,8 @@ async def _write_draft_reply(
                 voice["owner_recent_sent_closings"] or more["owner_recent_sent_closings"]
             )
             named = drafting.clean_person_name(voice["sender"].get("name"))
-    drafting.remember_voice(owner_email, credential_id, voice)
+    if not guidance:
+        drafting.remember_voice(owner_email, credential_id, voice)
     # What was remembered stays as the mailbox's own mail showed it; this draft's name is decided on a
     # copy: Gmail's name for the mailbox, else the owner's account name, else a name their own sent
     # mail shows, else none. Never a guess from an address, a participant or a model.
@@ -807,24 +852,35 @@ async def _write_draft_reply(
         if handed_to_owner or (roles is not None and roles.reading != "clear")
         else None,
     )
+    if isinstance(selection, Draft) and (selection.tone or guidance):
+        prompt.update(tone=selection.tone or "Professional", purpose=selection.purpose)
+        if guidance:
+            prompt["mode"] = "directions"
+        elif selection.owner_note:
+            prompt["owner_note"] = selection.owner_note
     if proposals is not None:
         prompt["proposals"] = proposals
     revision = ai_selection_revision()
     model = model_factory()
 
     async def write(asked: dict) -> dict:
-        return await run_email_gene(
+        answer = await run_email_gene(
             gene_id="agent_email_draft",
             prompt=json.dumps(asked, ensure_ascii=False, separators=(",", ":")),
             user_id=owner,
             consent_token=consent_token,
             output_schema=FREE_JSON,
             model=model,
-            timeout_seconds=35,
+            timeout_seconds=16 if guidance else 35,
             retry_on_failure=False,
             # Only when the owner is watching: the words are reported as the model writes them.
-            on_partial_text=_watch_words if drafting.watching() and proposals is None else None,
+            on_partial_text=_watch_words
+            if drafting.watching() and proposals is None and not guidance
+            else None,
         )
+        if not isinstance(answer, dict):
+            raise ValueError("draft_shape")
+        return answer
 
     def _watch_words(raw: str) -> None:
         text = drafting.partial_reply_text(raw)
@@ -840,6 +896,12 @@ async def _write_draft_reply(
         faults=lambda body, first: mail_roles.check_delegate(body, first=first),
     )
     try:
+        if guidance:
+            choices = await drafting.write_directions(prompt, write)
+            await reader.require_current()
+            if ai_selection_revision() != revision:
+                raise _refuse(409, "OWNER_AI_SELECTION_CHANGED")
+            return {"directions": choices}
         parts = await drafting.write_reply(
             prompt,
             write,
@@ -1039,7 +1101,7 @@ async def _brief_window_days(owner, mailbox_id, delivery_context, initial_days=N
     now = time.time()
     ledger = await store.load(mailbox_id, subject, signature, now)
     ledger = await ensure_window(store, ledger, now, initial_days)
-    return ledger.window_days()
+    return int(ledger.window_days())
 
 
 async def assess_mail(
@@ -1059,6 +1121,12 @@ async def assess_mail(
 ):
     reader = new_reader()
     if operation == "account":
+        if isinstance(selection, AccountSelection) and selection.folder_counts:
+            return {
+                "account": selection.account,
+                "connection": credential_id,
+                "counts": await reader.folder_counts(),
+            }
         profile = await reader.get_profile_and_history()
         return {
             "account": selection.account,

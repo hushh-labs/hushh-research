@@ -5,34 +5,38 @@
   --foundation-title3-weight: 600;
   --foundation-title3-tracking: -0.02em;
 }
-.viewBar {
-  container-type: inline-size;
-  border-bottom: 1px solid var(--app-separator);
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+.receiptHero [data-mail-hero="receipts"] {
+  min-height: 96px;
+  gap: 8px;
+  padding-inline-end: clamp(12px, 2.5vw, 20px);
 }
-.viewTabs {
+.receiptHero [data-mail-hero="receipts"] > svg {
+  width: clamp(66px, 15%, 124px);
+  max-height: 96px;
+}
+.viewBar {
   display: flex;
-  width: auto;
+  flex-direction: column;
+  align-items: flex-end;
+  min-width: 0;
+}
+.viewBar .viewTabs {
+  display: flex;
+  width: 100%;
   height: 44px;
   min-width: 0;
-  gap: clamp(8px, 3cqi, 22px);
-  border-bottom: 0;
+  gap: 0;
+  border-bottom: 1px solid var(--app-separator);
 }
-.viewTabs > button { padding-inline: 0; font-size: 12px; overflow: visible; }
+.viewBar .viewTabs > button {
+  flex: 1 1 0;
+  min-width: 0;
+  justify-content: center;
+  padding-inline: 0;
+  font-size: 12px;
+  overflow: visible;
+}
 .viewTabs > button, .dockedTabs > button { min-height: 44px; }
-@container (max-width: 380px) {
-  .activityLabel {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    clip-path: inset(50%);
-    overflow: hidden;
-  }
-}
 .viewActivity {
   min-width: 44px;
   min-height: 44px;
@@ -172,7 +176,7 @@
 }
 @media (min-width: 640px) {
   .filters {
-    grid-template-columns: minmax(0,1fr) repeat(2,minmax(0,110px));
+    grid-template-columns: minmax(0,1fr) repeat(2,minmax(0,22%));
   }
   .filters[data-category="true"] {
     grid-template-columns: minmax(0,1fr) repeat(2,minmax(0,110px)) minmax(0,145px);

@@ -38,13 +38,14 @@ describe("the verified receipt banner", () => {
     ], "mail-a", coverage);
     const props = { headingId: "receipts", onViewChange: vi.fn(), onTrailing: vi.fn(), trailingLabel: "Activity", dockTabsInTopBar: false, view: "all" as const };
     const { rerender } = render(<ReceiptsHeader {...props} snapshot={snapshot} />);
-    expect(screen.getByRole("heading", { name: "You spent ₹12.50 and $10.50 in November 2026" })).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "See breakdown" }));
+    expect(screen.getByRole("heading", { name: "₹12.50 and $10.50 spent" })).toBeVisible();
+    expect(screen.getByText("November 2026")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Breakdown" }));
     const detail = within(await screen.findByRole("dialog"));
     expect(detail.getByText("October 2026")).toBeVisible();
     expect(detail.getByText(/1 refund/)).toBeVisible();
     rerender(<ReceiptsHeader {...props} snapshot={null} />);
-    expect(screen.queryByText(/You spent/)).toBeNull();
+    expect(screen.queryByText(/spent/)).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByText("Your receipts")).toBeVisible();
     fireEvent.click(screen.getByRole("tab", { name: "History" }));
@@ -58,11 +59,11 @@ describe("the verified receipt banner", () => {
   it("never claims complete spending from a partial scan, an ambiguous dollar, missing amount, or failed charge", async () => {
     const snapshot = await captureReceiptSnapshot([receipt(1)], "mail-a", coverage);
     for (const item of [{ partial: true }, { truncated: true }, { source: "legacy_pkm" as const }]) {
-      expect(receiptSpending({ ...snapshot, coverage: { ...coverage, ...item } }).title).not.toContain("You spent");
+      expect(receiptSpending({ ...snapshot, coverage: { ...coverage, ...item } }).title).not.toContain("spent");
     }
     for (const extra of [{ currency: "$" }, { amount: null, amount_decimal: null }, { status: "payment_failed" as const }]) {
       const unverified = await captureReceiptSnapshot([receipt(1, extra)], "mail-a", coverage);
-      expect(receiptSpending(unverified).title).not.toContain("You spent");
+      expect(receiptSpending(unverified).title).not.toContain("spent");
     }
   });
 });

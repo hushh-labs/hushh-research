@@ -307,3 +307,14 @@ describe("how far back to look", () => {
     expect(client.fetchMailBrief).toHaveBeenCalledTimes(1);
   });
 });
+
+it("binds an explicit lookback to the mailbox returned by the verified read when status omits its ID", async () => {
+  const { result } = mount({ expectedAccount: null });
+  await settle();
+  expect(result.current.changeHistory).toBeDefined();
+  act(() => result.current.changeHistory?.(30));
+  await settle();
+  expect(client.fetchMailBrief).toHaveBeenLastCalledWith(expect.objectContaining({
+    expectedAccount: "acct-1", historyDays: 30,
+  }));
+});

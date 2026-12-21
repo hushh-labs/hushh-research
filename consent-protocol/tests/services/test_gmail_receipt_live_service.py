@@ -3593,3 +3593,87 @@ async def test_late_timed_out_refs_defer_instead_of_overflowing_quarantine(monke
     assert result["coverage"]["deferred_count"] == 10
     assert result["has_more"] and result["next_cursor"]
     _assert_coverage_sums(result)
+
+
+async def test_invoice_pdf_total_and_preview_are_scoped_to_the_verified_message(monkeypatch):
+    from api.routes.finance.gmail import (
+        GmailLiveReceiptDetailResponse,
+        GmailLiveReceiptScanResponse,
+    )
+    from hushh_mcp.services.drive_document_parser import ParsedText
+    from hushh_mcp.services.drive_document_processor import IsolatedDocumentParser
+
+    message = _message(
+        "attachment-only",
+        subject="Your documents",
+        sender="billing@example.test",
+        body="See attached.",
+        labels=[],
+    )
+    pdf = "%PDF-1.4 synthetic fixture"
+    message["payload"]["parts"] = [
+        dict(message["payload"]),
+        {
+            "mimeType": "application/octet-stream",
+            "filename": "invoice.pdf",
+            "body": {"data": _b64(pdf), "size": len(pdf)},
+        },
+    ]
+    text = "Tax invoice INV-712\n" + "item\n" * 2400 + "Balance due:\nUSD 22.15"
+    monkeypatch.setattr(
+        IsolatedDocumentParser, "parse", AsyncMock(return_value=ParsedText((text,), False))
+    )
+    calls = []
+    service = _service([message], calls)
+    scan = GmailLiveReceiptScanResponse.model_validate(await _scan(service))
+    assert "filename:invoice" in calls[0].url.params["q"]
+    assert len(scan.items) == 1
+    item = scan.items[0]
+    assert item.amount_provenance == "pdf_attachment"
+    assert item.amount_decimal == "22.15" and item.currency == "USD"
+    assert item.status != "paid" and item.invoice_pdf_count == 1
+    assert "JVBERi0" not in scan.model_dump_json()
+    args = dict(
+        user_id="owner",
+        source_id=item.durable_source_ref,
+        consent_token=TEST_CONSENT_TOKEN,
+        require_access=_allowed,
+    )
+    detail = await service.detail(**args)
+    assert "invoice_pdf" not in detail
+    opened = GmailLiveReceiptDetailResponse.model_validate(
+        await service.detail(**args, invoice_index=0)
+    )
+    assert opened.invoice_pdf.index == 0
+    assert base64.b64decode(opened.invoice_pdf.base64) == pdf.encode()
+    assert "JVBERi0" not in opened.item.model_dump_json()
+    with pytest.raises(GmailApiError) as bad_slot:
+        await service.detail(**args, invoice_index=1)
+    assert bad_slot.value.code == "GMAIL_RECEIPT_NOT_FOUND"
+    # A valid second owner cannot use the first owner's sealed locator, even
+    # if that owner separately connected the same provider account.
+    with monkeypatch.context() as other:
+        binding = await service._gmail.read_grant_binding(user_id="owner")
+        other.setattr(
+            service._gmail, "get_read_access_token", AsyncMock(return_value="synthetic-second")
+        )
+        other.setattr(
+            service._gmail, "read_grant_binding", AsyncMock(return_value=("other", *binding[1:]))
+        )
+        fetch = AsyncMock()
+        other.setattr(service, "_fetch_messages", fetch)
+        with pytest.raises(GmailApiError) as switched:
+            await service.detail(**{**args, "user_id": "other"}, invoice_index=0)
+        assert switched.value.code == "GMAIL_RECEIPT_NOT_FOUND"
+        fetch.assert_not_awaited()
+    # Revoke after authorization and projection, before the PDF can be returned.
+    revoked = AsyncMock(
+        side_effect=[
+            None,
+            None,
+            GmailApiError("Access revoked", status_code=403, code="GMAIL_REAUTH_REQUIRED"),
+        ]
+    )
+    with pytest.raises(GmailApiError) as denied:
+        await service.detail(**{**args, "require_access": revoked}, invoice_index=0)
+    assert denied.value.status_code == 403

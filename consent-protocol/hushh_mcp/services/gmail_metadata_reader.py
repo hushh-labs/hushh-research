@@ -616,6 +616,25 @@ class GmailMetadataReader:
 
         return await self._session(body, reads_bodies=effective_bodies > 0)
 
+    async def folder_counts(self) -> dict[str, int]:
+        """Exact system label counts for the toolbar, without reading any messages."""
+
+        async def body(client: httpx.AsyncClient, token: str) -> dict[str, int]:
+            inbox, drafts = await asyncio.gather(
+                self._get(
+                    client, token, "/labels/INBOX", {"fields": "messagesUnread"}, recheck=False
+                ),
+                self._get(
+                    client, token, "/labels/DRAFT", {"fields": "messagesTotal"}, recheck=False
+                ),
+            )
+            counts = {"inbox": inbox.get("messagesUnread"), "drafts": drafts.get("messagesTotal")}
+            if any(type(n) is not int or n < 0 for n in counts.values()):
+                raise GmailMetadataError("retryable")
+            return counts
+
+        return await self._session(body, reads_bodies=False)
+
     async def mailbox_counts(self) -> dict[str, Any]:
         """Exact unread counts (total, inbox, and today in the owner's timezone)."""
         from datetime import datetime, timezone

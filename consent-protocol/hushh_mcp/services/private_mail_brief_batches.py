@@ -230,6 +230,8 @@ class _Run:
         budget,
         window_days,
         extend_since,
+        history_days,
+        history_since,
         notification_slot,
     ):
         self.new_reader, self.check = new_reader, check
@@ -237,6 +239,7 @@ class _Run:
         self.credential, self.subject = credential, subject
         self.legacy_window_choice = window_days
         self.extend_since = extend_since
+        self.history_days, self.history_since = history_days, history_since
         self.notification_slot = notification_slot
         self.delivery: dict[str, Any] | None = None
         self.offered: set[str] = set()
@@ -791,7 +794,9 @@ class _Run:
             ledger.settle_scan(started=self.wall())
         if ledger.scan["after"] is None:
             ledger.settle_scan(
-                after=int(ledger.scan["started"] - ledger.window_days() * _DAY_SECONDS)
+                after=ledger.history_floor(ledger.scan["started"])
+                if ledger.initial_bootstrap_completed
+                else int(ledger.scan["started"] - ledger.window_days() * _DAY_SECONDS)
             )
         while ledger.scan["state"] == "first":
             if self._out_of_time():
@@ -908,7 +913,7 @@ class _Run:
                 return
         # Never wider than the mailbox window: with no known position the read starts one
         # window back from now, not at the beginning of the mailbox.
-        floor = int(self.wall() - ledger.window_days() * _DAY_SECONDS)
+        floor = ledger.history_floor(self.wall())
         if anchor and anchor < floor:
             ledger.uncovered_gaps.append({"from": int(anchor), "to": floor})
         ledger.reset_scan(after=max(anchor - _DAY_SECONDS, floor) if anchor else floor)
@@ -1010,6 +1015,20 @@ class _Run:
                 self.store, self.ledger, now, self.legacy_window_choice
             )
             self.mode = "update" if self.ledger.initial_bootstrap_completed else "first"
+            if self.history_days is not None or self.history_since is not None:
+                try:
+                    self.ledger.choose_history(
+                        now, days=self.history_days, since=self.history_since
+                    )
+                except ValueError:
+                    raise MailOverviewError(
+                        "INVALID_MAIL_RANGE", "Choose a valid range.", 422
+                    ) from None
+                await self._save(force=True)
+                if not self.persisted:
+                    raise MailOverviewError(
+                        "MAIL_RANGE_NOT_SAVED", "Mail history could not be saved.", 503
+                    )
             if self.extend_since is not None:
                 if not 0 < self.extend_since < now:
                     raise MailOverviewError("INVALID_MAIL_RANGE", "Choose an earlier date.", 422)
@@ -1047,6 +1066,7 @@ class _Run:
                     await self.check()
                 frame["scan"]["stored"] = self.persisted
                 frame["coverage"]["may_be_partial"] |= not self.persisted
+                frame["coverage"]["sync_complete"] &= self.persisted
                 yield frame
             finally:
                 await self._save(force=True)
@@ -1085,6 +1105,8 @@ async def brief_batches(
     budget=SCAN_BUDGET_SECONDS,
     window_days=None,
     extend_since=None,
+    history_days=None,
+    history_since=None,
     notification_slot=None,
 ):
     """Frames of what needs the owner in one mailbox, each a full and verified picture.
@@ -1110,6 +1132,8 @@ async def brief_batches(
         budget,
         window_days,
         extend_since,
+        history_days,
+        history_since,
         notification_slot,
     )
     async for frame in run.frames():

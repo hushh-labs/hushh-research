@@ -10,7 +10,7 @@ found in the connected mailbox, and nothing a draft, an edit or a cancel can do.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -1292,7 +1292,8 @@ class _ConnectionRows:
         if self.row["user_id"] != params["user_id"] or self.row["google_sub"] != params["account"]:
             return SimpleNamespace(data=[])
         if (
-            self.row.get("overview_scan_window_days") is not None
+            "overview_scan_window_days IS NULL" in sql
+            and self.row.get("overview_scan_window_days") is not None
             and self.row.get("overview_scan_window_account") == params["account"]
         ):
             return SimpleNamespace(data=[])
@@ -1724,3 +1725,52 @@ def test_brief_gives_the_writer_a_clock_for_events_earlier_the_same_day():
     instant = datetime.fromisoformat("2026-12-15T18:45:00+05:30")
     packet = build_packet([], now=instant)
     assert json.loads(model_prompt(packet))["as_of"] == "2026-12-15T13:15+00:00"
+
+
+async def test_shared_history_choice_persists_in_both_directions_on_verified_account_only():
+    from hushh_mcp.services.mail_overview_window import ConnectionRowStore
+
+    rows = _ConnectionRows(_connection(overview_scan_window_days=None))
+    store = ConnectionRowStore(rows)
+    assert await store.load(OWNER, "acct-1") == 7
+    for days in [90, 30, 7]:
+        assert await store.change(OWNER, "acct-1", days) == days
+        assert await store.load(OWNER, "acct-1") == days
+        sql, params = rows.writes[-1]
+        assert "status = 'connected' AND revoked = FALSE" in sql
+        assert params == {"account": "acct-1", "user_id": OWNER, "days": days}
+    with pytest.raises(MailOverviewError):
+        await store.change(OWNER, "other", 30)
+    with pytest.raises(MailOverviewError):
+        await store.change(OWNER, "acct-1", 180)
+    assert len(rows.writes) == 4
+
+
+async def test_shared_bootstrap_history_change_and_cached_recheck_report_the_verified_timestamp():
+    from hushh_mcp.services.mail_overview_window import ConnectionRowStore
+
+    fake = _moving()
+    rows = _ConnectionRows(_connection(google_sub=ACCOUNT, overview_scan_window_days=None))
+    store = ConnectionRowStore(rows)
+
+    async def run(_prompt, _user, _token):
+        return _raw()
+
+    for step, (choice, expected) in enumerate([(None, 7), (30, 30), (None, 30), (7, 7)]):
+        checked = NOW + timedelta(minutes=step)
+        result = await build_brief(
+            gmail=_Gmail(),
+            user_id=OWNER,
+            consent_token="fixture",  # noqa: S106
+            expected_account=ACCOUNT,
+            reader_factory=fake.factory(),
+            runner=run,
+            clock=lambda checked=checked: checked,
+            windows=store,
+            history_days=choice,
+        )
+        assert result["coverage"]["window_days"] == expected
+        assert result["coverage"]["sync_complete"]
+        assert result["last_synced_at"] == int(checked.timestamp())
+    assert [params["days"] for _, params in rows.writes] == [7, 30, 7]
+    assert _queried_days(fake) == ["7d", "30d"]

@@ -84,27 +84,48 @@ def html_fallback(payload: Any, *, preserve_tables: bool = True) -> str:
     return message_text({"parts": parts}, preserve_tables=preserve_tables)
 
 
-def pdf_candidates(payload: Any) -> list[dict[str, Any]]:
+def pdf_candidates(
+    payload: Any, *, allow_generic: bool = False, named_only: bool = False
+) -> list[dict[str, Any]]:
     # A transport prefilter, not receipt classification. The dedicated extractor
     # must still establish transaction evidence from any parsed document.
     primary: list[dict[str, Any]] = []
     fallback: list[dict[str, Any]] = []
     for part in receipt_parts(payload):
-        filename = str(part.get("filename") or "").lower()
-        body = part.get("body")
-        if (
-            part.get("mimeType") != "application/pdf"
-            or not isinstance(body, dict)
-            or type(body.get("size")) is not int
-            or not 0 < body["size"] <= MAX_PDF_BYTES
-            or any(word in filename for word in _EXCLUDED_PDF_WORDS)
+        filename = str(part.get("filename") or "").strip().lower()
+        mime = str(part.get("mimeType") or "").split(";", 1)[0].strip().lower()
+        if mime != "application/pdf" and not (
+            mime in {"application/octet-stream", ""} and filename.endswith(".pdf")
         ):
+            continue
+        body = part.get("body")
+        if not isinstance(body, dict) or any(word in filename for word in _EXCLUDED_PDF_WORDS):
+            continue
+        size = body.get("size")
+        if size is None and isinstance(body.get("data"), str):
+            size = len(body["data"].rstrip("=")) * 3 // 4
+        if type(size) is not int or not 0 < size <= MAX_PDF_BYTES:
             continue
         if any(word in filename for word in _PRIMARY_PDF_WORDS):
             primary.append(body)
-        elif _OPAQUE_PDF_ID.search(filename):
+        elif not named_only and (allow_generic or _OPAQUE_PDF_ID.search(filename)):
             fallback.append(body)
     return (primary + fallback)[:_MAX_PDF_CANDIDATES]
+
+
+def invoice_excerpt(text: str) -> str:
+    """Keep the header and final totals of long invoices inside the extraction budget."""
+    raw = text.encode("utf-8")
+    if len(raw) <= 8_000:
+        return text
+    # Never stitch partial amount tokens across the omitted middle of a document.
+    head = raw[:3_800].decode("utf-8", "ignore").rpartition("\n")[0]
+    if not head:
+        head = raw[:3_800].decode("utf-8", "ignore").rpartition(" ")[0]
+    tail = raw[-4_100:].decode("utf-8", "ignore").partition("\n")[2]
+    if not tail:
+        tail = raw[-4_100:].decode("utf-8", "ignore").partition(" ")[2]
+    return f"{head}\n[… pages omitted …]\n{tail}"
 
 
 def resolvable_attachments(payload: Any) -> list[dict[str, Any]]:
