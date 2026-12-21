@@ -637,8 +637,8 @@ async def test_native_followup_reads_the_active_portfolio_inside_a_fresh_runner(
     stored = await sessions.get_session(app_name="one", user_id="owner", session_id="thread")
     assert stored is not None
     redacted = durable_external_read_projection(stored).model_dump_json()
-    assert PRIVATE_PORTFOLIO_ANSWER in redacted
-    assert "SYNTHETIC_PORTFOLIO" not in redacted
+    assert PRIVATE_PORTFOLIO_ANSWER not in redacted
+    assert "SYNTHETIC_PORTFOLIO answered" in redacted
     assert private_marker not in redacted
     assert "one_secret_ref:" not in redacted
 

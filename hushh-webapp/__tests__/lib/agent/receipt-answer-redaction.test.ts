@@ -26,6 +26,30 @@ it("retires account facts with an account receipt", () => {
   expect(retireReceiptAnswer({ text: "Private name", status: "done" as const, receiptPrivate: { ownerId: "owner", kind: "account" as const } })).toMatchObject({ text: "A private account answer was shown for that turn. Ask again to read your account.", receiptPrivate: undefined });
 });
 
+it("preserves finished owner-encrypted portfolio answers across reload and chat retirement while still settling interrupted turns", () => {
+  const finished = retireReceiptAnswer({
+    text: "TSLA is up 179.2% live; your largest loser is XYZ (-$420).",
+    status: "done" as const,
+    structuredExperiences: [{ id: "card-1", experience: { type: "finance_portfolio" } }],
+    streamEvents: [{ id: "ev-1" }],
+    receiptPrivate: { ownerId: "owner", kind: "portfolio" as const },
+  });
+  expect(finished.text).toBe("TSLA is up 179.2% live; your largest loser is XYZ (-$420).");
+  expect(finished.receiptRedacted).toBe(false);
+  expect(finished.structuredExperiences).toHaveLength(1);
+  expect(finished.streamEvents).toEqual([]);
+  expect(finished.receiptPrivate).toBeUndefined();
+
+  const interrupted = retireReceiptAnswer({
+    text: "Partial",
+    status: "streaming" as const,
+    receiptPrivate: { ownerId: "owner", kind: "portfolio" as const },
+  });
+  expect(interrupted.status).toBe("done");
+  expect(interrupted.receiptRedacted).toBe(true);
+  expect(interrupted.text).toBe("The portfolio read ended before it finished. Ask again.");
+});
+
 describe("detached turn settlement and calm stopped copy", () => {
   it("uses plain human stop copy instead of raw cancellation jargon", () => {
     expect(TURN_STOPPED_TEXT).toBe("Stopped.");
