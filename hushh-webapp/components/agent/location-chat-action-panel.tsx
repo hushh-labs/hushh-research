@@ -2806,20 +2806,16 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
         onCancel={dismiss} />
     ) : null}
     {!paused && allowReview && stage === "cancelled" && cancelledActiveShares.length > 0 ? (
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          disabled={stoppingCancelledShares}
-          onClick={stopCancelledActiveShares}
-          className="rounded-full border border-destructive/40 bg-destructive/10 px-3 py-1.5 text-xs font-medium text-destructive hover:bg-destructive/20 disabled:opacity-50"
-        >
-          {stoppingCancelledShares
-            ? "Stopping…"
-            : cancelledActiveShares.length === 1
-              ? `Stop sharing with ${cancelledActiveShares[0]!.label}`
-              : "Stop all active shares"}
-        </button>
-      </div>
+      <LocationChatSend
+        host={sendHost}
+        label={
+          cancelledActiveShares.length === 1
+            ? `Stop sharing with ${cancelledActiveShares[0]!.label}`
+            : "Stop all active shares"
+        }
+        busy={stoppingCancelledShares}
+        onSend={stopCancelledActiveShares}
+      />
     ) : null}
     {!paused && allowReview && viewCanOfferAsk && currentChoice ? (
       <LocationChatSend host={sendHost}

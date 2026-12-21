@@ -14837,10 +14837,18 @@ class OneLocationAgentService:
                 "remainingLabel": remaining_label,
                 "expiresAt": str(expires_raw or "") or None,
             }
-            if invite.get("linkLabel"):
-                link_entry["linkLabel"] = str(invite.get("linkLabel"))
-            if invite.get("intendedAudience"):
-                link_entry["intendedAudience"] = str(invite.get("intendedAudience"))
+            label_str = str(invite.get("linkLabel") or "").strip()
+            audience_str = str(invite.get("intendedAudience") or "").strip()
+            if label_str:
+                link_entry["linkLabel"] = label_str
+            if audience_str:
+                link_entry["intendedAudience"] = audience_str
+            if label_str and audience_str:
+                link_entry["displayLabel"] = f'"{label_str}" for {audience_str}'
+            elif label_str:
+                link_entry["displayLabel"] = f'"{label_str}"'
+            elif audience_str:
+                link_entry["displayLabel"] = f"for {audience_str}"
             links.append(link_entry)
         return {"activeCount": len(links), "links": links}
 
