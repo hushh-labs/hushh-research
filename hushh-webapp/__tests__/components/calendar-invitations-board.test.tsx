@@ -443,9 +443,12 @@ describe("Email, offered times and holds, for either hosting", () => {
     const offerDialog = await screen.findByRole("dialog");
     fireEvent.click(within(offerDialog).getByRole("button", { name: "Review draft" }));
     const review = await screen.findByRole("dialog", { name: "Review your reply" });
-    expect(await within(review).findByRole("alert")).toHaveTextContent("Mail can’t send your proposal right now, so nothing was changed or held.");
+    expect(await within(review).findByRole("status")).toHaveTextContent("Mail can’t send your proposal right now, so nothing was changed or held.");
     noConsentAsk();
     expect(screen.queryByRole("button", { name: /connect|allow|grant|enable|sign in/i })).not.toBeInTheDocument();
+    expect(mock.sendEmailReply).not.toHaveBeenCalled();
+    expect(within(review).queryByRole("button", { name: "Send suggestion" })).toBeNull();
+    fireEvent.submit(within(review).getByRole("textbox").closest("form")!);
     expect(mock.sendEmailReply).not.toHaveBeenCalled();
     fireEvent.click(within(review).getByRole("button", { name: "Copy message" }));
     await waitFor(() => expect(written).toHaveBeenCalledTimes(1));

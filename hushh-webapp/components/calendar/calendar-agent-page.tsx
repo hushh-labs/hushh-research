@@ -17,10 +17,6 @@ import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 
 import { NativeCalendarRoute, NativeCalendarReactOnly, type CalendarNativeSection } from "./native-calendar-workspace";
 import { CalendarConnectedWorkspace } from "@/components/calendar/calendar-connected-workspace";
-import { connectGmailInPlace } from "@/lib/connections/google-connect-in-place";
-import { CalendarFollowupsService } from "@/lib/services/calendar-followups-service";
-import { connectNativeGoogleFollowupMail } from "@/lib/google/native-google-oauth";
-import { resolveRuntimeFrontendUrl } from "@/lib/runtime/settings";
 import { AskOneButton } from "@/components/agent/ask-one-button";
 import { Button } from "@/components/ui/button";
 import {
@@ -49,11 +45,9 @@ import presentationStyles from "@/components/calendar/calendar-presentation.modu
 import { useAuth } from "@/hooks/use-auth";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { HushhAuth } from "@/lib/capacitor";
-import { pollCalendarMeetingGrant, reconcileUnsettledCalendarPopup } from "@/lib/calendar/calendar-oauth-settlement";
 import {
   clearCalendarSetupOAuthReturn,
   markCalendarSetupOAuthReturn,
-  type CalendarMeetingReturnContext,
 } from "@/lib/calendar/calendar-oauth-journey";
 import { calendarDisconnectReview } from "@/lib/calendar/calendar-account-status";
 import {
@@ -70,9 +64,7 @@ import { ROUTES } from "@/lib/navigation/routes";
 import {
   acknowledgeGoogleOAuthSettlement,
   calendarAccountHash,
-  clearGoogleOAuthAttempt,
   createGoogleOAuthPopupAttempt,
-  hasCalendarMeetingFileGrant,
   consumeStoredGoogleOAuthPopupSettlement,
   isGoogleOAuthPopupSettlement,
   navigateGoogleOAuthPopup,
@@ -250,17 +242,10 @@ export function CalendarAgentPage({
     onConnectionStateChange?.(connected);
   }, [connected, onConnectionStateChange]);
 
-  /**
-   * `mailAccess` adds Gmail to the same Google consent. It is requested only for
-   * a brand-new account (the first, or one added), never when renewing a lapsed one.
-   */
   const connect = async (accessLevel: "read" | "manage" = "manage", includeCalendarList = false, additional = false,
-    accountId?: string, includeMeetingFiles = false,
-    { meetingReturn, mailAccess = false }: { meetingReturn?: CalendarMeetingReturnContext; mailAccess?: boolean } = {}) => {
+    accountId?: string, setup = false) => {
     if (!user || !userId || busyRef.current || unlockActive) return;
-    const targetAccountId = accountId || "default";
-    const strictMeetingUpgrade = Boolean(meetingReturn);
-    const meetingAccount = status?.accounts?.find(item => item.account_id === targetAccountId);
+    const includeMeetingFiles = setup && journeyVariant === "onboarding";
     if (!additional && status?.connected && status.access_level === "manage") accessLevel = "manage";
     includeCalendarList = includeCalendarList || includeMeetingFiles || (!additional && status?.calendar_list_access === true);
     const operationOwnerId = userId;
@@ -280,7 +265,7 @@ export function CalendarAgentPage({
       if (custodyCurrent()) setUnlockOwner(principal);
     };
     let checkedPrivate: boolean | undefined;
-    if ((!vaultKey || !vaultOwnerToken) && !strictMeetingUpgrade) {
+    if (!vaultKey || !vaultOwnerToken) {
       const known = status?.private_agent_required === true || knownConnectorCustody(operationOwnerId);
       if (known === undefined) {
         setBusy(true);
@@ -309,7 +294,6 @@ export function CalendarAgentPage({
           accessLevel,
           calendarAdditional: additional,
           meetingFiles: includeMeetingFiles,
-          ...(strictMeetingUpgrade ? { targetAccountId, expectedSubjectSha256: meetingAccount?.provider_subject_sha256, priorGrantGeneration: meetingAccount?.grant_generation, meetingReturn } : {}),
         });
     const popup = attempt ? openGoogleOAuthPopup(attempt) : null;
     setBusy(true);
@@ -352,11 +336,6 @@ export function CalendarAgentPage({
     };
     /** Google custody lives with the owner's private agent: connect through it, from Calendar. */
     const connectPrivately = async () => {
-      if (strictMeetingUpgrade) {
-        activity.settled("blocked");
-        toast.error("Meeting file access is not available for private Google connections yet.", { className: presentationStyles.toast });
-        return;
-      }
       if (!vaultKey || !vaultOwnerToken) {
         activity.settled("blocked");
         offerUnlock();
@@ -438,7 +417,7 @@ export function CalendarAgentPage({
           accessLevel: start.access_level,
           ...(start.include_calendar_list ? { includeCalendarList: true } : {}),
           ...(start.include_guest_photos ? { includeGuestPhotos: true } : {}),
-          ...(start.include_meeting_files ? { includeMeetingFiles: true } : {}),
+          ...(includeMeetingFiles && start.include_meeting_files ? { includeMeetingFiles: true } : {}),
         }).catch((error: unknown) => {
           if (identityRef.current === identity && activeOwnerIdRef.current === operationOwnerId &&
             error && typeof error === "object" && "code" in error && error.code === "USER_CANCELLED") {
@@ -462,8 +441,7 @@ export function CalendarAgentPage({
           (additional && selectedId === "default") ||
           (accountId && selectedId !== accountId) ||
           (completedId !== undefined && completedId !== selectedId) ||
-          !grantsAccess(completed, selectedId) ||
-          (strictMeetingUpgrade && !hasCalendarMeetingFileGrant(completed, targetAccountId, meetingAccount?.provider_subject_sha256, meetingAccount?.grant_generation))
+          !grantsAccess(completed, selectedId)
         ) {
           throw new Error(
             accessLevel === "manage"
@@ -486,8 +464,7 @@ export function CalendarAgentPage({
         ...(additional ? { additional: true } : {}),
         ...(accountId ? { accountId } : {}),
         ...(accountId ? { loginHint: status?.accounts?.find(account => account.account_id === accountId)?.google_email || undefined } : {}),
-          ...(includeMeetingFiles ? { includeMeetingFiles: true } : {}),
-          ...(mailAccess ? { includeMailAccess: true } : {}),
+          ...(includeMeetingFiles ? { includeMeetingFiles: true, includeMailAccess: true } : {}),
       });
       if (identityRef.current !== identity || activeOwnerIdRef.current !== operationOwnerId) {
         popup?.close();
@@ -503,7 +480,6 @@ export function CalendarAgentPage({
             accessLevel,
             calendarAdditional: additional,
             meetingFiles: includeMeetingFiles,
-            ...(strictMeetingUpgrade ? { targetAccountId, expectedSubjectSha256: meetingAccount?.provider_subject_sha256, priorGrantGeneration: meetingAccount?.grant_generation, meetingReturn } : {}),
           });
         if (!persistGoogleOAuthSameWindowAttempt(sameWindow)) {
           throw new Error(
@@ -558,33 +534,21 @@ export function CalendarAgentPage({
         // this page has taken over, so it can say so instead of looking stuck.
         const acknowledge = () => acknowledgeGoogleOAuthSettlement(attempt.attemptId, popup);
         if (settled.outcome === "succeeded") {
-          if (strictMeetingUpgrade) {
-            void pollCalendarMeetingGrant({
-              ownerId: operationOwnerId, targetAccountId,
-              expectedSubjectSha256: meetingAccount?.provider_subject_sha256,
-              priorGrantGeneration: meetingAccount?.grant_generation,
-              getUser: () => latestUserRef.current,
-              isCurrent,
-              onVerified: verified => { setStatus(verified); activity.settled("returned"); },
-              onSettled: acknowledge,
-            });
-          } else {
-            const verified = await verifyConnection(async next => {
-              if (!additional) return grantsAccess(next, "default");
-              if (!settled.calendarAccountHash) return false;
-              for (const row of next.accounts ?? []) {
-                const id = row.account_id;
-                if (id === "default" || (accountId && id !== accountId) || !/^[A-Za-z0-9_-]{1,128}$/.test(id)) continue;
-                if ((await calendarAccountHash(attempt, id)) === settled.calendarAccountHash) {
-                  return grantsAccess(next, id);
-                }
+          const verified = await verifyConnection(async next => {
+            if (!additional) return grantsAccess(next, "default");
+            if (!settled.calendarAccountHash) return false;
+            for (const row of next.accounts ?? []) {
+              const id = row.account_id;
+              if (id === "default" || (accountId && id !== accountId) || !/^[A-Za-z0-9_-]{1,128}$/.test(id)) continue;
+              if ((await calendarAccountHash(attempt, id)) === settled.calendarAccountHash) {
+                return grantsAccess(next, id);
               }
-              return false;
-            });
-            if (verified) {
-              morphyToast.success("Google Calendar connected.", { className: presentationStyles.toast });
-              acknowledge();
             }
+            return false;
+          });
+          if (verified) {
+            morphyToast.success("Google Calendar connected.", { className: presentationStyles.toast });
+            acknowledge();
           }
         } else {
           if (settled.outcome === "cancelled") activity.settled("cancelled");
@@ -592,25 +556,12 @@ export function CalendarAgentPage({
             morphyToast.error(settled.message || "Google Calendar could not be connected.", { className: presentationStyles.toast });
           acknowledge();
         }
-      } else if (!strictMeetingUpgrade) {
+      } else {
         // Without an attempt-bound callback an existing grant proves nothing about this attempt.
         if (!callbackSettlement) trackEvent("one_calendar_action", {
           route_id: "one_calendar", action: "connected", result: finished === "expired" ? "error" : "expected_error",
         });
         if (finished === "expired") morphyToast.error("Calendar connection is taking too long. Check your connection and try again.");
-      } else {
-        await reconcileUnsettledCalendarPopup({
-          operationOwnerId,
-          accessLevel,
-          additional,
-          meetingFiles: includeMeetingFiles,
-          targetAccountId: strictMeetingUpgrade ? targetAccountId : undefined,
-          previousAccountIds: status?.accounts?.map(account => account.account_id),
-          expectedSubjectSha256: meetingAccount?.provider_subject_sha256,
-          priorGrantGeneration: meetingAccount?.grant_generation,
-          callbackRecorded: Boolean(callbackSettlement),
-          expired: finished === "expired",
-        }, refresh, () => identityRef.current === identity && activeOwnerIdRef.current === operationOwnerId);
       }
       if (identityRef.current === identity && activeOwnerIdRef.current === operationOwnerId) setBusy(false);
     } catch (error) {
@@ -803,119 +754,25 @@ export function CalendarAgentPage({
       confirm: { key: "confirm-disconnect", label: "Disconnect", destructive: true, enabled: !busy, pending: busy, run: () => disconnect(disconnectAccountId, disconnectReview) },
       cancelLabel: "Cancel", cancel: () => setDisconnectConfirmOpen(false),
     } : undefined };
-  const connectSelectedFollowupMail = async (accountId: string) => {
-    if (!user || !userId || busyRef.current) return false;
-    const operationOwnerId = userId;
-    const operationIdentity = identity;
-    if (accountId === "default") {
-      const cancel = new AbortController();
-      popupCancelRef.current = cancel;
-      const started = connectGmailInPlace({
-        owner: user, purpose: "read", presentation: "calendar", signal: popupLifetimeRef.current?.signal,
-        cancelSignal: cancel.signal,
-        isCurrent: () => identityRef.current === operationIdentity && activeOwnerIdRef.current === operationOwnerId,
-      });
-      setBusy(true); setPopupWaiting(started.surface === "window");
-      try {
-        const outcome = await started.result;
-        if (identityRef.current !== operationIdentity || outcome !== "connected") return false;
-        const status = await CalendarFollowupsService.status(operationOwnerId, accountId, await user.getIdToken());
-        return status.mail_connected;
-      } finally {
-        if (identityRef.current === operationIdentity) { setBusy(false); setPopupWaiting(false); }
-      }
-    }
-    if (Capacitor.isNativePlatform()) {
-      const redirectUri = new URL(ROUTES.PROFILE_GOOGLE_OAUTH_RETURN, resolveRuntimeFrontendUrl()).toString();
-      setBusy(true);
-      try {
-        const start = await CalendarFollowupsService.post<{
-          configured: boolean; authorize_url: string; expires_at: string;
-        }>("mail/connect/start", {
-          user_id: operationOwnerId, account_id: accountId, redirect_uri: redirectUri,
-        }, await user.getIdToken());
-        if (!start.configured || identityRef.current !== operationIdentity || activeOwnerIdRef.current !== operationOwnerId) return false;
-        await connectNativeGoogleFollowupMail({
-          ownerUid: user.uid, accountId, authorizeUrl: start.authorize_url,
-          redirectUri, expiresAt: start.expires_at,
-        });
-        if (identityRef.current !== operationIdentity || activeOwnerIdRef.current !== operationOwnerId) return false;
-        return (await CalendarFollowupsService.status(operationOwnerId, accountId, await user.getIdToken())).mail_connected;
-      } catch (error) {
-        if (identityRef.current === operationIdentity) morphyToast.error(error instanceof Error ? error.message : "Mail connection could not be completed.", { className: presentationStyles.toast });
-        return false;
-      } finally {
-        if (identityRef.current === operationIdentity) setBusy(false);
-      }
-    }
-    const attempt = createGoogleOAuthPopupAttempt("gmail_read", {
-      ownerId: operationOwnerId, calendarAdditional: true, targetAccountId: accountId,
-    });
-    const popup = openGoogleOAuthPopup(attempt);
-    if (!popup) { morphyToast.error("Allow a Google sign-in window to connect this Mail account.", { className: presentationStyles.toast }); return false; }
-    const cancel = new AbortController();
-    popupCancelRef.current = cancel;
-    setBusy(true); setPopupWaiting(true);
-    try {
-      const idToken = await user.getIdToken();
-      if (identityRef.current !== operationIdentity || activeOwnerIdRef.current !== operationOwnerId) return false;
-      const start = await CalendarFollowupsService.post<{
-        configured: boolean; authorize_url: string; expires_at: string;
-      }>("mail/connect/start", {
-        user_id: operationOwnerId, account_id: accountId,
-        redirect_uri: `${window.location.origin}/one/profile/google/oauth/return`,
-      }, idToken);
-      const authorize = new URL(start.authorize_url);
-      if (!start.configured || authorize.origin !== "https://accounts.google.com" || authorize.pathname !== "/o/oauth2/v2/auth")
-        throw new Error("Google Mail sign-in could not be started.");
-      navigateGoogleOAuthPopup(popup, start.authorize_url);
-      const followupSettlement = { current: null as GoogleOAuthPopupSettlement | null };
-      await waitForOAuthPopup({
-        popup, signal: popupLifetimeRef.current?.signal ?? new AbortController().signal,
-        cancelSignal: cancel.signal,
-        expiresAt: Math.min(Date.parse(start.expires_at), Date.now() + CALENDAR_OAUTH_POPUP_TIMEOUT_MS),
-        matches: value => {
-          if (!isGoogleOAuthPopupSettlement(value) || value.service !== "gmail_read" || value.attemptId !== attempt.attemptId) return false;
-          followupSettlement.current = value; return true;
-        },
-        storageValue: readGoogleOAuthPopupSettlement,
-      });
-      if (identityRef.current !== operationIdentity || activeOwnerIdRef.current !== operationOwnerId) return false;
-      if (followupSettlement.current) acknowledgeGoogleOAuthSettlement(attempt.attemptId, popup);
-      if (followupSettlement.current?.outcome !== "succeeded") return false;
-      const verified = await CalendarFollowupsService.status(operationOwnerId, accountId, await user.getIdToken());
-      return verified.mail_connected;
-    } catch (error) {
-      if (identityRef.current === operationIdentity) morphyToast.error(error instanceof Error ? error.message : "Mail connection could not be completed.", { className: presentationStyles.toast });
-      return false;
-    } finally {
-      popup.close();
-      clearGoogleOAuthAttempt(attempt.attemptId);
-      if (identityRef.current === operationIdentity) { setBusy(false); setPopupWaiting(false); }
-      if (popupCancelRef.current === cancel) popupCancelRef.current = null;
-    }
+  // The separate setup journey retains its disclosure. Calendar itself only
+  // requests Calendar access and reuses grants managed in Connectors.
+  const connectFirstAccount = () => {
+    const setup = journeyVariant === "onboarding" && status?.status !== "needs_reauth" && !status?.accounts?.length;
+    void connect("manage", true, false, undefined, setup);
   };
-
-  // A first account and an added account get the same single Google consent:
-  // Calendar, Meet files, Drive details and Gmail. Google owns the account
-  // chooser and the consent screen; there is no Hussh step in between.
-  const firstConnection = status?.status !== "needs_reauth" && !status?.accounts?.length;
-  const connectFirstAccount = () => { void connect("manage", true, false, undefined, firstConnection, { mailAccess: firstConnection }); };
 
   if ((connected || Boolean(status?.accounts?.length)) && journeyVariant === "workspace" && user && userId && status) {
     return <NativeCalendarRoute frame={nativeFrame} model={nativeModel}>
       <CalendarConnectedWorkspace userId={userId} status={status} busy={busy}
         onConnect={(access, includeCalendarList) => { void connect(access, includeCalendarList); }}
-        onAddAccount={() => { void connect("manage", true, true, undefined, true, { mailAccess: true }); }}
+        onAddAccount={() => { void connect("manage", true, true); }}
         onReconnectAccount={(accountId) => {
           if (accountId === "default") void connect("manage", true);
           else void connect("manage", true, true, accountId);
         }}
-        onAllowMeetingFiles={(accountId, returnContext) => { void connect("manage", true, accountId !== "default", accountId === "default" ? undefined : accountId, true, { meetingReturn: returnContext }); }}
         onDisconnectAccount={reviewDisconnect}
         onChat={(prompt, slot, invitation, attendance) => openCalendarChat(slot || invitation || attendance ? undefined : prompt?.trim() || "Summarize my calendar events and help me plan meetings", slot, invitation, attendance)}
         onDisconnect={() => { const trigger = document.activeElement; disconnectTriggerRef.current = trigger instanceof HTMLButtonElement ? trigger : null; reviewDisconnect("default"); }}
-        onFollowupMailConnect={connectSelectedFollowupMail}
         connectionNotice={popupWaitingNotice} getIdToken={() => user.getIdToken()} connectionRevision={statusRequestRef.current} />
       {disconnectDialog}
       {unlockDialog}

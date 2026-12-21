@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
   AlertTriangle, Bell, Calendar, CheckCircle2, ChevronDown, ChevronRight,
   Copy, ExternalLink, MoreVertical, Pencil, Trash2, Users, X,
@@ -21,9 +21,11 @@ import { friendlyName } from "@/lib/calendar/calendar-invitation-model";
 import { calendarAccountKind } from "@/lib/calendar/calendar-account-kind";
 import { calendarHusshPerson, type CalendarHusshPeople } from "@/lib/calendar/calendar-hussh-people";
 import {
-  eventInterval, isCivilDate, occurrenceKey, rangeLabel, type ScheduleInterval,
+  eventInterval, isBusyMeeting, isCivilDate, occurrenceKey, rangeLabel, seriesKey, shiftDate, sortByStart, type ScheduleInterval,
 } from "@/lib/calendar/calendar-schedule-model";
-import { readPrivateEventDetail, type CalendarEventDetail } from "@/lib/calendar/calendar-schedule-reads";
+import { CalendarMeetingBriefContext } from "./calendar-meeting-brief-context";
+import { cadenceLabel } from "./calendar-meeting-workspace";
+import { readScheduleRange, readPrivateEventDetail, type CalendarEventDetail } from "@/lib/calendar/calendar-schedule-reads";
 import { ACCOUNT_DOTS, accountSlot, clashesFor } from "@/lib/calendar/calendar-timeline-model";
 import { safeMeetingUrl } from "@/lib/calendar/calendar-url";
 import type { FollowupTask, ScheduleTaskActions } from "@/lib/calendar/use-schedule-tasks";
@@ -145,6 +147,8 @@ export function CalendarMeetingInspector({
   followups = [],
   taskActions = null,
   privateOwner = false,
+  userId,
+  getVaultOwnerToken,
   getIdToken,
   onChat,
   disabled,
@@ -166,7 +170,9 @@ export function CalendarMeetingInspector({
   followups?: readonly FollowupTask[];
   taskActions?: ScheduleTaskActions | null;
   privateOwner?: boolean;
-  getIdToken?: () => Promise<string>;
+  userId: string;
+  getIdToken: () => Promise<string>;
+  getVaultOwnerToken?: () => string | null;
   onChat?: (prompt?: string) => void;
   sheet?: boolean;
   disabled: boolean;
@@ -191,7 +197,7 @@ export function CalendarMeetingInspector({
   const tokenGetter = getIdToken;
   useEffect(() => {
     if (!privateOwner || !tokenGetter || !event.id || !local?.date) return;
-    if (event.attendees?.length || event.conference_url) return;
+    if (event.attendees?.length && event.conference_url && event.description) return;
     const controller = new AbortController();
     void (async () => {
       try {
@@ -209,12 +215,13 @@ export function CalendarMeetingInspector({
       }
     })();
     return () => controller.abort();
-  }, [privateOwner, tokenGetter, event.id, event.account_id, event.attendees?.length, event.conference_url, account?.account_id, local?.date, zone]);
+  }, [privateOwner, tokenGetter, event.id, event.account_id, event.attendees?.length, event.conference_url, event.description, account?.account_id, local?.date, zone]);
 
   const conferenceUrl = event.conference_url || podDetail?.conference_url || null;
   const provider = meetingProvider({ ...event, conference_url: conferenceUrl, conference_name: event.conference_name || podDetail?.conference_name || null });
   const description = event.description || podDetail?.description || "";
-  const htmlLink = event.html_link || podDetail?.html_link || null;
+  const htmlLink = safeMeetingUrl(event.html_link || podDetail?.html_link);
+  const calendarLink = htmlLink && ["calendar.google.com", "www.google.com"].includes(new URL(htmlLink).hostname) ? htmlLink : null;
   const organizer = useMemo(
     () =>
       event.organizer ||
@@ -272,27 +279,46 @@ export function CalendarMeetingInspector({
 
   const guestCount = guests.length || (event.attendee_count ?? 0);
   const isRecurring = Boolean(event.recurring_event_id || podDetail?.is_recurring);
-  const seriesDates = useMemo(() => {
-    if (!isRecurring || !range?.accounts?.length || !event.recurring_event_id) return [];
-    const matches = range.accounts
-      .flatMap(acc => acc.events)
-      .filter(item => item.recurring_event_id === event.recurring_event_id && item.start?.dateTime)
-      .map(item => calendarDate(Date.parse(item.start!.dateTime!), zone));
-    return [...new Set(matches)].sort();
-  }, [isRecurring, range, event.recurring_event_id, zone]);
-
-  // Open follow-ups linked to this meeting/series (real To-do follow-ups).
-  const openFollowups = useMemo(() => {
-    return followups.filter(task => {
-      if (task.done || task.item.status !== "pending") return false;
-      const f = task.item.meetingFollowup;
-      if (!f) return false;
-      if (event.occurrence_ref && f.occurrenceRef === event.occurrence_ref) return true;
-      if (event.recurring_event_id && f.series === event.recurring_event_id) return true;
-      if (event.id && f.series === event.id) return true;
-      return false;
-    });
-  }, [followups, event.id, event.occurrence_ref, event.recurring_event_id]);
+  const series = seriesKey(event);
+  const [instances, setInstances] = useState<CalendarEventSummary[]>([]);
+  const token = useRef(getIdToken);
+  useEffect(() => { token.current = getIdToken; });
+  // A week strip rarely contains two weekly instances. Read the selected series'
+  // surrounding dates once when its dialog opens, independently of the timeline.
+  const accountId = account?.account_id;
+  useEffect(() => {
+    if (!series || !local?.date || !accountId) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const day = local.date;
+    void token.current().then(firebaseIdToken => readScheduleRange({
+      firebaseIdToken, startDate: shiftDate(day, -14), endDate: shiftDate(day, 14), timeZone: zone,
+      accounts: [{ account_id: accountId, google_email: email, connected: true }],
+      signal, isEffectCurrent: () => !signal.aborted,
+    })).then(result => {
+      if (!signal.aborted) setInstances(result.accounts.find(row => row.account_id === accountId)?.events ?? []);
+    }).catch(() => { /* Keep the dates already on the Schedule. */ });
+    return () => controller.abort();
+  }, [series, local?.date, zone, accountId, email]);
+  const family = useMemo(() => {
+    if (!series) return [event];
+    const visible = range?.accounts.find(row => row.account_id === accountId)?.events ?? [];
+    const matches = [...visible, ...instances, event].filter(item =>
+      seriesKey(item) === series && item.status !== "cancelled" && eventInterval(item));
+    return sortByStart([...new Map(matches.map(item => [occurrenceKey(item), item])).values()]);
+  }, [event, series, range, instances, accountId]);
+  const cadence = isRecurring ? cadenceLabel(family, zone) : null;
+  const seriesDates = [...new Set(family.flatMap(item => {
+    const time = eventInterval(item);
+    return time ? [calendarDate(time.start, zone)] : [];
+  }))];
+  const briefSource = ended ? event : family.filter(item =>
+    isBusyMeeting(item, email) && (eventInterval(item)?.end ?? Infinity) <= now).at(-1);
+  const openFollowups = followups.filter(task => {
+    const saved = task.item.meetingFollowup;
+    return !task.done && task.item.status === "pending" && saved &&
+      (saved.series === (series ?? key) || (event.occurrence_ref && saved.occurrenceRef === event.occurrence_ref));
+  });
 
   const [mode, setMode] = useState<Mode>("view");
   const [date, setDate] = useState(local?.date ?? "");
@@ -302,6 +328,10 @@ export function CalendarMeetingInspector({
   const [reminder, setReminder] = useState<string>("default-10");
   const [seriesOpen, setSeriesOpen] = useState(false);
   const [briefOpen, setBriefOpen] = useState(false);
+  const briefPanel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (briefOpen) briefPanel.current?.focus();
+  }, [briefOpen]);
   const [completingId, setCompletingId] = useState<string | null>(null);
 
   const proposed = useMemo<{ slot: ScheduleInterval | null; problem: string | null }>(() => {
@@ -349,7 +379,7 @@ export function CalendarMeetingInspector({
   const copyDetails = async () => {
     const lines = [headingText, when, conferenceUrl ? `Link: ${conferenceUrl}` : "", guests.length ? `Guests: ${guests.map(g => g.name).join(", ")}` : ""].filter(Boolean).join("\n");
     try {
-      await navigator.clipboard?.writeText(lines);
+      await navigator.clipboard.writeText(lines);
       morphyToast.success("Meeting details copied.");
     } catch {
       morphyToast.error("Could not copy meeting details.");
@@ -440,7 +470,7 @@ export function CalendarMeetingInspector({
           <div className={styles.titleBlock}>
             <DialogTitle className={styles.title}>{headingText}</DialogTitle>
             <p className={styles.subtitle}>{when}</p>
-            {isRecurring ? <p className={styles.muted}>Weekly</p> : null}
+            {isRecurring ? <p className={styles.muted}>{cadence ?? "Recurring"}</p> : null}
             {ended ? <p className={styles.muted}>Ended</p> : null}
           </div>
         </div>
@@ -519,6 +549,13 @@ export function CalendarMeetingInspector({
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
+            {reminder !== "default-10" ? (
+              <p className={styles.subtitle} role="status">
+                Preview only. {calendarLink
+                  ? <a href={calendarLink} target="_blank" rel="noopener noreferrer">Set this reminder in Google Calendar</a>
+                  : "Set this reminder in Google Calendar."}
+              </p>
+            ) : null}
           </div>
         ) : null}
 
@@ -577,7 +614,7 @@ export function CalendarMeetingInspector({
               onClick={() => setSeriesOpen(open => !open)}
             >
               {seriesOpen ? <ChevronDown aria-hidden size={14} strokeWidth={2.2} /> : <ChevronRight aria-hidden size={14} strokeWidth={2.2} />}
-              <span>Weekly series · {Math.max(seriesDates.length, 1)} {Math.max(seriesDates.length, 1) === 1 ? "date" : "dates"}</span>
+              <span>{cadence ?? "Recurring"} series · {Math.max(seriesDates.length, 1)} {Math.max(seriesDates.length, 1) === 1 ? "date" : "dates"}</span>
             </button>
             {seriesOpen ? (
               <ul className={styles.seriesList}>
@@ -600,14 +637,14 @@ export function CalendarMeetingInspector({
                 <button type="button" className={styles.pillSoft} disabled={disabled} onClick={() => setMode("move")}>
                   Edit this one
                 </button>
-                {isRecurring ? (
-                  <button type="button" className={styles.pillSoft} disabled={disabled} onClick={() => setMode("move")}>
-                    Edit all
-                  </button>
+                {isRecurring && calendarLink ? (
+                  <a className={styles.pillSoft} href={calendarLink} target="_blank" rel="noopener noreferrer" aria-label="Edit all in Google Calendar">
+                    Edit all <ExternalLink aria-hidden size={12} />
+                  </a>
                 ) : null}
                 {isRecurring ? (
                   <button type="button" className={styles.pillSoft} disabled={disabled} onClick={() => setMode("cancel")}>
-                    Skip this week
+                    {cadence === "Weekly" ? "Skip this week" : "Skip this meeting"}
                   </button>
                 ) : null}
                 <button type="button" className={styles.pillSoft} disabled={disabled} aria-label={`Move ${headingText}`} onClick={() => setMode("move")}>
@@ -620,7 +657,7 @@ export function CalendarMeetingInspector({
 
         {/* Calendar-backed Meeting Brief preview (zero OAuth prompts when Mail/Drive not connected) */}
         {!resolving && briefOpen ? (
-          <section className={styles.briefCard} aria-label="Meeting brief">
+          <section ref={briefPanel} tabIndex={-1} className={styles.briefCard} aria-label="Meeting brief">
             <div className={styles.briefCardHead}>
               <strong>Meeting brief</strong>
               <button type="button" className={styles.viewBriefBtn} onClick={() => setBriefOpen(false)}>Hide</button>
@@ -629,6 +666,10 @@ export function CalendarMeetingInspector({
             {guests.length ? <p>Attendees: {guests.map(g => g.name).join(", ")}</p> : null}
             {description.trim() ? <p>Agenda: {description.trim().slice(0, 280)}</p> : <p>No agenda notes on this invite yet.</p>}
             {openFollowups.length ? <p>{openFollowups.length} open {openFollowups.length === 1 ? "follow-up" : "follow-ups"} carried into this meeting.</p> : null}
+            {account ? <CalendarMeetingBriefContext key={JSON.stringify([userId, account.account_id, account.google_email, event.title, organizer?.email])}
+              userId={userId} account={account}
+              event={{ ...event, organizer }} source={briefSource} zone={zone} getIdToken={getIdToken}
+              getVaultOwnerToken={getVaultOwnerToken} /> : null}
             {onChat ? (
               <div className={styles.briefCardActions}>
                 <button type="button" className={styles.pillPrimary} onClick={openChatBrief}>

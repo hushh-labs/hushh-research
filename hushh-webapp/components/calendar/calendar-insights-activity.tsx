@@ -33,13 +33,13 @@ type Account = Pick<GoogleCalendarAccount, "account_id" | "google_email" | "conn
 const readModes = ["activity", "history"] as const;
 type ReadMode = typeof readModes[number];
 type ReadSlice = {
-  events: InsightEvent[]; complete: boolean; memoryComplete: boolean; next: number | null;
-  loaded: boolean; updateRequired: boolean;
+  events: InsightEvent[]; complete: boolean; next: number | null;
+  updateRequired: boolean;
 };
 type State = Record<string, Partial<Record<ReadMode, ReadSlice>>>;
-const needsRetry = (slice?: ReadSlice) => !!slice && (!slice.complete || !slice.memoryComplete);
+const needsRetry = (slice?: ReadSlice) => !!slice && !slice.complete;
 const failedRead: ReadSlice = {
-  events: [], complete: false, memoryComplete: false, next: null, loaded: false, updateRequired: false,
+  events: [], complete: false, next: null, updateRequired: false,
 };
 
 type Sheet =
@@ -51,8 +51,8 @@ const emptyState: State = {};
 const QUIET_RETRY_DELAYS_MS = [350, 900] as const;
 /** One page of activity as the slice the Insights page keeps for an account and mode. */
 const sliceOf = (value: ActivityPage): ReadSlice => ({
-  events: value.events, complete: value.complete, memoryComplete: value.memory_complete !== false,
-  next: value.next_offset, loaded: true, updateRequired: value.schedule_only === true,
+  events: value.events, complete: value.complete,
+  next: value.next_offset, updateRequired: value.schedule_only === true,
 });
 const label = (item: Pick<Account, "google_email">) => item.google_email || "Google Calendar";
 const dueWords = (due: string | null, today: string) => !due ? "" : due === today ? "Due today" : due === shiftDate(today, 1) ? "Due tomorrow"
@@ -177,21 +177,15 @@ export function CalendarInsightsActivity({
   const historyLoading = selected.some(account => account.connected && !data[account.account_id]?.history);
   const failed = selected.flatMap(account => {
     const slices = data[account.account_id];
-    // Only warn when an account is disconnected, or its Google Calendar events/history read failed.
-    // An optional recent-changes metadata sub-read should never flash an amber warning while Google Calendar succeeded.
-    const modes = readModes.filter(mode => {
-      const slice = slices?.[mode];
-      if (!slice) return false;
-      if (mode === "activity") return !slice.complete;
-      return !slice.complete || !slice.memoryComplete;
-    });
+    // Optional change receipts affect cache freshness, never Google coverage.
+    const modes = readModes.filter(mode => needsRetry(slices?.[mode]));
     return !account.connected || modes.length ? [{ account, slices, modes }] : [];
   });
   const activityEvents = useMemo(() => selected.flatMap(account => data[account.account_id]?.activity?.events ?? []), [selected, data]);
   const historyEvents = useMemo(() => selected.flatMap(account => data[account.account_id]?.history?.events ?? []), [selected, data]);
   const historyComplete = selected.length > 0 && selected.every(account => {
     const history = data[account.account_id]?.history;
-    return history?.complete && history.memoryComplete;
+    return history?.complete;
   }) && (scope !== "all" || !coverageLimited);
   const hasOlder = selected.some(account => data[account.account_id]?.history?.next != null);
 
@@ -315,8 +309,7 @@ export function CalendarInsightsActivity({
             if (previous.key !== identity || !old?.history || old.history !== page) return previous;
             const merged = new Map([...old.history.events, ...value.events].map(event => [insightKey(event), event]));
             const history = { ...old.history, events: [...merged.values()], next: value.next_offset,
-              complete: old.history.complete && value.complete,
-              memoryComplete: old.history.memoryComplete && value.memory_complete !== false };
+              complete: old.history.complete && value.complete };
             return { key: identity, data: { ...previous.data, [account.account_id]: { ...old, history } } };
           });
         }
@@ -395,7 +388,6 @@ export function CalendarInsightsActivity({
     {failed.map(({ account: failure, slices, modes }) => {
       const missing = [
         slices?.activity && !slices.activity.complete ? "this week" : "",
-        slices?.activity?.loaded && !slices.activity.memoryComplete && !slices.activity.updateRequired ? "recent changes" : "",
         needsRetry(slices?.history) ? "meeting history" : "",
       ].filter(Boolean);
       const updateRequired = modes.some(mode => slices?.[mode]?.updateRequired);
