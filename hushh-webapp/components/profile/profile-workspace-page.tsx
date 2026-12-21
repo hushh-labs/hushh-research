@@ -216,11 +216,8 @@ import { getProvider, ProviderIcon } from "@/components/profile/provider-identit
 import { EmailIdentityMark } from "@/components/app-ui/email-identity-mark";
 import { useScrollReset } from "@/lib/navigation/use-scroll-reset";
 import { cn } from "@/lib/utils";
-import { validateDisplayName } from "@/components/profile/display-name-editor";
-import {
-  DisplayNameEditor,
-  sanitizeDisplayName,
-} from "@/components/profile/display-name-editor";
+import { validateDisplayName, sanitizeDisplayName } from "@/components/profile/display-name-editor";
+import { DisplayNameEditor } from "@/components/profile/display-name-editor";
 import { NativeDisplayNameEditor } from "@/components/profile/native-display-name-editor";
 import { NativePhoneVerificationFlow } from "@/components/profile/native-phone-verification-flow";
 import { useAccountPhoneBinding } from "@/components/profile/use-account-phone-binding";
