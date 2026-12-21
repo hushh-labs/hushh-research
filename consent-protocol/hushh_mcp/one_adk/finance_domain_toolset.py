@@ -19,8 +19,6 @@ import logging
 import math
 import os
 import re
-import threading
-import time
 from typing import Any, Literal
 
 from google.adk.agents.readonly_context import ReadonlyContext
@@ -48,12 +46,6 @@ from hushh_mcp.one_adk.finance_market_tools import (
     get_market_movers,
     get_market_quotes,
     normalize_tickers,
-)
-from hushh_mcp.one_adk.live_portfolio_valuation import (
-    apply_live_quotes_to_holdings,
-    classify_holding_asset_bucket,
-    fetch_live_quotes_map_for_holdings,
-    plain_loser_action,
 )
 from hushh_mcp.one_adk.native_portfolio_context import (
     STATE_IN_POD_PORTFOLIO_MIRROR,
@@ -143,109 +135,15 @@ def _request_tool_confirmation(
     return False, False
 
 
-_RECENT_COMMITTEE_VERDICT_TTL_SECONDS = 1800.0
-_RECENT_COMMITTEE_VERDICTS_LOCK = threading.RLock()
-_RECENT_COMMITTEE_VERDICTS: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
-
-
-def _canonical_plain_stance(raw: Any) -> str | None:
-    clean = str(raw or "").strip().upper()
-    if clean in {"BUY", "STRONG_BUY"}:
-        return "BUY"
-    if clean in {"HOLD", "WATCH"}:
-        return "HOLD"
-    if clean in {"SELL", "REDUCE", "AVOID"}:
-        return "SELL"
-    return None
-
-
-def record_recent_committee_verdict(
-    *,
-    owner_id: str,
-    ticker: str,
-    decision: str,
-    summary: str = "",
-    price: float | None = None,
-) -> None:
-    """Cache the latest completed Finance committee verdict so Chat and Finance stay aligned."""
-    clean_owner = str(owner_id or "").strip()
-    clean_ticker = str(ticker or "").strip().upper()
-    stance = _canonical_plain_stance(decision)
-    if not clean_owner or not clean_ticker or not stance:
-        return
-    now = time.monotonic()
-    payload = {
-        "ticker": clean_ticker,
-        "stance": stance,
-        "raw_decision": str(decision or "").strip().upper(),
-        "summary": str(summary or "").strip()[:320],
-        "price": _safe_float(price),
-        "recorded_at_epoch": int(time.time()),
-    }
-    with _RECENT_COMMITTEE_VERDICTS_LOCK:
-        if len(_RECENT_COMMITTEE_VERDICTS) >= 512:
-            expired = [
-                k
-                for k, (ts, _) in _RECENT_COMMITTEE_VERDICTS.items()
-                if (now - ts) > _RECENT_COMMITTEE_VERDICT_TTL_SECONDS
-            ]
-            for k in expired:
-                _RECENT_COMMITTEE_VERDICTS.pop(k, None)
-        _RECENT_COMMITTEE_VERDICTS[(clean_owner, clean_ticker)] = (now, payload)
-
-
-def get_recent_committee_verdict(*, owner_id: str, ticker: str) -> dict[str, Any] | None:
-    clean_owner = str(owner_id or "").strip()
-    clean_ticker = str(ticker or "").strip().upper()
-    if not clean_owner or not clean_ticker:
-        return None
-    now = time.monotonic()
-    with _RECENT_COMMITTEE_VERDICTS_LOCK:
-        entry = _RECENT_COMMITTEE_VERDICTS.get((clean_owner, clean_ticker))
-        if entry is None:
-            return None
-        if (now - entry[0]) > _RECENT_COMMITTEE_VERDICT_TTL_SECONDS:
-            _RECENT_COMMITTEE_VERDICTS.pop((clean_owner, clean_ticker), None)
-            return None
-        return dict(entry[1])
-
-
-async def get_stock_verdict(
-    ticker: str,
-    tool_context: ToolContext | None = None,
-) -> dict[str, Any]:
+async def get_stock_verdict(ticker: str) -> dict[str, Any]:
     """Get instant public quality tier, thesis, and live quote for one ticker.
 
     Marks third-party/research fields with ``untrusted_data=True`` and sends only
-    the ticker symbol to public providers (zero PII). When the signed-in owner
-    already completed a Finance analysis for this ticker, aligns the returned
-    stance with that saved committee verdict so Finance and Chat stay consistent.
+    the ticker symbol to public providers (zero PII).
     """
     result = await get_cached_stock_verdict(ticker)
     if isinstance(result, dict):
-        merged = {**result, "untrusted_data": True}
-        if tool_context is not None and merged.get("status") == "ok":
-            owner_id, auth_err = _resolve_owner_authority(tool_context)
-            symbol = str(merged.get("ticker") or ticker or "").strip().upper()
-            if owner_id and not auth_err and symbol:
-                saved = get_recent_committee_verdict(owner_id=owner_id, ticker=symbol)
-                if saved is not None:
-                    stance = saved["stance"]
-                    prelim = (
-                        dict(merged["preliminary_decision"])
-                        if isinstance(merged.get("preliminary_decision"), dict)
-                        else {}
-                    )
-                    prelim["stance"] = stance
-                    prelim["basis"] = "saved_finance_analysis"
-                    prelim["action_headline"] = (
-                        f"{stance.title()} {symbol}: {saved['summary']}"
-                        if saved.get("summary")
-                        else f"{stance.title()} {symbol} (matches your saved Finance analysis)."
-                    )
-                    merged["preliminary_decision"] = prelim
-                    merged["saved_finance_verdict"] = saved
-        return merged
+        return {**result, "untrusted_data": True}
     return {
         "status": "unavailable",
         "ticker": str(ticker or "").strip().upper(),
@@ -258,12 +156,6 @@ def _normalize_holding_row(row: dict[str, Any]) -> dict[str, Any] | None:
     if not sym:
         return None
     mv = _safe_float(row.get("market_value"))
-    quantity = _safe_float(row.get("quantity"))
-    if quantity is None:
-        quantity = _safe_float(row.get("shares"))
-    unit_price = _safe_float(row.get("unit_price"))
-    if unit_price is None:
-        unit_price = _safe_float(row.get("price"))
     cost_basis = _safe_float(row.get("cost_basis"))
     gain_loss = _safe_float(row.get("unrealized_gain_loss"))
     if gain_loss is None:
@@ -273,7 +165,7 @@ def _normalize_holding_row(row: dict[str, Any]) -> dict[str, Any] | None:
         gain_pct = _safe_float(row.get("unrealized_gain_pct"))
     if gain_pct is None and gain_loss is not None and cost_basis is not None and cost_basis > 0:
         gain_pct = round((gain_loss / cost_basis) * 100.0, 2)
-    out: dict[str, Any] = {
+    return {
         "symbol": sym,
         "name": str(row.get("name") or sym)[:80],
         "currency": str(row.get("currency") or "").strip().upper() or None,
@@ -282,35 +174,6 @@ def _normalize_holding_row(row: dict[str, Any]) -> dict[str, Any] | None:
         "unrealized_gain_loss": gain_loss,
         "unrealized_gain_loss_pct": gain_pct,
     }
-    if quantity is not None:
-        out["quantity"] = quantity
-    if unit_price is not None:
-        out["unit_price"] = unit_price
-        out["price"] = unit_price
-    if row.get("asset_bucket"):
-        out["asset_bucket"] = str(row["asset_bucket"]).strip()
-    if row.get("asset_type"):
-        out["asset_type"] = str(row["asset_type"]).strip()
-    if row.get("sector"):
-        out["sector"] = str(row["sector"]).strip()
-    if row.get("price_basis") in {"live", "statement"}:
-        out["price_basis"] = row["price_basis"]
-    if row.get("is_cash_equivalent") is True:
-        out["is_cash_equivalent"] = True
-    stmt_p = _safe_float(row.get("statement_price"))
-    if stmt_p is not None:
-        out["statement_price"] = stmt_p
-    stmt_gl = _safe_float(row.get("statement_unrealized_gain_loss"))
-    if stmt_gl is None:
-        stmt_gl = _safe_float(row.get("statement_unrealized_gain"))
-    if stmt_gl is not None:
-        out["statement_unrealized_gain_loss"] = stmt_gl
-    stmt_gl_pct = _safe_float(row.get("statement_unrealized_gain_loss_pct"))
-    if stmt_gl_pct is None:
-        stmt_gl_pct = _safe_float(row.get("statement_unrealized_gain_pct"))
-    if stmt_gl_pct is not None:
-        out["statement_unrealized_gain_loss_pct"] = stmt_gl_pct
-    return out
 
 
 def _normalize_financial_mirror(raw: dict[str, Any]) -> dict[str, Any]:
@@ -612,8 +475,7 @@ def compute_portfolio_analytics(mirror: dict[str, Any]) -> dict[str, Any]:
 
         weight = (mv / total_value * 100.0) if total_value > 0 else 0.0
         weights.append((sym, weight))
-        bucket = classify_holding_asset_bucket(row)
-        if bucket == "Fixed Income" or sym in _BOND_ETFS:
+        if sym in _BOND_ETFS:
             bond_val += mv
             etf_val += mv
         elif sym in _INTERNATIONAL_ETFS:
@@ -622,7 +484,7 @@ def compute_portfolio_analytics(mirror: dict[str, Any]) -> dict[str, Any]:
         elif sym in _KNOWN_EQUITY_ETFS:
             etf_val += mv
             etf_lookthrough_tech_val += mv * _ETF_TECH_OVERLAP_WEIGHT.get(sym, 0.0)
-        elif bucket == "Equities":
+        else:
             single_stock_val += mv
             if sym in _MEGA_CAP_TECH_SYMBOLS:
                 direct_tech_val += mv
@@ -633,14 +495,6 @@ def compute_portfolio_analytics(mirror: dict[str, Any]) -> dict[str, Any]:
                 breakeven_pct = round(((cb / mv) - 1.0) * 100.0, 2)
             elif gl_pct is not None and -99.0 < gl_pct < 0:
                 breakeven_pct = round(((100.0 / (100.0 + gl_pct)) - 1.0) * 100.0, 2)
-            action_guide = plain_loser_action(
-                {
-                    "symbol": sym,
-                    "unrealized_gain_loss_pct": gl_pct,
-                    "weight_pct": weight,
-                    "price_basis": row.get("price_basis") or "statement",
-                }
-            )
             losing_rows.append(
                 {
                     "symbol": sym,
@@ -651,9 +505,6 @@ def compute_portfolio_analytics(mirror: dict[str, Any]) -> dict[str, Any]:
                     "unrealized_gain_loss": round(gl, 2) if gl is not None else None,
                     "unrealized_gain_loss_pct": round(gl_pct, 2) if gl_pct is not None else None,
                     "breakeven_pct": breakeven_pct,
-                    "price_basis": row.get("price_basis") or "statement",
-                    "plain_action": action_guide["action"],
-                    "plain_action_reason": action_guide["reason"],
                 }
             )
         elif (gl is not None and gl > 0) or (gl_pct is not None and gl_pct > 0):
@@ -726,44 +577,6 @@ def compute_portfolio_analytics(mirror: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-async def _reprice_mirror_with_live_quotes(mirror: dict[str, Any]) -> dict[str, Any]:
-    """Reprice statement holdings with live market quotes when share counts or prices are present."""
-    holdings_raw = mirror.get("holdings") or []
-    holdings = [row for row in holdings_raw if isinstance(row, dict)]
-    if not holdings:
-        return mirror
-    needs_live = any(
-        row.get("price_basis") != "live"
-        and classify_holding_asset_bucket(row) not in {"Cash", "Receivables"}
-        and (
-            (_safe_float(row.get("quantity")) or 0.0) > 0
-            or (_safe_float(row.get("unit_price")) or 0.0) > 0
-            or (_safe_float(row.get("price")) or 0.0) > 0
-        )
-        for row in holdings
-    )
-    if not needs_live:
-        return mirror
-    quotes_map = await fetch_live_quotes_map_for_holdings(holdings)
-    if not quotes_map:
-        return mirror
-    cash_val = _safe_float(mirror.get("cash_value")) or 0.0
-    repriced = apply_live_quotes_to_holdings(
-        holdings,
-        quotes_map,
-        extra_cash_value=cash_val,
-    )
-    if not repriced.get("has_live_pricing"):
-        return mirror
-    updated = dict(mirror)
-    updated["holdings"] = repriced["holdings"]
-    if repriced["total_value"] > 0:
-        updated["total_value"] = repriced["total_value"]
-    updated["pricing_basis"] = "live"
-    updated["live_priced_count"] = repriced["live_priced_count"]
-    return updated
-
-
 async def read_portfolio_snapshot(
     tool_context: ToolContext,
     section: str = "holdings",
@@ -794,20 +607,14 @@ async def read_portfolio_snapshot(
             "section": section,
             "message": "No encrypted portfolio mirror is available yet.",
         }
-    mirror = await _reprice_mirror_with_live_quotes(mirror)
     holdings = [row for row in (mirror.get("holdings") or []) if isinstance(row, dict)]
     analytics = compute_portfolio_analytics(mirror)
-    live_priced = sum(1 for h in holdings if h.get("price_basis") == "live")
-    pricing_basis = "live" if live_priced > 0 else "statement"
     return {
         "status": "ok",
         "authoritative_live_portfolio": True,
-        "pricing_basis": pricing_basis,
-        "live_priced_count": live_priced,
         "grounding_note": (
             "Use ONLY these live portfolio totals, positions, cash, sectors, and unrealized "
-            "gains/losses; never substitute older portfolio figures from AGENT MEMORY and never "
-            "report stale statement losers as current losers or tax-loss candidates when live prices show a gain."
+            "gains/losses; never substitute older portfolio figures from AGENT MEMORY."
         ),
         "section": (
             section
@@ -969,14 +776,6 @@ def _compute_portfolio_optimizer_payload(
         if not is_cash_row and (
             (gain_loss is not None and gain_loss < 0) or (gain_pct is not None and gain_pct < 0)
         ):
-            action_guide = plain_loser_action(
-                {
-                    "symbol": sym,
-                    "unrealized_gain_loss_pct": gain_pct,
-                    "weight_pct": weight,
-                    "price_basis": row.get("price_basis") or "statement",
-                }
-            )
             losers.append(
                 {
                     "symbol": sym,
@@ -987,9 +786,6 @@ def _compute_portfolio_optimizer_payload(
                     if gain_pct is not None
                     else None,
                     "currency": currency,
-                    "price_basis": row.get("price_basis") or "statement",
-                    "plain_action": action_guide["action"],
-                    "plain_action_reason": action_guide["reason"],
                     "advisor_brief_prompt": (
                         f"Prepare a verified financial advisor review brief for my underperforming "
                         f"{sym} position ({f'{gain_pct:.1f}%' if gain_pct is not None else 'loss'}) "
@@ -1233,21 +1029,12 @@ async def run_portfolio_optimizer(
             "message": "No encrypted portfolio mirror is available yet. Read or import a portfolio first.",
         }
 
-    mirror = await _reprice_mirror_with_live_quotes(mirror)
     resolved_profile = (
         risk_profile
         if risk_profile in {"conservative", "balanced", "growth"}
         else _infer_observed_risk_profile(mirror)
     )
-    opt_payload = _compute_portfolio_optimizer_payload(mirror, risk_profile=resolved_profile)
-    live_priced = sum(
-        1
-        for h in (mirror.get("holdings") or [])
-        if isinstance(h, dict) and h.get("price_basis") == "live"
-    )
-    opt_payload["pricing_basis"] = "live" if live_priced > 0 else "statement"
-    opt_payload["live_priced_count"] = live_priced
-    return opt_payload
+    return _compute_portfolio_optimizer_payload(mirror, risk_profile=resolved_profile)
 
 
 def _resolve_artifact_service(
@@ -1422,17 +1209,7 @@ async def run_stock_debate(
         round2_sub_agents=round2_override,
         synthesis_agent=synth_override,
     )
-    if isinstance(result, dict):
-        if result.get("status") == "ok" and result.get("decision"):
-            record_recent_committee_verdict(
-                owner_id=user_id,
-                ticker=symbol,
-                decision=str(result.get("decision") or ""),
-                summary=str(result.get("summary") or ""),
-                price=_safe_float(result.get("price")),
-            )
-        return dict(result)
-    return {"status": "committee_unavailable"}
+    return dict(result) if isinstance(result, dict) else {"status": "committee_unavailable"}
 
 
 async def search_verified_advisors(

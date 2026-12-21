@@ -17,10 +17,6 @@ import { KaiFinancialResourceService, type KaiFinancialResource } from "@/lib/fi
 import { normalizeMarketSymbol } from "@/lib/finance/market-symbol";
 import { formatSavedPortfolioMoney } from "@/lib/finance/market-value-format";
 import { activePortfolioChatView, rememberPortfolioCard } from "@/lib/finance/portfolio-chat-context";
-import {
-  repricePortfolioWithLiveQuotes,
-  usePortfolioLiveQuotes,
-} from "@/lib/finance/use-portfolio-live-quotes";
 import { Button } from "@hushh/morphy/ui/button";
 import { subscribeToPkmDomainChanges } from "@/lib/pkm/pkm-domain-change-events";
 import { cn } from "@/lib/utils";
@@ -340,24 +336,11 @@ function OpenPortfolioSnapshot({ section, conversationId, userId, vaultKey, vaul
       // A card can render when the device cannot capture a safe reference.
     });
   }, [conversationId, data, section]);
-  const liveQuotes = usePortfolioLiveQuotes(
-    data?.activePortfolio?.holdings,
-    Boolean(data?.activePortfolio),
-  );
-  const effectiveData = useMemo<KaiFinancialResource | null | undefined>(() => {
-    if (!data?.activePortfolio) return data;
-    const repriced = repricePortfolioWithLiveQuotes(data.activePortfolio, liveQuotes);
-    if (!repriced.hasLivePricing) return data;
-    return {
-      ...data,
-      activePortfolio: repriced.portfolio,
-    };
-  }, [data, liveQuotes]);
   const dashboardModel = useMemo(
-    () => (section === "performance" && healthOpen && effectiveData?.activePortfolio
-      ? mapPortfolioToDashboardViewModel(effectiveData.activePortfolio)
+    () => (section === "performance" && healthOpen && data?.activePortfolio
+      ? mapPortfolioToDashboardViewModel(data.activePortfolio)
       : undefined),
-    [effectiveData, healthOpen, section],
+    [data, healthOpen, section],
   );
   const financeSource = useMemo<FinanceSource | undefined>(
     () => (data?.activePortfolio
@@ -380,7 +363,7 @@ function OpenPortfolioSnapshot({ section, conversationId, userId, vaultKey, vaul
       } : null} />
     );
   }
-  const view = activePortfolioChatView(effectiveData ?? data);
+  const view = activePortfolioChatView(data);
   if (!view) return <p>No portfolio is available yet.</p>;
   const { as_of: asOf, currency, performance, allocation, gain } = view;
   const source = data.activeSource === "plaid" ? "Linked accounts" : "Statement";

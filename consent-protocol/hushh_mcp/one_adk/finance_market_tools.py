@@ -692,7 +692,7 @@ def _build_preliminary_decision(
 
     if is_avoid:
         stance = "AVOID"
-        headline = f"Sell or avoid {symbol}: flagged on fundamental quality risk."
+        headline = f"Avoid {symbol} — flagged on fundamental quality risk."
     elif (implied_upside_pct is not None and implied_upside_pct <= -10.0 and not is_investable) or (
         pe_ratio is not None
         and pe_ratio >= 55.0
@@ -700,40 +700,38 @@ def _build_preliminary_decision(
         and pct_from_52w_high >= -3.0
         and not is_investable
     ):
-        stance = "SELL"
-        headline = f"Sell {symbol}: price looks stretched relative to expected upside."
+        stance = "REDUCE"
+        headline = f"Reduce {symbol} — valuation looks stretched relative to upside."
     elif (
-        bias in {"STRONG_BUY", "BUY"}
-        or (implied_upside_pct is not None and implied_upside_pct >= 12.0)
-    ) and (is_investable or pe_ratio is None or pe_ratio <= 38.0):
+        (
+            bias in {"STRONG_BUY", "BUY"}
+            or (implied_upside_pct is not None and implied_upside_pct >= 12.0)
+        )
+        and (change_pct is None or change_pct < 3.0)
+        and (is_investable or pe_ratio is None or pe_ratio <= 38.0)
+    ):
         stance = "BUY"
-        if change_pct is not None and change_pct >= 3.0 and staged_pullback_level is not None:
-            headline = (
-                f"Buy {symbol}: strong fundamentals and target upside. "
-                f"Because it is up {change_pct:+.2f}% today, space out buys or watch for a dip near "
-                f"${staged_pullback_level:,.2f}."
-            )
-        elif staged_pullback_level is not None:
-            headline = (
-                f"Buy {symbol}: strong fundamentals and upside; consider spacing purchases near "
-                f"${staged_pullback_level:,.2f}."
-            )
-        else:
-            headline = f"Buy {symbol}: supported by strong fundamentals and target upside."
+        headline = (
+            f"Buy {symbol} in staged tranches — supported by fundamentals and target upside."
+            if staged_pullback_level is None
+            else f"Buy {symbol} — strong fundamentals; consider staged adds near ${staged_pullback_level:,.2f}."
+        )
     else:
         stance = "HOLD"
         if change_pct is not None and change_pct >= 2.5 and staged_pullback_level is not None:
             headline = (
-                f"Hold {symbol}: wait for a better entry after today's {change_pct:+.2f}% move, "
-                f"or watch near ${staged_pullback_level:,.2f}."
+                f"Hold {symbol}. Do not chase today's {change_pct:+.2f}% move; "
+                f"staged buys make more sense on a pullback toward ${staged_pullback_level:,.2f}."
             )
         elif staged_pullback_level is not None:
             headline = (
-                f"Hold {symbol}: keep your current position and revisit buying near "
+                f"Hold {symbol} — maintain existing exposure and look for staged adds near "
                 f"${staged_pullback_level:,.2f} if fundamentals stay intact."
             )
         else:
-            headline = f"Hold {symbol}: keep your current position sized sensibly while tracking upcoming results."
+            headline = (
+                f"Hold {symbol} — keep position sized sensibly while tracking upcoming catalysts."
+            )
 
     return {
         "stance": stance,
@@ -746,7 +744,7 @@ def _build_preliminary_decision(
         "basis": "preliminary_public_research",
         "disclaimer": (
             "Preliminary research view based on your portfolio and public market data "
-            "(not personal financial advice)."
+            "(not a completed 3-specialist committee debate or personal financial advice)."
         ),
     }
 

@@ -1,19 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Hussh
-"""Regression proofs for the 21 Dec 2026 Finance QA report (#10926).
+"""Regression proofs for the 21 Dec 2026 Finance QA report (#10926, Finance lane).
 
 Exercises a realistic 52-holding Oct 31 stale-statement portfolio ($910,356.12 total,
 91.1% equities $829,391.49, $41,379.82 cash, $13,786.85 fixed income, $18,901.32 real assets,
 $6,896.64 receivables) with severe live-vs-statement price divergence (TSLA, META, GOOGL, SPY,
-QQQ) across every backend bug: N1, N2, N3, N7, N8, N10, N12, K2, K3, K5, K6.
+QQQ) across Finance backend modules owned by PR #11534 (zero file overlap with PR #11533/#11535).
 """
 
 from __future__ import annotations
 
 import io
 import json
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 
@@ -21,27 +19,28 @@ from api.routes.finance.stream import _build_canonical_portfolio_context
 from api.routes.market_quotes import _is_logo_visible_on_white
 from api.routes.one.advisor_reviews import Discovery
 from hushh_mcp.agents.finance.stock_committee_adk import build_committee_dossier_prompt
-from hushh_mcp.one_adk import finance_domain_toolset as fdt
-from hushh_mcp.one_adk import finance_market_tools as market_tools
 from hushh_mcp.one_adk.live_portfolio_valuation import (
     apply_live_quotes_to_holdings,
     build_target_holding_live_position,
     compute_canonical_asset_allocation,
+    get_recent_committee_verdict,
+    plain_loser_action,
+    record_recent_committee_verdict,
 )
-from hushh_mcp.one_adk.morphy_a2ui import build_verified_advisors_surface
 from hushh_mcp.one_adk.portfolio_context_contract import validate_portfolio_context_result
 from hushh_mcp.one_adk.portfolio_sectors import compute_canonical_sector_breakdown
 from hushh_mcp.services.advisor_review_directory import (
     build_advisor_persona_fit_reason,
     format_numeric_fee_summary,
+    normalize_advisor_persona_key,
     rank_candidates_by_persona,
+    score_advisor_for_persona,
 )
 
 
 def _build_52_holding_oct31_portfolio() -> list[dict]:
     """Build a 52-holding Oct 31 stale-statement portfolio matching the Dec 21 QA report."""
     holdings: list[dict] = [
-        # Key stocks with large Oct 31 statement vs live divergence
         {
             "symbol": "TSLA",
             "name": "TESLA INC",
@@ -105,7 +104,6 @@ def _build_52_holding_oct31_portfolio() -> list[dict]:
             "unrealized_gain_loss_pct": 20.00,
             "asset_type": "etf",
         },
-        # Technology anchor holdings summing to exactly $188,271.87 (22.7% of $829,391.49 equities)
         {
             "symbol": "AAPL",
             "name": "APPLE INC",
@@ -145,7 +143,6 @@ def _build_52_holding_oct31_portfolio() -> list[dict]:
             "sector": "Technology",
             "asset_type": "equity",
         },
-        # Non-equity holdings (Cash, Fixed Income, Real Assets, Receivables)
         {
             "symbol": "SPAXX",
             "name": "FIDELITY GOVERNMENT MONEY MARKET",
@@ -185,8 +182,6 @@ def _build_52_holding_oct31_portfolio() -> list[dict]:
         },
     ]
 
-    # Add 40 diversified non-tech equity holdings totaling $497,983.72 so equities == $829,391.49
-    # and total holdings == 52 and total portfolio == $910,356.12.
     extra_tickers = [
         ("JPM", "Financials"),
         ("V", "Financials"),
@@ -270,7 +265,6 @@ def test_n2_52_holding_portfolio_context_never_truncates_to_30_or_100pct_equitie
     assert alloc_pct["real_assets"] == pytest.approx(2.1, abs=0.2)
     assert alloc_pct["receivables"] == pytest.approx(0.8, abs=0.2)
 
-    # Also verify build_committee_dossier_prompt preserves portfolio_facts and target_holding_live_position.
     prompt = build_committee_dossier_prompt(
         {"ticker": "SPY", "quote": {"price": 727.34}},
         user_context={
@@ -309,56 +303,39 @@ def test_n3_tsla_live_position_overrides_stale_oct31_statement_loss() -> None:
     assert live_pos["live_unrealized_gain_loss"] == pytest.approx(7573.50, abs=0.10)
     assert live_pos["live_unrealized_gain_loss_pct"] == pytest.approx(179.20, abs=0.15)
     assert live_pos["is_currently_profitable"] is True
-    # Preserves stale statement audit metadata separately
     assert live_pos["statement_unrealized_gain_loss_pct"] == pytest.approx(-19.98, abs=0.05)
 
 
-@pytest.mark.asyncio
-async def test_n1_k2_k3_live_repricing_removes_false_meta_tsla_losers_and_adds_plain_actions(
-    monkeypatch,
-) -> None:
+def test_n1_live_repricing_flips_meta_tsla_to_gains_and_gives_plain_loser_action() -> None:
     holdings = _build_52_holding_oct31_portfolio()
-    live_quotes = {
-        "TSLA": {"ticker": "TSLA", "price": 393.33, "change_percent": 1.2},
-        "META": {"ticker": "META", "price": 712.46, "change_percent": 3.4},
-        "GOOGL": {"ticker": "GOOGL", "price": 116.58, "change_percent": -2.87},
-        "SPY": {"ticker": "SPY", "price": 727.34, "change_percent": 1.47},
-    }
-    monkeypatch.setattr(
-        fdt,
-        "fetch_live_quotes_map_for_holdings",
-        AsyncMock(return_value=live_quotes),
-    )
-
-    owner_ctx = SimpleNamespace(
-        user_id="owner-52",
-        state={
-            "temp:one_authenticated_pod_owner": "owner-52",
-            fdt.STATE_IN_POD_PORTFOLIO_MIRROR: {
-                "currency": "USD",
-                "observation_date": "2026-10-31",
-                "is_stale_gt_30d": True,
-                "cash_value": 41379.82,
-                "holding_count": 52,
-                "holdings": holdings,
-            },
+    res = apply_live_quotes_to_holdings(
+        holdings,
+        {
+            "TSLA": {"price": 393.33, "change_percent": 1.2},
+            "META": {"price": 712.46, "change_percent": 3.4},
+            "GOOGL": {"price": 116.58, "change_percent": -2.87},
+            "SPY": {"price": 727.34, "change_percent": 1.47},
         },
     )
-    opt = await fdt.run_portfolio_optimizer(owner_ctx, risk_profile="balanced")
-    assert opt["status"] == "ok"
-    assert opt["pricing_basis"] == "live"
-    assert opt["live_priced_count"] == 4
+    assert res["live_priced_count"] == 4
+    by_sym = {row["symbol"]: row for row in res["holdings"]}
+    assert by_sym["META"]["unrealized_gain_loss_pct"] == pytest.approx(71.26, abs=0.1)
+    assert by_sym["TSLA"]["unrealized_gain_loss_pct"] == pytest.approx(179.20, abs=0.15)
+    assert by_sym["GOOGL"]["unrealized_gain_loss_pct"] < 0
+    action = plain_loser_action(by_sym["GOOGL"])
+    assert action["action"] in {"Sell", "Hold", "Watch"}
+    assert "live prices" in action["reason"]
 
-    loser_symbols = {row["symbol"] for row in opt["losers"]}
-    # META (+71.26% live) and TSLA (+179.20% live) must NOT appear as losers or tax-loss candidates!
-    assert "META" not in loser_symbols
-    assert "TSLA" not in loser_symbols
-    # GOOGL fell below cost basis at live price -> appears as a real loser with plain action!
-    assert "GOOGL" in loser_symbols
-    googl_loser = next(row for row in opt["losers"] if row["symbol"] == "GOOGL")
-    assert googl_loser["price_basis"] == "live"
-    assert googl_loser["plain_action"] in {"Sell", "Hold", "Watch"}
-    assert googl_loser["plain_action_reason"]
+    record_recent_committee_verdict(
+        owner_id="owner-52",
+        ticker="META",
+        decision="BUY",
+        summary="Strong earnings momentum.",
+        price=712.46,
+    )
+    cached = get_recent_committee_verdict(owner_id="owner-52", ticker="META")
+    assert cached is not None
+    assert cached["stance"] == "BUY"
 
 
 def test_n8_sector_breakdown_uses_equities_only_denominator_matching_allocation_ui() -> None:
@@ -366,11 +343,8 @@ def test_n8_sector_breakdown_uses_equities_only_denominator_matching_allocation_
     breakdown = compute_canonical_sector_breakdown(holdings)
     assert breakdown is not None
     assert breakdown["denominator_basis"] == "equities_only"
-    # Excludes Cash ($41,379.82), Fixed Income BND ($13,786.85), Real Assets VNQ ($18,901.32),
-    # and Receivables DIVREC ($6,896.64).
     assert breakdown["equity_total"] == pytest.approx(829391.49, abs=0.05)
     tech = next(row for row in breakdown["sectors"] if row["sector"] == "Technology")
-    # $188,271.87 / $829,391.49 == 22.7% (NOT 21.9% over $862,079.66!)
     assert tech["equity_weight_pct"] == pytest.approx(22.7, abs=0.1)
 
 
@@ -409,63 +383,11 @@ def test_n8_portfolio_context_contract_accepts_asset_bucket_and_price_basis() ->
     assert pos["price_basis"] == "live"
 
 
-@pytest.mark.asyncio
-async def test_n7_k6_meta_verdict_stays_buy_on_green_day_and_syncs_with_saved_committee(
-    monkeypatch,
-) -> None:
-    class _FakeRen:
-        async def get_analysis_context(self, ticker: str) -> dict:
-            return {
-                "is_investable": True,
-                "is_avoid": False,
-                "tier": "ACE",
-                "recommendation_bias": "BUY",
-                "investment_thesis": "Durable ad platform cash flows.",
-                "fcf_billions": 52.0,
-                "sector": "Communication Services",
-            }
-
-    monkeypatch.setattr(market_tools, "get_renaissance_service", lambda: _FakeRen())
-    monkeypatch.setattr(
-        market_tools,
-        "fetch_market_data",
-        AsyncMock(
-            return_value={
-                "price": 712.46,
-                "change_percent": 3.45,
-                "week_52_high": 790.0,
-                "pe_ratio": 27.5,
-                "analyst_target_price": 840.0,
-            }
-        ),
-    )
-
-    prelim = await market_tools.get_cached_stock_verdict("META")
-    assert prelim["preliminary_decision"]["stance"] == "BUY"
-    headline = prelim["preliminary_decision"]["action_headline"]
-    assert "Buy META" in headline
-    assert "staged adds" not in headline.lower()
-    assert "\u2014" not in headline
-
-    # Saved Finance committee verdict synchronizes get_stock_verdict in Chat.
-    fdt.record_recent_committee_verdict(
-        owner_id="owner-sync",
-        ticker="META",
-        decision="BUY",
-        summary="Strong earnings momentum and attractive cash flow yield.",
-        price=712.46,
-    )
-    ctx = SimpleNamespace(
-        user_id="owner-sync", state={"temp:one_authenticated_pod_owner": "owner-sync"}
-    )
-    chat_verdict = await fdt.get_stock_verdict("META", tool_context=ctx)
-    assert chat_verdict["preliminary_decision"]["stance"] == "BUY"
-    assert chat_verdict["preliminary_decision"]["basis"] == "saved_finance_analysis"
-
-
-def test_n10_k5_advisors_distinct_fit_reasons_persona_discovery_and_untruncated_fees() -> None:
+def test_n10_r25_canonical_advisor_ranking_and_distinct_fit_reasons() -> None:
     discovery_req = Discovery(scope="global", persona="careful")
     assert discovery_req.persona == "careful"
+    assert normalize_advisor_persona_key("conservative") == "careful"
+    assert normalize_advisor_persona_key("Growth-oriented") == "growth"
 
     candidates = [
         {
@@ -503,6 +425,13 @@ def test_n10_k5_advisors_distinct_fit_reasons_persona_discovery_and_untruncated_
         },
     ]
     ranked = rank_candidates_by_persona(candidates, "careful")
+    assert ranked[0]["name"] == "Marcus Sterling, CFP"
+    assert score_advisor_for_persona(candidates[0], "careful") > score_advisor_for_persona(
+        candidates[1], "careful"
+    )
+    assert score_advisor_for_persona(candidates[1], "growth") > score_advisor_for_persona(
+        candidates[0], "growth"
+    )
     reasons = [item["personaFitReason"] for item in ranked]
     assert len(set(reasons)) == 3
     for reason in reasons:
@@ -512,25 +441,6 @@ def test_n10_k5_advisors_distinct_fit_reasons_persona_discovery_and_untruncated_
     assert build_advisor_persona_fit_reason(
         candidates[0], "careful"
     ) != build_advisor_persona_fit_reason(candidates[1], "careful")
-
-    # K5: Fee column must NOT truncate "$2,500 flat (Form ADV)" to "$2,5..."
-    surface = build_verified_advisors_surface(
-        advisors=[
-            {
-                "name": "Marcus Sterling, CFP",
-                "firm": "Sterling Wealth Fiduciary",
-                "specialties": ["Tax Planning"],
-                "crd": "7712345",
-                "fee_structure": "0.85%-1.10% AUM or $2,500 flat (Form ADV)",
-            }
-        ]
-    )
-    table = next(
-        comp for comp in surface["createSurface"]["components"] if comp["id"] == "advisor_table"
-    )
-    fee_cell = table["rows"][0][3]
-    assert "$2,500 flat (Form ADV)" in fee_cell
-    assert not fee_cell.endswith("$2,5...")
 
 
 def test_n12_white_on_transparent_logo_is_rejected_while_colored_logo_passes() -> None:
@@ -553,14 +463,7 @@ def test_n12_white_on_transparent_logo_is_rejected_while_colored_logo_passes() -
     assert _is_logo_visible_on_white(blue_buf.getvalue(), "image/png") is True
 
 
-def test_apply_live_quotes_and_list_shaped_allocation_reconcile_cleanly() -> None:
-    holdings = _build_52_holding_oct31_portfolio()
-    res = apply_live_quotes_to_holdings(
-        holdings,
-        {"TSLA": {"price": 393.33}, "META": {"price": 712.46}},
-    )
-    assert res["live_priced_count"] == 2
-    assert res["has_live_pricing"] is True
+def test_list_shaped_allocation_reconciles_cleanly() -> None:
     alloc_from_list = compute_canonical_asset_allocation(
         [],
         explicit_allocation=[
@@ -571,3 +474,98 @@ def test_apply_live_quotes_and_list_shaped_allocation_reconcile_cleanly() -> Non
     assert alloc_from_list["pct_by_bucket"]["equities"] > 90.0
     assert alloc_from_list["pct_by_bucket"]["cash"] > 4.0
     assert json.dumps(alloc_from_list)
+
+
+@pytest.mark.asyncio
+async def test_r25_finance_and_chat_rank_same_top_advisor_on_high_equity_portfolio() -> None:
+    """Finance directory and Chat advisor search pick the exact same #1 advisor even when persona is omitted."""
+    from types import SimpleNamespace
+
+    from hushh_mcp.one_adk import advisor_tools
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+    from hushh_mcp.one_adk.native_portfolio_context import STATE_IN_POD_PORTFOLIO_MIRROR
+    from hushh_mcp.one_adk.state_keys import STATE_USER_ID
+
+    uat_like_advisors = [
+        {
+            "name": "Andrew Garrett Kirkland",
+            "firm": "YOUR WEALTH ADVISORS",
+            "firmName": "YOUR WEALTH ADVISORS",
+            "crd": "7413463",
+            "verified": True,
+            "ready": True,
+            "connected": False,
+            "feeStructure": "Fee-only · $500K min",
+            "feeSummary": "Fee-only · $500K min",
+            "specialties": [],
+            "servicesOffered": [],
+            "certifications": [],
+            "bio": "Official IAPD records list Andrew Garrett Kirkland under CRD 7413463.",
+        },
+        {
+            "name": "Elena Vance, CFA",
+            "firm": "Vance Capital Advisors",
+            "firmName": "Vance Capital Advisors",
+            "crd": "847934",
+            "verified": True,
+            "ready": True,
+            "connected": False,
+            "certifications": ["CFA"],
+            "specialties": ["Portfolio Management", "Retirement Planning"],
+            "servicesOffered": ["Portfolio Management", "Retirement Planning"],
+            "bio": "Fiduciary portfolio construction, equity concentration review, and multi-account retirement planning.",
+        },
+        {
+            "name": "Marcus Sterling, CFP",
+            "firm": "Sterling Wealth Fiduciary",
+            "firmName": "Sterling Wealth Fiduciary",
+            "crd": "873059",
+            "verified": True,
+            "ready": True,
+            "connected": False,
+            "certifications": ["CFP"],
+            "specialties": ["Tax Planning", "Estate Planning"],
+            "servicesOffered": ["Tax Planning", "Estate Planning"],
+            "bio": "Tax-aware rebalancing, capital-gains harvesting, and cross-generational estate planning.",
+        },
+    ]
+
+    class _Port:
+        async def read_advisors(self, owner_id: str) -> dict:
+            return {"setupStatus": {}, "advisors": uat_like_advisors, "activeRequests": []}
+
+    mirror = {
+        "currency": "USD",
+        "total_value": 910_356.12,
+        "cash_value": 41_379.82,
+        "allocation": [
+            {"bucket": "Equities", "percent": 91.1, "value": 829_391.49},
+            {"bucket": "Cash", "percent": 4.5, "value": 41_379.82},
+        ],
+        "holdings": [
+            {
+                "symbol": "SPY",
+                "name": "SPDR S&P 500 ETF",
+                "market_value": 40_134.37,
+                "cost_basis": 39_000.0,
+                "unrealized_gain_loss": 1_134.37,
+                "unrealized_gain_loss_pct": 2.91,
+            },
+        ],
+    }
+    ctx = SimpleNamespace(
+        user_id="owner-r25",
+        state={
+            STATE_EXECUTION_SURFACE: "typed_chat",
+            STATE_USER_ID: "owner-r25",
+            STATE_IN_POD_PORTFOLIO_MIRROR: mirror,
+        },
+    )
+    finance_ranked = rank_candidates_by_persona(uat_like_advisors, "careful")
+    with advisor_tools.pod_advisor_scope(advisors_port=_Port()):
+        chat_out = await advisor_tools.search_verified_advisors(ctx)
+
+    assert finance_ranked[0]["name"] == "Marcus Sterling, CFP"
+    assert chat_out["advisors"][0]["name"] == "Marcus Sterling, CFP"
+    assert finance_ranked[0]["name"] == chat_out["advisors"][0]["name"]
+    assert "trim" not in chat_out["advisors"][0]["call_script"].lower()

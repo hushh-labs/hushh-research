@@ -13,6 +13,8 @@ from __future__ import annotations
 import asyncio
 import math
 import re
+import threading
+import time
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -682,6 +684,73 @@ async def fetch_live_quotes_map_for_holdings(
     return out
 
 
+_RECENT_COMMITTEE_VERDICT_TTL_SECONDS = 1800.0
+_RECENT_COMMITTEE_VERDICTS_LOCK = threading.RLock()
+_RECENT_COMMITTEE_VERDICTS: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
+
+
+def _canonical_plain_stance(raw: Any) -> str | None:
+    clean = str(raw or "").strip().upper()
+    if clean in {"BUY", "STRONG_BUY"}:
+        return "BUY"
+    if clean in {"HOLD", "WATCH"}:
+        return "HOLD"
+    if clean in {"SELL", "REDUCE", "AVOID"}:
+        return "SELL"
+    return None
+
+
+def record_recent_committee_verdict(
+    *,
+    owner_id: str,
+    ticker: str,
+    decision: str,
+    summary: str = "",
+    price: float | None = None,
+) -> None:
+    """Cache the latest completed Finance committee verdict so Finance and Chat stay aligned."""
+    clean_owner = str(owner_id or "").strip()
+    clean_ticker = str(ticker or "").strip().upper()
+    stance = _canonical_plain_stance(decision)
+    if not clean_owner or not clean_ticker or not stance:
+        return
+    now = time.monotonic()
+    payload = {
+        "ticker": clean_ticker,
+        "stance": stance,
+        "raw_decision": str(decision or "").strip().upper(),
+        "summary": str(summary or "").strip()[:320],
+        "price": _finite_float(price),
+        "recorded_at_epoch": int(time.time()),
+    }
+    with _RECENT_COMMITTEE_VERDICTS_LOCK:
+        if len(_RECENT_COMMITTEE_VERDICTS) >= 512:
+            expired = [
+                k
+                for k, (ts, _) in _RECENT_COMMITTEE_VERDICTS.items()
+                if (now - ts) > _RECENT_COMMITTEE_VERDICT_TTL_SECONDS
+            ]
+            for k in expired:
+                _RECENT_COMMITTEE_VERDICTS.pop(k, None)
+        _RECENT_COMMITTEE_VERDICTS[(clean_owner, clean_ticker)] = (now, payload)
+
+
+def get_recent_committee_verdict(*, owner_id: str, ticker: str) -> dict[str, Any] | None:
+    clean_owner = str(owner_id or "").strip()
+    clean_ticker = str(ticker or "").strip().upper()
+    if not clean_owner or not clean_ticker:
+        return None
+    now = time.monotonic()
+    with _RECENT_COMMITTEE_VERDICTS_LOCK:
+        entry = _RECENT_COMMITTEE_VERDICTS.get((clean_owner, clean_ticker))
+        if entry is None:
+            return None
+        if (now - entry[0]) > _RECENT_COMMITTEE_VERDICT_TTL_SECONDS:
+            _RECENT_COMMITTEE_VERDICTS.pop((clean_owner, clean_ticker), None)
+            return None
+        return dict(entry[1])
+
+
 __all__ = [
     "ASSET_BUCKETS",
     "CASH_EQUIVALENT_SYMBOLS",
@@ -693,6 +762,8 @@ __all__ = [
     "classify_holding_asset_bucket",
     "compute_canonical_asset_allocation",
     "fetch_live_quotes_map_for_holdings",
+    "get_recent_committee_verdict",
     "is_cash_equivalent_holding",
     "plain_loser_action",
+    "record_recent_committee_verdict",
 ]

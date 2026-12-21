@@ -78,9 +78,17 @@ function sanitizeInvestorProse(text: string): string {
     .replace(/\bRenaissance\s+screening\s+signals?\b/gi, "quantitative screening signals")
     .replace(/\bRenaissance\s+screen(?:ing)?\b/gi, "quantitative screen")
     .replace(/\bRenaissance\b/gi, "screened")
-    .replace(/\b(?:ACE|KING|QUEEN|JACK|CORE)[- ]tier\s+STRONG[_ ]BUY\b/gi, "high-conviction Buy signal")
-    .replace(/\b(?:ACE|KING|QUEEN|JACK|CORE)[- ]tier\b/gi, "high-conviction")
+    .replace(/\b(?:ACE|KING|QUEEN|JACK|CORE)[- ]tier\s+STRONG[_ ]BUY\b/gi, "strong Buy signal")
+    .replace(/\b(?:ACE|KING|QUEEN|JACK|CORE)[- ]tier\b/gi, "strong")
     .replace(/\bSTRONG[_ ]BUY\b/g, "Strong Buy")
+    .replace(/\bhigh[- ]conviction\b/gi, "strong")
+    .replace(/\bconviction\b/gi, "confidence")
+    .replace(/\bcommittee\s+debate\b/gi, "full analysis")
+    .replace(/\bthe\s+committee\b/gi, "this analysis")
+    .replace(/\bspecialist\s+desks?\b/gi, "review")
+    .replace(/\bstaged\s+(?:adds?|buys?|tranches?)\b/gi, "buying gradually")
+    .replace(/\btrimming\b/gi, "selling part of")
+    .replace(/\bReduce\s+your\b/g, "Sell part or all of your")
     .replace(/\s{2,}/g, " ")
     .trim();
 }
@@ -813,7 +821,7 @@ export function AnalysisSummaryView({
     confidencePct === null
       ? null
       : confidencePct >= 75
-        ? "Strong specialist agreement"
+        ? "Strong agreement"
         : confidencePct >= 55
           ? "Moderate agreement"
           : "Mixed signals · review carefully";
@@ -895,7 +903,7 @@ export function AnalysisSummaryView({
             <div className="flex flex-wrap items-center gap-2">
               {!decisionPresentation.recommendationUnavailable && confidencePct !== null ? (
                 <span className="inline-flex items-center gap-1.5 text-xs font-medium tabular-nums text-muted-foreground">
-                  <span>{confidencePct}% conviction</span>
+                  <span>{confidencePct}% confidence</span>
                   {confidencePlainLabel ? (
                     <span
                       data-testid="confidence-plain-meaning"
@@ -970,7 +978,7 @@ export function AnalysisSummaryView({
           </div>
 
           {!compact && agentVotes.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-1.5" aria-label="Committee votes">
+            <div className="flex flex-wrap items-center gap-1.5" aria-label="Analysis checks">
               {agentVotes.map((item) => (
                 <span
                   key={item.agent}
@@ -1052,12 +1060,12 @@ export function AnalysisSummaryView({
           {!compact && !embedded && onOpenDebate ? (
             <details className="rounded-xl border border-border/60 bg-background/60 px-3.5 py-2">
               <summary className="cursor-pointer select-none text-xs font-semibold text-muted-foreground hover:text-foreground">
-                Specialist transcripts &amp; debate log
+                Detailed research notes
               </summary>
               <div className="pt-2">
                 <Button type="button" variant="none" effect="fade" size="sm" onClick={onOpenDebate}>
                   <Icon icon={Scale} size="sm" className="mr-1" aria-hidden="true" />
-                  Open Full Specialist Notes
+                  Open Detailed Research Notes
                 </Button>
               </div>
             </details>

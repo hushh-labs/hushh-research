@@ -226,8 +226,10 @@ function scoreAdvisorForPersona(
 
   // Persona-specific weighting: opposite personas (careful vs growth) MUST weigh opposite strengths.
   if (persona === "careful") {
-    if (text.includes("tax-aware") || text.includes("tax planning") || text.includes("capital-gains")) score += 34;
-    if (text.includes("estate") || text.includes("preservation") || text.includes("income") || text.includes("retirement")) score += 28;
+    if (text.includes("tax-aware") || text.includes("tax planning") || text.includes("capital-gains")) score += 26;
+    if (text.includes("fixed income") || text.includes("preservation") || text.includes("downside") || text.includes("conservative")) score += 16;
+    if (text.includes("income") || text.includes("retirement")) score += 16;
+    if (text.includes("estate")) score += 20;
     if (text.includes("estate") || text.includes("capital-gains") || text.includes("cfp")) score += 6;
     if (text.includes("cfp") || text.includes("chfc")) score += 16;
     if (text.includes("fee-only") || text.includes("wealth advisors")) score += 10;
@@ -271,7 +273,13 @@ export function rankAdvisorsForPersona<T extends AdvisorCandidate>(
 
   scored.sort((a, b) => {
     if (b.score !== a.score) return b.score - a.score;
-    // Deterministic persona tie-break so even homogenous rows diverge cleanly across opposite personas.
+    const readyDiff = Number(b.advisor.ready !== false) - Number(a.advisor.ready !== false);
+    if (readyDiff !== 0) return readyDiff;
+    // Content-based deterministic tie-break matching backend advisor_review_directory & Chat (R25).
+    const nameA = String(a.advisor.name || "").toLowerCase();
+    const nameB = String(b.advisor.name || "").toLowerCase();
+    const nameCmp = nameA.localeCompare(nameB);
+    if (nameCmp !== 0) return normalized === "careful" ? -nameCmp : nameCmp;
     return normalized === "careful" ? b.index - a.index : a.index - b.index;
   });
 
