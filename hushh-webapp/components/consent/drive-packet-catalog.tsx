@@ -119,12 +119,19 @@ export function useDrivePacketCatalogModel({ ownerPersonRef, ownerName = "the ow
           caught && typeof caught === "object" && "code" in caught
             ? String((caught as { code?: unknown }).code ?? "")
             : "";
+        const msg = caught instanceof Error ? caught.message : String(caught ?? "");
+        const status =
+          typeof (caught as { status?: unknown } | null)?.status === "number"
+            ? (caught as { status: number }).status
+            : 0;
         if (
-          ownerPersonRef &&
-          customPacketsOnly &&
-          (code === "connector_unavailable" ||
-            code === "connection_changed" ||
-            code === "request_unavailable")
+          (ownerPersonRef &&
+            customPacketsOnly &&
+            (code === "connector_unavailable" ||
+              code === "connection_changed" ||
+              code === "request_unavailable")) ||
+          status === 409 ||
+          /\b409\b|conflict|not linked|unavailable/i.test(msg)
         ) {
           change(value => ({
             ...value,

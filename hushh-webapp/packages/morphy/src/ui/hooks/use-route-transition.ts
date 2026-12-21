@@ -47,6 +47,7 @@ import {
 const EXIT_MS = 0;
 const ENTER_MS = 160;
 const MAX_PENDING_MS = 9_000;
+const CONTEXTUAL_SETTLE_TIMEOUT_MS = 2_500;
 const prefetchedInternalHrefs = new Set<string>();
 
 type RouteTransitionState = "idle" | "pending" | "entering";
@@ -77,8 +78,10 @@ const PEER_TAB_ORDER = ["/", "/one", "/one/connect", "/one/feed"] as const;
 let clearTimer: number | null = null;
 let maxPendingTimer: number | null = null;
 let commitTimer: number | null = null;
+let contextualSettleTimer: number | null = null;
 let enterFrame: number | null = null;
 let activeRouteIntentId: string | null = null;
+let lastCommittedRouteKey: string | null = null;
 let activeViewTransition: ViewTransitionHandle | null = null;
 let pendingViewTransitionResolve: (() => void) | null = null;
 let viewTransitionTimeout: number | null = null;
@@ -203,15 +206,33 @@ function reducedMotion(): boolean {
   );
 }
 
+function resolveTargetRouteKey(href: string): string {
+  if (typeof window === "undefined") {
+    const [rawPath = "/", rawSearch = ""] = href.split("?");
+    const normalizedPath = routePathname(rawPath);
+    return rawSearch ? `${normalizedPath}?${rawSearch}` : normalizedPath;
+  }
+  try {
+    const url = new URL(href, window.location.href);
+    const normalizedPath = routePathname(url.pathname);
+    const normalizedSearch = url.searchParams.toString();
+    return normalizedSearch ? `${normalizedPath}?${normalizedSearch}` : normalizedPath;
+  } catch {
+    return routePathname(href);
+  }
+}
+
 function clearRouteTimers() {
   if (clearTimer) window.clearTimeout(clearTimer);
   if (maxPendingTimer) window.clearTimeout(maxPendingTimer);
   if (commitTimer) window.clearTimeout(commitTimer);
+  if (contextualSettleTimer) window.clearTimeout(contextualSettleTimer);
   if (viewTransitionTimeout) window.clearTimeout(viewTransitionTimeout);
   if (enterFrame !== null) window.cancelAnimationFrame(enterFrame);
   clearTimer = null;
   maxPendingTimer = null;
   commitTimer = null;
+  contextualSettleTimer = null;
   viewTransitionTimeout = null;
   enterFrame = null;
 }
@@ -285,7 +306,36 @@ export function beginRouteTransition(
             transitionInFlight = false;
           });
         }
-        return () => undefined;
+        if (appInteractionCoordinator.isCurrentNavigation(intent.id)) {
+          const targetRouteKey = resolveTargetRouteKey(targetHref);
+          if (
+            lastCommittedRouteKey !== null &&
+            targetRouteKey === lastCommittedRouteKey
+          ) {
+            appInteractionCoordinator.settleNavigation(
+              intent.id,
+              "contextual_already_committed",
+            );
+            activeRouteIntentId = null;
+          } else {
+            contextualSettleTimer = window.setTimeout(() => {
+              if (appInteractionCoordinator.isCurrentNavigation(intent.id)) {
+                appInteractionCoordinator.settleNavigation(
+                  intent.id,
+                  "contextual_settle_timeout",
+                );
+                if (activeRouteIntentId === intent.id) {
+                  activeRouteIntentId = null;
+                }
+              }
+            }, CONTEXTUAL_SETTLE_TIMEOUT_MS);
+          }
+        }
+        return () => {
+          if (activeRouteIntentId !== intent.id) return;
+          clearRouteTimers();
+          activeRouteIntentId = null;
+        };
       }
 
       const direction = resolveRouteTransitionDirection(
@@ -579,6 +629,13 @@ export function useRouteTransition() {
   const routeKey = searchParams.size
     ? `${pathname}?${searchParams.toString()}`
     : pathname;
+  const normalizedRouteKey = searchParams.size
+    ? `${routePathname(pathname)}?${searchParams.toString()}`
+    : routePathname(pathname);
+
+  useLayoutEffect(() => {
+    lastCommittedRouteKey = normalizedRouteKey;
+  }, [normalizedRouteKey]);
 
   useEffect(() => {
     function warmInternalAnchor(target: EventTarget | null) {
@@ -661,6 +718,7 @@ export function useRouteTransition() {
       delete document.documentElement.dataset.routeDirection;
       delete document.documentElement.dataset.viewTransitionActive;
       document.documentElement.removeAttribute("aria-busy");
+      lastCommittedRouteKey = null;
     };
   }, [router]);
 
@@ -749,6 +807,10 @@ export function useRouteTransition() {
     const settleCommittedIntent = (reason: string) => {
       if (!activeRouteIntentId) return;
       if (activeIntent?.status !== "committing") return;
+      if (contextualSettleTimer) {
+        window.clearTimeout(contextualSettleTimer);
+        contextualSettleTimer = null;
+      }
       appInteractionCoordinator.settleNavigation(activeRouteIntentId, reason);
       activeRouteIntentId = null;
     };

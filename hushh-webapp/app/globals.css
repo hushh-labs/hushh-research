@@ -4931,6 +4931,37 @@ body:has([data-location-page], [data-location-hub], [data-wallet-hub]) [data-app
   max-width: var(--app-shell-expanded);
 }
 
+/* The top frame includes padding. Measure the page column before the scroll
+ * gutter so both visible frames share the dock edges at compact widths. */
+[data-app-inline-measure="bottom-chrome"] {
+  container-type: inline-size;
+  --app-workspace-content-max-width: var(--app-bottom-shell-max-width);
+  --app-workspace-frame-max-width: calc(
+    var(--app-workspace-content-max-width) + 2 * var(--app-bottom-shell-inline-inset)
+  );
+  --app-workspace-content-width: min(
+    var(--app-workspace-content-max-width),
+    calc(100cqi - 2 * var(--app-bottom-shell-inline-inset))
+  );
+}
+
+:where([data-app-inline-measure="bottom-chrome"]) .app-top-shell-frame {
+  padding-inline: var(--app-bottom-shell-inline-inset);
+}
+
+:where([data-app-inline-measure="bottom-chrome"]) .app-page-shell[data-app-shell-width],
+:where([data-app-inline-measure="bottom-chrome"]) .one-app-notification-banner {
+  width: var(--app-workspace-content-width);
+  max-width: 100%;
+  padding-inline: 0;
+}
+
+/* Reserve scrollbars symmetrically. The column width is measured against the
+ * route frame outside the scrollport, so the gutter is paid only once. */
+[data-app-inline-measure="bottom-chrome"] [data-app-scroll-root="true"][data-app-scroll-mode="standard"] {
+  scrollbar-gutter: stable both-edges;
+}
+
 @media (min-width: 1280px) {
   :root {
     --top-systembar-row-gap: 0px;
@@ -12754,6 +12785,61 @@ html.native-android [data-agent-settled-row="true"] {
   padding-bottom: 0;
   background: transparent !important;
   pointer-events: none;
+}
+
+/* Keep the veil full width and preserve the workbench's own header layout. */
+:where([data-app-inline-measure="bottom-chrome"])
+  [data-agent-chat-route="root"] [data-one-chat-split-section="true"] {
+  container-type: inline-size;
+}
+
+:where([data-app-inline-measure="bottom-chrome"])
+  [data-agent-chat-route="root"]
+  [data-one-chat-split-section="true"]:not([data-workspace-split-open="true"]) > .agent-chat-header {
+  --agent-chat-header-inline-gutter: max(
+    var(--app-bottom-shell-inline-inset),
+    calc((100% - var(--app-workspace-content-max-width)) / 2)
+  );
+}
+
+:where([data-app-inline-measure="bottom-chrome"])
+  [data-agent-chat-route="root"] .agent-chat-transcript-scroll {
+  padding-inline: 0;
+}
+
+:where([data-app-inline-measure="bottom-chrome"])
+  [data-agent-chat-route="root"] .agent-chat-transcript-column {
+  width: var(--app-workspace-content-width);
+  max-width: 100%;
+}
+
+/* Close controls in the two portalled Chat panes share the opener's position.
+ * The panes keep their interior rail and move inward on wide screens. */
+:root:where(:not([data-workspace-split-open="true"]):has([data-app-inline-measure="bottom-chrome"][data-app-chat-active]))
+  :is(
+    [data-agent-history-drawer],
+    [data-chat-detail-pane][data-app-side-pane],
+    [data-native-panel-group="profile"],
+    [data-profile-preview]
+  ) {
+  --agent-chat-header-inline-gutter: max(
+    var(--app-bottom-shell-inline-inset),
+    calc((100vi - var(--app-bottom-shell-max-width)) / 2)
+  );
+  --app-side-pane-left-inset: max(
+    env(safe-area-inset-left, 0px),
+    var(--agent-chat-header-inline-gutter) - var(--app-side-pane-rail, 20px)
+  );
+  --app-side-pane-right-inset: max(
+    env(safe-area-inset-right, 0px),
+    var(--agent-chat-header-inline-gutter) - var(--app-side-pane-rail, 20px)
+  );
+}
+
+/* The right-edge gesture preview lands at the account pane's open edge. */
+:root:where(:not([data-workspace-split-open="true"]):has([data-app-inline-measure="bottom-chrome"][data-app-chat-active]))
+  [data-profile-preview] {
+  right: var(--app-side-pane-right-inset);
 }
 
 /* Agent Chat input to the shared top dim (.ambient-chrome-mask--top::after):

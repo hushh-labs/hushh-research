@@ -169,7 +169,23 @@ export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
     // result it already had within a few hundred milliseconds.
     const REFINE_AFTER_FIRST_FIX_MS = 1_200;
     const EARLY_NETWORK_READ_DELAY_MS = 1_000;
-    const EARLY_NETWORK_ACCURACY_M = 100;
+    const EARLY_NETWORK_ACCURACY_M = 500;
+
+    // Clamp OS Wi-Fi cache timestamp lag or minor future clock skew on a freshly
+    // returned browser geolocation callback so desktop/laptop Location Services
+    // returning a valid stationary fix with an older cached `position.timestamp`
+    // doesn't trip downstream 55s-90s measurement freshness gates.
+    const resolveFreshCapturedAt = (rawTimestamp: number | undefined | null): string => {
+      const nowMs = Date.now();
+      if (typeof rawTimestamp !== "number" || !Number.isFinite(rawTimestamp) || rawTimestamp <= 0) {
+        return new Date(nowMs).toISOString();
+      }
+      const ageMs = nowMs - rawTimestamp;
+      if (ageMs < 0 || ageMs > LAST_RESORT_MAX_AGE_MS) {
+        return new Date(nowMs).toISOString();
+      }
+      return new Date(rawTimestamp).toISOString();
+    };
 
     const toFix = (position: GeolocationPosition): WebFix => ({
       latitude: position.coords.latitude,
@@ -177,7 +193,7 @@ export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
       accuracyM: Number.isFinite(position.coords.accuracy)
         ? position.coords.accuracy
         : null,
-      capturedAt: new Date(position.timestamp || Date.now()).toISOString(),
+      capturedAt: resolveFreshCapturedAt(position.timestamp),
       sourcePlatform: "web",
     });
 
@@ -204,9 +220,12 @@ export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
       enableHighAccuracy: boolean,
       maximumAge = 0,
       reserveMs = 0,
+      maxBudgetMs?: number,
     ) =>
       new Promise<WebFix>((resolve, reject) => {
-        const budgetMs = Math.min(timeoutMs, remainingMs() - reserveMs);
+        const rawBudget = Math.min(timeoutMs, remainingMs() - reserveMs);
+        const budgetMs =
+          typeof maxBudgetMs === "number" ? Math.min(rawBudget, maxBudgetMs) : rawBudget;
         if (budgetMs <= 0) {
           reject(timeoutError());
           return;
@@ -242,7 +261,8 @@ export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
     // elapses.
     let earlyCoarseRead: Promise<WebFix> | null = null;
     let speculativeNetworkRead = false;
-    const readFreshNetwork = () => readOnce(false, 0, LAST_RESORT_RESERVE_MS);
+    const readFreshNetwork = () =>
+      readOnce(false, 0, LAST_RESORT_RESERVE_MS, options?.fastNetworkFallback ? 8_000 : undefined);
     const sampleBest = (enableHighAccuracy: boolean, budgetMs: number) =>
       new Promise<WebFix>((resolve, reject) => {
         let best: WebFix | null = null;
@@ -516,6 +536,16 @@ export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
 
     const watchId = navigator.geolocation.watchPosition(
       (position) => {
+        const nowMs = Date.now();
+        const rawTs = position.timestamp;
+        const clampedMs =
+          typeof rawTs === "number" &&
+          Number.isFinite(rawTs) &&
+          rawTs > 0 &&
+          nowMs - rawTs >= 0 &&
+          nowMs - rawTs <= 30_000
+            ? rawTs
+            : nowMs;
         callback(
           {
             latitude: position.coords.latitude,
@@ -523,7 +553,7 @@ export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
             accuracyM: Number.isFinite(position.coords.accuracy)
               ? position.coords.accuracy
               : null,
-            capturedAt: new Date(position.timestamp || Date.now()).toISOString(),
+            capturedAt: new Date(clampedMs).toISOString(),
             sourcePlatform: "web",
           },
           null,

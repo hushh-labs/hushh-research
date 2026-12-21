@@ -7,7 +7,7 @@
   max-width: 100%;
   padding: 0 16px;
   border: 1px solid var(--app-card-border-standard);
-  border-radius: 999px;
+  border-radius: var(--app-radius-pill, 9999px);
   background: var(--app-card-surface-default-solid);
   color: var(--app-accent);
   font: inherit;

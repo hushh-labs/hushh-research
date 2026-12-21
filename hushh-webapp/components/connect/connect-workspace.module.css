@@ -26,7 +26,13 @@
   font-family: var(--font-app-body), system-ui, sans-serif;
 }
 .workspace {
-  padding-bottom: calc(var(--app-bottom-content-clearance, 132px) + 32px);
+  max-width: var(--app-shell-reading, 47.5rem);
+  padding-bottom: calc(
+    max(
+      var(--app-bottom-content-clearance, 132px),
+      var(--app-bottom-shell-height, 132px)
+    ) + 32px
+  );
 }
 .circleCreateDescription {
   font-family: var(--font-app-body), system-ui, sans-serif;
@@ -171,8 +177,13 @@
   color: var(--app-secondary-label);
 }
 .circleSearch {
-  position: relative;
+  position: sticky;
+  top: var(--connect-sticky-header-height, 0px);
+  z-index: 10;
   display: block;
+  background: var(--background);
+  padding-block: 4px;
+  scroll-margin-top: calc(var(--connect-sticky-header-height, 84px) + 12px);
 }
 .circleSearch input {
   width: 100%;

@@ -216,7 +216,7 @@ import { getProvider, ProviderIcon } from "@/components/profile/provider-identit
 import { EmailIdentityMark } from "@/components/app-ui/email-identity-mark";
 import { useScrollReset } from "@/lib/navigation/use-scroll-reset";
 import { cn } from "@/lib/utils";
-import { validateDisplayName } from "@/components/profile/display-name-editor";
+import { validateDisplayName, sanitizeDisplayName } from "@/components/profile/display-name-editor";
 import { DisplayNameEditor } from "@/components/profile/display-name-editor";
 import { NativeDisplayNameEditor } from "@/components/profile/native-display-name-editor";
 import { NativePhoneVerificationFlow } from "@/components/profile/native-phone-verification-flow";
@@ -3732,7 +3732,7 @@ function ProfilePageContent({
           icon={PROFILE_ICONS.name}
           iconTone="capability"
           title="Display name"
-          description={user.displayName || "Not available"}
+          description={sanitizeDisplayName(user.displayName, applicationOwnerId) || "Not available"}
           trailing={
             <span className="profile-account-inline-action">
               {editingDisplayName ? "Close" : "Edit"}
@@ -5321,11 +5321,11 @@ function ProfilePageContent({
     (detail, mode) => updateProfileView({ panel: "legal", detail }, mode), () => router.push(ROUTES.DELETE_ACCOUNT), legalParent === true);
   const nativeAccountPage: NativeProfilePage = { id: "account", title: PROFILE_LABELS.account, sections: [
     { id: "account-portrait", rows: [
-      { id: "account-photo", label: user.displayName || "Your account", detail: user.email || undefined, enabled: true, portrait: true,
+      { id: "account-photo", label: sanitizeDisplayName(user.displayName, applicationOwnerId) || "Your account", detail: user.email || undefined, enabled: true, portrait: true,
         ...(nativePortrait ? { portraitData: nativePortrait } : {}) },
     ] },
     { id: "account-identity", title: "Identity", rows: [
-      { id: "account-name", label: "Display name", detail: user.displayName || "Not available", enabled: true, artworkId: "account-name", trailing: "Edit" },
+      { id: "account-name", label: "Display name", detail: sanitizeDisplayName(user.displayName, applicationOwnerId) || "Not available", enabled: true, artworkId: "account-name", trailing: "Edit" },
       { id: "account-mail", label: "Mail", detail: user.email || "Not available", enabled: true, readOnly: true, artworkId: "account-mail" },
       { id: "account-phone", label: "Phone number", detail: phoneSummaryText, enabled: accountPhoneStatus !== "loading", artworkId: "account-phone", trailing: phoneAction, chevron: true },
       { id: "account-provider", label: "Sign-in provider", detail: provider.name, enabled: true, readOnly: true },

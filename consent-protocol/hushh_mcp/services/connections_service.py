@@ -211,6 +211,7 @@ def _default_directory_search(
         typed_search=typed_search,
         exclude_network_user_ids=exclude_network_user_ids,
         rotation_seed=rotation_seed,
+        include_recommendations=False,
     )
 
 
@@ -224,6 +225,7 @@ def _default_directory_profiles(owner_user_id: str, user_ids: list[str]) -> list
         owner_user_id=owner_user_id,
         candidate_user_ids=user_ids,
         limit=len(user_ids),
+        include_recommendations=False,
     )
     return cast(list[dict[str, Any]], result["items"])
 

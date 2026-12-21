@@ -1030,6 +1030,16 @@ it("persists Mail promotion, handoffs, snooze, moves, splits and dismissals thro
   }
   const guards = [() => true, async () => {}] as const;
   const promote = () => reload(TodoListPkmService.promoteMail(persistence, box, [first, first], ...guards));
+  // A decision made while the pod was reopening the exact source wins at merge time.
+  domain = { _private: { tasks: [{ ...task, sourceAgent: "gmail", status: "deleted", mailReminder: {
+    account: box.account, connection: box.connection, subject: "attention", item: "first",
+    state: "dismissed", source: first.source, stamp: first.source,
+  } }] } };
+  const origin = new Map([[first.key, { id: "first", stamp: first.source }]]);
+  const held = await reload(TodoListPkmService.promoteMail(persistence, box, [first], ...guards, origin));
+  expect(held).toHaveLength(1);
+  expect(held[0].mailFollowup).toBeUndefined();
+  domain = {};
   const [initial] = await promote();
   expect(initial.mailFollowup).toMatchObject({ automatic: true, watching: true });
   expect(await promote()).toEqual([initial]);

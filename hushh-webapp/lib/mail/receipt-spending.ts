@@ -56,8 +56,8 @@ export function receiptSpending(snapshot: ReceiptSnapshot | null): Breakdown {
     const complete = !partial && !unknownAmountCount && paymentCount && amounts.length &&
       amounts.length <= 2 && net.every(amount => amount.minor >= 0);
     title = complete
-      ? `You spent ${amounts.join(" and ")} in ${first.label}`
-      : `Receipts for ${first.label}`;
+      ? `${amounts.join(" and ")} spent`
+      : empty.title;
   }
   const result = { title, months, partial };
   bySnapshot.set(snapshot, result);

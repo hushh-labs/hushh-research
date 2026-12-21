@@ -139,10 +139,12 @@ def isolate_runtime_env(monkeypatch: pytest.MonkeyPatch):
     # clean checkout with no dev secrets on disk.
     from hushh_mcp.runtime_settings import _BACKEND_RUNTIME_ENV_MAP
     from hushh_mcp.services.google_maps_service import clear_places_cache
+    from hushh_mcp.services.pod_custody_port import clear_pod_log_key_cache
 
     hydrated_environment = {key: os.environ.get(key) for key in _BACKEND_RUNTIME_ENV_MAP.values()}
     clear_runtime_settings_caches()
     clear_places_cache()
+    clear_pod_log_key_cache()
     monkeypatch.setenv("TESTING", "true")
     monkeypatch.setenv("APP_SIGNING_KEY", "test_secret_key_for_pytest_only_32chars_min")
     monkeypatch.setenv(
@@ -175,6 +177,7 @@ def isolate_runtime_env(monkeypatch: pytest.MonkeyPatch):
             os.environ[key] = value
     clear_runtime_settings_caches()
     clear_places_cache()
+    clear_pod_log_key_cache()
 
 
 # ============================================================================

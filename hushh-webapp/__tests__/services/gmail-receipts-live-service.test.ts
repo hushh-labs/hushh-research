@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+const ownerPodRequest = vi.hoisted(() => vi.fn());
 const apiFetchMock = vi.hoisted(() => vi.fn());
 const privateOwnerMock = vi.hoisted(() => vi.fn().mockResolvedValue(false));
 
@@ -8,7 +9,12 @@ vi.mock("@/lib/services/private-agent-specialist-chat", () => ({
 }));
 
 vi.mock("@/lib/services/api-service", () => ({
-  ApiService: { apiFetch: apiFetchMock },
+  ApiService: { apiFetch: apiFetchMock, ownerPodRequest },
+}));
+
+vi.mock("@/lib/auth/session-owner", () => ({
+  snapshotValidatedAuthSessionOwner: () => ({ userId: "owner-uid" }),
+  snapshotValidatedAuthSessionPrincipal: () => ({ ownerId: "owner-uid" }),
 }));
 
 vi.mock("@/lib/observability/client", () => ({
@@ -229,6 +235,41 @@ describe("GmailReceiptsService live backend receipt contract", () => {
     await expect(GmailReceiptsService.scanReceipts(request)).rejects.toThrow(
       "invalid response",
     );
+  });
+
+  it("requests only the selected PDF on either transport and rejects unsolicited, invalid or mismatched bytes", async () => {
+    const request = { idToken: "synthetic", vaultOwnerToken: "synthetic", userId: "owner-uid", sourceId: liveItem.source_id };
+    const item = { ...liveItem, invoice_pdf_count: 2 };
+    const attachment = { index: 0, base64: btoa("%PDF-1.4 fixture") };
+    const result = { item, invoice_pdf: attachment, email_excerpt: null };
+    const read = (invoiceIndex?: number) => GmailReceiptsService.getReceiptDetail({ ...request, invoiceIndex });
+    const invalid = { code: "GMAIL_RECEIPT_INVALID_RESPONSE" };
+    await expect(read(2)).rejects.toMatchObject(invalid);
+    expect(apiFetchMock).not.toHaveBeenCalled();
+    for (const index of [undefined, 1]) {
+      apiFetchMock.mockResolvedValueOnce(jsonResponse(result));
+      await expect(read(index)).rejects.toMatchObject(invalid);
+    }
+    apiFetchMock.mockResolvedValueOnce(jsonResponse({ ...result, invoice_pdf: { index: 0, base64: btoa("invalid") } }));
+    await expect(read(0)).rejects.toMatchObject(invalid);
+    apiFetchMock.mockResolvedValueOnce(jsonResponse({ ...result, item: { ...item, invoice_pdf: attachment } }));
+    await expect(read(0)).rejects.toMatchObject(invalid);
+    apiFetchMock.mockResolvedValueOnce(jsonResponse(result));
+    await expect(read(0)).resolves.toMatchObject({ invoice_pdf: attachment });
+    const shared = apiFetchMock.mock.calls.at(-1)![1];
+    expect(JSON.parse(shared.body)).toEqual({ user_id: request.userId, source_id: liveItem.source_id, invoice_index: 0 });
+    expect(shared.cache).toBe("no-store");
+
+    privateOwnerMock.mockResolvedValue(true);
+    ownerPodRequest.mockResolvedValueOnce(jsonResponse(result));
+    const privateMailbox = { accountId: "account-b", credentialId: "credential-b" };
+    await expect(GmailReceiptsService.getReceiptDetail({
+      ...request, privateMailbox, invoiceIndex: 0,
+    })).resolves.toMatchObject({ invoice_pdf: attachment });
+    const [path, init] = ownerPodRequest.mock.calls[0]!;
+    expect(path).toBe("connectors/gmail/accounts/account-b/receipts/detail");
+    expect(JSON.parse(init.body)).toEqual({ source_id: liveItem.source_id, invoice_index: 0, credential_id: privateMailbox.credentialId });
+    expect(init.cache).toBe("no-store");
   });
 
   it("fetches only the selected source and requires a matching detail identity", async () => {

@@ -73,6 +73,8 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
           await expect(page.getByTestId("mail-attention-count")).toHaveText("4");
           await expect(page.getByRole("heading", { name: "Needs your attention" })).toBeVisible();
           const overviewPanel = page.getByRole("tabpanel", { name: "Overview" });
+          const banner = (await overviewPanel.locator('[data-mail-hero="overview"]').boundingBox())!;
+          expect(banner.y - strip.y - strip.height).toBeCloseTo(12, 0);
           // The four-card preview is fully available without the Show all control.
           await expect(overviewPanel.getByTestId("attention-card")).toHaveCount(4);
           await expect(page.getByRole("button", { name: /in Follow-ups$/ })).toHaveCount(0);
@@ -88,7 +90,7 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
           }
           for (const name of ["Inbox","Sent","Drafts","Search","Compose","Review emails"]) await expect(overviewPanel.getByRole("button",{name,exact:true})).toBeVisible();
           await expect(overviewPanel.getByTestId("mail-write")).toHaveCount(0);
-          await expect(page.getByRole("searchbox", { name: "Search mail" })).toHaveCount(0);
+          await expect(page.getByRole("searchbox", { name: "Search mail" })).toBeVisible();
           await expect(page.getByRole("heading", { name: "Recent mail" })).toHaveCount(0);
           await expect(page.getByTestId("mail-row")).toHaveCount(0);
           await expect(overviewPanel.getByRole("button", { name: "Refresh", exact: true })).toHaveCount(0);
@@ -204,13 +206,42 @@ async function openOverview(page: import("@playwright/test").Page, input: { widt
   if (input.zoom) await page.evaluate(value => { (document.body.style as CSSStyleDeclaration & { zoom: string }).zoom = String(value); }, input.zoom);
 }
 
+test("workspace header, tabs and content share the persistent dock edges", async ({ page }) => {
+  await openOverview(page, { width: 1440, height: 850, shell: true, attrs: 'data-dock-width-proof="1"' });
+  await page.addStyleTag({ content: `
+    [data-app-scroll-root] { overflow-y: scroll !important; }
+    [data-app-scroll-root]::-webkit-scrollbar { width: 15px; }
+  ` });
+  const nav = page.locator(".kai-bottom-nav-pill");
+  const voice = page.getByTestId("one-voice-agent-bar");
+  const frames = {
+    "top row": page.getByTestId("top-app-bar-row"),
+    "workspace tabs": page.getByRole("tablist", { name: "Gmail workspace" }),
+    "page content": page.locator(".app-page-content-region"),
+    "voice dock": voice,
+  };
+
+  await expect(nav).toBeVisible();
+  await expect(voice).toBeVisible();
+  for (const width of [1440, 768, 393]) {
+    await page.setViewportSize({ width, height: 850 });
+    const reference = (await nav.boundingBox())!;
+    for (const [name, frame] of Object.entries(frames)) {
+      const box = (await frame.boundingBox())!;
+      expect(Math.abs(box.x - reference.x), `${name} left at ${width}px`).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(box.x + box.width - reference.x - reference.width), `${name} right at ${width}px`).toBeLessThanOrEqual(0.5);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+});
+
 for (const size of [{ width: 1280, height: 900 }, { width: 393, height: 852 }, { width: 360, height: 780 }]) {
   test(`Mail Overview shows the brief with its five shortcuts, at ${size.width}px`, async ({ page }, testInfo) => {
     await openOverview(page, { ...size, shell: true, attrs: REFERENCE_ATTRS });
     const overview = page.getByRole("tabpanel", { name: "Overview" });
     await expect(overview.getByTestId("attention-card").first()).toBeVisible();
-    // Search opens on demand. The inbox and refresh controls stay out of the brief.
-    await expect(page.getByRole("searchbox", { name: "Search mail" })).toHaveCount(0);
+    // The search field is always ready. Message results stay out of the brief.
+    await expect(page.getByRole("searchbox", { name: "Search mail" })).toBeVisible();
     const shortcuts = overview.getByRole("group", { name: "Mail shortcuts" });
     for (const name of ["Inbox", "Sent", "Drafts", "Search", "Compose"]) {
       await expect(shortcuts.getByRole("button", { name, exact: true })).toBeVisible();
@@ -680,7 +711,7 @@ for (const width of [393, 1024, 1440]) {
     expect(geometry.outer).toBeLessThanOrEqual(244);
     expect(geometry.height).toBe(44);
     expect(geometry.border).toBe("1px");
-    expect(geometry.radius).toBe("999px");
+    expect(geometry.radius).toBe("9999px");
     expect(geometry.background).not.toBe("rgba(0, 0, 0, 0)");
     await page.route("http://localhost/location-reference", route => route.fulfill({
       contentType: "text/html; charset=utf-8",

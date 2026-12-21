@@ -73,10 +73,10 @@ export function AdvisorRequestFlow({
   const [advisor, setAdvisor] = useState<AdvisorCandidate | null>(null);
   const [snapshot, setSnapshot] = useState<AdvisorSnapshot | null>(null);
   const [introduction, setIntroduction] = useState("");
-  const [includeHoldings, setIncludeHoldings] = useState(true);
-  const [includeCostBasis, setIncludeCostBasis] = useState(true);
-  const [includeAllocation, setIncludeAllocation] = useState(true);
-  const [includeHistory, setIncludeHistory] = useState(true);
+  const [includeHoldings, setIncludeHoldings] = useState(false);
+  const [includeCostBasis, setIncludeCostBasis] = useState(false);
+  const [includeAllocation, setIncludeAllocation] = useState(false);
+  const [includeHistory, setIncludeHistory] = useState(false);
   const [approved, setApproved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -113,6 +113,10 @@ export function AdvisorRequestFlow({
       if (context.isCurrent()) {
         setAdvisor(person);
         setSnapshot(value);
+        setIncludeHoldings(false);
+        setIncludeCostBasis(false);
+        setIncludeAllocation(false);
+        setIncludeHistory(false);
         setApproved(false);
       }
     } catch (e) {

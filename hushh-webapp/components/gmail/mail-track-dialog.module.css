@@ -99,7 +99,7 @@
 .primary, .secondary {
   min-height: 44px;
   padding-inline: 18px;
-  border-radius: 999px;
+  border-radius: var(--app-radius-pill, 9999px);
   font: inherit;
   font-size: var(--one-type-caption-size);
   font-weight: 550;
