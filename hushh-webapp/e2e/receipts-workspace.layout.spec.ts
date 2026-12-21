@@ -490,7 +490,9 @@ for (const width of [375, 1440]) {
     const monthSummary = page.getByTestId("receipt-month-summary").first();
     await expect(monthSummary).toContainText("₹24,899");
     await expect(monthSummary).toContainText("12.345");
-    await expect(monthSummary).toContainText("¥1,500");
+    await expect(monthSummary).toContainText("1 pending confirmation");
+    await expect(monthSummary).not.toContainText("¥1,500");
+    await expect(page.getByTestId("receipt-row").filter({ hasText: "Tokyo Rail" })).toContainText("¥1,500");
 
     // BiDi override char \u202E must be stripped in rendered DOM!
     const renderedText = await page.locator("body").innerText();
