@@ -12816,19 +12816,30 @@ html.native-android [data-agent-settled-row="true"] {
 /* Close controls in the two portalled Chat panes share the opener's position.
  * The panes keep their interior rail and move inward on wide screens. */
 :root:where(:not([data-workspace-split-open="true"]):has([data-app-inline-measure="bottom-chrome"][data-app-chat-active]))
-  :is([data-agent-history-drawer], [data-native-panel-group="profile"]) {
+  :is(
+    [data-agent-history-drawer],
+    [data-chat-detail-pane][data-app-side-pane],
+    [data-native-panel-group="profile"],
+    [data-profile-preview]
+  ) {
   --agent-chat-header-inline-gutter: max(
     var(--app-bottom-shell-inline-inset),
     calc((100vi - var(--app-bottom-shell-max-width)) / 2)
   );
   --app-side-pane-left-inset: max(
     env(safe-area-inset-left, 0px),
-    var(--agent-chat-header-inline-gutter) - var(--app-side-pane-rail)
+    var(--agent-chat-header-inline-gutter) - var(--app-side-pane-rail, 20px)
   );
   --app-side-pane-right-inset: max(
     env(safe-area-inset-right, 0px),
-    var(--agent-chat-header-inline-gutter) - var(--app-side-pane-rail)
+    var(--agent-chat-header-inline-gutter) - var(--app-side-pane-rail, 20px)
   );
+}
+
+/* The right-edge gesture preview lands at the account pane's open edge. */
+:root:where(:not([data-workspace-split-open="true"]):has([data-app-inline-measure="bottom-chrome"][data-app-chat-active]))
+  [data-profile-preview] {
+  right: var(--app-side-pane-right-inset);
 }
 
 /* Agent Chat input to the shared top dim (.ambient-chrome-mask--top::after):

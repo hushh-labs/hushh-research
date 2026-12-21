@@ -97,6 +97,8 @@ function Page() {
               <button data-agent-history-close>Close history</button>
             </div>
           </aside>
+          <aside data-chat-detail-pane data-app-side-pane className="fixed" />
+          <aside data-profile-preview className="fixed inset-y-0 right-0 w-72" />
           <aside data-app-side-pane data-native-panel-group="profile" className="profile-pane-sheet fixed">
             <button className="profile-pane-close absolute">Close profile</button>
           </aside>
