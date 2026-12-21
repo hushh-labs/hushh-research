@@ -1,7 +1,7 @@
 {
   "contract_name": "uat_integrated_schema",
-  "expected_migration_version": 496,
-  "expected_schema_head": 496,
+  "expected_migration_version": 497,
+  "expected_schema_head": 497,
   "migration_version_policy": "exact",
   "required_functions": [
     "account_cleanup_effective_inventory",
@@ -172,6 +172,7 @@
     "invalidate_drive_collection_sync",
     "invalidate_drive_group_index",
     "invalidate_drive_packet_sources",
+    "invalidate_gmail_request_monitor",
     "invalidate_selected_drive_documents",
     "issue_pkm_upgrade_claim_v1",
     "mark_drive_bulk_share_v1_removal_source",
@@ -253,6 +254,7 @@
     "reserve_erasure_grant_release",
     "reserve_personal_agent_cloud_removal",
     "reserve_personal_agent_erasure",
+    "reset_gmail_request_monitor",
     "reset_one_attempt_email",
     "reset_one_lifecycle_email_state",
     "resolve_feed_counterpart_user_id",
