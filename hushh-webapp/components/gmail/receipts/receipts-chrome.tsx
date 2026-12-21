@@ -7,9 +7,12 @@ import { Clock, CreditCard, FileText, Home, Landmark, Phone, Receipt, Wifi, Zap 
 import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
 import { cn } from "@/lib/utils";
 import mailStyles from "../mail-workspace.module.css";
+import type { ReceiptSnapshot } from "@/lib/mail/receipt-snapshot";
+import { ReceiptBanner } from "./receipt-banner";
+import { ReceiptEvents } from "./receipts-activity";
 import styles from "./receipts.module.css";
 
-export type ReceiptsView = "all" | "recurring";
+export type ReceiptsView = "all" | "recurring" | "history";
 
 const ICONS: Record<string, { Icon: ComponentType<{ className?: string; weight?: "regular" | "duotone" }>; tone: string }> = {
   electricity: { Icon: Zap, tone: "bg-amber-500/12 text-amber-700 dark:text-amber-300" },
@@ -41,11 +44,11 @@ export function BillIcon({ icon, className }: { icon: string; className?: string
 }
 
 export function ReceiptsHeader({
-  view, onViewChange, trailingLabel, onTrailing, headingId, dockTabsInTopBar = true, children,
+  snapshot = null, view, onViewChange, trailingLabel, onTrailing, headingId, dockTabsInTopBar = true, children,
 }: {
   view: ReceiptsView;
   onViewChange: (view: ReceiptsView) => void;
-  /** "Activity" on All receipts, "History" on Recurring. */
+  snapshot?: ReceiptSnapshot | null;
   trailingLabel: string;
   onTrailing: () => void;
   headingId: string;
@@ -56,19 +59,21 @@ export function ReceiptsHeader({
   const tabs = (
     <SegmentedTabs
       variant={dockTabsInTopBar ? "filter" : "subordinate"}
-      className={dockTabsInTopBar ? undefined : styles.viewTabs}
+      className={dockTabsInTopBar ? styles.dockedTabs : styles.viewTabs}
       value={view}
       onValueChange={(next) => onViewChange(next as typeof view)}
       ariaLabel="Receipts view"
       options={[
         { value: "all", label: "All receipts" },
         { value: "recurring", label: "Recurring" },
+        { value: "history", label: "History" },
       ]}
     />
   );
 
   return (
     <div className="space-y-4" data-testid="receipts-header">
+      <ReceiptBanner key={snapshot?.account_binding} snapshot={snapshot} />
       <div className={dockTabsInTopBar ? "flex items-center justify-between gap-3" : styles.viewBar}>
         <h2 id={headingId} className={dockTabsInTopBar ? cn(styles.pageTitle, "text-foreground") : "sr-only"}>
           Receipts
@@ -79,12 +84,12 @@ export function ReceiptsHeader({
           onClick={onTrailing}
           className={cn(
             mailStyles.utilityAction,
-            "inline-flex min-h-9 items-center gap-1.5 rounded-full px-1 text-[14px] font-medium text-[color:var(--app-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]",
+            "inline-flex min-h-11 items-center gap-1.5 rounded-full px-1 text-[14px] font-medium text-[color:var(--app-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]",
             !dockTabsInTopBar && styles.viewActivity,
           )}
         >
           <Clock aria-hidden="true" className="size-[18px]" />
-          {trailingLabel}
+          <span className={dockTabsInTopBar ? undefined : styles.activityLabel}>{trailingLabel}</span>
         </button>
       </div>
       {dockTabsInTopBar ? (
@@ -94,6 +99,7 @@ export function ReceiptsHeader({
           </div>
         </TopBarRouteExtension>
       ) : null}
+      {view === "history" ? <ReceiptEvents mode="history" /> : null}
       {children}
     </div>
   );

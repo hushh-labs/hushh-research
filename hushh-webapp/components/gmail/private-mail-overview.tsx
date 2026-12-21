@@ -597,6 +597,8 @@ export function PrivateMailOverview({
       ) : null}
       <MailBriefPanel
         inlineSuggestions
+        banner={{name:user?.displayName, snapshot:viewAll?undefined:session.overviewBanner, extendHistory:viewAll?undefined:session.extendHistory}}
+        verifiedMailbox={box}
         brief={brief}
         attention={cards}
         updates={updates}
@@ -630,11 +632,17 @@ export function PrivateMailOverview({
         onDraft={(request: DraftRequest) => {
           const from = originOf(request.sourceId);
           const info = draftInfo.get(`${from.account}/${from.connection}`)?.get(request.key);
+          const base = info?.expectation ?? "Reply to this message.";
+          const instruction = request.instructions?.trim();
+          // Keep the owner's instruction whole. All open obligations travel separately.
+          const expectation = instruction
+            ? `${base.slice(0, 499 - instruction.length)} ${instruction}`
+            : base;
           onDraft({
             account: from.account,
             sourceId: request.sourceId,
             title: info?.title ?? "Follow up",
-            expectation: info?.expectation ?? "Reply to this message.",
+            expectation,
             obligations: info?.obligations ?? [],
             ...(info?.known ? { known: info.known } : {}),
           });

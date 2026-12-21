@@ -67,13 +67,15 @@ class MailAnalysisWireFinding(BaseModel):
     update_refs_csv: str = Field(default="", max_length=120)
     detail: str = Field(min_length=1, max_length=280)
     state: FindingState
+    impact: Literal["critical", "normal", "routine"] = "normal"
+    actor: Literal["owner", "participant", "neither"] = "owner"
     due_at: str | None = Field(default=None, max_length=_TIME_LIMIT)
     event_at: str | None = Field(default=None, max_length=_TIME_LIMIT)
 
 
 class MailAnalysisWireAnswer(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    findings: list[MailAnalysisWireFinding] = Field(default_factory=list, max_length=60)
+    findings: list[MailAnalysisWireFinding]
 
 
 class MailAnalysisFinding(BaseModel):
@@ -87,6 +89,8 @@ class MailAnalysisFinding(BaseModel):
     update_refs: list[str] = Field(default_factory=list, max_length=12)
     detail: str = Field(min_length=1, max_length=280)
     state: FindingState
+    impact: Literal["critical", "normal", "routine"] = "normal"
+    actor: Literal["owner", "participant", "neither"] = "owner"
     due_at: str | None = Field(default=None, max_length=_TIME_LIMIT)
     event_at: str | None = Field(default=None, max_length=_TIME_LIMIT)
 
@@ -229,15 +233,6 @@ def _safe_link_label(text: str) -> str:
     return text.replace("[", "(").replace("]", ")").strip()
 
 
-# Most pressing first: a security notice or a payment can cost the person
-# something soon; a meeting found in Mail is often already on a calendar.
-_PRIORITY: tuple[AnalysisCategory, ...] = (
-    "security_alerts",
-    "payments_due",
-    "action_items",
-    "personal_info",
-    "meetings",
-)
 _ITEM_LABELS: dict[AnalysisCategory, str] = {
     "action_items": "Action item",
     "personal_info": "Request for your details",
@@ -367,12 +362,23 @@ def _next_step(finding: dict[str, Any], row: dict[str, Any], *, rank: int = 1) -
 
 
 def _when(finding: dict[str, Any]) -> datetime:
-    value = finding.get("due_at") or finding.get("event_at")
+    value = finding.get("due_at") or (
+        finding.get("event_at") if finding["category"] == "meetings" else None
+    )
     try:
         moment = datetime.fromisoformat(value) if isinstance(value, str) else _NO_DATE
     except ValueError:
         return _NO_DATE
     return moment if moment.tzinfo else moment.replace(tzinfo=datetime_timezone.utc)
+
+
+def _priority(item: dict[str, Any]) -> tuple:
+    return (
+        item["state"] in _CLOSED_STATES,
+        _when(item),
+        ("critical", "normal", "routine").index(item.get("impact", "normal")),
+        ("owner", "participant", "neither").index(item.get("actor", "owner")),
+    )
 
 
 def _answer_text(
@@ -389,7 +395,7 @@ def _answer_text(
     """Brief order: Window-scoped lead, Priorities (ranked), Next steps (1st-action framed), quiet compression, then coverage."""
     open_items = sorted(
         (item for item in findings if item.get("state") not in _CLOSED_STATES),
-        key=lambda item: (_PRIORITY.index(item["category"]), _when(item)),
+        key=_priority,
     )
     closed = [item for item in findings if item.get("state") in _CLOSED_STATES]
     assessed = int(coverage.get("assessed") or 0)
@@ -406,8 +412,8 @@ def _answer_text(
     if open_items:
         noun = "item needs" if len(open_items) == 1 else "items need"
         lead = f"{len(open_items)} {noun} your attention {scope_phrase}."
-    elif failed:
-        lead = f"{checked_phrase}; nothing open stood out in the checks that completed."
+    elif coverage.get("may_be_partial"):
+        lead = f"{checked_phrase}. The check is incomplete."
     else:
         lead = f"Nothing urgent needs your attention {scope_phrase}."
     sections: list[str] = [lead]
@@ -448,8 +454,7 @@ def _answer_text(
         if quiet_count > 0:
             quiet_noun = "email" if quiet_count == 1 else "emails"
             rest.append(
-                f"The other {quiet_count} checked {quiet_noun} needed no action "
-                "(routine updates, newsletters, or automated notices)."
+                f"The other {quiet_count} checked {quiet_noun} had no reported findings in these checks."
             )
     else:
         quiet_line = _compact_quiet_senders(senders, unnamed)
@@ -461,6 +466,8 @@ def _answer_text(
         notes.append(
             "Older mail exists beyond this recent sweep. [Check older mail](#one-mail-older)"
         )
+    if coverage.get("may_be_partial") and open_items:
+        notes.append("The check is incomplete. Other requests may be missing.")
     if coverage["analysis_unassessable"]:
         notes.append("Some messages had no readable text.")
     if notes:
@@ -559,6 +566,27 @@ def mail_analysis_outcome(
         analysis_failed=list(failed),
         cited=len(cited),
     )
+    reasons = [
+        key
+        for key in (
+            "matches_beyond_page",
+            "items_omitted",
+            "content_shortened",
+            "analysis_unassessable",
+            "truncated",
+            "may_be_partial",
+            "invalid_findings",
+            "analysis_timeout",
+            "analysis_invalid_output",
+            "analysis_denied",
+            "analysis_unavailable",
+        )
+        if coverage.get(key)
+    ]
+    if failed:
+        reasons.append("analysis_failed")
+    coverage.update(may_be_partial=bool(reasons), partial_reasons=reasons)
+    findings = sorted(findings, key=_priority)
     if window_label:
         coverage["checked_window"] = window_label
     coverage.update({f"findings_{category}": count for category, count in counts.items()})

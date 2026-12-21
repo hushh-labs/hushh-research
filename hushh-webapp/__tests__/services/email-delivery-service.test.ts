@@ -17,6 +17,7 @@ import {
   rememberPendingEmailSendAction,
 } from "@/lib/services/email-delivery-service";
 import { ApiService } from "@/lib/services/api-service";
+import { mailReviewHash } from "@/lib/mail/mail-attachments";
 
 const AUTH = { firebaseIdToken: "firebase-token", vaultOwnerToken: "vault-owner-token" };
 const SOURCE_MAIL_REF = "rs1.nX4-qL9_c2VhbGVkLXJlcGx5LXNvdXJjZQ";
@@ -87,6 +88,35 @@ describe("EmailDeliveryService", () => {
     await expect(EmailDeliveryService.prepare({ ...AUTH, draft: replyDraft(), idempotencyKey: "reply-review" }))
       .rejects.toThrow("source-bound Gmail replies");
     expect(ApiService.ownerPodRequest).not.toHaveBeenCalled();
+    expect(ApiService.apiFetch).not.toHaveBeenCalled();
+  });
+
+  it("keeps the selected sender and sealed source through private confirmation", async () => {
+    placement.mockResolvedValue(true);
+    const senderMailbox = { account: "b".repeat(32), address: "b@example.test", connection: "11111111-1111-4111-8111-111111111111" };
+    const draft = { ...replyDraft(), to: "pat@example.test", subject: "Re: Meeting", senderMailbox };
+    const reviewHash = await mailReviewHash({
+      owner: "owner", box: senderMailbox, source: SOURCE_MAIL_REF, to: [draft.to],
+      subject: draft.subject, body: draft.body, htmlBody: draft.htmlBody,
+    });
+    const proposal = "gmod_abcd_sealed_mailbox";
+    const mailbox = { ...senderMailbox, owner: "owner" };
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(Response.json({
+      status: "confirmation_required", action: "send_email", proposal_id: proposal,
+      expires_at: new Date(Date.now() + 60000).toISOString(), review_hash: reviewHash, mailbox,
+      preview: { to: [draft.to], cc: [], bcc: [], subject: draft.subject, body: draft.body, html_body: draft.htmlBody },
+    }));
+    const prepared = await EmailDeliveryService.prepare({ ...AUTH, draft, idempotencyKey: "review" });
+    expect(prepared.senderLabel).toBe(senderMailbox.address);
+    expect(JSON.parse(String(vi.mocked(ApiService.ownerPodRequest).mock.calls[0]?.[1]?.body)))
+      .toMatchObject({ source_mail_ref: SOURCE_MAIL_REF, mailbox });
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(Response.json({
+      proposalId: proposal, kind: "gmail_mailbox", result: { status: "sent", action: "send_email", message_id: "receipt" },
+    }));
+    await EmailDeliveryService.send({ ...AUTH, actionId: prepared.actionId, draft });
+    expect(ApiService.ownerPodRequest).toHaveBeenLastCalledWith(`actions/${proposal}/confirm`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ review_hash: reviewHash }),
+    });
     expect(ApiService.apiFetch).not.toHaveBeenCalled();
   });
 

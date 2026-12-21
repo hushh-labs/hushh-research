@@ -87,13 +87,21 @@ class PodLocalMetadataReader(GmailMetadataReader):
         await store.ensure_loaded()
         bell = pod_gmail_doorbell()
         delivery = None
+        account_id = ""
         if operation != "list_needs_reply":
             try:
                 async with asyncio.timeout(_DOORBELL_PRE_TIMEOUT_S):
                     await self._require_access()
-                    delivery = await bell.queued_work()
+                    held = await store.read_login(self._gmail._credential)
+                    if held is not None:
+                        account_id = held.account_id
+                        delivery = await bell.queued_work(account_id=account_id)
+                        if delivery and delivery["credentialId"] != held.credential_id:
+                            delivery = None
                     if delivery:
-                        await bell.reconcile_missing(delivery, self._require_access)
+                        await bell.reconcile_missing(
+                            delivery, self._require_access, account_id=account_id
+                        )
             except (
                 Exception
             ):  # An unavailable receipt cannot authorize or suppress the normal read.
@@ -103,7 +111,9 @@ class PodLocalMetadataReader(GmailMetadataReader):
         if delivery and self.offered_message_ids():
             try:
                 async with asyncio.timeout(_DOORBELL_POST_TIMEOUT_S):
-                    await bell.acknowledge_read(delivery, self.offered_message_ids())
+                    await bell.acknowledge_read(
+                        delivery, self.offered_message_ids(), account_id=account_id
+                    )
             except Exception as exc:
                 # Keep the work pending; do not claim a durable receipt for a failed save.
                 logger.info("pod_gmail_read.receipt_pending reason=%s", type(exc).__name__)
@@ -517,7 +527,7 @@ class PodLocalEmailReadPort(PodEmailReadPort):
             raise PermissionError("Email owner mismatch")
         bound_ref: list[str | None] = [None]
         try:
-            held = _held()
+            held = self._connection._credential()
         except GmailMetadataError as exc:
             if exc.code == "retryable" and not expect_account:
                 held = None
@@ -531,7 +541,7 @@ class PodLocalEmailReadPort(PodEmailReadPort):
             self.require_owner_session()
             await require_access()
             await store.ensure_loaded()
-            current = await store.read_login(_held)
+            current = await store.read_login(self._connection._credential)
             if bound_ref[0] is None and current is not None and not expect_account:
                 bound_ref[0] = current.credential_id
             if bound_ref[0] and (current is None or current.credential_id != bound_ref[0]):

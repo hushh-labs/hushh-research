@@ -312,11 +312,11 @@ async def gmail_manage_drafts(
     tool_context: ToolContext,
     action: str = "list",
     ordinal: int = 0,
-    to: str = "",
-    subject: str = "",
-    body: str = "",
-    cc: str = "",
-    bcc: str = "",
+    to: str | None = None,
+    subject: str | None = None,
+    body: str | None = None,
+    cc: str | None = None,
+    bcc: str | None = None,
     thread_id: str = "",
     proposal_id: str = "",
     limit: int = 15,
@@ -331,10 +331,10 @@ async def gmail_manage_drafts(
         to: Recipient email(s) for ``create`` / ``update``.
         subject: Email subject for ``create`` / ``update``.
         body: Email body for ``create`` / ``update``.
-        cc: Optional Cc recipients.
-        bcc: Optional Bcc recipients.
-        thread_id: Optional Gmail thread ID for threading a reply draft on ``create`` / ``update``.
-        proposal_id: Server-minted ``gmod_...`` prepared-draft proposal ID for ``send_prepared``.
+        cc: Optional Cc recipients. Omit to keep, pass an empty string to clear.
+        bcc: Optional Bcc recipients. Omit to keep, pass an empty string to clear.
+        thread_id: Gmail thread for creation. For edits it must match the original.
+        proposal_id: Server-minted prepared-draft ID for ``send_prepared``.
         limit: Max drafts/scheduled sends to list (1 to 25).
         confirmed: Set ``True`` ONLY after the person explicitly confirms
             ``delete`` or ``cancel_scheduled``.
@@ -361,7 +361,8 @@ async def gmail_manage_drafts(
         if act == "list":
             res = await svc.list_drafts(user_id=user_id, limit=limit, timezone_name=tz_name)
             tool_context.state[_STATE_DRAFT_OFFER] = list(res.get("draft_ids") or [])
-            return {k: v for k, v in res.items() if k != "draft_ids"}
+            tool_context.state[_STATE_DRAFT_OFFER + ":versions"] = res.get("draft_versions") or {}
+            return {k: v for k, v in res.items() if k not in {"draft_ids", "draft_versions"}}
 
         if act in {"get", "update", "delete"}:
             offered = tool_context.state.get(_STATE_DRAFT_OFFER)
@@ -393,51 +394,53 @@ async def gmail_manage_drafts(
                         ),
                     }
                 return await svc.delete_draft(user_id=user_id, draft_id=draft_id)
-            # update
-            existing = await svc.get_draft(user_id=user_id, draft_id=draft_id)
-            effective_to = to or existing.get("to", "")
-            effective_subject = subject or existing.get("subject", "")
-            effective_body = body if body != "" else existing.get("body", "")
-            effective_cc = cc or existing.get("cc", "")
-            effective_bcc = bcc or existing.get("bcc", "")
-            effective_thread_id = str(thread_id or existing.get("thread_id") or "").strip()
-            res = await svc.update_draft(
+            versions = tool_context.state.get(_STATE_DRAFT_OFFER + ":versions") or {}
+            result = await svc.update_draft(
                 user_id=user_id,
                 draft_id=draft_id,
-                to=effective_to,
-                subject=effective_subject,
-                body=effective_body,
-                cc=effective_cc,
-                bcc=effective_bcc,
-                thread_id=effective_thread_id,
-            )
-            if isinstance(res, dict):
-                res.setdefault("draft_only", True)
-                res.setdefault("sent", False)
-                if str(effective_to).strip() and (
-                    str(effective_subject).strip() or str(effective_body).strip()
-                ):
-                    res = await _attach_prepared_draft_proposal(
-                        tool_context=tool_context,
-                        user_id=user_id,
-                        draft_result=res,
-                        to=str(effective_to).strip(),
-                        subject=str(effective_subject).strip(),
-                        body=str(effective_body),
-                        cc=str(effective_cc),
-                        bcc=str(effective_bcc),
-                        thread_id=str(res.get("thread_id") or effective_thread_id or "").strip(),
-                    )
-            return res
-
-        if act == "create":
-            res = await svc.create_draft(
-                user_id=user_id,
+                version=versions.get(draft_id, ""),
                 to=to,
                 subject=subject,
                 body=body,
                 cc=cc,
                 bcc=bcc,
+                thread_id=thread_id,
+            )
+            tool_context.state[_STATE_DRAFT_OFFER + ":versions"] = {
+                key: value for key, value in versions.items() if key != draft_id
+            }
+            previous = tool_context.state.get(_STATE_PREPARED_DRAFT_PROPOSALS)
+            if isinstance(previous, dict):
+                tool_context.state[_STATE_PREPARED_DRAFT_PROPOSALS] = {
+                    key: value
+                    for key, value in previous.items()
+                    if isinstance(value, dict) and value.get("draft_id") != draft_id
+                }
+            prepared = result.pop("_prepared", None)
+            if (
+                prepared
+                and result.get("to")
+                and (result.get("subject") or prepared["body"].strip())
+            ):
+                return await _attach_prepared_draft_proposal(
+                    tool_context=tool_context,
+                    user_id=user_id,
+                    draft_result=result,
+                    to=result["to"],
+                    subject=result["subject"],
+                    thread_id=result.get("thread_id", ""),
+                    **prepared,
+                )
+            return result
+
+        if act == "create":
+            res = await svc.create_draft(
+                user_id=user_id,
+                to=to or "",
+                subject=subject or "",
+                body=body or "",
+                cc=cc or "",
+                bcc=bcc or "",
                 thread_id=thread_id,
             )
             if isinstance(res, dict):
@@ -454,8 +457,8 @@ async def gmail_manage_drafts(
                         to=effective_to,
                         subject=effective_subject,
                         body=effective_body,
-                        cc=cc,
-                        bcc=bcc,
+                        cc=cc or "",
+                        bcc=bcc or "",
                         thread_id=str(res.get("thread_id") or thread_id or "").strip(),
                     )
             return res

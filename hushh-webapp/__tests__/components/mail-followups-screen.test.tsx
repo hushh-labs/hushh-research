@@ -559,7 +559,7 @@ describe("the board after the owner approved a send", () => {
       todos.load.mockResolvedValue({ tasks: [open] });
       render(<MailFollowupsScreen mail={mail as never} session={session} account={box.account} connection={box.connection}
         verifiedAddress={box.address} savedTasks={Promise.resolve({ tasks: [open] }) as never} />);
-      fireEvent.click(await screen.findByRole("button", { name: "Follow up" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Plan follow-up" }));
       fireEvent.click(await screen.findByRole("radio", { name: /Send one follow-up/ }));
       fireEvent.click(screen.getByRole("button", { name: "Review message" }));
       await screen.findByLabelText("Message");
@@ -784,7 +784,7 @@ describe("removing a finished conversation from Done", () => {
     const dialog = screen.getByRole("dialog", { name: "Done" });
     todos.load.mockResolvedValue({ tasks: [{ ...done, status: "deleted", deletedAt: "2026-12-05T00:00:00.000Z" }] });
     swipeLeft(within(dialog).getByRole("button", { name: "Send the pricing sheet" }));
-    await waitFor(() => expect(todos.remove).toHaveBeenCalledWith({ ...session, task: done }));
+    await waitFor(() => expect(todos.remove).toHaveBeenCalledWith({ ...session, task: done, isCurrent: expect.any(Function) }));
     await waitFor(() => expect(within(screen.getByRole("dialog", { name: "Done" })).queryByText("Send the pricing sheet")).toBeNull());
     expect(todos.load).toHaveBeenCalled();
   });
@@ -1041,6 +1041,7 @@ describe("the mailbox check and the draft for a task run together", () => {
     view.rerenderWith(Promise.resolve({ tasks: [owed, waiting] }));
 
     const toDoRegion = await screen.findByRole("region", { name: "To Do" });
+    fireEvent.click(within(toDoRegion).getByRole("button", { name: /^Actions for/ }));
     fireEvent.click(within(toDoRegion).getByRole("button", { name: "Mark done" }));
 
     // Immediately moves into Done column and decrements open counts.
@@ -1051,6 +1052,7 @@ describe("the mailbox check and the draft for a task run together", () => {
       ...session,
       task: owed,
       status: "done",
+      isCurrent: expect.any(Function),
     });
 
     // Open the remaining In Progress item's detail view and Dismiss from inside it.
@@ -1058,14 +1060,24 @@ describe("the mailbox check and the draft for a task run together", () => {
       tasks: [{ ...owed, status: "done", completedAt: "2026-12-20T00:00:00.000Z" }],
     });
     const inProgressRegion = screen.getByRole("region", { name: "In Progress" });
-    fireEvent.click(within(inProgressRegion).getByRole("button", { name: "Follow up" }));
+    fireEvent.click(within(inProgressRegion).getByRole("button", { name: "Plan follow-up" }));
     const dialog = await screen.findByRole("dialog", { name: "Next step" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Dismiss" }));
 
     await waitFor(() => {
       expect(screen.queryByRole("dialog", { name: "Next step" })).toBeNull();
     });
-    expect(todos.remove).toHaveBeenCalledWith({ ...session, task: waiting });
+    expect(todos.remove).toHaveBeenCalledWith({ ...session, task: waiting, isCurrent: expect.any(Function) });
     expect(within(screen.getByRole("region", { name: "In Progress" })).queryByText("Waiting on lease")).toBeNull();
   });
+});
+
+it("retains an open card when saving Done fails", async () => {
+  todos.setStatus.mockResolvedValueOnce({ success: false });
+  const row = { id: KEY, title: finding.title, status: "pending", sourceAgent: "gmail", revision: 1, mailFollowup: finding };
+  mount(services(), null).rerenderWith(Promise.resolve({ tasks: [row] }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Actions for/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Mark done" }));
+  expect(await screen.findByText("This follow-up could not be updated. Try again.")).toBeVisible();
+  expect(within(screen.getByRole("region", { name: "To Do" })).getByText(row.title)).toBeVisible();
 });
