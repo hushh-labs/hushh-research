@@ -43,10 +43,16 @@ it("does not send a failed enrollment to an external redirect", () => {
   render(<Page />);
   expect(mocks.navigate).not.toHaveBeenCalled();
 });
-it("ends incomplete setup without approving the device", async () => {
+it.each([
+  [{ phoneVerified: true, setupCompleted: false }, "Continue setup", "/login"],
+  [{ phoneVerified: false, setupCompleted: true }, "Verify phone", "/one/profile/account/phone"],
+])("ends incomplete setup without approving the device: %j", async (missing, action, href) => {
   mocks.user = { uid: "owner" };
-  mocks.bootstrap.mockResolvedValue({ userId: "owner", hasVault: true, phoneVerified: true, setupCompleted: false });
+  mocks.bootstrap.mockResolvedValue({ userId: "owner", hasVault: true, ...missing });
   render(<Page />);
+  // A signed-in owner is sent to the missing step, never asked to sign in again.
+  expect((await screen.findByRole("link", { name: action })).getAttribute("href")).toBe(href);
+  expect(screen.queryByText(/Sign in to One/)).toBeNull();
   await waitFor(() => expect(mocks.navigate).toHaveBeenCalledTimes(1));
   expect(new URL(mocks.navigate.mock.calls[0][0]).searchParams.get("error")).toBe("account_setup_required");
   expect(mocks.approve).not.toHaveBeenCalled();
