@@ -233,7 +233,10 @@ async def read_activity(
             try:
                 return await _cancellation_receipts(service, memory), True
             except Exception:
-                return [], False
+                # Google history was read independently. Keep the receipt gap visible
+                # to cache consumers without reporting a failed Calendar grant.
+                saved["memory_complete"] = False
+                return [], True
 
         def archive_row(event: dict[str, Any]) -> dict[str, Any]:
             return {

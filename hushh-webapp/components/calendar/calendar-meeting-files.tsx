@@ -43,7 +43,7 @@ export function readLibrary(userId: string, accountId: string, date: string, zon
  * Choosing which occurrence of a recurring meeting to show belongs to the workspace around this.
  */
 export function CalendarMeetingFiles({ userId, account, event, date, zone, kind, onFiles, getIdToken, getVaultOwnerToken, onAllowMeetingFiles }: {
-  userId: string; account: Pick<GoogleCalendarAccount, "account_id" | "google_email">; event: CalendarEventSummary; date: string; zone: string; kind: "notes" | "recording";
+  userId: string; account: Pick<GoogleCalendarAccount, "account_id" | "google_email">; event: CalendarEventSummary; date: string; zone: string; kind: "notes" | "recording" | "brief";
   /** The states this occurrence's files are in, once known, so the workspace can word them. */
   onFiles?: (files: { notes: string; recording: string; done: boolean }) => void;
   getIdToken: () => Promise<string>; getVaultOwnerToken?: () => string | null;
@@ -67,7 +67,7 @@ export function CalendarMeetingFiles({ userId, account, event, date, zone, kind,
       try {
         if (privateOwner) {
           if (!current.event.id) { setState({ key, meeting: null, detail: null, error: "Meeting files could not be checked.", done: true }); return; }
-          const files = await readPrivateMeetingFiles({ firebaseIdToken: await tokenGetter.current(), id: current.event.id, date: current.date, timeZone: zone, signal: controller.signal, isEffectCurrent: valid });
+          const files = await readPrivateMeetingFiles({ accountId: account.account_id, firebaseIdToken: await tokenGetter.current(), id: current.event.id, date: current.date, timeZone: zone, signal: controller.signal, isEffectCurrent: valid });
           if (!valid()) return;
           const detail = { event: current.event as Meeting, calendar_id: current.event.calendar_id ?? "", discovery: files.discovery ?? "unverified", complete: files.complete, availability: files.availability,
             artifacts: files.artifacts.map(item => ({ file_id: item.artifact_ref, kind: item.kind, state: item.state, title: item.title, url: item.url ?? undefined, mime_type: item.mime_type,
@@ -138,7 +138,7 @@ export function CalendarMeetingFiles({ userId, account, event, date, zone, kind,
   const resolveLink = useCallback(async (item: MeetingArtifact, action: "open" | "download"): Promise<string> => {
     const token = await tokenGetter.current(), vaultToken = vaultGetter.current?.() ?? null;
     let url: string;
-    if (privateOwner) url = await privateMeetingFileLink({ firebaseIdToken: token, id: current.event.id!, date: current.date, timeZone: zone, artifactRef: item.file_id, download: action === "download" });
+    if (privateOwner) url = await privateMeetingFileLink({ accountId: account.account_id, firebaseIdToken: token, id: current.event.id!, date: current.date, timeZone: zone, artifactRef: item.file_id, download: action === "download" });
     else {
       const selection = { ...selectionOf(meeting!, account.account_id, current.date, zone), file_id: item.file_id };
       url = item.provenance === "approved_request" && vaultToken ? await CalendarInsightsService.approvedFileAction(action, selection, token, vaultToken) : await CalendarInsightsService.fileAction(action, selection, token);
@@ -161,6 +161,20 @@ export function CalendarMeetingFiles({ userId, account, event, date, zone, kind,
   const copyText = `Could you share the recording or notes for ${current.event.title} (${current.date}) with ${account.google_email || "my selected Google Calendar account"}?${buildInviteToOneUrl() ? ` If you'd like to review the request in One, join here: ${buildInviteToOneUrl()}` : ""}`;
   const mine = files.filter(item => item.kind === kind);
   const embeddable = !privateOwner ? Boolean(meeting) : Boolean(current.event.id);
+  if (kind === "brief") {
+    if (!files.length) return null;
+    return <div className={styles.fileStack}>
+      {here?.error ? <p role="status">{here.error}</p> : null}
+      <ul className={styles.fileList}>{files.map(item =>
+      <li key={item.kind + item.file_id}>
+        <button type="button" className={styles.fileRow} onClick={() => open(item, "open")}>
+          <FileText aria-hidden size={16} />
+          <span className={styles.fileName}>{item.title || (item.kind === "notes" ? "Meeting notes" : "Recording")}</span>
+          <ExternalLink aria-hidden size={14} />
+        </button>
+      </li>)}</ul>
+    </div>;
+  }
   return <div className={styles.fileStack} data-meeting-files data-kind={kind}>
     {!here?.done ? <p role="status" className={styles.empty}>Checking meeting files…</p> : null}
     {here?.error ? <p role="alert" className={styles.empty}>{here.error}</p> : null}

@@ -5,8 +5,10 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Set as AbstractSet
+from datetime import UTC, datetime, timedelta
 from http.client import HTTPSConnection
 from urllib.parse import urlencode
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 from opentelemetry.instrumentation.utils import suppress_instrumentation
@@ -227,6 +229,7 @@ class CalendarMeetingArtifacts:
         title: str,
         start_iso: str | None = None,
         end_iso: str | None = None,
+        time_zone: str | None = None,
     ) -> list[dict]:
         """Discover owned & organizer-shared workspace meeting recordings/notes via existing Drive ACLs.
 
@@ -235,7 +238,19 @@ class CalendarMeetingArtifacts:
         so files shared with invitees by the organizer appear cleanly without bypassing Drive ACLs.
         """
         clean_title = " ".join(str(title or "").split()).strip()
-        if len(clean_title) < 3:
+        if len(clean_title) < 3 or not start_iso or not end_iso:
+            return []
+        # A series reuses its title. Bound discovery to the occurrence's civil
+        # day(s), including a recording that finished after local midnight.
+        try:
+            start, end = datetime.fromisoformat(start_iso), datetime.fromisoformat(end_iso)
+            if not start.tzinfo or not end.tzinfo or end <= start:
+                return []
+            zone = ZoneInfo(time_zone) if time_zone else start.tzinfo
+            lower = start.astimezone(zone).replace(hour=0, minute=0, second=0, microsecond=0)
+            upper = end.astimezone(zone).replace(hour=0, minute=0, second=0, microsecond=0)
+            lower, upper = lower.astimezone(UTC), (upper + timedelta(days=1)).astimezone(UTC)
+        except (TypeError, ValueError, ZoneInfoNotFoundError):
             return []
         token, scopes = await self._connected_drive_connector_token(user_id=user_id, grant=grant)
         if not token or not scopes:
@@ -243,6 +258,7 @@ class CalendarMeetingArtifacts:
         escaped = clean_title.replace("\\", "\\\\").replace("'", "\\'")[:80]
         query = (
             f"trashed = false and name contains '{escaped}' "
+            f"and createdTime >= '{lower.isoformat()}' and createdTime < '{upper.isoformat()}' "
             "and (mimeType contains 'video/' or mimeType = 'application/vnd.google-apps.document' "
             "or mimeType = 'text/plain')"
         )
@@ -268,7 +284,13 @@ class CalendarMeetingArtifacts:
             file_id = str(item.get("id") or "").strip()
             name = str(item.get("name") or "").strip()
             mime = str(item.get("mimeType") or "").strip()
-            if not file_id or not name:
+            if not file_id or clean_title.casefold() not in " ".join(name.split()).casefold():
+                continue
+            try:
+                created = datetime.fromisoformat(item.get("createdTime", ""))
+                if not lower <= created < upper:
+                    continue
+            except (TypeError, ValueError):
                 continue
             lowered = name.lower()
             kind = (
@@ -469,6 +491,9 @@ class CalendarMeetingArtifacts:
             if (
                 content
                 and not approved
+                # A title/date candidate can be opened by the owner, but only
+                # a directly linked file can supply text to a meeting brief.
+                and ref.get("provenance") != "drive_connector"
                 and ref["kind"] in {"notes", "transcript"}
                 and result["can_download"]
             ):
@@ -533,6 +558,7 @@ class CalendarMeetingArtifacts:
                 title=str(event.get("summary") or event.get("title") or ""),
                 start_iso=(event.get("start") or {}).get("dateTime"),
                 end_iso=(event.get("end") or {}).get("dateTime"),
+                time_zone=time_zone,
             )
             seen_shared = {(item["file_id"], item["kind"]) for item in refs}
             for item in shared_refs:

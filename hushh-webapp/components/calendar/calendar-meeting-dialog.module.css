@@ -276,6 +276,15 @@
 }
 
 /* Reminder row */
+.reminderRow + .subtitle {
+  grid-column: 2;
+}
+
+.reminderRow + .subtitle a {
+  color: var(--md-blue);
+  text-decoration: underline;
+}
+
 .reminderRow {
   display: flex;
   align-items: center;

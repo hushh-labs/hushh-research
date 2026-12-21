@@ -166,6 +166,15 @@ describe("Calendar Insights page", () => {
     expect(cards()).toHaveLength(8);
   });
 
+  it("does not retry healthy Calendar pages or warn when only optional receipts failed", async () => {
+    mocks.read.mockResolvedValue({ complete: true, memory_complete: false, next_offset: null, events: [] });
+    workspace();
+    expect(await screen.findByText("No past meetings in this window.")).toBeVisible();
+    expect(screen.queryByText(/could only be checked in part/)).toBeNull();
+    const pages = mocks.read.mock.calls.map(([input]) => [input.accountId, input.mode].join(":"));
+    expect(pages.length).toBe(new Set(pages).size);
+  });
+
   it("reads again once, quietly, when a first read comes back partial, and only warns if it stays partial", async () => {
     const calls: Record<string, number> = {};
     mocks.read.mockImplementation(async ({ accountId, mode }) => {
