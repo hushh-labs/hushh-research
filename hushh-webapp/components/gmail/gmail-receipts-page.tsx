@@ -1490,6 +1490,7 @@ function MailPageContent({
   });
   const connectPrivateMailbox = privateMailboxConnect.connect;
   const addPrivateMailbox = useCallback(() => void connectPrivateMailbox({ mode: "add" }), [connectPrivateMailbox]);
+  const upgradePrivateMailbox = useCallback(() => void connectPrivateMailbox({ mode: "upgrade" }), [connectPrivateMailbox]);
   const reconnectPrivateMailbox = useCallback((box: { accountId: string; credentialId: string } | null | undefined) => {
     if (box) void connectPrivateMailbox({ mode: "reconnect", accountId: box.accountId, credentialId: box.credentialId });
   }, [connectPrivateMailbox]);
@@ -2179,12 +2180,18 @@ function MailPageContent({
   // What a tab shows when no private mailbox can be read: each cause has its own words and next step.
   const privateMailState = privateMail && mailSession ? (
     <PrivateMailState
-      cause={mailSession.inventoryFailed ? "failed" : mailSession.resolving ? "checking"
+      cause={mailSession.custodyUpgradeRequired ? "upgrade"
+        : mailSession.inventoryFailed ? "failed"
+        : mailSession.resolving ? "checking"
         : mailSession.reconnectMailbox ? "expired"
         : mailSession.accounts.some(row => row.capabilities.read) ? "choose" : "none"}
-      email={mailSession.reconnectMailbox?.email}
+      email={mailSession.custodyUpgradeEmail ?? mailSession.reconnectMailbox?.email}
       busy={gmailActionBusy !== null}
-      onReconnect={() => reconnectPrivateMailbox(mailSession.reconnectMailbox)}
+      onReconnect={() =>
+        mailSession.custodyUpgradeRequired
+          ? upgradePrivateMailbox()
+          : reconnectPrivateMailbox(mailSession.reconnectMailbox)
+      }
       onAdd={addPrivateMailbox}
       onRetry={mailSession.refresh}
     />
