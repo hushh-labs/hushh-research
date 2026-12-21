@@ -826,6 +826,7 @@ class OneLocationCircleService:
         circle_id: str,
         user_id: str,
         inviter_user_id: str | None = None,
+        include_direct_origin: bool = True,
     ) -> None:
         """Connect a joiner to whoever invited them, and to nobody else.
 
@@ -875,10 +876,12 @@ class OneLocationCircleService:
         # Circle and can share through it, but there is no live pair to record.
         if not inviter_id or inviter_id == user_id or inviter_id not in active_member_ids:
             return
-        for kind, source_circle in (
-            ("circle_member", None),
-            ("named_circle", circle_id),
-        ):
+        origins = (
+            (("circle_member", None), ("named_circle", circle_id))
+            if include_direct_origin
+            else (("named_circle", circle_id),)
+        )
+        for kind, source_circle in origins:
             ensure_connection_origin(
                 conn,
                 user_a_id=user_id,
@@ -3169,9 +3172,10 @@ class OneLocationCircleService:
                     conn,
                     circle_id=circle_id,
                     user_id=user_id,
-                    # Whoever generated this code did the inviting, so they are
-                    # the one person the joiner becomes connected to.
+                    # Code join grants Circle scope only, not a 1:1 Connect edge
+                    # or profile email/phone exposure.
                     inviter_user_id=str(invite_row.get("created_by_user_id") or ""),
+                    include_direct_origin=False,
                 )
                 conn.execute(
                     text(

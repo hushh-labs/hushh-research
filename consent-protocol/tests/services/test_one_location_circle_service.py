@@ -1077,6 +1077,37 @@ def test_join_connects_the_joiner_to_their_inviter_and_to_nobody_else(
     assert not any(call["user_b_id"] == "friend-user" for call in calls)
 
 
+def test_code_join_circle_scoped_origin_excludes_direct_circle_member_edge(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Circle invite code joins must stay Circle-scoped (no implicit 1:1 Connect edge)."""
+    circle_id = "550e8400-e29b-41d4-a716-446655440000"
+    conn = _CapacityConnection([{"user_id": "member-user"}, {"user_id": "owner-user"}])
+    calls: list[dict] = []
+    monkeypatch.setattr(
+        circle_service_module,
+        "ensure_connection_origin",
+        lambda _conn, **kwargs: calls.append(kwargs) or {},
+    )
+
+    OneLocationCircleService._connect_member_to_circle(
+        conn,
+        circle_id=circle_id,
+        user_id="member-user",
+        inviter_user_id="owner-user",
+        include_direct_origin=False,
+    )
+
+    assert calls == [
+        {
+            "user_a_id": "member-user",
+            "user_b_id": "owner-user",
+            "kind": "named_circle",
+            "source_circle_id": circle_id,
+        }
+    ]
+
+
 def test_join_connects_nobody_when_the_inviter_is_no_longer_a_member(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

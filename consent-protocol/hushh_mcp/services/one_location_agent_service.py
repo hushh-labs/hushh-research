@@ -5777,10 +5777,19 @@ class OneLocationAgentService:
             check_deadline()
             for row in rows:
                 uid = str(row.get("user_id") or "")
+                exact_email_lookup = (
+                    typed_search
+                    and "@" in raw_query
+                    and bool(row.get("contact_listed"))
+                    and str(row.get("email") or "").strip().lower() == raw_query
+                )
                 if (
                     uid in active_user_ids
                     and uid not in seen_user_ids
-                    and label_from_identity_row(row, allow_email_handle=False)
+                    and (
+                        label_from_identity_row(row, allow_email_handle=False)
+                        or exact_email_lookup
+                    )
                     and match_rank(row) is not None
                 ):
                     seen_user_ids.add(uid)
