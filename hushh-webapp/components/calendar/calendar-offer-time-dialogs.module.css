@@ -23,7 +23,8 @@
   padding: 20px 22px 22px;
   gap: 0;
   font-family: var(--font-app-body), system-ui, sans-serif;
-  overflow: hidden;
+  max-height: 90dvh;
+  overflow-y: auto;
 }
 
 .dialogGrid {
@@ -284,7 +285,6 @@
 .gridHead {
   display: grid;
   align-items: end;
-  gap: 4px;
   padding-bottom: 8px;
   border-bottom: 1px solid var(--ot-line);
 }
@@ -335,6 +335,7 @@
   display: grid;
   max-height: 264px;
   overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .slotRow {

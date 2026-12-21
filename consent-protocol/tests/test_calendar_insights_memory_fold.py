@@ -142,6 +142,34 @@ async def test_read_activity_retries_transient_memory_failure_and_succeeds(monke
     assert result["complete"] is True
 
 
+async def test_archive_reports_receipt_outage_separately_from_calendar_coverage(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.services import calendar_insights_activity as activity
+    from hushh_mcp.services import calendar_meeting_history as history
+
+    async def archive(*args, pending_receipts, **kwargs):
+        receipts, complete = await pending_receipts
+        return {"meetings": receipts, "complete": complete, "next_offset": None}
+
+    memory = SimpleNamespace(read=AsyncMock(return_value=[]))
+    monkeypatch.setattr(activity, "insights_memory", AsyncMock(return_value=memory))
+    monkeypatch.setattr(activity, "_cancellation_receipts", AsyncMock(side_effect=TimeoutError))
+    monkeypatch.setattr(history, "calendar_history", archive)
+    service = SimpleNamespace(
+        account_id="second",
+        schedule=SimpleNamespace(_read_binding=AsyncMock(return_value=("binding",))),
+        calendar=SimpleNamespace(_check_read_binding=AsyncMock()),
+    )
+    result = await activity.read_activity(
+        service, owner=OWNER, day="2026-12-20", zone="UTC", mode="archive", offset=0, present=dict
+    )
+    assert result["complete"] is True
+    assert result["memory_complete"] is False
+    service.calendar._check_read_binding.assert_awaited_once_with(OWNER, ("binding",))
+
+
 def test_activity_event_preserves_calendar_native_attachments_and_redacts_private_file_id():
     from hushh_mcp.services.calendar_insights_activity import activity_event
 
@@ -203,15 +231,25 @@ async def test_meeting_artifacts_reuses_connected_drive_connector_for_shared_wor
         async def list_files(self, *, access_token, query, **_kwargs):
             assert access_token == "drive-token"
             assert "CEO Office Hours" in query
+            assert "createdTime >= '2026-11-19T18:30:00+00:00'" in query
+            assert "createdTime < '2026-11-20T18:30:00+00:00'" in query
             return {
                 "files": [
                     {
+                        "id": "PreviousWeek",
+                        "name": "CEO Office Hours - Recording.mp4",
+                        "mimeType": "video/mp4",
+                        "createdTime": "2026-11-12T19:00:00Z",
+                        "modifiedTime": "2026-11-20T00:00:00Z",
+                    },
+                    {
                         "id": "1SharedRecId",
+                        "createdTime": "2026-11-19T19:00:00Z",
                         "name": "CEO Office Hours - Recording.mp4",
                         "mimeType": "video/mp4",
                         "webViewLink": "https://drive.google.com/file/d/1SharedRecId/view",
                         "sharedWithMeTime": "2026-11-20T12:00:00Z",
-                    }
+                    },
                 ]
             }
 
@@ -221,9 +259,15 @@ async def test_meeting_artifacts_reuses_connected_drive_connector_for_shared_wor
     )
     grant = SimpleNamespace(provider_subject="sub-owner", binding=("owner", "calendar"))
     files = await service.discover_drive_shared_meeting_files(
-        user_id="owner", grant=grant, title="CEO Office Hours - Sharu Khan"
+        user_id="owner",
+        grant=grant,
+        title="CEO Office Hours",
+        start_iso="2026-11-19T18:45:00Z",
+        end_iso="2026-11-19T19:15:00Z",
+        time_zone="Asia/Kolkata",
     )
     assert len(files) == 1
+    assert files[0]["file_id"] == "1SharedRecId"
     assert files[0]["kind"] == "recording"
     assert files[0]["shared_with_me"] is True
     assert files[0]["provenance"] == "drive_connector"

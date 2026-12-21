@@ -47,11 +47,7 @@ export type CalendarScheduleViewProps = {
   board: CalendarBoardDay | null; loading: boolean; error: string | null; onRetry: () => void;
   range: CalendarBoardRange | null; rangeError: string | null;
   brief: BriefState; briefKey: string; onBriefAction: (item: BriefItem, trigger: HTMLButtonElement) => void; briefBusy: boolean;
-  /** Identity of the picked meeting and the inspector that describes it (built by the board, which owns the selection). */
-  selectedKey: string | null; inspector: ReactNode;
-  /** True on a tablet or laptop: the inspector sits beside the day timeline instead of rising as a sheet. */
-  inline: boolean;
-  onMoveHere: (event: CalendarEventSummary, window: FreeWindow, trigger: HTMLButtonElement) => void;
+  selectedKey: string | null;
   onOpenEvent: (event: CalendarEventSummary, trigger: HTMLButtonElement | null, file?: "notes" | "recording") => void;
   onOpenGroup: (events: CalendarEventSummary[], trigger: HTMLButtonElement) => void;
   onOpenOccasion: (accountId: string) => void;
@@ -105,6 +101,21 @@ function BriefPanel({ state, selectedKey, onSelect, onAction, busy }: { state: B
       <div className={styles.briefAction}><button type="button" disabled={busy} aria-haspopup="dialog" onClick={event => onAction(selected, event.currentTarget)}>{selected.actionLabel}</button></div>
     </div>
   </section>;
+}
+
+function FreeTimeDisclosure({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return <>
+    <div className={styles.freeToggleRow}>
+      <button type="button" className={styles.findFreeToggle} aria-expanded={open}
+        data-calendar-find-free-toggle onClick={() => setOpen(value => !value)}>
+        <Clock aria-hidden size={16} strokeWidth={1.9} />
+        <span>Find free time</span>
+        {open ? <ChevronUp aria-hidden size={16} strokeWidth={2} /> : <ChevronDown aria-hidden size={16} strokeWidth={2} />}
+      </button>
+    </div>
+    {open ? <div className={styles.freeBelow}>{children}</div> : null}
+  </>;
 }
 
 function FreeTime({ props, events, openings, complete, accountId, scoped }: { props: CalendarScheduleViewProps; events: CalendarEventSummary[]; openings: CalendarOpening[]; complete: boolean; accountId: string | null; scoped: CalendarBoardAccount[] }) {
@@ -164,29 +175,21 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
   const rangeEvents = useMemo(() => sortByStart(dedupeOccurrences(
     (props.range?.accounts ?? []).filter(account => props.scope === "all" || account.account_id === props.scope).flatMap(account => account.events))), [props.range, props.scope]);
   const stripEvents = rangeEvents.length || !props.range ? rangeEvents : dayEvents;
-  const complete = props.scope === "all"
-    ? Boolean(board?.complete) && scoped.every(account => account.status === "complete")
-    : scoped.length > 0 && scoped.every(account => account.status === "complete" && !account.unreadable_calendars.length);
-  const sharedWindows = board?.shared_free_windows;
-  const ownWindows = scoped[0]?.free_windows;
-  const openings = useMemo<CalendarOpening[]>(() => (props.scope === "all" ? sharedWindows : ownWindows) ?? [], [props.scope, sharedWindows, ownWindows]);
+  // Account filters select visible meetings and the booking destination only.
+  const complete = !error && Boolean(board?.complete && board.accounts.every(account => account.status === "complete"));
+  const openings = board?.shared_free_windows;
   const accountId = props.scope === "all" ? (scoped.length === 1 ? scoped[0]!.account_id : null) : props.scope;
-  const windows = useMemo(() => complete ? freeWindows(openings, { now, date, today }) : [], [complete, openings, now, date, today]);
+  const windows = useMemo(() => complete ? freeWindows(openings ?? [], { now, date, today, minMinutes: 15 }) : [], [complete, openings, now, date, today]);
   const accountIds = useMemo(() => (props.accounts.length ? props.accounts : board?.accounts ?? []).map(account => account.account_id), [props.accounts, board]);
   const layout = useMemo(() => layoutTimeline(meetings, date, zone, now, today), [meetings, date, zone, now, today]);
   const nextMeeting = date < today ? null : meetings.find(event => isBusyMeeting(event) && eventInterval(event)!.start > now && meetingPhase(event, now) === "scheduled");
   const visibleCount = summary.count || meetings.length;
-  const earliestMeeting = meetings[0];
+  const earliestMeeting = summary.count ? meetings.find(item => isBusyMeeting(item)) : meetings[0];
   const earliestInterval = earliestMeeting ? eventInterval(earliestMeeting) : null;
   const firstAtText = earliestInterval
     ? `First at ${clockLabel(earliestInterval.start, zone).replace(/\b(am|pm)\b/i, m => m.toUpperCase())}`
-    : "All day open";
+    : complete ? "All day open" : "Availability incomplete";
   const [picking, setPicking] = useState(false);
-  // Find free time is collapsed by default on load and resets cleanly whenever the date or account changes.
-  const freeScopeKey = `${date}:${props.scope}`;
-  const [freeExpandedKey, setFreeExpandedKey] = useState<string | null>(null);
-  const freeTimeOpen = freeExpandedKey === freeScopeKey;
-  const toggleFreeTime = () => setFreeExpandedKey(current => current === freeScopeKey ? null : freeScopeKey);
   const incomplete = scoped.filter(account => account.status !== "complete");
   const selectedTopic = topic.key === props.briefKey ? topic.topic : "";
   const bookWindow = (window: FreeWindow, trigger: HTMLButtonElement) => props.onBook(slotWithin(window, 30), accountId, trigger);
@@ -236,7 +239,7 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
             </div>
           ) : null}
           {period === "free" ? null : <BriefPanel state={props.brief} selectedKey={selectedTopic} onSelect={key => setTopic({ key: props.briefKey, topic: key })} onAction={props.onBriefAction} busy={props.briefBusy || props.disabled} />}
-          {period === "free" ? <FreeTime props={props} events={dayEvents} openings={openings} complete={complete} accountId={accountId} scoped={scoped} />
+          {period === "free" ? <FreeTime props={props} events={dayEvents} openings={openings ?? []} complete={complete} accountId={accountId} scoped={scoped} />
             : <section className={styles.agenda} aria-label="Selected day agenda">
               {otherItems.length ? <ul className={styles.allDay} aria-label="All-day and occasions">{otherItems.map(event => <li key={occurrenceKey(event)}>
                 <button type="button" className={styles.chipButton} onClick={click => boardOccasionKind(event) ? props.onOpenOccasion(event.account_id || "default") : props.onOpenEvent(event, click.currentTarget)}>{event.title}</button></li>)}</ul> : null}
@@ -246,20 +249,7 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
                     multiAccount={multiAccount} selectedKey={props.selectedKey} onOpen={props.onOpenEvent} emptyText={date === today ? "No meetings today." : "No meetings scheduled."} />
                 </div>
               </div>
-              <div className={styles.freeToggleRow}>
-                <button
-                  type="button"
-                  className={styles.findFreeToggle}
-                  aria-expanded={freeTimeOpen}
-                  data-calendar-find-free-toggle
-                  onClick={toggleFreeTime}
-                >
-                  <Clock aria-hidden size={16} strokeWidth={1.9} />
-                  <span>Find free time</span>
-                  {freeTimeOpen ? <ChevronUp aria-hidden size={16} strokeWidth={2} /> : <ChevronDown aria-hidden size={16} strokeWidth={2} />}
-                </button>
-              </div>
-              {freeTimeOpen ? <div className={styles.freeBelow}>{freeCard}</div> : null}
+              <FreeTimeDisclosure key={`${date}:${props.scope}:${zone}`}>{freeCard}</FreeTimeDisclosure>
             </section>}
         </> : null}
     </section>
