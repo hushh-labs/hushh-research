@@ -541,4 +541,94 @@ describe("Modular Morphy-One A2UI v1.0 Intent Registry, History Restoration & Ta
       registry.resetSettledCalendarProposalsForTests();
     }
   });
+
+  it("routes stripe_paying connect to /api/scope-commerce/payment-methods/setup and seller payouts to /api/one/payouts/onboard", async () => {
+    const apiMod = await import("@/lib/services/api-service");
+    const fetchSpy = vi.spyOn(apiMod.ApiService, "apiFetch");
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+    const onFollowUpPrompt = vi.fn();
+
+    try {
+      fetchSpy.mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            url: "https://checkout.stripe.com/c/pay/cs_test_paying_setup",
+            mode: "setup",
+            charged: false,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+
+      const payingRes = await dispatchA2uiSurfaceIntent({
+        surfaceId: "conn_stripe_paying",
+        intent: "connector.connect:stripe_paying",
+        vaultAccess: {
+          userId: "owner_1",
+          vaultOwnerToken: "cap_token",
+          getFirebaseIdToken: async () => "fb_id_tok_123",
+        },
+      });
+      expect(payingRes).toEqual({
+        handled: true,
+        domain: "connector",
+        action: "connect",
+        target: "stripe_paying",
+      });
+      expect(fetchSpy).toHaveBeenCalledWith(
+        "/api/scope-commerce/payment-methods/setup",
+        expect.objectContaining({
+          method: "POST",
+          headers: expect.objectContaining({
+            Authorization: "Bearer fb_id_tok_123",
+          }),
+        }),
+      );
+      expect(openSpy).toHaveBeenCalledWith(
+        "https://checkout.stripe.com/c/pay/cs_test_paying_setup",
+        "_blank",
+        "noopener,noreferrer",
+      );
+
+      // Seller payouts (`connector.connect:stripe` without purpose="paying") uses /api/one/payouts/onboard.
+      fetchSpy.mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ url: "https://connect.stripe.com/express/onboarding/acct_1" }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+      const payoutRes = await dispatchA2uiSurfaceIntent({
+        surfaceId: "conn_stripe_payouts",
+        intent: "connector.connect:stripe",
+        vaultAccess: { userId: "owner_1", vaultOwnerToken: "cap_token" },
+      });
+      expect(payoutRes).toEqual({
+        handled: true,
+        domain: "connector",
+        action: "connect",
+        target: "stripe",
+      });
+      expect(fetchSpy).toHaveBeenLastCalledWith(
+        "/api/one/payouts/onboard",
+        expect.objectContaining({ method: "POST" }),
+      );
+
+      // Payment confirmation / cancellation intents emit clear follow-ups.
+      const confirmRes = await dispatchA2uiSurfaceIntent({
+        surfaceId: "pay_prep_1",
+        intent: "payment.confirm:billpay_1",
+        onFollowUpPrompt,
+      });
+      expect(confirmRes).toEqual({
+        handled: true,
+        domain: "payment",
+        action: "confirm",
+        target: "billpay_1",
+      });
+      expect(onFollowUpPrompt).toHaveBeenCalledWith("Confirm my prepared bill payment.");
+    } finally {
+      fetchSpy.mockRestore();
+      openSpy.mockRestore();
+    }
+  });
 });
