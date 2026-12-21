@@ -608,3 +608,61 @@ async def test_pod_runtime_wiki_operation_attaches_under_single_worker_admission
 
     assert len(verified_refs) == 3
     assert all(ref.endswith("/cryptoKeys/k") for ref in verified_refs)
+
+
+@pytest.mark.asyncio
+async def test_building_the_library_never_blocks_other_chats(monkeypatch, tmp_path):
+    """Dev, 2026-12-20: resolving the key on the event loop froze the agent for 2.1 s."""
+    import asyncio
+    import threading
+    import time as _time
+
+    from hushh_mcp.services import byoc_key_custody
+    from hushh_mcp.services.pod_files import runtime as pod_runtime
+    from hushh_mcp.services.pod_files.library import FilesLibrary
+
+    store = FilesLocalStore(tmp_path)
+
+    async def _verify_bucket(ref: str) -> None:
+        return None
+
+    store.verify_bucket = _verify_bucket  # type: ignore[attr-defined]
+    raw_key = b"\x55" * 32
+
+    async def _allow() -> None:
+        return None
+
+    resolved_on: list[str] = []
+
+    def _slow_hub_key() -> bytes:
+        resolved_on.append(threading.current_thread().name)
+        _time.sleep(0.3)
+        return raw_key
+
+    monkeypatch.setenv("POD_FILES_ENABLED", "1")
+    monkeypatch.setattr(
+        pod_runtime,
+        "_library",
+        FilesLibrary(owner="owner_pod_runtime", key=raw_key, store=store, check=_allow),
+    )
+    monkeypatch.setattr(pod_runtime, "_wiki_library", None)
+    monkeypatch.setattr(pod_runtime, "_draining", False)
+    monkeypatch.setattr(byoc_key_custody, "resolve_pod_log_key", _slow_hub_key)
+
+    ticks = 0
+
+    async def _other_chat() -> None:
+        nonlocal ticks
+        while True:
+            await asyncio.sleep(0.01)
+            ticks += 1
+
+    other = asyncio.create_task(_other_chat())
+    try:
+        with pod_runtime.files_access(_allow, manage=_allow):
+            async with pod_runtime.wiki_operation(mutation=False):
+                pass
+    finally:
+        other.cancel()
+    assert resolved_on and resolved_on[0] != threading.main_thread().name
+    assert ticks >= 10
