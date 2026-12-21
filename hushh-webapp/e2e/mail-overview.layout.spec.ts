@@ -682,7 +682,7 @@ for (const width of [393, 1024, 1440]) {
     expect(geometry.outer).toBeLessThanOrEqual(244);
     expect(geometry.height).toBe(44);
     expect(geometry.border).toBe("1px");
-    expect(geometry.radius).toBe("999px");
+    expect(geometry.radius).toBe("9999px");
     expect(geometry.background).not.toBe("rgba(0, 0, 0, 0)");
     await page.route("http://localhost/location-reference", route => route.fulfill({
       contentType: "text/html; charset=utf-8",
