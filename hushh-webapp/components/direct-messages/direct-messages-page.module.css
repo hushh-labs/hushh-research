@@ -54,12 +54,15 @@
 .page {
   display: grid;
   width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
   margin-inline: auto;
   min-height: min(
     44rem,
     calc(100dvh - var(--app-top-content-offset, 6rem) - var(--app-scroll-bottom-pad, 8rem))
   );
   overflow: hidden;
+  overflow-x: clip;
   border: 1px solid var(--one-chat-divider);
   border-radius: var(--app-card-radius-feature);
   background: var(--one-chat-canvas);
@@ -97,6 +100,8 @@
 .thread {
   display: flex;
   min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   min-height: 0;
   flex-direction: column;
   background: var(--one-chat-canvas);
@@ -2064,10 +2069,10 @@ article[data-message-role] .messageActions .messageActionButton[aria-haspopup="m
   .page .inboxHeader { height: var(--messages-control-size); min-height: var(--messages-control-size); padding-block: 0; }
 }
 @media (max-width: 767px), (max-width: 1023px) and (max-height: 499px) {
-  .page, .page[data-chat-open="true"] { grid-template-columns: minmax(0, 1fr); }
+  .page, .page[data-chat-open="true"] { grid-template-columns: minmax(0, 1fr); border-inline: 0; }
   .page[data-chat-lane="people"]:not([data-chat-open="true"]) > .thread { display: none; }
   .page[data-chat-lane="people"][data-chat-open="true"] > .inbox { display: none; }
-  .inbox { border-right: 0; }
+  .inbox { border-right: 0; width: 100%; max-width: 100%; overflow-x: clip; }
   .threadHeaderContent { min-width: 0; }
   .backButton { display: inline-grid; }
   .threadProfileAction { display: contents; }
