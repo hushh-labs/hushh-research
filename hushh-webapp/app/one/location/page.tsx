@@ -471,6 +471,7 @@ import { LOCATION_SHARING_CONSENT_VERSION } from "@/lib/location/setup-progress"
 import { buildBackgroundShareSession } from "@/lib/one-location/background-share";
 import { syncBackgroundShare } from "@/lib/one-location/background-share-runtime";
 import { BackgroundShareToggle } from "@/app/one/location/background-share-toggle";
+import { BackgroundLocationDisclosureDialog } from "@/components/one-location/background-location-disclosure-dialog";
 import { locationPreviewFreshness } from "@/lib/one-location/freshness";
 import { selectAutoApprovableRequests } from "@/lib/one-location/auto-approve-requests";
 import { shouldStreamSelfPreview } from "@/lib/one-location/self-preview";
@@ -2414,6 +2415,9 @@ export function OneLocationAgentPageContent({
   const [liveShareDurationSaving, setLiveShareDurationSaving] = useState(false);
   // Opt-in: keep publishing location while the app is backgrounded (native only).
   const [backgroundShareEnabled, setBackgroundShareEnabled] = useState(false);
+  const [backgroundDisclosureOpen, setBackgroundDisclosureOpen] = useState(false);
+  const [backgroundDisclosurePending, setBackgroundDisclosurePending] = useState(false);
+  const backgroundAwaitingResumeRef = useRef(false);
   // Monotonic counter bumped each time a share completes successfully, so the
   // redesign hub can close the 2-step share flow and return to the main screen.
   const [shareCompletedTick, setShareCompletedTick] = useState(0);
@@ -7671,7 +7675,14 @@ export function OneLocationAgentPageContent({
       enabled: backgroundShareEnabled && !locationControl.paused,
       session,
     }).then((started) => {
-      if (current && backgroundShareEnabled && !locationControl.paused && !started) {
+      if (
+        current &&
+        backgroundShareEnabled &&
+        !locationControl.paused &&
+        session &&
+        session.grants.length > 0 &&
+        !started
+      ) {
         setBackgroundShareEnabled(false);
       }
     }).catch(() => { if (current) setBackgroundShareEnabled(false); });
@@ -14224,8 +14235,36 @@ export function OneLocationAgentPageContent({
     }
   }, [auth.userId, vaultOwnerToken]);
 
+  useEffect(() => {
+    if (isWeb()) return;
+    const syncBackgroundPermissionOnResume = () => {
+      if (!backgroundAwaitingResumeRef.current) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        return;
+      }
+      void OneLocationService.getPermissionState()
+        .then((nextPerm) => {
+          if (nextPerm.background === "available") {
+            backgroundAwaitingResumeRef.current = false;
+            setBackgroundShareEnabled(true);
+            toast.success("Background sharing enabled.");
+          }
+        })
+        .catch(() => {
+          // Non-fatal; user can re-toggle at any time.
+        });
+    };
+    window.addEventListener("focus", syncBackgroundPermissionOnResume);
+    document.addEventListener("visibilitychange", syncBackgroundPermissionOnResume);
+    return () => {
+      window.removeEventListener("focus", syncBackgroundPermissionOnResume);
+      document.removeEventListener("visibilitychange", syncBackgroundPermissionOnResume);
+    };
+  }, []);
+
   const handleBackgroundShareChange = useCallback(async (next: boolean) => {
     if (!next) {
+      backgroundAwaitingResumeRef.current = false;
       setBackgroundShareEnabled(false);
       return;
     }
@@ -14236,22 +14275,53 @@ export function OneLocationAgentPageContent({
       return;
     }
     try {
-      const permission = await OneLocationService.requestAlwaysAuthorization();
-      if (permission.background === "available") {
+      const current = await OneLocationService.getPermissionState();
+      if (current.background === "available") {
+        setBackgroundShareEnabled(true);
+        toast.success("Background sharing enabled.");
+        return;
+      }
+    } catch {
+      // Fall through to prominent disclosure before requesting OS permission.
+    }
+    setBackgroundDisclosureOpen(true);
+  }, []);
+
+  const handleConfirmBackgroundDisclosure = useCallback(async () => {
+    setBackgroundDisclosurePending(true);
+    try {
+      let current = await OneLocationService.getPermissionState();
+      if (current.state !== "granted") {
+        current = await OneLocationService.requestLocationPermission();
+      }
+      if (current.background === "available") {
+        setBackgroundDisclosureOpen(false);
+        setBackgroundShareEnabled(true);
+        toast.success("Background sharing enabled.");
+        return;
+      }
+      const nextPermission = await OneLocationService.requestAlwaysAuthorization();
+      setBackgroundDisclosureOpen(false);
+      if (nextPermission.background === "available") {
+        backgroundAwaitingResumeRef.current = false;
         setBackgroundShareEnabled(true);
         toast.success("Background sharing enabled.");
       } else {
+        backgroundAwaitingResumeRef.current = true;
         toast.message(
-          "Set location access to Always in device Settings to keep sharing in the background.",
+          "Select Allow all the time in Location permissions, then return to Hussh One.",
         );
       }
     } catch (error) {
+      setBackgroundDisclosureOpen(false);
       toast.error(
         oneLocationErrorMessage(
           error,
           "Could not enable background sharing.",
         ),
       );
+    } finally {
+      setBackgroundDisclosurePending(false);
     }
   }, []);
 
@@ -15553,6 +15623,12 @@ export function OneLocationAgentPageContent({
         />
         <ContactDiscoverabilityConsentDialog
           {...contactDiscoverabilityConsentDialogProps}
+        />
+        <BackgroundLocationDisclosureDialog
+          open={backgroundDisclosureOpen}
+          pending={backgroundDisclosurePending}
+          onOpenChange={setBackgroundDisclosureOpen}
+          onContinue={handleConfirmBackgroundDisclosure}
         />
       </AppPageShell>
     );
