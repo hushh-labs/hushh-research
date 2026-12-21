@@ -3677,3 +3677,229 @@ async def test_invoice_pdf_total_and_preview_are_scoped_to_the_verified_message(
     with pytest.raises(GmailApiError) as denied:
         await service.detail(**{**args, "require_access": revoked}, invoice_index=0)
     assert denied.value.status_code == 403
+
+
+@pytest.mark.parametrize(
+    ("subject", "body"),
+    [
+        ("[Mail UAT T12] Rent receipt", "You paid INR 13210"),
+        ("Rent receipt", "You paid INR 13210. Fictional UAT fixture T12."),
+        ("Payment received", "Someone paid USD 50. Profile Test (checkout mail path)"),
+        ("Payment received", "Profile Test (payment confirmation mail check)"),
+    ],
+)
+async def test_declared_test_documents_never_reach_spending_or_model(subject, body):
+    message = _message("synthetic", subject=subject, sender="billing@example.test", body=body)
+    service = _service([message])
+    service._extractor = AsyncMock()
+    assert (await _scan(service))["items"] == []
+    service._extractor.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("role", "payer_quote", "status", "expected"),
+    [
+        ("owner_payer", "You paid", "paid", "paid"),
+        ("owner_payee", "A customer paid you", "paid", None),
+        (None, None, "paid", None),
+        ("unclear", None, "paid", None),
+        ("owner_payer", "fabricated payer quote", "paid", None),
+        ("owner_payer", "You paid", "refunded", "refunded"),
+        ("owner_payer", "You paid", "renewal_due", None),
+    ],
+)
+async def test_settlement_requires_independent_payer_outcome_and_amount_from_current_source(
+    role, payer_quote, status, expected
+):
+    text = "A customer paid you" if role == "owner_payee" else "You paid"
+    outcome = "We refunded your purchase" if status == "refunded" else text
+    message = _message(
+        "payment",
+        subject="Customer receipt",
+        sender="billing@example.test",
+        body=f"{text} USD 71.00. {outcome} USD 71.00.\n> Fictional UAT fixture T12.",
+    )
+    service = _service([message])
+
+    async def extract(payload, *_):
+        return {
+            **_model_for(payload),
+            "status": status,
+            "status_evidence": outcome,
+            "amount_value": "71.00",
+            "currency_code": "USD",
+            "amount_quote": f"{outcome} USD 71.00",
+            "payer_role": role,
+            "payer_evidence": payer_quote,
+        }
+
+    service._extractor = extract
+    item = (await _scan(service))["items"][0]
+    assert item["owner_settlement"] == expected
+    assert item["amount_decimal"] == "71.00"
+
+
+async def test_quote_from_an_earlier_message_cannot_prove_payment():
+    message = _message(
+        "quoted",
+        subject="Current invoice",
+        sender="billing@example.test",
+        body="Your invoice is attached.\n> You paid USD 81.00",
+    )
+    service = _service([message])
+
+    async def extract(payload, *_):
+        return {
+            **_model_for(payload),
+            "status": "paid",
+            "status_evidence": "You paid USD 81.00",
+            "amount_value": "81.00",
+            "currency_code": "USD",
+            "amount_quote": "You paid USD 81.00",
+            "payer_role": "owner_payer",
+            "payer_evidence": "You paid",
+        }
+
+    service._extractor = extract
+    assert (await _scan(service))["items"][0]["owner_settlement"] is None
+
+
+async def test_pdf_currency_header_and_one_decimal_total_without_payment_and_single_request_preview(
+    monkeypatch,
+):
+    from hushh_mcp.services.drive_document_parser import ParsedText
+    from hushh_mcp.services.drive_document_processor import IsolatedDocumentParser
+
+    message = _message(
+        "table",
+        subject="Your tax invoice",
+        sender="billing@example.test",
+        body="Please find your tax invoice attached.",
+    )
+    message["payload"]["parts"] = [
+        dict(message["payload"]),
+        {
+            "mimeType": "application/pdf",
+            "filename": "TaxInvoice.pdf",
+            "body": {"attachmentId": "verified-slot", "size": 256},
+        },
+    ]
+    pdf = "%PDF-1.4 example"
+    reads = []
+
+    def handler(request):
+        if request.url.path.endswith("/attachments/verified-slot"):
+            reads.append(request.url.path)
+            return _response({"data": _b64(pdf)})
+        if request.url.path.endswith("/messages"):
+            return _response({"messages": [{"id": "table"}]})
+        return _response(message)
+
+    monkeypatch.setattr(
+        IsolatedDocumentParser,
+        "parse",
+        AsyncMock(
+            return_value=ParsedText(
+                ("Tax invoice\nCurrency: INR\nInvoice number: TX4349\nGrand Total 4,731.0",), False
+            )
+        ),
+    )
+
+    async def extract(payload, *_):
+        assert "Grand Total 4,731.0" in payload["body_excerpt"]
+        assert payload["total_candidates"][0]["currency"] == "INR"
+        return {
+            **_model_for(payload),
+            "amount_value": "4731.0",
+            "currency_code": "INR",
+            "amount_quote": "Grand Total 4,731.0",
+            "status": None,
+            "payer_role": "unclear",
+        }
+
+    service = GmailLiveReceiptsService(
+        gmail=_Gmail(),
+        transport=httpx.MockTransport(handler),
+        source_secret=b"s" * 32,
+        extractor=extract,
+    )
+    item = (await _scan(service))["items"][0]
+    assert (item["amount_decimal"], item["currency"], item["amount_provenance"]) == (
+        "4731.00",
+        "INR",
+        "pdf_attachment",
+    )
+    assert item["owner_settlement"] is None and item["status"] is None
+    reads.clear()
+    detail = await service.detail(
+        user_id="owner",
+        source_id=item["durable_source_ref"],
+        require_access=_allowed,
+        consent_token=TEST_CONSENT_TOKEN,
+        invoice_index=0,
+    )
+    assert base64.b64decode(detail["invoice_pdf"]["base64"]) == pdf.encode()
+    assert len(reads) == 1
+
+
+def test_an_email_currency_does_not_price_an_unlabelled_attachment():
+    from hushh_mcp.operons.mail.receipt_grounding_plugin import verify_grounded_money
+    from hushh_mcp.services.gmail_receipt_documents import invoice_currency
+
+    assert invoice_currency("Currency: INR\nCurrency: USD\nGrand Total 4,731.0") is None
+    outcome = verify_grounded_money(
+        {"amount_value": "4731.0", "currency_code": "INR", "amount_quote": "Grand Total 4,731.0"},
+        {"email_body": "Monthly offer INR 199.00", "pdf_text": "Tax invoice\nGrand Total 4,731.0"},
+    )
+    assert outcome.amount is None
+
+
+@pytest.mark.parametrize(
+    ("parts", "expected"),
+    [
+        (["You paid USD 14.25"], "paid"),
+        (["You", "paid USD 14.25"], None),
+        (["You paid", "Invoice total USD 14.25"], "paid_unpriced"),
+    ],
+)
+def test_separate_attachments_cannot_jointly_establish_ownership_or_price(parts, expected):
+    from hushh_mcp.services.gmail_receipt_settlement import owner_settlement
+
+    model = {
+        "status": "paid",
+        "payer_role": "owner_payer",
+        "payer_evidence": "You",
+        "status_evidence": "paid",
+    }
+    for kind, name in [("pdf_attachment", "pdf"), ("attachment_ocr", "attachment_ocr")]:
+        evidence = {f"{name}_parts": parts, f"{name}_text": "\n".join(parts)}
+        assert (
+            owner_settlement(
+                model,
+                evidence,
+                status="paid",
+                amount_quote="USD 14.25",
+                provenance=kind,
+                needs_review=False,
+            )
+            == expected
+        )
+
+
+def test_currency_and_total_must_belong_to_the_same_document():
+    from hushh_mcp.operons.mail.receipt_grounding_plugin import verify_grounded_money
+
+    outcome = verify_grounded_money(
+        {"amount_value": "3509.0", "currency_code": "INR", "amount_quote": "Grand Total 3,509.0"},
+        {
+            "pdf_text": "Currency: INR\nGrand Total 3,509.0",
+            "pdf_parts": ["Currency: INR", "Grand Total 3,509.0"],
+        },
+    )
+    assert outcome.amount is None
+    message = _message(
+        "parts", subject="Your invoice", sender="billing@example.test", body="Invoice attached."
+    )
+    message["_receipt_pdf_parts"] = ["Currency: INR", "Grand Total 3,509.0"]
+    message["_receipt_pdf_text"] = "\n".join(message["_receipt_pdf_parts"])
+    assert live_receipts_module._evidence(message)["total_candidates"] == []

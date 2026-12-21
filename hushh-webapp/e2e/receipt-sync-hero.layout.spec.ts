@@ -332,7 +332,7 @@ for (const width of [320, 390, 1440]) {
       await types.getByRole("option", { name, exact: true }).click();
     };
     await chooseType("Paid");
-    await expect(receiptRows).toHaveCount(4);
+    await expect(receiptRows).toHaveCount(3);
 
     await chooseType("Overdue");
     await expect(receiptRows).toHaveCount(1);
@@ -479,7 +479,7 @@ for (const width of [320, 390, 1440]) {
     await expect(dialog.getByRole("heading", { name: "Plaid", exact: true })).toBeVisible();
     await expect(dialog.locator('[data-logo-kind="brand"] img')).toHaveAttribute("src", "https://receipt-logo.test/plaid.com.svg");
     await expect(detail.locator("dl dt")).toHaveText([
-      "Amount", "Status", "Attention", "Category", "Document", "Recurrence",
+      "Invoice total", "Status", "Attention", "Category", "Document", "Recurrence",
       "Invoice", "Details", "Date", "Received", "Confidence", "Sender", "Subject",
     ]);
     await expect(detail.locator("dl dd").nth(0)).toHaveText("Not available");

@@ -97,7 +97,7 @@ for (const width of [375, 393, 1024, 1440]) {
     await expect(hero.getByRole("heading")).toContainText("₹24,899 spent");
     await expect(hero).toContainText("December 2026");
     await expect(hero.getByRole("heading")).toHaveCSS("font-size", "16px");
-    await expect(hero.getByRole("button", { name: "Breakdown" })).toHaveCSS("font-size", "14px");
+    await expect(hero.getByRole("button", { name: "Breakdown" })).toHaveCSS("font-size", "12px");
     const banner = (await hero.boundingBox())!;
     expect(banner.y - (main.y + main.height)).toBeLessThan(64);
     expect(links.y - (banner.y + banner.height)).toBeLessThan(32);
@@ -545,6 +545,10 @@ for (const width of [375, 1440]) {
     for (const title of ["Invoice", "Statement"]) pdf.addPage([420, 595]).drawText(title);
     const base64 = await pdf.saveAsBase64();
     const invoiceRequests: string[] = [];
+    let releaseDetail!: () => void;
+    let releaseInvoice!: () => void;
+    const detailReady = new Promise<void>((resolve) => { releaseDetail = resolve; });
+    const invoiceReady = new Promise<void>((resolve) => { releaseInvoice = resolve; });
     await page.route("http://localhost/api/kai/gmail/receipts/detail", async (route) => {
       const body = route.request().postDataJSON() as { source_id: string; invoice_index?: number };
       if (body.invoice_index !== undefined) {
@@ -552,6 +556,7 @@ for (const width of [375, 1440]) {
         invoiceRequests.push(body.source_id);
       }
       const isApollo = body.source_id.includes("401");
+      if (isApollo) await (body.invoice_index === undefined ? detailReady : invoiceReady);
       await route.fulfill({
         status: 200,
         contentType: "application/json",
@@ -660,11 +665,24 @@ for (const width of [375, 1440]) {
 
     // 1. Open Apollo Clinic -> 503 busy copy -> Try again -> Checking details… -> resolved!
     await page.getByTestId("receipt-row").filter({ hasText: "Apollo Clinic" }).click();
+    const receiptDialog = page.getByRole("dialog", { name: "Apollo Clinic", exact: true });
+    try {
+      await expect(receiptDialog.getByText("Saved amount", { exact: true })).toBeVisible();
+      await expect(receiptDialog.getByRole("status")).toContainText("Opening the original receipt…");
+    } finally {
+      releaseDetail();
+    }
     const detail = page.getByTestId("receipt-detail");
     await expect(detail).toBeVisible();
     expect(invoiceRequests).toHaveLength(0);
     await expect(detail.getByRole("link", { name: "Open in Gmail" })).toHaveAttribute("href", /^https:\/\/mail\.google\.com\/mail\/\?authuser=.+#all\/resolver-msg-1$/);
-    await detail.getByRole("button", { name: "Open invoice PDF" }).click();
+    try {
+      await detail.getByRole("button", { name: "Open invoice PDF" }).click();
+      await expect(detail.getByText("Opening PDF…", { exact: true })).toBeVisible();
+      await expect(detail.locator("canvas")).toHaveCount(0);
+    } finally {
+      releaseInvoice();
+    }
     await expect(detail.locator('canvas[aria-label="Document preview, page 1"]')).toBeVisible();
     await detail.getByRole("button", { name: "Next page", exact: true }).click();
     await expect(detail.locator('canvas[aria-label="Document preview, page 2"]')).toBeVisible();

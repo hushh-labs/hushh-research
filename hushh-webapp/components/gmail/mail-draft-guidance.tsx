@@ -43,7 +43,7 @@ export function MailWritingForm({ mailbox, source, title, summary, from, to, pur
         {to && <p>To <bdi>{to}</bdi></p>}
       </div>
       <MailWritingFields mailbox={mailbox} source={source} title={title} directions={directions}
-        writing={writing} onChange={setWriting} />
+        writing={writing} onChange={setWriting} onChoose={onWrite} />
       <button type="submit" className={styles.write}>{submitLabel}</button>
     </form>
   );
@@ -52,9 +52,12 @@ export function MailWritingForm({ mailbox, source, title, summary, from, to, pur
 type FieldsProps = Pick<WritingProps, "mailbox" | "source" | "title" | "directions"> & {
   writing: DraftWriting;
   onChange: (value: DraftWriting) => void;
+  /** Immediate drafts open review. A deferred plan keeps the choice editable until confirmed. */
+  onChoose?: (value: DraftWriting) => void;
+  busy?: boolean;
 };
 
-export function MailWritingFields({ mailbox, source, title, directions, writing, onChange }: FieldsProps) {
+export function MailWritingFields({ mailbox, source, title, directions, writing, onChange, onChoose, busy }: FieldsProps) {
   const { tone, purpose, note = "" } = writing;
   const [previous, setPrevious] = useState<string>();
   const [attempt, retry] = useState(0);
@@ -84,7 +87,9 @@ export function MailWritingFields({ mailbox, source, title, directions, writing,
     <div className={styles.guidance}>
       <label className={styles.prompt}>
         <strong>What would you like to say?</strong>
-        <span>Choose a suggestion or add an instruction for your draft.</span>
+        <span>{onChoose
+          ? "Choose a suggestion to open a draft for review, or write your own instruction."
+          : "Choose a suggestion or add an instruction for your draft."}</span>
         <textarea rows={3} maxLength={240} aria-label="What would you like to say?"
           placeholder="Write your own instruction" value={note}
           onChange={event => { setPrevious(undefined); onChange({ ...writing, note: event.target.value }); }} />
@@ -92,8 +97,13 @@ export function MailWritingFields({ mailbox, source, title, directions, writing,
       <div className={styles.suggestions} aria-live="polite" aria-busy={!options}>
         {!options ? <p role="status">Reading the conversation for suggestions…</p> :
           options.length === 2 ? options.map(text => (
-            <button key={text} type="button" aria-pressed={note === text}
+            <button key={text} type="button" disabled={busy} aria-pressed={onChoose ? undefined : note === text}
               onClick={() => {
+                if (!isVaultSessionEpochCurrent(epoch)) return;
+                if (onChoose) {
+                  onChoose({ ...writing, note: text });
+                  return;
+                }
                 const clear = note === text;
                 onChange({ ...writing, note: clear ? previous ?? "" : text });
                 setPrevious(clear ? undefined : previous ?? note);
