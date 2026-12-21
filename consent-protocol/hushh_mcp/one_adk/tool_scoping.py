@@ -178,6 +178,7 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
                 "propose_calendar_event",
                 "propose_calendar_reschedule",
                 "propose_calendar_cancellation",
+                "confirm_prepared_calendar_proposal",
                 "open_calendar_invitation",
             }
         ),

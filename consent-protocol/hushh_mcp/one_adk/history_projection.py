@@ -307,6 +307,7 @@ _ACTIVITY_TOOLS = frozenset(
         "propose_calendar_event",
         "propose_calendar_reschedule",
         "propose_calendar_cancellation",
+        "confirm_prepared_calendar_proposal",
         "files",
         "search_files",
         "read_file",
