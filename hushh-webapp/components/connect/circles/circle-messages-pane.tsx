@@ -537,7 +537,7 @@ export function CircleMessagesPane({ active = true, initialCircleId = null, onTh
             <button type="button" onClick={() => openManagement(selected.id)} className={peopleStyles.headerAction} aria-label="Circle details" title="Circle members">
               <UsersRound aria-hidden="true" className="size-5" />
             </button>
-            {profileAction}
+            {profileAction ? <span className={peopleStyles.threadProfileAction}>{profileAction}</span> : null}
           </div>
           </div>
         </header>
