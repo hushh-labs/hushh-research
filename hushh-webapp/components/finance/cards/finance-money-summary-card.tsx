@@ -122,6 +122,22 @@ export function FinanceMoneySummaryCard({
     loadedPortfolio?.holdings,
     Boolean(loadedPortfolio?.holdings?.length),
   );
+  const hasQuotableHoldings = useMemo(
+    () =>
+      Boolean(
+        loadedPortfolio?.holdings?.some(
+          (row) => !row.is_cash_equivalent && typeof row.symbol === "string" && row.symbol.trim().length > 0 && row.symbol.trim().toUpperCase() !== "CASH",
+        ),
+      ),
+    [loadedPortfolio?.holdings],
+  );
+  const [quoteWaitExpired, setQuoteWaitExpired] = useState(false);
+  useEffect(() => {
+    if (portfolioOverride !== undefined || !hasQuotableHoldings) return;
+    if (Object.keys(liveQuotes).length > 0) return;
+    const timer = window.setTimeout(() => setQuoteWaitExpired(true), 1200);
+    return () => window.clearTimeout(timer);
+  }, [hasQuotableHoldings, liveQuotes, portfolioOverride]);
 
   const summary = useMemo(() => {
     if (!loadedPortfolio || !Array.isArray(loadedPortfolio.holdings) || loadedPortfolio.holdings.length === 0) {
@@ -153,6 +169,25 @@ export function FinanceMoneySummaryCard({
 
   if (!userId && portfolioOverride === undefined) {
     return null;
+  }
+
+  if (
+    summary &&
+    portfolioOverride === undefined &&
+    hasQuotableHoldings &&
+    !summary.hasLivePricing &&
+    !quoteWaitExpired
+  ) {
+    return (
+      <SurfaceCard className="mb-4" data-testid="finance-home-money-summary-loading">
+        <SurfaceCardContent className="space-y-2 p-4">
+          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            Your money
+          </p>
+          <p className="text-sm text-muted-foreground">Updating live prices…</p>
+        </SurfaceCardContent>
+      </SurfaceCard>
+    );
   }
 
   if (summary) {
