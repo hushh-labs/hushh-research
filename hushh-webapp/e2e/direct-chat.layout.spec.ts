@@ -1378,10 +1378,8 @@ for (const width of [320, 1440]) {
     }
     await page.getByRole("menuitem", { name: "Delete chat" }).click();
     const dialog = page.getByRole("alertdialog");
-    await expect(dialog).toHaveAccessibleDescription("Deletes this chat for you only.");
-    const descriptionBox = (await dialog.locator('[data-slot="alert-dialog-description"]').boundingBox())!;
-    expect(descriptionBox.width).toBeLessThanOrEqual(1);
-    expect(descriptionBox.height).toBeLessThanOrEqual(1);
+    await expect(dialog).toHaveAccessibleDescription("All messages in this chat will be permanently removed from your device.");
+    await expect(dialog.locator('[data-slot="alert-dialog-description"]')).toBeVisible();
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(chat).toBeVisible();
     if (width < 768) {
