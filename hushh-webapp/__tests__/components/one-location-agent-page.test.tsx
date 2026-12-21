@@ -3842,6 +3842,16 @@ describe("OneLocationAgentPage", () => {
           memberCount: 8,
           memberLimit: 20,
         },
+        {
+          id: "circle-foreign-trusted",
+          name: "Riya's Trusted Circle",
+          kind: "other" as const,
+          role: "member" as const,
+          systemKind: "trusted" as const,
+          isSystem: true,
+          memberCount: 5,
+          memberLimit: 20,
+        },
       ],
     });
 
@@ -3855,15 +3865,16 @@ describe("OneLocationAgentPage", () => {
 
     expect(within(owned).getByText("Your circles")).toBeTruthy();
     expect(within(owned).getByText("Weekend crew")).toBeTruthy();
+    expect(within(owned).getByText("Trusted Circle")).toBeTruthy();
     expect(within(owned).queryByText("Riya's SMS Circle")).toBeNull();
     expect(within(joined).getByText("Joined circles")).toBeTruthy();
     expect(within(joined).getByText("Road Trip")).toBeTruthy();
-    // Someone else's SMS Circle cannot authorize recipients, so the share
-    // picker hides it instead of offering it and refusing.
+    // Someone else's SMS Circle or Trusted Circle cannot authorize recipients,
+    // so the share picker hides them instead of offering and refusing.
     expect(within(joined).queryByText("Riya's SMS Circle")).toBeNull();
     expect(screen.queryByText("Riya's SMS Circle")).toBeNull();
+    expect(screen.queryByText("Riya's Trusted Circle")).toBeNull();
     expect(within(joined).queryByText("Weekend crew")).toBeNull();
-    expect(screen.queryByText("Trusted Circle")).toBeNull();
   });
 
   it("keeps multiple Circles atomic while contacts remain independent", async () => {
@@ -6718,7 +6729,9 @@ describe("OneLocationAgentPage", () => {
         active_invite_count: 1,
       }),
     );
-    expect(screen.queryByText(longPublicUrl)).toBeNull();
+    expect(screen.getByTestId("one-location-links-live-url")).toHaveTextContent(
+      longPublicUrl,
+    );
     // The result replaces the form in place, on the same tab -- no third
     // screen, and no "Done" to dismiss back to where you already are.
     expect(await screen.findByText("Public location link")).toBeTruthy();

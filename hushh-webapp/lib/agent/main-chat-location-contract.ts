@@ -32,6 +32,7 @@ export type MainLocationProposal = {
   startsAt?: string;
   endsAt?: string;
   taskLabel?: string;
+  intendedAudience?: string;
   includeEta?: boolean;
   destination?: string;
   geofenceTrigger?: "share_on_arrival" | "stop_on_arrival" | "check_in_on_arrival" | "check_in_on_departure";
@@ -43,6 +44,7 @@ export type MainLocationProposal = {
   newCircleName?: string;
   smsContactOp?: "add" | "remove" | "priority";
   sharingState?: "off";
+  placeOp?: "review" | "save" | "delete";
   placeLabel?: string;
   placeLatitude?: number;
   placeLongitude?: number;
@@ -64,6 +66,7 @@ export type MainLocationContinuation = {
   startsAt?: string;
   endsAt?: string;
   taskLabel?: string;
+  intendedAudience?: string;
   includeEta?: boolean;
   destination?: string;
   autoStopOnArrival?: boolean;
@@ -156,6 +159,15 @@ export function locationReviewForLegacyAction(actionId: string, path: string, sl
     if (slots.enabled === "off") action = "disable_auto_approve";
   }
   const draft: Omit<MainLocationProposal, "id"> = { action };
+  if (actionId === "location.delete_saved_location") {
+    draft.placeOp = "delete";
+    const placeLabel = locationNameHint(slots.label ?? slots.place ?? slots.name);
+    if (placeLabel) draft.placeLabel = placeLabel;
+  } else if (actionId === "location.save_current_location") {
+    draft.placeOp = "save";
+    const placeLabel = locationNameHint(slots.label ?? slots.place ?? slots.name);
+    if (placeLabel) draft.placeLabel = placeLabel;
+  }
   if (legacyPersonHints.has(action) && typeof slots.person === "string") {
     const names = (action === "set_duration" ? [slots.person] : splitSpokenNames(slots.person)).map(locationNameHint);
     if (names.length <= 20 && names.every((name) => name !== undefined)) draft.people = names;
@@ -234,6 +246,7 @@ export function parseMainLocationProposal(value: unknown): MainLocationProposal 
   const startsAt = typeof input.startsAt === "string" && input.startsAt.trim() ? input.startsAt.trim().slice(0, 64) : undefined;
   const endsAt = typeof input.endsAt === "string" && input.endsAt.trim() ? input.endsAt.trim().slice(0, 64) : undefined;
   const taskLabel = typeof input.taskLabel === "string" && input.taskLabel.trim() ? input.taskLabel.trim().slice(0, 120) : undefined;
+  const intendedAudience = typeof input.intendedAudience === "string" && input.intendedAudience.trim() ? input.intendedAudience.trim().slice(0, 120) : undefined;
   const destination = typeof input.destination === "string" && input.destination.trim() ? input.destination.trim().slice(0, 160) : undefined;
   const geofenceTrigger =
     input.geofenceTrigger === "share_on_arrival" ||
@@ -261,6 +274,10 @@ export function parseMainLocationProposal(value: unknown): MainLocationProposal 
     input.smsContactOp === "priority"
       ? input.smsContactOp : undefined;
   const sharingState = input.sharingState === "off" ? "off" as const : undefined;
+  const placeOp =
+    input.placeOp === "review" || input.placeOp === "save" || input.placeOp === "delete"
+      ? input.placeOp
+      : undefined;
   const placeLabel = typeof input.placeLabel === "string" && input.placeLabel.trim()
     ? input.placeLabel.trim().slice(0, 120) : undefined;
   const rawPlaceLat = typeof input.placeLatitude === "number" && Number.isFinite(input.placeLatitude) &&
@@ -286,6 +303,7 @@ export function parseMainLocationProposal(value: unknown): MainLocationProposal 
     ...(startsAt ? { startsAt } : {}),
     ...(endsAt ? { endsAt } : {}),
     ...(taskLabel ? { taskLabel } : {}),
+    ...(intendedAudience ? { intendedAudience } : {}),
     ...(input.includeEta === true ? { includeEta: true } : {}),
     ...(destination ? { destination } : {}),
     ...(geofenceTrigger ? { geofenceTrigger } : {}),
@@ -297,6 +315,7 @@ export function parseMainLocationProposal(value: unknown): MainLocationProposal 
     ...(newCircleName ? { newCircleName } : {}),
     ...(smsContactOp ? { smsContactOp } : {}),
     ...(sharingState ? { sharingState } : {}),
+    ...(placeOp ? { placeOp } : {}),
     ...(placeLabel ? { placeLabel } : {}),
     ...(hasPlaceCoords ? { placeLatitude: rawPlaceLat, placeLongitude: rawPlaceLng } : {}),
     ...(input.neverShareHistory === true ? { neverShareHistory: true } : {}),

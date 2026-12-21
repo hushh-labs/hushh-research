@@ -140,6 +140,7 @@ import type { CircleRecipientSelection } from "@/lib/one-location/circle-recipie
 import type { AutoApproveScope } from "@/lib/one-location/location-control-state";
 import {
   isForeignSmsSystemCircle,
+  isShareableLocationCircle,
   resolveOwnSmsSystemCircleId,
 } from "@/lib/one-location/system-circles";
 
@@ -463,6 +464,7 @@ export type LocationHubViewModel = {
   mapPresenceEnabled: boolean | null;
   onMapPresenceChange: (next: boolean) => void;
   locationPaused: boolean;
+  accountSharingOff?: boolean;
   locationAccuracyLimited: boolean;
   /**
    * Location is on and the device has not produced a fix yet. Drives the status
@@ -2410,6 +2412,7 @@ function NowHub({
           },
           {
             title: "Check In",
+            subtitle: "Nearby place (1h)",
             ariaLabel: "Check In",
             icon: <LocationMenuGlyph name="checkIn" size={21} />,
             tone: "blue",
@@ -5392,8 +5395,14 @@ function LinksHub({ vm, onInvite }: { vm: LocationHubViewModel; onInvite: () => 
     linksNowMs,
   );
   const inviteAction = <Button type="button" variant="secondary" size="action" onClick={onInvite}>Invite</Button>;
+  const liveLinkHeading = temp?.linkLabel?.trim()
+    ? `${temp.linkLabel.trim()} · Link is live`
+    : "Link is live";
+  const liveLinkAudienceNote = temp?.intendedAudience?.trim()
+    ? `For ${temp.intendedAudience.trim()} · `
+    : "";
   const nativeLinkRows: NativeWorkspaceSurfaceSection["rows"] = hasLiveLink ? [
-    { key: "status", label: "Link is live", symbol: "link.circle.fill", iconHex: "#34c759", detail: hasShareableLink ? `${liveLinkExpiryText} Anyone with this link can see your live location until it ends.` : "People with this link can still see your location until it expires. Stop it to create a new link." },
+    { key: "status", label: liveLinkHeading, symbol: "link.circle.fill", iconHex: "#34c759", detail: hasShareableLink ? `${liveLinkAudienceNote}${liveLinkExpiryText} Anyone with this link can see your live location until it ends.` : "People with this link can still see your location until it expires. Stop it to create a new link." },
     ...(hasShareableLink ? [{ key: "copy", label: "Copy link", run: vm.onCopyPublicInvite }, { key: "share", label: "Share link", run: vm.onSharePublicInvite, web: true }] : []),
     { key: "stop", label: "Stop link", destructive: true, enabled: Boolean(temp) && vm.busy !== "publicRevoke", pending: vm.busy === "publicRevoke", run: () => { if (temp) vm.onRevokePublicInvite(temp); } },
   ] : [
@@ -5430,15 +5439,31 @@ function LinksHub({ vm, onInvite }: { vm: LocationHubViewModel; onInvite: () => 
               <SettingsRow
                 density="compact"
                 leading={<LinkIdentityMark />}
-                title={<span data-location-type-role="row-title">Link is live</span>}
+                title={<span data-location-type-role="row-title">{liveLinkHeading}</span>}
                 description={
                   <span data-location-type-role="row-description" className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                     <span className="h-1.5 w-1.5 rounded-full bg-[color:var(--app-success)]" />
+                    {temp?.intendedAudience?.trim() ? (
+                      <span className="font-medium text-foreground">For {temp.intendedAudience.trim()}</span>
+                    ) : null}
                     <span>{liveLinkExpiryText}</span>
                     <span>Anyone with this link can see your live location until it ends.</span>
                   </span>
                 }
               />
+              {vm.publicInviteUrl ? (
+                <div className="px-4 pb-2">
+                  <a
+                    href={vm.publicInviteUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="one-location-links-live-url"
+                    className="block break-all rounded-xl border border-[color:var(--app-separator)] bg-[color:var(--app-secondary-surface)] px-3 py-2 font-mono text-xs text-[color:var(--app-accent)] underline underline-offset-2"
+                  >
+                    {vm.publicInviteUrl}
+                  </a>
+                </div>
+              ) : null}
               <div className={PUBLIC_LINK_CONTROLS_CLASSNAME}>
                 <PublicLinkActionRows
                   onCopy={vm.onCopyPublicInvite}
@@ -5595,6 +5620,8 @@ function SosFlow({
         customMessage={customMessage}
         onCustomMessageChange={onCustomMessageChange}
         locationBlocked={vm.locationBlocked}
+        accountSharingOff={vm.accountSharingOff}
+        deviceLocationPaused={vm.locationPaused}
         onSendWithoutLocation={vm.onTriggerSosWithoutLocation}
         sentRecipientNames={vm.sosSentRecipientNames}
         onTrigger={vm.onTriggerSos}
@@ -5946,11 +5973,7 @@ function ShareFlow({
   // offering it only sets up a refusal. The viewer's own SMS Circle stays
   // under "Your circles" and remains fully shareable.
   const shareableCircles = useMemo(
-    () =>
-      vm.circles.filter(
-        (circle) =>
-          circle.systemKind !== "trusted" && !isForeignSmsSystemCircle(circle),
-      ),
+    () => vm.circles.filter((circle) => isShareableLocationCircle(circle)),
     [vm.circles],
   );
   const shareCircleGroups = useMemo(() => {
@@ -7521,6 +7544,13 @@ export function InviteFlow({ vm }: { vm: LocationHubViewModel }) {
     Boolean(vm.circleInviteUrl) || Boolean(vm.latestActiveCircleInvite);
   const inviteDuration = vm.inviteDurationHours ?? vm.durationHours;
   const setInviteDuration = vm.setInviteDurationHours ?? vm.setDurationHours;
+  const ownedCircles = useMemo(
+    () => vm.circles.filter((circle) => circle.role === "owner" && !circle.isSystem && circle.systemKind !== "trusted"),
+    [vm.circles],
+  );
+  const [selectedCircleId, setSelectedCircleId] = useState<string>("");
+  const targetCircle = ownedCircles.find((circle) => circle.id === selectedCircleId) ?? ownedCircles[0] ?? null;
+  const inviteScopeLabel = targetCircle ? `Invite for ${targetCircle.name}` : "One connection invite";
 
   const renderNative = (children: ReactNode) => <NativeLocationLayer flow="invite" title="Invite to One" viewKey={created ? "invite:created" : "invite:draft"} sections={[{ key: "invite", rows: created ? [
     { key: "summary", label: "Invite link created", detail: vm.latestActiveCircleInvite ? vm.expiresLabel(vm.latestActiveCircleInvite.expiresAt) : "They approve first." },
@@ -7546,7 +7576,7 @@ export function InviteFlow({ vm }: { vm: LocationHubViewModel }) {
             </span>
             <div className="min-w-0 flex-1">
               <p data-location-type-role="row-title" className="text-base font-semibold text-foreground">
-                Circle invite
+                {inviteScopeLabel}
               </p>
               <p className={MUTED_TEXT}>
                 {invite
@@ -7604,10 +7634,33 @@ export function InviteFlow({ vm }: { vm: LocationHubViewModel }) {
       <h1 className="sr-only">Invite to Circle</h1>
       <div className="space-y-5">
         <SettingsGroup
-          description="They sign in, verify phone, and approve."
+          description={
+            targetCircle
+              ? `Creates a personal One invite link you can add to ${targetCircle.name} once they accept. They sign in, verify phone, and approve.`
+              : "Creates a personal One connection invite link. They sign in, verify phone, and approve."
+          }
           headingClassName="mt-0"
           separatorInset
         >
+          {ownedCircles.length > 0 ? (
+            <SettingsRow
+              title="Circle"
+              trailing={
+                <select
+                  aria-label="Target circle"
+                  value={targetCircle?.id ?? ""}
+                  onChange={(event) => setSelectedCircleId(event.target.value)}
+                  className="min-h-10 rounded-xl border border-[color:var(--app-separator)] bg-background px-3 text-sm text-foreground"
+                >
+                  {ownedCircles.map((circle) => (
+                    <option key={circle.id} value={circle.id}>
+                      {circle.name}
+                    </option>
+                  ))}
+                </select>
+              }
+            />
+          ) : null}
           <SettingsRow
             title="Expires after"
             stackTrailingOnMobile

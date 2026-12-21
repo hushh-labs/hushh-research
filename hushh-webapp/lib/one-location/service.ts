@@ -589,6 +589,7 @@ export class OneLocationService {
       "/api/one/location/state",
       {
         headers: jsonAuthHeaders(vaultOwnerToken),
+        cache: "no-store",
       },
     );
     return {
@@ -1425,6 +1426,8 @@ export class OneLocationService {
     vaultOwnerToken: string;
     durationHours: number;
     locationSnapshot: PlainLocationPoint;
+    linkLabel?: string;
+    intendedAudience?: string;
     commandOperationId?: string;
     commandBinding?: Record<string, unknown>;
   }): Promise<{
@@ -1441,6 +1444,8 @@ export class OneLocationService {
     reused?: boolean;
     operationReceipt?: import("@/lib/one-location/types").PublicLinkOperationReceipt;
   }> {
+    const cleanedLinkLabel = params.linkLabel?.trim() || undefined;
+    const cleanedIntendedAudience = params.intendedAudience?.trim() || undefined;
     return apiJsonWithRetry(
       "/api/one/location/public-invites",
       {
@@ -1449,6 +1454,8 @@ export class OneLocationService {
         body: JSON.stringify({
           durationHours: params.durationHours,
           locationSnapshot: params.locationSnapshot,
+          ...(cleanedLinkLabel ? { linkLabel: cleanedLinkLabel } : {}),
+          ...(cleanedIntendedAudience ? { intendedAudience: cleanedIntendedAudience } : {}),
           ...(params.commandOperationId ? {commandOperationId:params.commandOperationId,commandBinding:params.commandBinding} : {}),
         }),
       },
@@ -2583,6 +2590,7 @@ export class OneLocationService {
     vaultOwnerToken: string;
     includeSos?: boolean;
     includePublicLinks?: boolean;
+    includeNearbyCheckIn?: boolean;
   }): Promise<RevokeAllGrantsResponse> {
     const response = await apiJson<RevokeAllGrantsResponse>(
       "/api/one/location/grants/revoke-all",
@@ -2593,6 +2601,7 @@ export class OneLocationService {
         body: JSON.stringify({
           includeSos: params.includeSos ?? false,
           includePublicLinks: params.includePublicLinks ?? true,
+          ...(params.includeNearbyCheckIn ? { includeNearbyCheckIn: true } : {}),
         }),
       },
     );

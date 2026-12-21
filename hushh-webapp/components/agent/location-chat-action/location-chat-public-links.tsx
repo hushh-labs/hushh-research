@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { locationReviewDecision } from "@/lib/agent/main-chat-location-conversation";
 import { Button } from "@/components/ui/button";
 import { useCoarseClock } from "@/lib/perf/use-periodic-task";
@@ -33,6 +34,7 @@ export function LocationChatPublicLinks({ sendHost, token, ownerId, loadState, o
   const [error, setError] = useState<string>();
   const [feedback, setFeedback] = useState<string>();
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [reviewed, setReviewed] = useState<OneLocationPublicInvite | null>(null);
   const conversational = Boolean(onConversationText);
   const liveReply = useRef(false);
@@ -143,31 +145,41 @@ export function LocationChatPublicLinks({ sendHost, token, ownerId, loadState, o
   useEffect(() => {
     onFinished?.(isFinished);
   }, [isFinished, onFinished]);
+  const targetLabel = target?.linkLabel?.trim() ? ` “${target.linkLabel.trim()}”` : "";
+  const targetAudience = target?.intendedAudience?.trim() ? ` for ${target.intendedAudience.trim()}` : "";
   const question = feedback || (error ? `${error} Tap Try again to check your links, or Cancel.`
     : busyId ? "Checking your public location link…"
     : !links ? "Checking your public links…"
     : !active.length ? "You have no active public location links."
     : active.length > 1 ? `You have ${active.length} active public links. Tap Revoke all ${active.length} links to confirm, or Keep links.`
     : !target ? "Your public link changed. Ask me to review your current links."
-    : `Your public location link expires ${new Date(target.expiresAt!).toLocaleString()}. Stop access for everyone with this link? Tap Revoke link to confirm, or Keep link.`);
+    : `Your public location link${targetLabel}${targetAudience} expires ${new Date(target.expiresAt!).toLocaleString()}. Stop access for everyone with this link? Tap Revoke link to confirm, or Keep link.`);
   const stopAllActive = () => {
     void (async () => {
       if (operation.current) return;
       operation.current = true;
       setBusyId("all");
       setError(undefined);
+      const started = generation.current;
+      const current = () =>
+        currentIdentity.current === identity &&
+        generation.current === started &&
+        (!conversational || liveReply.current);
       try {
-        for (const link of active) {
+        const snapshot = [...active];
+        for (const link of snapshot) {
+          if (!current()) return;
           await OneLocationService.revokePublicInvite({ vaultOwnerToken: token, inviteId: link.id });
         }
+        if (!current()) return;
         onChanged();
-        setFeedback(`Stopped all ${active.length} public links.`);
+        setFeedback(`Stopped all ${snapshot.length} public links.`);
         await refresh();
       } catch {
-        setError("Couldn’t stop all public links. Try again.");
+        if (current()) setError("Couldn’t stop all public links. Try again.");
       } finally {
         operation.current = false;
-        setBusyId(null);
+        if (current()) setBusyId(null);
       }
     })();
   };
@@ -177,12 +189,12 @@ export function LocationChatPublicLinks({ sendHost, token, ownerId, loadState, o
     if (error && answer === "retry") { void refresh(); return true; }
     if (error) return false;
     if (locationReviewDecision(reply) === "cancel") { setFeedback("Kept your public links active."); return true; }
-    if (active.length > 1 && ["stop all", "revoke all", "yes", "yes stop all"].includes(answer)) {
+    if (active.length > 1 && ["stop all", "revoke all", "yes", "yes stop all", "revoke all links"].includes(answer)) {
       stopAllActive();
       return true;
     }
     if (!target) return false;
-    if (!["yes", "yes please", "confirm", "yes, stop it", "yes stop it"].includes(answer)) return false;
+    if (!["yes", "yes please", "confirm", "yes, stop it", "yes stop it", "revoke", "revoke link", "stop link", "stop it"].includes(answer)) return false;
     void act(target, "stop");
     return true;
   });
@@ -212,15 +224,44 @@ export function LocationChatPublicLinks({ sendHost, token, ownerId, loadState, o
       );
     }
     if (target) {
+      const targetUrl = target.publicUrl ? publicInviteUrlLabel(target.publicUrl) : "";
+      const urlStrip = targetUrl ? (
+        <div className="mb-2 flex flex-wrap items-center gap-2 rounded-xl border border-border/60 bg-muted/40 px-3 py-2 text-xs">
+          <a
+            aria-label="Open your location link"
+            className="min-w-0 flex-1 break-all font-mono text-primary underline"
+            href={targetUrl}
+            target="_blank"
+            rel="noreferrer"
+          >
+            {targetUrl}
+          </a>
+          <button
+            type="button"
+            className="shrink-0 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted"
+            onClick={() => {
+              void navigator.clipboard?.writeText(targetUrl).then(() => {
+                setCopiedId(target.id);
+                window.setTimeout(() => setCopiedId((prev) => (prev === target.id ? null : prev)), 2000);
+              }).catch(() => undefined);
+            }}
+          >
+            {copiedId === target.id ? "Copied" : "Copy link"}
+          </button>
+        </div>
+      ) : null;
       return (
-        <LocationChatSend
-          host={sendHost}
-          label="Revoke link"
-          busy={busyId !== null}
-          onSend={() => { void act(target, "stop"); }}
-          onCancel={() => setFeedback("Kept your public links active.")}
-          cancelLabel="Keep link"
-        />
+        <>
+          {urlStrip ? (sendHost ? createPortal(urlStrip, sendHost) : urlStrip) : null}
+          <LocationChatSend
+            host={sendHost}
+            label="Revoke link"
+            busy={busyId !== null}
+            onSend={() => { void act(target, "stop"); }}
+            onCancel={() => setFeedback("Kept your public links active.")}
+            cancelLabel="Keep link"
+          />
+        </>
       );
     }
     return null;
@@ -238,10 +279,18 @@ export function LocationChatPublicLinks({ sendHost, token, ownerId, loadState, o
     {links !== null && !owned.length ? <p className="text-sm text-muted-foreground">You haven’t created a public location link.</p> : null}
     {owned.map((invite) => {
       const active = isActive(invite, now);
-      const canShare = active && Boolean(invite.publicUrl);
+      const url = active && invite.publicUrl ? publicInviteUrlLabel(invite.publicUrl) : "";
+      const canShare = Boolean(url);
+      const cardFacts = [
+        ...(invite.linkLabel?.trim() ? [{ label: "Name", value: invite.linkLabel.trim() }] : []),
+        ...(invite.intendedAudience?.trim() ? [{ label: "Intended for", value: invite.intendedAudience.trim() }] : []),
+        ...(url ? [{ label: "Link URL", value: url }] : []),
+      ];
       return <LocationChatActionCard key={invite.id} model={{
-        phase: active ? "active" : "result", title: "Public location link",
+        phase: active ? "active" : "result",
+        title: invite.linkLabel?.trim() ? `Public link: ${invite.linkLabel.trim()}` : "Public location link",
         status: active ? "Anyone with the link can see this location" : invite.status === "revoked" ? "Stopped" : "Expired",
+        ...(cardFacts.length ? { facts: cardFacts } : {}),
         endAt: invite.expiresAt, canStop: active,
         actions: canShare ? [
           { id: "copy", label: "Copy link" },
