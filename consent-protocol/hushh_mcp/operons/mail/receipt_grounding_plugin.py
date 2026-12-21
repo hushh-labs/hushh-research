@@ -40,8 +40,22 @@ _LINK_OR_EMAIL_RE = re.compile(r"https?://|www\.|mailto:|@", re.IGNORECASE)
 
 ExtractionTier = Literal["tier0_structured", "tier1_adk_fast", "tier2_adk_deep"]
 AmountProvenance = Literal[
-    "structured_jsonld", "pdf_attachment", "email_body", "subject", "thread", "attachment_ocr"
+    "structured_jsonld",
+    "pdf_attachment",
+    "email_body",
+    "subject",
+    "thread",
+    "attachment_ocr",
+    "docx_attachment",
+    "txt_attachment",
 ]
+
+
+def amount_source_fields(provenance: AmountProvenance | None) -> dict[str, str | None]:
+    """Earlier clients reject the entire page for an unknown provenance enum."""
+    if provenance in ("docx_attachment", "txt_attachment"):
+        return {"amount_provenance": None, "amount_document_format": provenance.split("_")[0]}
+    return {"amount_provenance": provenance}
 
 
 def grounded_money_enabled() -> bool:
@@ -82,10 +96,17 @@ def receipt_source_pools(evidence: dict[str, Any]) -> list[tuple[AmountProvenanc
     for value in evidence.get("pdf_parts") or [evidence.get("pdf_text")]:
         if text := _norm_ws(value):
             pools.append(("pdf_attachment", text))
+    for value in evidence.get("docx_parts") or []:
+        if text := _norm_ws(value):
+            pools.append(("docx_attachment", text))
+    for value in evidence.get("txt_parts") or []:
+        if text := _norm_ws(value):
+            pools.append(("txt_attachment", text))
     thread_text = _norm_ws(evidence.get("thread_text"))
     if thread_text:
         pools.append(("thread", thread_text))
-    email_body = _norm_ws(evidence.get("email_body") or evidence.get("body"))
+    # An empty covering email is still distinct from the combined model input.
+    email_body = _norm_ws(evidence.get("email_body", evidence.get("body")))
     snippet = _norm_ws(evidence.get("snippet"))
     body_text = " ".join(part for part in (snippet, email_body) if part)
     if body_text:

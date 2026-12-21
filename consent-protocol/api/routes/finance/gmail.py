@@ -259,6 +259,7 @@ class GmailLiveReceiptItem(BaseModel):
     currency: str | None = Field(default=None, max_length=3)
     line_items: list[GmailLiveReceiptLineItem] = Field(default_factory=list, max_length=25)
     extraction_tier: Literal["tier0_structured", "tier1_adk_fast", "tier2_adk_deep"] | None = None
+    amount_document_format: Literal["docx", "txt"] | None = None
     amount_provenance: (
         Literal[
             "structured_jsonld",
