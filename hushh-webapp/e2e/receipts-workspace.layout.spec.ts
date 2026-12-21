@@ -679,7 +679,9 @@ for (const width of [375, 1440]) {
     expect(invoiceRequests).toHaveLength(0);
     await expect(detail.getByRole("link", { name: "Open in Gmail" })).toHaveAttribute("href", /^https:\/\/mail\.google\.com\/mail\/\?authuser=.+#all\/resolver-msg-1$/);
     try {
-      await detail.getByRole("button", { name: "Open invoice PDF" }).click();
+      const openInvoice = detail.getByRole("button", { name: "Open invoice PDF" });
+      await expect(openInvoice).toHaveCSS("border-radius", "9999px");
+      await openInvoice.click();
       await expect(detail.getByText("Opening PDF…", { exact: true })).toBeVisible();
       await expect(detail.locator("canvas")).toHaveCount(0);
     } finally {

@@ -143,6 +143,7 @@ for (const width of [320, 390, 1440]) {
     const hero = page.getByTestId("receipt-sync-hero");
     const title = page.getByRole("heading", { name: "Your receipts" });
     const cta = page.getByRole("button", { name: "Start sync" });
+    await expect(cta).toHaveCSS("border-radius", "9999px");
     const categories = page.getByRole("list", { name: "Receipt categories" });
     const categoryCard = categories.locator("..");
     const heroColumns = hero.locator(":scope > div").locator(":scope > div");
