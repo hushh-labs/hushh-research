@@ -1773,7 +1773,7 @@ export function DashboardMasterView({
       const result = await exportPortfolioPdf(portfolioSharePayload, {
         source: activeSource === "statement" ? "Statement" : "Plaid",
         period: model.hero.statementPeriod || "Current portfolio snapshot",
-        positions: groupHoldingPositions(workingPortfolioData.holdings ?? []),
+        positions: groupHoldingPositions(livePortfolioData.holdings ?? []),
         ...overviewFacts(model, displayedPortfolio),
       });
       if (result === "download") {
@@ -1798,7 +1798,7 @@ export function DashboardMasterView({
     } finally {
       setIsSharingPortfolioPdf(false);
     }
-  }, [activeSource, displayedPortfolio, model, hasShareablePortfolioData, isSharingPortfolioPdf, portfolioSharePayload, workingPortfolioData]);
+  }, [activeSource, displayedPortfolio, livePortfolioData, model, hasShareablePortfolioData, isSharingPortfolioPdf, portfolioSharePayload]);
 
   const sourceDisplayLabel =
     activeSource === "statement" ? "Statement" : "Plaid";
@@ -2256,7 +2256,7 @@ export function DashboardMasterView({
             onImport={onReupload}
             briefing={<PortfolioBriefing
               review={portfolioReview.review}
-              model={portfolioReview.input?.model ?? model}
+              model={model ?? portfolioReview.input?.model}
               preferences={portfolioReview.input?.preferences}
               netDeposits={activeSource === "statement" ? model.summaryMetrics.netDepositsPeriod : null}
               reviewing={portfolioReview.state.status === "reviewing"}
