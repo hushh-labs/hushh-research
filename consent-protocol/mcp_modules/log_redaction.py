@@ -263,6 +263,40 @@ def _sdk_failure_status(error: BaseException | None) -> str:
     return suffix
 
 
+# Why a provider refused a request (HTTP 400), as a fixed name. The provider's
+# message can quote the request, so it is matched here and never logged: only
+# the first matching name below is. UAT, 2026-12-20: 165 refusals in 7 days,
+# none diagnosable from the logs.
+_REFUSAL_REASONS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("cached_content", ("cachedcontent", "cached_content", "cached content")),
+    ("json_with_tools", ("function calling with a response mime type",)),
+    ("too_many_tokens", ("exceeds the maximum number of tokens", "token count", "too many tokens")),
+    ("thinking_config", ("thinking",)),
+    ("labels", ("label",)),
+    ("response_schema", ("response_schema", "response schema", "schema")),
+    ("safety_settings", ("safety",)),
+    ("function_turn_order", ("function response", "function_response", "function call")),
+    ("part_type", ("mime type", "mime_type", "inline_data", "file_data")),
+    ("empty_contents", ("contents are required", "contents is not specified", "empty")),
+    ("sampling", ("temperature", "top_p", "top_k", "candidate_count", "max_output_tokens")),
+    ("location", ("location", "region")),
+    ("unsupported_feature", ("not supported", "unsupported")),
+)
+
+
+def _sdk_failure_reason(error: BaseException | None) -> str:
+    """A refused request's reason as one fixed name; the provider's words stay out."""
+    code = getattr(error, "code", None)
+    if code != 400 or isinstance(code, bool):
+        return ""
+    text = getattr(error, "message", None)
+    lowered = text.lower() if isinstance(text, str) else ""
+    for name, phrases in _REFUSAL_REASONS:
+        if any(phrase in lowered for phrase in phrases):
+            return f" reason={name}"
+    return " reason=unclassified"
+
+
 _OWN_CODE_ROOT = str(Path(__file__).resolve().parents[1]) + os.sep
 
 
@@ -309,6 +343,7 @@ class SensitiveLogFilter(logging.Filter):
                 + getattr(record.exc_info[0], "__name__", "Exception")
                 + _sdk_failure_status(record.exc_info[1])
                 + _sdk_failure_location(record.exc_info[2])
+                + _sdk_failure_reason(record.exc_info[1])
             )
             record.args = ()
             record.exc_info = None
