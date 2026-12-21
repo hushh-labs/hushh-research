@@ -1,8 +1,8 @@
 """Selected Calendar account plus separately authorized Gmail read grant.
 
-This adapter deliberately does not select the user's default Gmail mailbox for
-an additional Calendar account. It binds both grants before yielding a token
-and checks the same epochs after every provider request.
+Prefer the selected account's own Gmail read grant. Reuse primary Mail only
+for the same verified Google subject. Bind both grants before yielding a token
+and check the same epochs after every provider request.
 """
 
 from __future__ import annotations

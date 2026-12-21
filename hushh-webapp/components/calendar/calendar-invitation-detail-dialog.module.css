@@ -150,6 +150,9 @@
   color: var(--id-muted);
 }
 
+.row:has(.reminderRow) { align-items: center; }
+.row:has(.reminderRow) .rowIcon { margin-top: 0; }
+
 .row {
   display: flex;
   align-items: flex-start;
@@ -232,7 +235,7 @@
   min-height: 36px;
   padding: 0 4px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 9px;
   background: transparent;
   color: var(--app-accent-deep);
   font: inherit;
@@ -260,7 +263,7 @@
   min-height: 38px;
   padding: 6px 16px;
   border: 0;
-  border-radius: 999px;
+  border-radius: 9px;
   font: inherit;
   font-size: var(--one-type-caption-size, 12px);
   line-height: 18px;
@@ -319,7 +322,7 @@
   min-height: 44px;
   padding: 0 16px;
   border: 1px solid var(--id-pill-border);
-  border-radius: 999px;
+  border-radius: 9px;
   background: var(--id-bg);
   color: var(--id-ink);
   font: inherit;
@@ -425,7 +428,7 @@
   width: 36px;
   height: 4px;
   margin: 0 auto -4px;
-  border-radius: 999px;
+  border-radius: 9px;
   background: color-mix(in srgb, var(--id-ink) 18%, transparent);
 }
 
@@ -454,7 +457,7 @@
   width: 44px;
   height: 44px;
   border: 0;
-  border-radius: 999px;
+  border-radius: 9px;
   background: transparent;
   color: var(--id-muted);
   cursor: pointer;
@@ -524,7 +527,7 @@
   min-height: 44px;
   padding: 10px 14px;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: 9px;
   background: color-mix(in srgb, var(--id-ink) 8%, transparent);
   color: var(--id-ink);
   font: inherit;
@@ -557,7 +560,7 @@
   min-height: 44px;
   padding: 12px 18px;
   border: 0;
-  border-radius: 999px;
+  border-radius: 9px;
   background: var(--app-accent);
   color: var(--app-accent-fg);
   font: inherit;
