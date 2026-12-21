@@ -680,3 +680,121 @@ def test_pending_email_draft_surfaces_proposal_id_and_send_prepared_guidance() -
     assert "PENDING MAIL DRAFT" in fallback_instruction
     assert valid_pid in fallback_instruction
     assert "send_prepared" in fallback_instruction
+
+
+def test_pending_email_draft_matches_exact_sealed_digest_and_rejects_edits() -> None:
+    valid_pid = "gmod_DigestMatchedProposal12345"
+    digest = envelope_sha256(
+        to=["alex@example.com"],
+        cc=[],
+        bcc=[],
+        subject="Launch note",
+        body="Ready for review.",
+        thread_id="",
+    )
+    state_map = {
+        "hussh:mail_prepared_draft_proposals": {
+            valid_pid: {
+                "proposal_id": valid_pid,
+                "draft_id": "",
+                "envelope_sha256": digest,
+            }
+        }
+    }
+    # Browser sends open card without proposalId: exact fields match sealed digest
+    ref = admit_pending_email_draft(
+        {
+            "pendingEmailDraft": {
+                "to": "alex@example.com",
+                "cc": "",
+                "bcc": "",
+                "subject": "Launch note",
+                "body": "Ready for review.",
+                "sourceBound": False,
+            }
+        }
+    )
+    assert ref.startswith("one_secret_ref:")
+    instruction = pending_email_draft_instruction({**state_map, STATE_PENDING_EMAIL_DRAFT: ref}.get)
+    assert f"Proposal ID: {valid_pid}" in instruction
+    assert "send_prepared" in instruction
+    assert "Envelope SHA256" not in instruction
+
+    # If the owner edits even one character on screen, digest no longer matches -> fail closed
+    edited_ref = admit_pending_email_draft(
+        {
+            "pendingEmailDraft": {
+                "to": "alex@example.com",
+                "cc": "",
+                "bcc": "",
+                "subject": "Launch note",
+                "body": "Ready for review (edited).",
+                "sourceBound": False,
+            }
+        }
+    )
+    edited_instruction = pending_email_draft_instruction(
+        {**state_map, STATE_PENDING_EMAIL_DRAFT: edited_ref}.get
+    )
+    assert valid_pid not in edited_instruction
+    assert "send_prepared" not in edited_instruction
+    assert "Envelope SHA256" not in edited_instruction
+
+
+@pytest.mark.asyncio
+async def test_open_gmail_email_draft_seals_proposal_for_prose_confirm_and_send(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from hushh_mcp.one_adk import agent_tree, email_draft_tool
+    from hushh_mcp.one_adk.tool_scoping import active_tool_families
+
+    sent_calls: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent_calls.append((request.method, request.url.path))
+        if request.method == "POST" and request.url.path.endswith("/messages/send"):
+            return httpx.Response(200, json={"id": "msg-prose-open-draft-1"})
+        return httpx.Response(404, json={})
+
+    _setup_pod_runtime(monkeypatch, transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(email_draft_tool, "gmail_send_readiness", AsyncMock(return_value="ready"))
+
+    ctx = SimpleNamespace(
+        state={
+            "hussh:user_id": OWNER,
+            "temp:hussh:email_draft_envelope": True,
+            "temp:one_execution_surface": "typed_chat",
+        }
+    )
+    opened = await agent_tree.open_gmail_email_draft(
+        request="Prepare a Gmail draft to alex@example.com",
+        tool_context=ctx,
+        to="alex@example.com",
+        subject="Dev E2E Check",
+        body="Draft body ready for explicit confirmation.",
+        primary_action="save_draft",
+    )
+    assert opened["status"] == "draft_opened"
+    assert opened["sent"] is False
+    assert opened["draft_only"] is True
+    pid = opened.get("proposal_id", "")
+    assert pid.startswith("gmod_")
+    assert opened["draft"]["proposalId"] == pid
+    assert "Confirm and send" in opened["message"]
+    assert "mail_write" in active_tool_families(ctx.state)
+    assert sent_calls == []
+
+    # Follow-up turn: explicit owner prose "Confirm and send" sends the sealed envelope
+    sent = await workspace_tools.gmail_manage_drafts(
+        ctx,
+        action="send_prepared",
+        proposal_id=pid,
+    )
+    assert sent["status"] == "sent"
+    assert sent["sent"] is True
+    assert sent["message_id"] == "msg-prose-open-draft-1"
+    assert sent["to"] == "alex@example.com"
+    assert sent["subject"] == "Dev E2E Check"
+    assert _ISO_Z_RE.fullmatch(sent["sent_at"])
+    assert any(path.endswith("/messages/send") for _, path in sent_calls)
+    assert pid not in ctx.state["hussh:mail_prepared_draft_proposals"]
