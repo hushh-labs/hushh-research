@@ -650,3 +650,28 @@ async def test_n7_meta_buy_parity_and_r26_sell_badge(monkeypatch: pytest.MonkeyP
     serialized = json.dumps(surfaces)
     assert '"Sell"' in serialized
     assert '"Reduce"' not in serialized
+
+
+def test_r25_active_sec_finra_advisor_outranks_unregistered_record() -> None:
+    ranked = rank_candidates_by_persona(
+        [
+            {
+                "name": "Andrew Stephen Williams",
+                "firmName": "Not Currently Registered",
+                "certifications": ["CFP"],
+                "servicesOffered": ["Tax-Aware Rebalancing", "Estate Planning"],
+                "feeSummary": "0.85%-1.10% AUM or $2,500 flat (Form ADV)",
+                "ready": True,
+            },
+            {
+                "name": "Marcus Sterling, CFP",
+                "firmName": "Sterling Wealth Fiduciary",
+                "certifications": ["CFP"],
+                "servicesOffered": ["Tax-Aware Rebalancing", "Estate Planning"],
+                "feeSummary": "0.85%-1.10% AUM or $2,500 flat (Form ADV)",
+                "ready": True,
+            },
+        ],
+        "careful",
+    )
+    assert ranked[0]["name"] == "Marcus Sterling, CFP"

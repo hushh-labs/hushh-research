@@ -16,6 +16,7 @@ import { localCompanyMark, matchesLocalCompanyMark } from "@/lib/finance/company
 import {
   buildAdvisorPersonaFitLine,
   formatAdvisorRatingState,
+  rankAdvisorsForPersona,
 } from "@/lib/advisor-review/persona-ranking";
 import type { PortfolioData } from "@/components/finance/types/portfolio";
 import type { HoldingMobileCardViewModel } from "@/components/finance/holdings/holding-mobile-card";
@@ -383,5 +384,54 @@ describe("21 Dec 2026 Finance QA regressions (#10926)", () => {
     expect(sanitized.reason.toLowerCase()).not.toContain("committee");
     expect(sanitized.reason.toLowerCase()).not.toContain("conviction");
     expect(sanitized.reason.toLowerCase()).not.toContain("staged adds");
+  });
+
+  it("N5 + R25: same-session fresh analysis timestamp wins to the penny and active RIAs outrank unregistered records", () => {
+    const nowMs = Date.now();
+    const tQuote = new Date(nowMs - 90_000).toISOString();
+    const tAnalysis = new Date(nowMs - 30_000).toISOString();
+    const sameWindow = pickPreferredMarketSnapshot(
+      {
+        ticker: "SPY",
+        last_price: 732.19,
+        change_pct: 0.66,
+        observed_at: tQuote,
+        source: "public_market_quotes",
+      },
+      {
+        ticker: "SPY",
+        last_price: 732.18,
+        change_pct: 0.66,
+        observed_at: tAnalysis,
+        source: "decision_payload.market_snapshot",
+      },
+      "SPY",
+    );
+    expect(sameWindow?.last_price).toBe(732.18);
+
+    const ranked = rankAdvisorsForPersona(
+      [
+        {
+          personRef: "ref-andrew",
+          name: "Andrew Stephen Williams",
+          firmName: "Not Currently Registered",
+          certifications: ["CFP"],
+          servicesOffered: ["Tax-Aware Rebalancing", "Estate Planning"],
+          feeSummary: "0.85%-1.10% AUM or $2,500 flat (Form ADV)",
+          ready: true,
+        },
+        {
+          personRef: "ref-marcus",
+          name: "Marcus Sterling, CFP",
+          firmName: "Sterling Wealth Fiduciary",
+          certifications: ["CFP"],
+          servicesOffered: ["Tax-Aware Rebalancing", "Estate Planning"],
+          feeSummary: "0.85%-1.10% AUM or $2,500 flat (Form ADV)",
+          ready: true,
+        },
+      ],
+      "careful",
+    );
+    expect(ranked[0]?.name).toBe("Marcus Sterling, CFP");
   });
 });
