@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { HostedPdfCanvas } from "@/components/consent/hosted-pdf-canvas";
 import { mailboxSchema } from "@/lib/mail/mail-followup-model";
 import type { ReceiptListItem } from "@/lib/services/gmail-receipts-service";
+import { withDeadline } from "@/lib/utils/with-deadline";
 import { base64ToBytes } from "@/lib/vault/base64";
 import styles from "./receipts.module.css";
 
@@ -22,6 +23,7 @@ type InvoiceSource = {
 function InvoicePreview({ sourceId, receipt, loadDetail, index }: InvoiceSource & { index: number }) {
   const [preview, setPreview] = useState<{ bytes: Uint8Array; signal: AbortSignal } | null>(null);
   const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const messageId = receipt.gmail_message_id;
 
   useEffect(() => {
@@ -29,21 +31,42 @@ function InvoicePreview({ sourceId, receipt, loadDetail, index }: InvoiceSource 
     const { signal } = controller;
     let bytes: Uint8Array | undefined;
     async function open() {
-      const detail = await loadDetail(sourceId, signal, index);
+      const detail = await withDeadline(loadDetail(sourceId, signal, index), Date.now() + 20_000);
       signal.throwIfAborted();
       if (detail.item.gmail_message_id !== messageId || detail.invoice_pdf?.index !== index)
         throw new Error("invoice_unavailable");
       bytes = base64ToBytes(detail.invoice_pdf.base64);
       setPreview({ bytes, signal });
     }
-    void open().catch(() => { if (!signal.aborted) setFailed(true); });
+    void open().catch(() => {
+      if (signal.aborted) return;
+      setFailed(true);
+      controller.abort();
+    });
     return () => {
       controller.abort();
       if (bytes?.byteLength) bytes.fill(0);
     };
-  }, [sourceId, messageId, loadDetail, index]);
+  }, [sourceId, messageId, loadDetail, index, attempt]);
 
-  if (failed) return <p role="alert">This PDF couldn’t be opened here. Check the original email.</p>;
+  if (failed) {
+    return (
+      <div className="space-y-2">
+        <p role="alert">This PDF couldn’t be opened here.</p>
+        <button
+          type="button"
+          className={styles.secondaryPill}
+          onClick={() => {
+            setPreview(null);
+            setFailed(false);
+            setAttempt((current) => current + 1);
+          }}
+        >
+          Try opening PDF again
+        </button>
+      </div>
+    );
+  }
   if (!preview || preview.signal.aborted) return <p role="status">Opening PDF…</p>;
   return (
     <HostedPdfCanvas

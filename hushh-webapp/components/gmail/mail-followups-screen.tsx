@@ -622,16 +622,17 @@ function MailboxFollowups({
     setDraftNotes({ missing: [], replyAllCc: [], suggestions: [] });
     setScheduleMode(Boolean(sendTime));
     setSendAt(sendTime ?? "");
-    const saved = usableSavedDraft(task.mailFollowup?.draft);
+    // An explicit choice asks for a new draft. Reopening or scheduling still honors a saved edit.
+    const saved = writing?.note?.trim() && !sendTime ? undefined : usableSavedDraft(task.mailFollowup?.draft);
     setDraft(saved);
     setView("draft");
     const item = task.mailFollowup!;
     const decides = !instruction && !sendTime && !saved && !item.arrived &&
       !(item.received?.filename && !item.reviewed);
     setAsking(decides);
-    if (!decides) prepare(task, instruction, writing);
+    if (!decides) prepare(task, instruction, writing, saved);
   }
-  function prepare(task: TodoItem, instruction?: string, writing?: DraftWriting) {
+  function prepare(task: TodoItem, instruction?: string, writing?: DraftWriting, kept?: MailFollowup["draft"]) {
     const item = task.mailFollowup!;
     if (!box) return;
     setAsking(false);
@@ -641,7 +642,6 @@ function MailboxFollowups({
       async (signal) => {
         const next = item.received;
         const mustReview = Boolean(item.arrived || (next?.filename && !item.reviewed));
-        const kept = usableSavedDraft(item.draft);
         // The writer starts at once instead of after the mailbox check, so the owner waits for the
         // slower of the two, not both. It only prepares text and saves nothing; when the check finds
         // the reply already arrived, the draft is cancelled and thrown away.
@@ -672,20 +672,24 @@ function MailboxFollowups({
         drafting?.catch(() => undefined);
         setChecking(true);
         try {
-          if (await check(task, signal)) {
+          const arrived = await check(task, signal);
+          signal.throwIfAborted();
+          setChecking(false);
+          if (arrived) {
             writer.abort();
             setDraftNotes({ missing: [], replyAllCc: [], suggestions: [] });
             return { saved: await tasks.load(session) };
           }
+          if (mustReview) throw new Error("Review the received document first.");
+          // Keep Back and Close wired to the writer even after a fast mailbox check.
+          return { draft: kept ?? (await drafting!) };
         } catch (error) {
           writer.abort();
+          if (!signal.aborted) setChecking(false);
           throw error;
         } finally {
-          setChecking(false);
           signal.removeEventListener("abort", stop);
         }
-        if (mustReview) throw new Error("Review the received document first.");
-        return { draft: kept ?? (await drafting!) };
       },
       (result) => {
         if (result.saved) {
@@ -995,7 +999,7 @@ function MailboxFollowups({
         mail.draft(box, draftRequest.sourceId, draftRequest.expectation, signal, {
           writing: draftRequest.writing,
           obligations: draftRequest.obligations,
-          onNotes: setDraftNotes,
+          onNotes: notes => { if (!signal.aborted) setDraftNotes(notes); },
           signer: ownerName,
           onProgress: (progress) => { if (!signal.aborted) setDraftProgress(progress); },
         }),
@@ -1039,8 +1043,7 @@ function MailboxFollowups({
             ? () => { setTasksReady(false); setRevision((n) => n + 1); }
             : undefined;
   const preparing = view === "draft" && !draft && !error && !asking;
-  const statusText = onDraftSaved && !draft ? "Preparing your reply…"
-    : view === "evidence" ? "Opening email…"
+  const statusText = view === "evidence" ? "Opening email…"
     : !(box && tasksReady) ? "Loading follow-ups…" : "Working…";
   const canSend = schedules ? schedules.available && schedules.templates.includes(MAIL_FOLLOWUP_TEMPLATE) : undefined;
   // One tap sends the draft on screen once it is approved: for an email not yet tracked, and for an
@@ -1078,8 +1081,9 @@ function MailboxFollowups({
         />
       ) : preparing ? (
         <MailDraftWait progress={draftProgress} checking={checking} />
-      ) : onDraftSaved && !draft && !error && box && tasksReady && draftProgress ? (
-        <MailDraftWait progress={draftProgress} checking={checking} label="Preparing your reply" />
+      ) : onDraftSaved && !draft && !error ? (
+        <MailDraftWait progress={draftProgress} checking={checking}
+          label={draftRequest?.writing?.purpose === "follow_up" ? "Preparing your follow-up" : "Preparing your reply"} />
       ) : (busy || (!error && !(box && tasksReady))) && view !== "plan" && view !== "draft" ? (
         <p role="status" className={ui.progress}>{statusText}</p>
       ) : null}

@@ -1,3 +1,4 @@
+import { settledReceipt } from "@/__tests__/fixtures/receipt-proof";
 import {
   act,
   fireEvent,
@@ -62,7 +63,7 @@ describe("receipt merchant logo", () => {
   });
   it("shows enriched metadata from the selected backend receipt", async () => {
     const receipts: ReceiptListItem[] = [{
-      id: 1, source_id: "rich-source", gmail_message_id: "rich-message",
+      ...settledReceipt("USD 20"), source_kind: "gmail_live", id: 1, source_id: "rich-source", gmail_message_id: "rich-message",
       merchant_name: "Store", category: "Subscription", category_confidence: 0.95,
       short_detail: "Monthly membership", status: "paid", amount: 20, currency: "USD",
       identifier_kind: "invoice", identifier_value: "INV-20",
@@ -82,7 +83,7 @@ describe("receipt merchant logo", () => {
       {
         id: 1,
         source_id: "paid",
-        gmail_message_id: "paid-message",
+        ...settledReceipt("USD 10"), source_kind: "gmail_live", gmail_message_id: "paid-message",
         merchant_name: "Paid Store",
         category: "Shopping",
         category_confidence: 0.95,
@@ -145,7 +146,7 @@ describe("receipt merchant logo", () => {
       {
         id: 6,
         source_id: "refunded",
-        gmail_message_id: "refunded-message",
+        ...settledReceipt(null, "refunded"), source_kind: "gmail_live", gmail_message_id: "refunded-message",
         merchant_name: "Refunded Store",
         category: "Shopping",
         category_confidence: 0.95,
@@ -250,6 +251,7 @@ describe("receipt merchant logo", () => {
         merchant_name: `Store ${index}`,
         category: "Shopping",
         category_confidence: 0.95,
+        ...(index < 12 ? settledReceipt(null) : {}),
         status: index < 12 ? "paid" : "overdue",
         amount: null,
         currency: null,
@@ -463,7 +465,7 @@ describe("receipt merchant logo", () => {
     expect(within(detail).getByText("INV-12")).toBeVisible();
     expect(within(detail).getByText("Email preview")).toBeVisible();
     expect([...detail.querySelectorAll("dt")].map(label => label.textContent)).toEqual([
-      "Amount", "Status", "Attention", "Category", "Document", "Recurrence", "Invoice", "Details", "Date", "Sender",
+      "Invoice total", "Status", "Attention", "Category", "Document", "Recurrence", "Invoice", "Details", "Date", "Sender",
     ]);
     const visit = within(detail).getByRole("button", { name: "Visit merchant" });
     expect(detail.lastElementChild).toContainElement(visit);

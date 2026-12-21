@@ -20,6 +20,7 @@ import {
   type MailFollowup,
 } from "@/lib/mail/mail-followup-model";
 import { formatLocalDateTime } from "@/lib/utils/local-date-time";
+import mailStyles from "./mail-workspace.module.css";
 import styles from "./mail-followups-board.module.css";
 import { readerWording } from "@/lib/mail/mail-card-text";
 
@@ -347,6 +348,7 @@ export function MailFollowupsBoard({
       </section>
       <AdaptiveDetailSurface
         open={list !== null}
+        surfaceClassName={`${mailStyles.typography} ${mailStyles.portal}`}
         onOpenChange={(open) => { if (!open) setList(null); }}
         title={list === "Done" || (list === null && active === "Done") ? "Done" : "Tracked conversations"}
         // The three-dot list opens as a dialog in the middle of the screen on a phone, not up from the bottom.
@@ -366,6 +368,7 @@ export function MailFollowupsBoard({
       </AdaptiveDetailSurface>
       <AdaptiveDetailSurface
         open={planning}
+        surfaceClassName={`${mailStyles.typography} ${mailStyles.portal}`}
         onOpenChange={setPlanning}
         title="Plan a follow-up"
         description="Choose the conversation to plan a follow-up for."

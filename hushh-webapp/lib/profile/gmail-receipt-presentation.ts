@@ -30,6 +30,8 @@ import {
   type VerifiedReceiptMerchantKey,
 } from "@/lib/mail/receipt-merchant-registry";
 
+import { groupSettlement, sourceSettlement } from "@/lib/mail/receipt-settlement";
+
 export { extractReceiptSenderDomain } from "@/lib/mail/receipt-merchant-registry";
 
 export const UNKNOWN_RECEIPT_MERCHANT = "Receipt";
@@ -69,6 +71,8 @@ export type RecentReceiptRow = {
   amountSourceKey: string | null;
   /** A source in this group states that it was paid. Nothing else counts toward what the owner paid. */
   paymentConfirmed: boolean;
+  refundConfirmed?: boolean;
+  amountConfirmed?: boolean;
   searchText: string;
   secondaryText: string;
   secondaryDetail: string | null;
@@ -440,6 +444,10 @@ function groupAmount(
       left.sourceIndex - right.sourceIndex,
     );
   const chosen =
+    verified.find(({ receipt }) => {
+      const proof = sourceSettlement(receipt);
+      return proof === "paid" || proof === "refunded";
+    }) ??
     verified.find(({ receipt }) => receipt.status === "paid") ??
     (hasDisplayAmount(representative.receipt) ? representative : undefined) ??
     verified[0];
@@ -743,7 +751,10 @@ function toRecentReceiptRow(
     resolvableSignals,
     enrichmentState,
     amountSourceKey: money.sourceKey,
-    paymentConfirmed: candidates.some(({ receipt }) => receipt.status === "paid"),
+    ...groupSettlement(candidates.map(({ receipt }) => ({
+      owner_settlement: sourceSettlement(receipt), amount: receipt.amount,
+      amount_decimal: receipt.amount_decimal, currency: receipt.currency,
+    })), money),
     searchText: buildSearchText(candidates),
     secondaryText,
     secondaryDetail: secondary.detail,
