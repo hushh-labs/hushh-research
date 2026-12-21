@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import secrets
 from collections.abc import Awaitable, Callable
@@ -33,6 +34,17 @@ from hushh_mcp.runtime_settings import pod_mode
 
 _CONVERSATION_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,256}$")
 _ONE_APP_NAME = "hussh_one"
+_FENCED_TITLE = "Conversation"
+#: The fence could not be read. Chat discovery then shows nothing rather than risk
+#: bringing a deleted fact back.
+_FENCE_UNAVAILABLE: Any = object()
+_FENCE_UNAVAILABLE_RESULT: dict[str, str] = {
+    "status": "unavailable",
+    "code": "MEMORY_DELETION_FENCE_UNAVAILABLE",
+    "message": "Chat history is unavailable right now. Try again shortly.",
+}
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -242,6 +254,9 @@ async def list_chats(
         return err or {"status": "unavailable", "code": "POD_CHAT_SESSIONS_UNAVAILABLE"}
     bounded_limit = max(1, min(int(limit or 20), 50))
     current_id = str(tool_context.state.get("hussh:conversation_id") or "")
+    deletion_fence = await _resolve_deletion_fence(access.owner_id)
+    if deletion_fence is _FENCE_UNAVAILABLE:
+        return dict(_FENCE_UNAVAILABLE_RESULT)
     response = await access.sessions.list_sessions(app_name=_ONE_APP_NAME, user_id=access.owner_id)
     sessions = recent_chats(
         _owned_sessions(response.sessions, access), bounded_limit, access.main_conversation_id
@@ -252,11 +267,12 @@ async def list_chats(
         "source": "pod_chat_history",
         "count": len(sessions),
         "chats": [
-            _session_summary(
+            _fenced_summary(
                 session,
                 current_id=current_id,
                 access=access,
-                rows=_visible_chat_rows(session, session.events),
+                rows=_fenced_rows(session, deletion_fence),
+                deletion_fence=deletion_fence,
             )
             for session in sessions
         ],
@@ -286,8 +302,35 @@ async def _resolve_deletion_fence(owner_id: str) -> Any:
         if log is None:
             return None
         return await load_memory_deletion_fence(log, hushh_id=hushh_id, owner_user_id=owner_id)
-    except Exception:  # noqa: BLE001 - fence load failure never breaks search when no pod log exists
-        return None
+    except Exception:  # noqa: BLE001 - an unreadable fence must not reopen deleted facts
+        logger.warning("pod_chat_tools.deletion_fence_unavailable")
+        return _FENCE_UNAVAILABLE
+
+
+def _fenced_rows(session: Any, deletion_fence: Any) -> list[dict[str, str]]:
+    rows = _visible_chat_rows(session, session.events)
+    if deletion_fence is None:
+        return rows
+    return [row for row in rows if not deletion_fence.matches_text(row["text"])]
+
+
+def _fenced_summary(
+    session: Any,
+    *,
+    current_id: str,
+    access: PodChatSessionAccess,
+    rows: list[dict[str, str]],
+    deletion_fence: Any,
+) -> dict[str, Any]:
+    """A chat summary whose title and category never carry a deleted fact."""
+    summary = _session_summary(session, current_id=current_id, access=access, rows=rows)
+    if deletion_fence is None:
+        return summary
+    if deletion_fence.matches_text(str(summary["title"] or "")):
+        summary["title"] = _FENCED_TITLE
+    if deletion_fence.matches_text(str(summary["category"] or "")):
+        summary["category"] = None
+    return summary
 
 
 async def search_chats(
@@ -310,6 +353,8 @@ async def search_chats(
     folded = clean_query.casefold()
     current_id = str(tool_context.state.get("hussh:conversation_id") or "")
     deletion_fence = await _resolve_deletion_fence(access.owner_id)
+    if deletion_fence is _FENCE_UNAVAILABLE:
+        return dict(_FENCE_UNAVAILABLE_RESULT)
 
     response = await access.sessions.list_sessions(app_name=_ONE_APP_NAME, user_id=access.owner_id)
     sessions = sorted(
@@ -321,13 +366,14 @@ async def search_chats(
     for session in sessions:
         if len(matches) >= bounded_limit:
             break
-        raw_rows = _visible_chat_rows(session, session.events)
-        rows = (
-            [row for row in raw_rows if not deletion_fence.matches_text(row["text"])]
-            if deletion_fence is not None
-            else raw_rows
+        rows = _fenced_rows(session, deletion_fence)
+        summary = _fenced_summary(
+            session,
+            current_id=current_id,
+            access=access,
+            rows=rows,
+            deletion_fence=deletion_fence,
         )
-        summary = _session_summary(session, current_id=current_id, access=access, rows=rows)
         matched_excerpt = ""
         matched_message_id: str | None = None
         for row in reversed(rows):
@@ -338,12 +384,8 @@ async def search_chats(
                 break
         title_text = str(summary["title"] or "")
         category_text = str(summary["category"] or "")
-        title_hit = folded in title_text.casefold() and (
-            deletion_fence is None or not deletion_fence.matches_text(title_text)
-        )
-        category_hit = folded in category_text.casefold() and (
-            deletion_fence is None or not deletion_fence.matches_text(category_text)
-        )
+        title_hit = folded in title_text.casefold()
+        category_hit = folded in category_text.casefold()
         if matched_excerpt or title_hit or category_hit:
             matches.append(
                 {
