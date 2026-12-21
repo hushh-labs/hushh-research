@@ -1,5 +1,6 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- SPDX-FileCopyrightText: 2026 Hussh
 -- Bind each opt-in to the mailbox's read grant. A token refresh leaves this UUID unchanged.
-BEGIN;
 
 LOCK TABLE kai_gmail_connections IN SHARE ROW EXCLUSIVE MODE;
 ALTER TABLE gmail_personal_information_request_preferences
@@ -85,5 +86,3 @@ $$;
 DROP TRIGGER IF EXISTS gmail_request_monitor_grant ON kai_gmail_connections;
 CREATE TRIGGER gmail_request_monitor_grant AFTER UPDATE OR DELETE ON kai_gmail_connections
   FOR EACH ROW EXECUTE FUNCTION invalidate_gmail_request_monitor();
-
-COMMIT;
