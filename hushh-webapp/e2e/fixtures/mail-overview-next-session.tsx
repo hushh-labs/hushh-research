@@ -108,7 +108,8 @@ function briefFor(name: string): MailBrief {
   return {
     account: "synthetic-account",
     generatedAt: new Date().toISOString(),
-    coverage: { messages: 18, windowDays: 7, mayBePartial: false },
+    lastSyncedAt: Math.floor(Date.now() / 1000),
+    coverage: { messages: 18, windowDays: 7, mayBePartial: false, syncComplete: true },
     attention: empty ? [] : few ? all.slice(0, 1) : dense ? [...all, ...all.slice(0, 2).map((item) => ({ ...item, id: `${item.id}_b`, title: `${item.title} again` }))] : all,
     updates: empty ? [] : [
       { id: "upd_priya", kind: "approval", title: "Proposal approved", line: "Scope and the budget are confirmed.", person: "Priya Nair", on: day(-1),
@@ -157,6 +158,7 @@ export type FixtureSession = {
   briefUpdating: boolean;
   briefError: boolean;
   retryBrief: () => void;
+  extendHistory: (choice: { days: number } | { since: number }) => void;
   mailItems: TodoItem[];
   /** Set by the spec: the mailbox the owner opened alone from the status row. */
   chosenMailbox: string | null;
@@ -198,6 +200,14 @@ function create(): FixtureSession {
     briefUpdating: firstScan,
     briefError: false,
     retryBrief: () => undefined,
+    extendHistory: choice => {
+      if ("days" in choice && state) {
+        state = { ...state, brief: {
+          ...state.brief, coverage: { ...state.brief.coverage, windowDays: choice.days },
+        } };
+        emit();
+      }
+    },
     mailItems: [],
   };
 }

@@ -21,7 +21,7 @@
   }
 }
 .surface :global([data-slot="task-close"]) { color: var(--mail-link); }
-.surface button {
+.surface button, .guidance button {
   min-height: 44px;
   cursor: pointer;
 }
@@ -78,7 +78,8 @@
 }
 .mark { height: 34px; width: 34px; flex: none; background: var(--mail-tint); }
 .guidance, .prompt, .suggestions { display: grid; gap: 10px; }
-.guidance { gap: 14px; }
+.guidance { gap: 14px; min-width: 0; }
+.guidance > * { min-width: 0; }
 .guidance p, .heading h3, .conversation h4 { margin: 0; }
 .prompt { gap: 4px; }
 .prompt textarea, .guidance button, .file, .toggle {
@@ -91,13 +92,17 @@
   min-width: 0;
   max-width: 100%;
 }
+.guidance button { border-radius: var(--app-radius-pill, 9999px); }
 .prompt textarea {
   width: 100%;
   margin-top: 6px;
   min-height: 80px;
   resize: vertical;
 }
-.suggestions { justify-items: start; gap: 6px; }
+.suggestions { gap: 6px; min-height: 94px; align-content: center; }
+.suggestions p { color: var(--app-secondary-label); }
+.suggestions button:hover, .tones button:hover { background: var(--app-neutral-fill); }
+.suggestions button { padding-inline: 18px; }
 .suggestions button, .file {
   text-align: start;
   color: var(--mail-link);
@@ -119,7 +124,6 @@
   color: var(--app-accent-fg);
   font-weight: 600;
   border: 0;
-  border-radius: 999px;
 }
 .conversation h3 { margin: 16px 0; }
 .conversation .toggle {

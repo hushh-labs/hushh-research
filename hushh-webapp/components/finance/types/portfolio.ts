@@ -57,6 +57,13 @@ export interface Holding {
   security_id?: string;
   proxy_security_id?: string;
   industry?: string;
+  price_basis?: "live" | "statement";
+  statement_price?: number | null;
+  statement_market_value?: number | null;
+  statement_unrealized_gain_loss?: number | null;
+  statement_unrealized_gain_loss_pct?: number | null;
+  live_change_pct?: number | null;
+  price_as_of?: string | null;
 }
 
 export interface AccountSummary {

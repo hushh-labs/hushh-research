@@ -12,8 +12,20 @@ import { HoldingGainLoss } from "./holding-gain-loss";
 const money = (value: number | null, currency?: string) => value === null ? "—" : formatSavedPortfolioMoney(value, currency);
 const numeric = "block whitespace-nowrap text-right text-sm tabular-nums";
 
-/** Table and detail use the same statement values, missing-value and gain rules. */
-export function holdingTableColumns(total: number | null, onEntries?: (id: string) => void): ColumnDef<HoldingsListItem>[] {
+function formatBasisBadge(priceBasis?: "live" | "statement", statementDateLabel?: string | null): string | null {
+  if (priceBasis === "live") return "Live";
+  if (priceBasis === "statement") {
+    return statementDateLabel ? `Statement · ${statementDateLabel}` : "Statement";
+  }
+  return null;
+}
+
+/** Table and detail share live prices when available and label statement fallbacks clearly. */
+export function holdingTableColumns(
+  total: number | null,
+  onEntries?: (id: string) => void,
+  statementDateLabel?: string | null,
+): ColumnDef<HoldingsListItem>[] {
   const columns: ColumnDef<HoldingsListItem>[] = [
     {
       accessorKey: "symbol", header: "Holding",
@@ -37,7 +49,27 @@ export function holdingTableColumns(total: number | null, onEntries?: (id: strin
     } },
     { accessorKey: "price", header: () => <span className={numeric}>Price</span>, cell: ({ row }) => {
       const vm = toHoldingViewModel(row.original, total);
-      return <span className={numeric}>{vm.isCash && (vm.currentPrice === null || vm.currentPrice === 0) ? "—" : money(vm.currentPrice, row.original.currency || row.original.iso_currency_code)}</span>;
+      const basisLabel = !vm.isCash ? formatBasisBadge(vm.priceBasis, statementDateLabel) : null;
+      return (
+        <span className={numeric}>
+          <span className="block">
+            {vm.isCash && (vm.currentPrice === null || vm.currentPrice === 0) ? "—" : money(vm.currentPrice, row.original.currency || row.original.iso_currency_code)}
+          </span>
+          {basisLabel ? (
+            <span
+              data-testid={`holding-price-basis-${vm.symbol}`}
+              className={cn(
+                "block text-[10px] font-medium leading-3",
+                vm.priceBasis === "live"
+                  ? "text-emerald-600 dark:text-emerald-400"
+                  : "text-muted-foreground",
+              )}
+            >
+              {basisLabel}
+            </span>
+          ) : null}
+        </span>
+      );
     } },
     { accessorKey: "market_value", header: () => <span className={numeric}>Market value</span>, cell: ({ row }) =>
       <span className={cn(numeric, "font-semibold")}>{money(toHoldingViewModel(row.original, total).marketValue, row.original.currency || row.original.iso_currency_code)}</span> },

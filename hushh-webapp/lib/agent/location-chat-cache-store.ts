@@ -10,6 +10,7 @@ export type LocationChatDirectorySnapshot = {
 const CACHE_TTL_MS = 30_000;
 const MAX_DISMISSED_PROPOSALS_PER_USER = 100;
 const SETTLED_STORAGE_PREFIX = "hussh:loc-settled:v1:";
+const DISMISSED_STORAGE_PREFIX = "hussh:loc-dismissed:v1:";
 
 export type LocationProposalSettlement = {
   title?: string;
@@ -88,21 +89,60 @@ export function readLocationProposalSettlement(
   return readSessionSettledMap(ownerId).get(proposalId) ?? null;
 }
 
+export function isLocationProposalSettled(
+  ownerId: string | null | undefined,
+  proposalId: string | null | undefined,
+): boolean {
+  return readLocationProposalSettlement(ownerId, proposalId) !== null;
+}
+
+function readSessionDismissedSet(ownerId: string): Set<string> {
+  const existing = dismissedProposalsByUser.get(ownerId);
+  if (existing) return existing;
+  const hydrated = new Set<string>();
+  if (typeof window !== "undefined") {
+    try {
+      const raw = window.sessionStorage?.getItem(`${DISMISSED_STORAGE_PREFIX}${ownerId}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as unknown;
+        if (Array.isArray(parsed)) {
+          for (const item of parsed) {
+            if (typeof item === "string" && item.trim()) hydrated.add(item);
+          }
+        }
+      }
+    } catch {
+      // sessionStorage may be unavailable in restricted WebViews.
+    }
+  }
+  dismissedProposalsByUser.set(ownerId, hydrated);
+  return hydrated;
+}
+
+function writeSessionDismissedSet(ownerId: string, set: Set<string>): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage?.setItem(
+      `${DISMISSED_STORAGE_PREFIX}${ownerId}`,
+      JSON.stringify([...set.values()]),
+    );
+  } catch {
+    // Ignore storage quota / privacy mode errors.
+  }
+}
+
 export function markLocationProposalDismissed(
   ownerId: string | null | undefined,
   proposalId: string | null | undefined,
 ): void {
   if (!ownerId || !proposalId) return;
-  let set = dismissedProposalsByUser.get(ownerId);
-  if (!set) {
-    set = new Set<string>();
-    dismissedProposalsByUser.set(ownerId, set);
-  }
+  const set = readSessionDismissedSet(ownerId);
   set.add(proposalId);
   if (set.size > MAX_DISMISSED_PROPOSALS_PER_USER) {
     const oldest = set.values().next().value;
     if (typeof oldest === "string") set.delete(oldest);
   }
+  writeSessionDismissedSet(ownerId, set);
 }
 
 export function isLocationProposalDismissed(
@@ -110,7 +150,7 @@ export function isLocationProposalDismissed(
   proposalId: string | null | undefined,
 ): boolean {
   if (!ownerId || !proposalId) return false;
-  return dismissedProposalsByUser.get(ownerId)?.has(proposalId) ?? false;
+  return readSessionDismissedSet(ownerId).has(proposalId);
 }
 
 export function currentLocationChatDirectoryGeneration(ownerId: string): number {
@@ -132,6 +172,7 @@ export function discardLocationChatDirectory(ownerId: string | null | undefined)
   if (typeof window !== "undefined") {
     try {
       window.sessionStorage?.removeItem(`${SETTLED_STORAGE_PREFIX}${ownerId}`);
+      window.sessionStorage?.removeItem(`${DISMISSED_STORAGE_PREFIX}${ownerId}`);
     } catch {
       // Ignore storage errors.
     }
@@ -143,16 +184,19 @@ export function discardAllLocationChatDirectories(): void {
   directoryByUser.clear();
   inflightByUser.clear();
   generationByUser.clear();
-  dismissedProposalsByUser.clear();
   if (typeof window !== "undefined") {
     try {
       for (const ownerId of settledProposalsByUser.keys()) {
         window.sessionStorage?.removeItem(`${SETTLED_STORAGE_PREFIX}${ownerId}`);
       }
+      for (const ownerId of dismissedProposalsByUser.keys()) {
+        window.sessionStorage?.removeItem(`${DISMISSED_STORAGE_PREFIX}${ownerId}`);
+      }
     } catch {
       // Ignore storage errors.
     }
   }
+  dismissedProposalsByUser.clear();
   settledProposalsByUser.clear();
 }
 

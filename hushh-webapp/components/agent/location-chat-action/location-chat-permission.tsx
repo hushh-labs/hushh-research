@@ -202,7 +202,10 @@ export async function captureChatLocation() {
   if (blocked) throw new ChatLocationBlocked(blocked);
   if (permission?.state === "denied") OneLocationService.invalidateCapturedPosition();
   // The bus prompts if the host allows it and only accepts a measured fix.
-  const read = () => OneLocationService.captureCurrentPosition({ fresh: true, requireMeasurement: true, fastNetworkFallback: true });
+  // Reuse a fresh same-session reading taken within 30s (well inside the 55s/60s
+  // freshness limit) so switching from /one/location or tapping right after the
+  // pre-tap pin preview does not fail on a redundant GPS acquisition.
+  const read = () => OneLocationService.captureCurrentPosition({ maxAgeMs: 30_000, requireMeasurement: true, fastNetworkFallback: true });
   try {
     return { point: await read(), reducedAccuracy: permission?.precise === false };
   } catch (error) {

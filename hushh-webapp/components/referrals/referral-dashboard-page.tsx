@@ -32,6 +32,7 @@ import { ROUTES } from "@/lib/navigation/routes";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { useScrollReset } from "@/lib/navigation/use-scroll-reset";
 import { isShareCancellationError, shareLink } from "@/lib/share/share-link";
+import { rebaseReferralLinkToAppOrigin } from "@/lib/share/app-origin";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import {
   ReferralService,
@@ -277,7 +278,10 @@ export function useReferralDashboardModel() {
     };
   }, [connected, reloadAll]);
 
-  const link = summaryRes.status === "ready" ? summaryRes.data.link : "";
+  const link =
+    summaryRes.status === "ready"
+      ? rebaseReferralLinkToAppOrigin(summaryRes.data.link)
+      : "";
   const claims = useReferralClaims(user, userId, milestonesRes, reloadMilestones);
   const shareVisit = useRef<{ active: boolean; owner: string | null; link: string } | null>(null);
   useLayoutEffect(() => {

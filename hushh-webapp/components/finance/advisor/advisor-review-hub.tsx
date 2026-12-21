@@ -64,7 +64,7 @@ export function AdvisorReviewHub({
   const activeReviewController = portfolioReview ?? localPortfolioReview;
   const [savedPreferences, setSavedPreferences] = useState<KaiPreferences | null>(null);
   const activePreferences = savedPreferences ?? activeReviewController.input?.preferences;
-  const activePortfolioModel = activeReviewController.input?.model ?? model;
+  const activePortfolioModel = model ?? activeReviewController.input?.model;
   const activePersona = useMemo(() => {
     if (activePreferences) {
       const explicit = getInvestingPersona(activePreferences).kind;

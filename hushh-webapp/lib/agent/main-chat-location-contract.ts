@@ -5,7 +5,7 @@ export const MAIN_CHAT_LOCATION_ENABLED = process.env.NEXT_PUBLIC_ONE_MAIN_CHAT_
 
 export const locationRecoveryActions = ["setup_location", "enable_location", "enable_device_location", "resume_updates", "pause_updates"] as const;
 export const locationSafetyActions = ["sos_review", "sos_stop", "sos_test", "sms_contacts", "emergency_share"] as const;
-export const locationWorkspaceActions = ["withdraw_request", "manage_circles", "manage_places", "manage_ratings", "manage_contacts", "manage_settings", "enable_auto_approve", "disable_auto_approve", "manage_links", "check_in", "nearby_check_in", "checkout_nearby", "view_self", "sharing_history", "forget_location_history", "set_geofence", "manage_geofences", "block_location_peer", "refer_location_share", "stop_viewing"] as const;
+export const locationWorkspaceActions = ["withdraw_request", "manage_circles", "manage_places", "manage_ratings", "manage_contacts", "manage_settings", "enable_auto_approve", "disable_auto_approve", "manage_links", "check_in", "nearby_check_in", "checkout_nearby", "view_self", "sharing_history", "forget_location_history", "set_geofence", "manage_geofences", "block_location_peer", "refer_location_share", "stop_viewing", "invite_to_one"] as const;
 export type LocationRecoveryAction = typeof locationRecoveryActions[number];
 export type LocationSafetyAction = typeof locationSafetyActions[number];
 export type LocationWorkspaceAction = typeof locationWorkspaceActions[number];
@@ -20,6 +20,7 @@ export type MainLocationAction = typeof actions[number];
 export type MainLocationProposal = {
   id: string;
   conversation?: true;
+  autoExecute?: true;
   attemptId?: string;
   action: MainLocationAction;
   people?: string[];
@@ -294,6 +295,7 @@ export function parseMainLocationProposal(value: unknown): MainLocationProposal 
   return {
     id: input.id, action, people, circles,
     ...(input.conversation === true ? { conversation: true as const } : {}),
+    ...(input.autoExecute === true ? { autoExecute: true as const } : {}),
     ...(typeof input.durationHours === "number" && Number.isFinite(input.durationHours) && input.durationHours > 0
       ? { durationHours: input.durationHours } : {}),
     ...(input.durationMode === "timed" || input.durationMode === "until_stopped" ? { durationMode: input.durationMode } : {}),

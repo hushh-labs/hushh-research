@@ -675,7 +675,16 @@ test.each(["exact", "exact suffixed", "changed roster", "changed scope", "sharin
     }
     if (scenario === "exact" || scenario === "exact suffixed") {
       const expectedCircle = scenario === "exact suffixed" ? "NM Circle" : "the NM circle";
-      await waitFor(() => expect(text).toHaveBeenLastCalledWith("direct", `Shared your live location with Maya (${expectedCircle}) for 1 hour.`));
+      await waitFor(() =>
+        expect(text).toHaveBeenLastCalledWith(
+          "direct",
+          expect.stringMatching(
+            new RegExp(
+              `^Shared your live location with Maya \\(${expectedCircle}\\) for 1 hour \\(until .+\\)\\.$`,
+            ),
+          ),
+        ),
+      );
       expect(executeMainLocationPlan).toHaveBeenCalledExactlyOnceWith("token", plan.planId, expect.objectContaining({ recipientKeyId: "maya-key" }));
       expect(resolveMainLocationChoices).toHaveBeenCalledWith(expect.objectContaining({ proposal: expect.objectContaining({ circles: ["nm circle"] }) }));
     } else {
@@ -854,7 +863,7 @@ test("stopAll and pause_updates execute inline E2E actions and parse new proposa
     publicInviteSubmissions: [],
     capabilityScopes: [],
   } as never);
-  render(<LocationChatActionPanel proposal={{ id: "stop-all", action: "stop", stopAll: true }} ownerId="owner" token="token" allowReview onUnlock={() => {}} />);
+  render(<LocationChatActionPanel proposal={{ id: "stop-all-e2e", action: "stop", stopAll: true }} ownerId="owner" token="token" allowReview onUnlock={() => {}} />);
   // Safety negative control: stopAll must NOT auto-execute on mount before explicit confirmation.
   expect(OneLocationService.revokeAllOwnerGrants).not.toHaveBeenCalled();
   fireEvent.click(await screen.findByRole("button", { name: "Stop all shares" }));

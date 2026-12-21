@@ -569,9 +569,9 @@ function shareVoiceDurationSpokenLabel(value: string): string {
  */
 const ONE_LOCATION_SHARE_CONCURRENCY = 4;
 
-const SMS_MEASURED_FIX_MAX_AGE_MS = 30_000;
+const SMS_MEASURED_FIX_MAX_AGE_MS = 60_000;
 // Leave time for the two-second hold and the permission check at confirmation.
-const SMS_HOLD_FIX_MAX_AGE_MS = 25_000;
+const SMS_HOLD_FIX_MAX_AGE_MS = 55_000;
 
 // Recipients poll faster than the owner's publish heartbeat so the shared dot
 // stays fresh; the LiveMap marker interpolates between these reads.
@@ -1271,7 +1271,7 @@ const CIRCLE_INVITE_MAX_DURATION_HOURS = 24;
  * post 24 — and the backend accepts it (`le=24`). The UI cap was the only
  * thing enforcing this, and it was not enforcing it.
  */
-const PUBLIC_INVITE_MAX_DURATION_HOURS = 2;
+const PUBLIC_INVITE_MAX_DURATION_HOURS = 3;
 
 function publicInviteDurationHours(value: string): number {
   return inviteDurationHours(value, PUBLIC_INVITE_MAX_DURATION_HOURS);
@@ -5648,6 +5648,8 @@ export function OneLocationAgentPageContent({
           capturePoint: true,
           autoOpenSettings: true,
           isStale: () => !shareAttemptIsCurrent(),
+          fastNetworkFallback: true,
+          getMaxAgeMs: () => (observedLocationDenialRef.current ? 0 : 45_000),
         });
         if (!readiness.ready || !readiness.point) {
           return {
@@ -7946,6 +7948,23 @@ export function OneLocationAgentPageContent({
     if (!owner) throw new Error("Sign in to review the active SMS.");
     const operation = sosOperations.current.begin(owner);
     if (!operation) throw new Error("An SMS operation is still finishing. Review its result first.");
+    const stoppedRecipientNames = [
+      ...new Set([
+        ...activeSosGrantsRef.current
+          .filter((grant) => grantIds.includes(grant.id))
+          .map((grant) => grantCounterpartyLabel(grant).trim())
+          .filter(Boolean),
+        ...sosSentRecipientNames.map((name) => name.trim()).filter(Boolean),
+      ]),
+    ];
+    const formattedStoppedNames =
+      stoppedRecipientNames.length === 0
+        ? ""
+        : stoppedRecipientNames.length === 1
+          ? stoppedRecipientNames[0]!
+          : stoppedRecipientNames.length === 2
+            ? `${stoppedRecipientNames[0]} and ${stoppedRecipientNames[1]}`
+            : `${stoppedRecipientNames.slice(0, -1).join(", ")}, and ${stoppedRecipientNames[stoppedRecipientNames.length - 1]}`;
     setBusy("sos");
     try {
       const result = await stopSosShares({ grantIds, signal,
@@ -7976,14 +7995,18 @@ export function OneLocationAgentPageContent({
         clearSosIncident(); setSosIncident(null);
         setSosDispatch(null);
         setSosSentRecipientNames([]);
-        toast.success("SMS alert stopped.");
+        toast.success(
+          formattedStoppedNames
+            ? `SMS alert stopped. ${formattedStoppedNames} will no longer receive your live location.`
+            : "SMS alert stopped.",
+        );
       }
       scheduleOneLocationStateRefresh("location_share_revoked");
       return result;
     } finally {
       if (sosOperations.current.finish(owner, operation) && sosOwnerRef.current === owner) setBusy((current) => current === "sos" ? null : current);
     }
-  }, [auth.userId, scheduleOneLocationStateRefresh, setSosIncident, vaultOwnerToken]);
+  }, [auth.userId, scheduleOneLocationStateRefresh, setSosIncident, sosSentRecipientNames, vaultOwnerToken]);
 
   // Lets the "Check more" remedy re-run the sync (and so reopen the web
   // Contact Picker) without the callback having to reference itself.
@@ -8828,14 +8851,20 @@ export function OneLocationAgentPageContent({
     if (!lease) return {status:"blocked",summary:"A public-link operation is still finishing. Review its result first."};
     setBusy("publicInvite");
     try {
-      // Goes through the same readiness gate as every other share entry point.
-      // Reaching for the device directly is what left this control with no way
-      // to say "your location is off" — it could only spin and then fail.
+      // Goes through the same readiness gate as every other share entry point,
+      // reusing a recent (<2 min) in-session fix on direct user taps and enabling
+      // fast network fallback so creating a public link finishes quickly instead
+      // of stalling behind a desktop geolocation timeout.
       const readiness = await ensureForegroundLocationReady({
         capturePoint: true,
         autoOpenSettings: true,
         isStale: () => !current(),
         requireMeasurement: Boolean(context),
+        fastNetworkFallback: true,
+        getMaxAgeMs: () =>
+          !context && !locationControl.paused && !observedLocationDenialRef.current
+            ? 2 * 60_000
+            : 0,
         announce: !context,
       });
       if (!readiness.ready || !readiness.point || !current()) return {status:"blocked",summary:"Location is not ready. Review the Location controls, then retry."};
@@ -8942,6 +8971,7 @@ export function OneLocationAgentPageContent({
     activePublicInvites.length,
     auth.userId,
     ensureForegroundLocationReady,
+    locationControl.paused,
     markExplicitLocationActivationAndSync,
     publicLinkDurationHours,
     scheduleOneLocationStateRefresh,
@@ -11697,6 +11727,10 @@ export function OneLocationAgentPageContent({
       // Everything below still runs, so the person is routed to settings.
       const platformRefuses = Boolean(locationBlockReason(permission));
       const previous = locationControl;
+      const previousAccountSettings = auth.userId
+        ? LocationAccountSettingsResource.peek(auth.userId).settings
+        : null;
+      const hadServerTimedPause = Boolean(previousAccountSettings?.is_paused);
       const applyOptimisticOn = () => {
         if (platformRefuses) return;
         automaticPrivatePublishingAllowedRef.current = true;
@@ -11705,6 +11739,13 @@ export function OneLocationAgentPageContent({
           paused: false,
           selfPreviewEnabled: true,
         }));
+        if (auth.userId && previousAccountSettings && hadServerTimedPause) {
+          LocationAccountSettingsResource.write(auth.userId, {
+            ...previousAccountSettings,
+            is_paused: false,
+            paused_until: null,
+          });
+        }
       };
       const rollbackOptimisticOn = () => {
         if (platformRefuses) return;
@@ -11714,6 +11755,9 @@ export function OneLocationAgentPageContent({
           paused: previous.paused,
           selfPreviewEnabled: previous.selfPreviewEnabled,
         }));
+        if (auth.userId && previousAccountSettings && hadServerTimedPause) {
+          LocationAccountSettingsResource.write(auth.userId, previousAccountSettings);
+        }
       };
 
       applyOptimisticOn();
@@ -11725,6 +11769,7 @@ export function OneLocationAgentPageContent({
           isStale,
           // Renders its outcome inline on the switch itself.
           announce: false,
+          fastNetworkFallback: true,
           // Turning location on must not succeed on a remembered position:
           // pause is a privacy control, and resuming a share on a coordinate
           // the owner has left starts telling people something untrue.
@@ -11758,6 +11803,15 @@ export function OneLocationAgentPageContent({
                 result.failure === "no-fix" ? "no_fix" : "permission_denied",
             },
           };
+        }
+        if (hadServerTimedPause && auth.userId && vaultOwnerToken) {
+          void resumeLocationUpdates(vaultOwnerToken)
+            .then((updated) => {
+              if (auth.userId) {
+                LocationAccountSettingsResource.write(auth.userId, updated);
+              }
+            })
+            .catch(() => undefined);
         }
         setLastLocationCheckedMessage(null);
         setMapViewportResetKey((current) => current + 1);
@@ -11793,6 +11847,7 @@ export function OneLocationAgentPageContent({
       ensureForegroundLocationReady,
       locationControl,
       permission,
+      vaultOwnerToken,
     ]);
 
   // One coordinated pause owns every Location entry point. Private grants keep
@@ -15140,6 +15195,7 @@ export function OneLocationAgentPageContent({
     pendingOwnerRequests,
     requestedByMe,
     latestActivePublicInvite,
+    activePublicInviteCount: activePublicInvites.length,
     latestActiveCircleInvite,
     activityReceipts: (locationActivity?.events ?? []).map((event) => ({
       id: event.id,
@@ -15343,7 +15399,16 @@ export function OneLocationAgentPageContent({
     onResolveSosLocation: resolveSosLocation,
     onTriggerSos: handleTriggerSos,
     onTriggerSosWithoutLocation: handleTriggerSosWithoutLocation,
-    sosSentRecipientNames,
+    sosSentRecipientNames:
+      sosSentRecipientNames.length > 0
+        ? sosSentRecipientNames
+        : [
+            ...new Set(
+              activeSosGrants
+                .map((grant) => grantCounterpartyLabel(grant).trim())
+                .filter(Boolean),
+            ),
+          ],
     onPrepareSosSend: prepareSosSend,
     onStopSos: async () => { await handleStopSos(); },
     onAddSmsContact: (recipientUserId) =>

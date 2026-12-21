@@ -157,6 +157,19 @@ def market_price_refresh_scope(exchange: str = "US"):
         _price_refresh_exchange.reset(token)
 
 
+def prewarm_market_calendar() -> None:
+    """Load the offline XNYS calendar before any request needs it.
+
+    The first use imports ``exchange_calendars`` and builds the calendar, which
+    the library then reuses. On live Dev 2026-12-21 that first use ran on the
+    pod's event loop inside a finance turn and froze the pod for 2.8 s. Called
+    from the idle warm-pool standby, so it runs before an owner claims the pod.
+    """
+    import exchange_calendars
+
+    exchange_calendars.get_calendar("XNYS")
+
+
 def us_market_session_window(now: datetime | None = None) -> tuple[float, float] | None:
     """Offline XNYS calendar includes exchange holidays and shortened sessions."""
     import exchange_calendars

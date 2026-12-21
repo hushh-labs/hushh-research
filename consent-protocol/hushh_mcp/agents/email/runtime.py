@@ -570,6 +570,8 @@ EMAIL_OVERVIEW_BRIEF_SCHEMA: dict[str, Any] = {
                     },
                 },
                 "required": [
+                    "commitment",
+                    "commitment_confidence",
                     "kind",
                     "thread",
                     "title",

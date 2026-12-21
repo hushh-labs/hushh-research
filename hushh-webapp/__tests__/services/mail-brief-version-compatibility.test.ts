@@ -100,3 +100,14 @@ it("uses a non-streaming summary and sends the older boundary only on an explici
   pod.mockResolvedValueOnce(Response.json({ ...snapshot, account: "other" }));
   await expect(MailFollowupsService.overviewBanner(mailbox, signal())).rejects.toThrow();
 });
+
+it("keeps explicit preference changes separate from one-time backfill and legacy setup", async () => {
+  const coverage = { ...wire(30).coverage, sync_complete: true, may_be_partial: true };
+  const message = { ...wire(30), coverage, incomplete: ["attention"] };
+  pod.mockImplementation(async () => stream(message));
+  const brief = await MailFollowupsService.brief(mailbox, signal(), undefined, { days: 30 });
+  expect(brief.coverage).toMatchObject({ syncComplete: true, mayBePartial: true });
+  await MailFollowupsService.brief(mailbox, signal(), undefined, { since: 200 });
+  await MailFollowupsService.brief(mailbox, signal());
+  expect(requests()).toEqual([{ ...selected, history_days: 30 }, { ...selected, history_since: 200 }, selected]);
+});

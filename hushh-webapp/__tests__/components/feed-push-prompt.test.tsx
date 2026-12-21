@@ -423,4 +423,10 @@ describe("OneAppNotificationBanner", () => {
     fireEvent.click(busyButton);
     expect(state.retry).toHaveBeenCalledTimes(1);
   });
+
+  it("suppresses the reconnect banner on /people/[id] routes", () => {
+    setPermission("granted");
+    render(<OneAppNotificationBanner pathname="/people/person-123" />);
+    expect(screen.queryByTestId("one-app-notification-banner")).toBeNull();
+  });
 });

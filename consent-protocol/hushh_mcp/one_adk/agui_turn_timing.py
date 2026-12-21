@@ -373,6 +373,14 @@ class TurnTiming:
     session_decrypt_count: int = 0
     session_append_count: int = 0
     session_persistence_count: int = 0
+    # Between agent start and the first model call (#10997, 2026-12-21): Dev showed
+    # 0.7 to 1.7 s there with no breakdown. Workspace settle is the connected-apps
+    # check; pre-model writes are session saves the model call waited on; skipped
+    # writes are events with nothing durable that needed no save.
+    workspace_settle_ms: float = 0.0
+    pre_model_write_ms: float = 0.0
+    pre_model_write_count: int = 0
+    session_write_skipped_count: int = 0
     process_turn: int = 0
     path_warmed: bool = False
     model_id: str = "unavailable"
@@ -565,6 +573,19 @@ class TurnTiming:
             return None
         return _ms_since(self.agent_started_at, self.first_model_call_at)
 
+    def request_build_other_ms(self) -> int | None:
+        """Request build time no labelled step accounts for."""
+        total = self.request_build_ms()
+        if total is None:
+            return None
+        labelled = (
+            self.instruction_ms
+            + self.connector_discovery_ms
+            + self.workspace_settle_ms
+            + self.pre_model_write_ms
+        )
+        return max(0, round(total - labelled))
+
     def session_other_ms(self) -> int | None:
         session_ms = _ms_since(self.started_at, self.agent_started_at)
         if session_ms is None:
@@ -709,7 +730,9 @@ class TurnTiming:
             "output_tokens=%s thoughts_tokens=%s total_tokens=%s "
             "preroute_ms=%s preroute_route=%s preroute_score=%.3f prefetch_wait_ms=%s "
             "prefetch_hit=%s skill_load_ms=%s portfolio_bounce_ms=%s quote_fetch_ms=%s "
-            "a2ui_emit_ms=%s cost_usd_est=%.6f request_id=%s container_mem_mb=%s pre_stream_ms=%s",
+            "a2ui_emit_ms=%s cost_usd_est=%.6f request_id=%s container_mem_mb=%s pre_stream_ms=%s "
+            "workspace_settle_ms=%s pre_model_write_ms=%s pre_model_write_count=%s "
+            "session_write_skipped_count=%s request_build_other_ms=%s",
             self.head,
             self.run,
             _ms_since(self.started_at, self.first_visible_at),
@@ -770,6 +793,11 @@ class TurnTiming:
             get_request_id() or "-",
             current_memory_mb(),
             round(self.pre_stream_ms),
+            round(self.workspace_settle_ms),
+            round(self.pre_model_write_ms),
+            self.pre_model_write_count,
+            self.session_write_skipped_count,
+            self.request_build_other_ms(),
         )
 
 
@@ -1227,6 +1255,13 @@ def timed_one_before_agent(callback_context: Any) -> None:
         timing.begin_agent()
 
 
+def record_workspace_settle(elapsed_ms: float) -> None:
+    """Add the turn-start connected-apps check to the current turn's timing line."""
+    timing = _CURRENT_TURN.get()
+    if timing is not None:
+        timing.workspace_settle_ms += max(0.0, elapsed_ms)
+
+
 def record_connector_discovery(elapsed_ms: float) -> None:
     """Add one connector-catalog discovery to the current turn's timing line."""
     timing = _CURRENT_TURN.get()
@@ -1237,9 +1272,18 @@ def record_connector_discovery(elapsed_ms: float) -> None:
 def record_session_phase(phase: str, elapsed_ms: float) -> None:
     """Add a privacy-safe encrypted-session phase duration to this turn."""
     timing = _CURRENT_TURN.get()
-    if timing is None or timing.agent_started_at is not None:
+    if timing is None:
         return
     value = max(0.0, elapsed_ms)
+    if phase == "write_skipped":
+        timing.session_write_skipped_count += 1
+        return
+    if timing.agent_started_at is not None:
+        # After agent start, only saves the first model call still waits on count.
+        if timing.first_model_call_at is None and phase == "persistence":
+            timing.pre_model_write_ms += value
+            timing.pre_model_write_count += 1
+        return
     if phase == "read":
         timing.session_read_ms += value
         timing.session_read_count += 1

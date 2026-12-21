@@ -706,9 +706,9 @@ def _hash_public_value(value: str) -> str:
 #
 # Rejected rather than clamped: silently shortening what was asked for is how
 # the client-side clamp hid this in the first place, and no shipped client can
-# reach this branch -- every public-link caller already clamps to two hours
+# reach this branch -- every public-link caller already clamps to three hours
 # before it posts.
-PUBLIC_INVITE_MAX_DURATION_HOURS = 2.0
+PUBLIC_INVITE_MAX_DURATION_HOURS = 3.0
 
 _PUBLIC_INVITE_TOKEN_DOMAIN = b"one-location-public-invite-token:v1:"
 _PUBLIC_INVITE_CODE_VERSION = "derived-v1"
@@ -5787,8 +5787,7 @@ class OneLocationAgentService:
                     uid in active_user_ids
                     and uid not in seen_user_ids
                     and (
-                        label_from_identity_row(row, allow_email_handle=False)
-                        or exact_email_lookup
+                        label_from_identity_row(row, allow_email_handle=False) or exact_email_lookup
                     )
                     and match_rank(row) is not None
                 ):
@@ -9485,7 +9484,7 @@ class OneLocationAgentService:
         if duration > PUBLIC_INVITE_MAX_DURATION_HOURS:
             raise OneLocationAgentError(
                 "LOCATION_DURATION_INVALID",
-                "A public location link can stay live for at most 2 hours.",
+                "A public location link can stay live for at most 3 hours.",
                 status_code=422,
             )
         # Validated before either branch below: a malformed snapshot is a 422

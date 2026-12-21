@@ -68,6 +68,7 @@ OfferedLocationChatAction = Literal[
     "block_location_peer",
     "refer_location_share",
     "stop_viewing",
+    "invite_to_one",
 ]
 # Stored reviews may refer to a current-position pin made by an older client.
 LocationChatAction = Literal[OfferedLocationChatAction, "share_pin"]
@@ -282,7 +283,11 @@ _LOCATION_ACTIONS = (
     "when saving; pass place_latitude/place_longitude ONLY when the user explicitly typed "
     "coordinates in their message; never invent or read coordinates from memory or GPS), "
     "manage_ratings to review or change the owner's place ratings, "
-    "manage_contacts to find contacts or review contact invitations, "
+    "Use manage_contacts to find contacts or review contact invitations, "
+    "use invite_to_one(people=[...], complete_turn=True) when the user asks to invite one or more "
+    "people to One so they can share location or connect (for example 'Invite Zara Khan and two "
+    "more people to One so I can share with them') — prepare the in-chat invite card directly "
+    "instead of telling them to go to Connections, "
     "manage_links to review or stop public links (pass stop_all=True to revoke all "
     "links or task_label for one), and manage_settings for settings, turning off account-level "
     "Location sharing (sharing_state='off'), ghost mode, "
@@ -291,7 +296,10 @@ _LOCATION_ACTIONS = (
     "For turning off account-level Location sharing ('turn off location sharing', 'disable "
     "location sharing'), use manage_settings(sharing_state='off'). "
     "For stopping active shares while keeping Location enabled ('stop with everyone', 'stop all "
-    "location sharing'), use stop(stop_all=True). "
+    "location sharing'), use stop(stop_all=True). Even immediately after a completed compound "
+    "share, request, or check-in turn, ANY request to 'stop all location sharing' or 'stop "
+    "sharing with everyone' MUST call propose_location_action(action='stop', stop_all=True, "
+    "complete_turn=True) in THIS turn instead of answering with a recap alone. "
     "For timed pause without ending shares, use pause_updates(duration_hours=...). "
     "For emergency sharing to trusted contacts, use emergency_share (no people/circles; "
     "pass duration_hours if specified). "
@@ -343,10 +351,12 @@ _LOCATION_ACTIONS = (
     "immediately so the app checks whether the user is currently checked in (nearby OR private check-in) "
     "and either confirms checking out or tells them they are not checked in anywhere. "
     "For compound multi-step requests in one prompt (for example, 'Share my location with Ankit "
-    "and request his location for 1 hour', or 'Share my location with Jhumma and Vyomesh and "
-    "request from both'), call propose_location_action for EACH distinct action TOGETHER in the "
-    "same parallel tool turn (never wait for a second turn) so both halves arrive together and "
-    "complete smoothly in one review without dropping either half. "
+    "and request his location for 1 hour', 'Share my location with Jhumma and Vyomesh and "
+    "request from both', or 3-part prompts like 'Share my location with Neelesh for 30 minutes, "
+    "ask Neelesh for his location for 30 minutes, and check me in at Office for my Trusted circle'), "
+    "call propose_location_action for EACH distinct action TOGETHER in the same parallel tool turn "
+    "(never drop the 2nd or 3rd clause and never wait for a second turn) so every part arrives "
+    "together and completes smoothly in order. "
     "Understand typos, casual phrasing, and Hinglish seamlessly (for example 'shar my locaton', "
     "'Ankti', 'ankit wala share band karo', 'Neelesh ko 1 ghante bhejo') and pass the person's "
     "or circle's name hint directly so the app resolves close matches cleanly without dead ends. "
@@ -779,6 +789,7 @@ class LocationChatProposal(LocationChatIntent):
     type: Literal["location.chat_action"] = PROPOSAL_TYPE
     id: str
     conversation: Literal[True] | None = None
+    auto_execute: Literal[True] | None = Field(default=None, alias="autoExecute")
 
     @field_validator("id")
     @classmethod
@@ -1095,6 +1106,16 @@ def propose_location_action(
     proposal = make_location_chat_proposal(intent)
     if conversational:
         proposal.conversation = True
+        if (
+            action == "stop"
+            or action == "checkout_nearby"
+            or (action == "manage_links" and stop_all is True)
+            or (
+                action == "manage_circles"
+                and circle_member_op in {"create", "rename", "add", "remove"}
+            )
+        ):
+            proposal.auto_execute = True
         if action in _REVIEWED_TERMS and (
             terms_check == "explicit_replacement"
             or (timed_approval and held == "temporary_rule")

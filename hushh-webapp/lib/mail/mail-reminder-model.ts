@@ -194,17 +194,22 @@ function followedMessages(tasks: readonly TodoItem[], mailbox: Mailbox): Set<str
  * card that says how many times it came.
  */
 export function visibleAttention(cards: readonly AttentionItem[], tasks: readonly TodoItem[], mailbox: Mailbox, now: Date): AttentionItem[] {
-  const held = decisions(tasks, mailbox, "attention");
+  const allowed = attentionAllowed(tasks, mailbox, now);
   const followed = followedMessages(tasks, mailbox);
-  return foldAttentionRepeats(cards).filter((card) => {
-    // The follow-up is tied to the message the draft was written on, so a newer message to answer is a new card.
-    if (followed.has(card.action.sourceId)) return false;
-    const decision = held.get(card.id);
-    if (!decision || decision.meta.stamp !== cardStamp(card)) return true;
+  return foldAttentionRepeats(cards).filter((card) =>
+    !followed.has(card.action.sourceId) && allowed(card.id, cardStamp(card)));
+}
+
+/** A dismissal or snooze governs both Overview and automatic tracking until this message changes. */
+export function attentionAllowed(tasks: readonly TodoItem[], mailbox: Mailbox, now: Date) {
+  const held = decisions(tasks, mailbox, "attention");
+  return (id: string, stamp: string) => {
+    const decision = held.get(id);
+    if (!decision || decision.meta.stamp !== stamp) return true;
     if (decision.meta.state === "dismissed") return decision.task.status !== "deleted";
     if (decision.meta.state === "snoozed") return !(decision.task.status === "pending" && endsAfter(decision.task, now));
     return true;
-  });
+  };
 }
 
 /**
