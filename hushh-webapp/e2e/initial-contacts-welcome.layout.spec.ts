@@ -140,10 +140,10 @@ for (const width of [320, 393, 1440]) {
     await expect(picker).toHaveCount(0);
     await page.evaluate(() => { (window as Window & { __trustedFails?: boolean }).__trustedFails = false; });
     await expect(page.locator('[data-sonner-toast]')).toHaveCount(0, { timeout: 10_000 });
-    // Success closes the loading toast well before a 3s success toast would expire over the picker's title.
+    // Success opens the picker with nothing over its title.
     await choose.click();
     await expect(picker).toBeVisible();
-    await expect(page.locator('[data-sonner-toast]')).toHaveCount(0, { timeout: 1_500 });
+    expect(await page.locator('[data-sonner-toast]').count()).toBe(0);
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('fixture:back', { detail: 3 })));
     await expect(page.getByRole('button', { name: 'Close people picker' })).toHaveCount(0);
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('fixture:back', { detail: 2 })));
