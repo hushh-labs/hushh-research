@@ -451,6 +451,7 @@ export async function runSosPanicWithoutLocation(params: {
   const grantIds: string[] = [];
   const delivery: SosDeliveryOutcome[] = new Array(recipients.length);
   let firstError: unknown;
+  let savedIncident: SosIncident | null = null;
   const incidentSoFar = (): SosIncident => ({
     grantIds: [...grantIds],
     startedAt,
@@ -473,7 +474,8 @@ export async function runSosPanicWithoutLocation(params: {
         });
         grantIds.push(grant.id);
         if (params.isStale?.()) throw new Error("The signed-in account changed.");
-        saveSosIncident(incidentSoFar());
+        const current = incidentSoFar();
+        savedIncident = saveSosIncident(current) ?? current;
         delivery[index] = {
           userId: recipient.userId,
           displayName: recipient.displayName,
@@ -494,11 +496,12 @@ export async function runSosPanicWithoutLocation(params: {
   if (!grantIds.length || params.isStale?.()) {
     throw new SosPanicError(
       firstError instanceof Error ? firstError.message : "Could not send SOS alert.",
-      grantIds.length ? incidentSoFar() : null,
+      grantIds.length ? (savedIncident ?? incidentSoFar()) : null,
       delivery,
+      [...grantIds],
     );
   }
   const incident = incidentSoFar();
-  saveSosIncident(incident);
-  return { ...incident, delivery };
+  const saved = saveSosIncident(incident) ?? incident;
+  return { ...saved, createdGrantIds: incident.grantIds, delivery };
 }

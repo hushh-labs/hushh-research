@@ -6430,7 +6430,11 @@ export function OneLocationAgentPageContent({
           sendIntent,
         }).catch((error: unknown) => {
           if (error instanceof SosPanicError && error.partialIncident) {
-            return { ...error.partialIncident, delivery: error.delivery };
+            return {
+              ...error.partialIncident,
+              createdGrantIds: error.createdGrantIds,
+              delivery: error.delivery,
+            };
           }
           throw error;
         });
@@ -6461,7 +6465,7 @@ export function OneLocationAgentPageContent({
         const mail = sendIntent.isCurrent()
           ? await OneLocationService.sendSosEmails({
               vaultOwnerToken,
-              grantIds: incident.grantIds,
+              grantIds: incident.createdGrantIds,
               withoutLocation: true,
               note,
               emergencyNumber: sosEmergency?.number ?? null,

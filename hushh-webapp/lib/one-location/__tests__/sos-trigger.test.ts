@@ -34,6 +34,7 @@ import {
   SOS_SEND_EXPIRED_MESSAGE,
   isSosShareReadyRecipient,
   runSosPanic,
+  runSosPanicWithoutLocation,
   selectSmsRecipients,
   selectShareReadyRecipients,
   selectSosConnectedRecipients,
@@ -841,6 +842,23 @@ describe("runSosPanic", () => {
       recipients: [bob],
       point: makePoint(),
       publish: vi.fn().mockResolvedValue(true),
+    });
+
+    expect(result.grantIds).toEqual(["g-alice", "g-bob"]);
+    expect(result.createdGrantIds).toEqual(["g-bob"]);
+  });
+
+  it("keeps the same separation when no location is available", async () => {
+    createGrantMock.mockResolvedValueOnce(makeGrant("g-bob", "bob"));
+    vi.mocked(saveSosIncident).mockImplementation((incoming) => ({
+      ...incoming,
+      grantIds: ["g-alice", ...incoming.grantIds],
+    }));
+
+    const result = await runSosPanicWithoutLocation({
+      vaultOwnerToken: "tok",
+      ownerUserId: "owner",
+      recipients: [makeRecipient("bob")],
     });
 
     expect(result.grantIds).toEqual(["g-alice", "g-bob"]);

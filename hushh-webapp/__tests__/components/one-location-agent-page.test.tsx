@@ -5172,7 +5172,7 @@ describe("OneLocationAgentPage", () => {
 
     render(<OneLocationAgentPage />);
     await skipLocationEntryFlow();
-    fireEvent.click(screen.getByRole("button", { name: "Save My Soul emergency alert" }));
+    fireEvent.click(screen.getByRole("button", { name: "SMS — Send your location to emergency contacts." }));
     await screen.findByRole("button", { name: "Stop SMS alert" });
 
     const prepared = await prepareLocalOnboardingAction("location.stop_sos", {});

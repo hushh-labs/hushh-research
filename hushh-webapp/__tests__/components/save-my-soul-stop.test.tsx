@@ -13,7 +13,7 @@ vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => ({ vaultOwnerToken
 vi.mock("@/lib/location/sharing-state", () => ({
   useLocationSharingState: () => ({ os: "granted", appEnabled: true }),
 }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: mocks.toast }));
+vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: mocks.toast }));
 vi.mock("@/lib/one-location/service", () => ({
   OneLocationService: { getState: mocks.getState, stopEmergencySos: mocks.stopEmergencySos },
 }));
@@ -66,7 +66,7 @@ describe("SaveMySoul stop", () => {
     render(<SaveMySoul />);
     fireEvent.click(await screen.findByTestId("sos-stop"));
 
-    await waitFor(() => expect(mocks.toast.success).toHaveBeenCalledWith("Save My Soul stopped."));
+    await waitFor(() => expect(mocks.toast.success).toHaveBeenCalledWith("SMS alert stopped. Your live location is no longer shared."));
     expect(mocks.toast.warning).not.toHaveBeenCalled();
   });
 });

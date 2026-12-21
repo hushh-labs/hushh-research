@@ -546,7 +546,7 @@ describe("SaveMySoul", () => {
       expect(service.stopEmergencySos).toHaveBeenCalledWith("owner-token"),
     );
     expect(service.revokeGrant).not.toHaveBeenCalled();
-    expect(toast.success).toHaveBeenCalledWith("Save My Soul stopped.");
+    expect(toast.success).toHaveBeenCalledWith("SMS alert stopped. Your live location is no longer shared.");
   });
 
   it("keeps the stored incident intact if server-side emergency-stop fails", async () => {
@@ -740,7 +740,7 @@ describe("SaveMySoul", () => {
     });
     const third = render(<SaveMySoul />);
     fireEvent.click(await screen.findByTestId("sos-stop"));
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Save My Soul stopped."));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("SMS alert stopped. Your live location is no longer shared."));
     expect(loadSosIncident("user-1")).toBeNull();
     third.unmount();
   });

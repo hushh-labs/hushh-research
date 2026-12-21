@@ -10260,7 +10260,8 @@ def test_stop_emergency_sos_revokes_only_sos_and_emergency_grants(monkeypatch):
 
     def _identity(uid):
         sqls.append(f"identity:{uid}")
-        return {"user_id": uid, "display_name": "Bryan" if uid == "owner_1" else uid}
+        names = {"owner_1": "Bryan", "u_alka": "Alka", "u_legacy": "Lee"}
+        return {"user_id": uid, "display_name": names.get(uid, uid)}
 
     monkeypatch.setattr(service, "_identity_row", _identity)
     monkeypatch.setattr(service, "_insert_event", lambda **kwargs: events.append(kwargs))
@@ -10276,6 +10277,7 @@ def test_stop_emergency_sos_revokes_only_sos_and_emergency_grants(monkeypatch):
     assert res["revokedCount"] == 3
     assert res["revokedGrantIds"] == ["g_sos_1", "g_legacy_1", "g_override_1"]
     assert res["notifiedRecipients"] == 3
+    assert res["notifiedRecipientNames"] == ["Alka", "Lee"]
     assert any(
         "share_kind', '') = 'sos'" in q
         and "share_kind', '') = ''" in q
@@ -10439,6 +10441,7 @@ def test_stop_emergency_sos_is_idempotent_when_no_active_sos_grants_exist(monkey
         "revokedCount": 0,
         "revokedGrantIds": [],
         "notifiedRecipients": 0,
+        "notifiedRecipientNames": [],
         "pushQueuedRecipients": 0,
     }
     assert [e for e in events if e.get("event_type") == "location_share_revoked"] == []
@@ -10466,7 +10469,9 @@ def test_stop_emergency_sos_counts_distinct_queued_recipients_after_dispatch(mon
             {"id": "g3", "recipient_user_id": "u_err", "metadata": {"share_kind": "sos"}},
         ],
     )
-    monkeypatch.setattr(service, "_identity_row", lambda uid: {"user_id": uid, "display_name": uid})
+    monkeypatch.setattr(
+        service, "_identity_row", lambda uid: {"user_id": uid, "display_name": uid[2:].title()}
+    )
     monkeypatch.setattr(service, "_insert_event", lambda **kwargs: events.append(kwargs))
 
     def _notify(**kwargs):
@@ -10484,6 +10489,7 @@ def test_stop_emergency_sos_counts_distinct_queued_recipients_after_dispatch(mon
         "revokedCount": 3,
         "revokedGrantIds": ["g1", "g2", "g3"],
         "notifiedRecipients": 1,
+        "notifiedRecipientNames": ["Dup", "Err"],
         "pushQueuedRecipients": 1,
     }
     audit = [e for e in events if e.get("event_type") == "location_sos_safe_stopped"][-1]
@@ -10511,6 +10517,7 @@ def test_stop_emergency_sos_empty_scope_skips_update_and_preserves_revokes_when_
         "revokedCount": 0,
         "revokedGrantIds": [],
         "notifiedRecipients": 0,
+        "notifiedRecipientNames": [],
         "pushQueuedRecipients": 0,
     }
 

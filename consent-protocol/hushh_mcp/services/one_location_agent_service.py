@@ -14042,9 +14042,9 @@ class OneLocationAgentService:
         owner_user_id: str,
         recipient_ids: list[str],
         stopped_count: int,
+        owner_label: str = "",
     ) -> tuple[int, int]:
-        owner_label = "Someone"
-        if recipient_ids:
+        if recipient_ids and not owner_label:
             try:
                 owner_label = _identity_notification_label(self._identity_row(owner_user_id))
             except Exception:  # noqa: BLE001
@@ -14597,11 +14597,19 @@ class OneLocationAgentService:
                     exc,
                 )
         recipient_ids = sorted({notice.recipient_user_id for notice in revoked_notifications})
-        notified_recipient_names = self._resolve_recipient_display_names(recipient_ids)
+        unnamed = _identity_notification_label(None)
+        notified_recipient_names = list(
+            dict.fromkeys(
+                label
+                for uid in recipient_ids
+                if (label := recipient_labels.get(uid, unnamed)) != unnamed
+            )
+        )
         notified_count, push_queued_count = self._notify_sos_safe_stopped(
             owner_user_id=owner_user_id,
             recipient_ids=recipient_ids,
             stopped_count=len(stopped_ids),
+            owner_label=owner_label,
         )
         try:
             self._insert_event(
