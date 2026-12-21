@@ -4,12 +4,16 @@ import { PrivateMailSessionProvider, useMailOnScreen, usePrivateMailSession } fr
 import { readEncryptedOwnerUiRecord, writeEncryptedOwnerUiRecord } from "@/lib/storage/encrypted-owner-ui-cache";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
+import { PrivateMailCustodyUpgradeRequiredError } from "@/lib/services/private-google-connections";
+
 const mocks = vi.hoisted(() => ({ vault: vi.fn(), list: vi.fn(), brief: vi.fn(), tasks: vi.fn() }));
 vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({userId: "owner", isAuthenticated: true}) }));
 vi.mock("@/lib/vault/vault-context", () => ({ useVault: mocks.vault }));
 vi.mock("@/lib/services/private-agent-specialist-chat", () => ({ ownerContentIsPrivate: async () => true }));
-vi.mock("@/lib/services/private-google-connections", () => ({
-  PRIVATE_MAIL_GRANTS_CHANGED: "test:grants", privateMailAccounts: mocks.list,
+vi.mock("@/lib/services/private-google-connections", async (original) => ({
+  ...(await original<typeof import("@/lib/services/private-google-connections")>()),
+  PRIVATE_MAIL_GRANTS_CHANGED: "test:grants",
+  privateMailAccounts: mocks.list,
 }));
 vi.mock("@/lib/services/mail-followups-service", () => ({MailFollowupsService: {brief: mocks.brief}}));
 vi.mock("@/lib/services/todo-list-pkm-service", () => ({TODO_LIST_PKM_DOMAIN: "one_todos", TodoListPkmService: {load: mocks.tasks}}));
@@ -89,6 +93,61 @@ it("tries a failed mailbox check again by itself, with growing pauses, and stops
     await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
     expect(mocks.list).toHaveBeenCalledTimes(4);
     expect(screen.getByText("failed:true")).toBeDefined();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("treats a legacy hub-bridged mailbox as custody upgrade required without triggering retries", async () => {
+  vi.useFakeTimers();
+  try {
+    mocks.list.mockReset();
+    mocks.vault.mockReturnValue({isVaultUnlocked: true, ownerTokenStatus: "valid", vaultKey: "fixture", vaultOwnerToken: "fixture"});
+    mocks.tasks.mockResolvedValue({tasks: []});
+    mocks.brief.mockResolvedValue({account: "summary", attention: []});
+    mocks.list.mockRejectedValue(new PrivateMailCustodyUpgradeRequiredError([{
+      accountId: "a".repeat(32),
+      connectorId: "gmail",
+      credentialId: null,
+      custody: "hub",
+      email: "legacy@example.test",
+      provider: "google",
+      status: "connected",
+      isDefault: true,
+      accessLevel: "manage",
+      capabilities: { read: true, manage: true },
+    }]));
+    function UpgradeState() {
+      const session = usePrivateMailSession()!;
+      return (
+        <>
+          <p>{"failed:" + String(session.inventoryFailed)}</p>
+          <p>{"upgrade:" + String(session.custodyUpgradeRequired)}</p>
+          <p>{"email:" + String(session.custodyUpgradeEmail ?? "none")}</p>
+        </>
+      );
+    }
+    render(<PrivateMailSessionProvider><UpgradeState /></PrivateMailSessionProvider>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(mocks.list).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("failed:false")).toBeDefined();
+    expect(screen.getByText("upgrade:true")).toBeDefined();
+    expect(screen.getByText("email:legacy@example.test")).toBeDefined();
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    expect(mocks.list).toHaveBeenCalledTimes(1);
+
+    // After reconnecting onto the private agent, the upgrade state clears cleanly.
+    mocks.list.mockResolvedValue([{
+      accountId: "a".repeat(32),
+      credentialId: "12345678-1234-4abc-8abc-123456789abc",
+      email: "legacy@example.test",
+      status: "connected",
+      capabilities: { read: true, manage: true },
+    }]);
+    act(() => { window.dispatchEvent(new Event("test:grants")); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(screen.getByText("upgrade:false")).toBeDefined();
+    expect(screen.getByText("email:none")).toBeDefined();
   } finally {
     vi.useRealTimers();
   }
