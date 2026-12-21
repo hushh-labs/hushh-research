@@ -1,3 +1,4 @@
+import { settledReceipt } from "@/__tests__/fixtures/receipt-proof";
 import { describe, expect, it } from "vitest";
 
 import { buildRecentReceiptRows, type RecentReceiptRow } from "@/lib/profile/gmail-receipt-presentation";
@@ -12,6 +13,7 @@ let counter = 0;
 function receipt(over: Partial<ReceiptListItem>): ReceiptListItem {
   counter += 1;
   return {
+    ...settledReceipt(`${over.currency ?? "INR"} ${over.amount ?? 899}`, over.status), source_kind: "gmail_live",
     id: counter,
     gmail_message_id: `m${counter}`,
     receipt_key: `k${counter}`,

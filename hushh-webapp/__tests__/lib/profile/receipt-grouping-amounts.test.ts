@@ -4,6 +4,7 @@
  * and only a confirmed payment counts toward what the owner paid.
  */
 
+import { settledReceipt } from "@/__tests__/fixtures/receipt-proof";
 import { describe, expect, it } from "vitest";
 
 import { buildRecentReceiptRows } from "@/lib/profile/gmail-receipt-presentation";
@@ -13,6 +14,7 @@ import type { ReceiptListItem } from "@/lib/services/gmail-receipts-service";
 
 function receipt(id: number, overrides: Partial<ReceiptListItem> = {}): ReceiptListItem {
   return {
+    ...settledReceipt(overrides.amount == null ? null : `${overrides.currency} ${overrides.amount}`, overrides.status),
     id,
     source_id: `gmail_live_source_${id}`,
     source_kind: "gmail_live",
@@ -119,6 +121,43 @@ describe("the saved snapshot of that group", () => {
     expect(restored).toMatchObject({ amount: 3200, currency: "INR", paymentConfirmed: true });
     expect(restored.amountSourceKey).toBe(snapshot.rows[0]!.events.find(event => event.amount === "3200.00")!.ref);
     expect(live.amount).toBe(restored.amount);
+  });
+
+  it("never borrows an invoice amount for a payment with no verified price", async () => {
+    const items = [
+      receipt(1, { document_kind: "invoice", amount: 450, currency: "INR", status: null }),
+      receipt(2, { document_kind: "receipt", amount: null, currency: null, status: "paid" }),
+    ];
+    const saved = await captureReceiptSnapshot(items, "owner", coverage);
+    for (const rows of [buildRecentReceiptRows(items, "owner"), receiptSnapshotRows(saved)]) {
+      expect(rows[0]).toMatchObject({ amount: 450, paymentConfirmed: true, amountConfirmed: false });
+      expect(summarizeMonth(rows)).toMatchObject({ paymentCount: 1, unknownAmountCount: 1, net: [] });
+    }
+  });
+
+  it.each([
+    { owner_settlement: null },
+    { source_evidence: [] },
+    { amount_provenance: "thread" as const },
+    { attention_state: "needs_review" as const },
+    { owner_settlement: "refunded" as const },
+  ])("excludes unsupported payments before and after saving %o", async (extra) => {
+    const items = [receipt(1, { document_kind: "receipt", amount: 15, currency: "USD", status: "paid", ...extra })];
+    const saved = await captureReceiptSnapshot(items, "owner", coverage);
+    for (const rows of [buildRecentReceiptRows(items, "owner"), receiptSnapshotRows(saved)]) {
+      expect(rows).toHaveLength(1);
+      expect(summarizeMonth(rows).net).toEqual([]);
+    }
+  });
+
+  it("counts equal amounts with distinct order IDs separately and a duplicate order only once", async () => {
+    const items = ["first", "first", "second"].map((value, index) => receipt(index + 1, {
+      amount: 15, currency: "USD", status: "paid", identifiers: [{ kind: "order", value }],
+    }));
+    const saved = await captureReceiptSnapshot(items, "owner", coverage);
+    for (const rows of [buildRecentReceiptRows(items, "owner"), receiptSnapshotRows(saved)]) {
+      expect(summarizeMonth(rows)).toMatchObject({ paymentCount: 2, net: [{ currency: "USD", minor: 3000 }] });
+    }
   });
 
   it("restores an unconfirmed group as unconfirmed", async () => {
