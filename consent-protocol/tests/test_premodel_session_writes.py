@@ -9,7 +9,7 @@ yet the whole conversation was resealed and written for it.
 import time
 
 import pytest
-from google.adk.agents import LlmAgent
+from google.adk.agents import LlmAgent, RunConfig
 from google.adk.apps import App, ResumabilityConfig
 from google.adk.events import Event, EventActions
 from google.adk.models.base_llm import BaseLlm
@@ -18,7 +18,10 @@ from google.adk.runners import Runner
 from google.genai import types
 
 from hushh_mcp.one_adk import agui_turn_timing
-from hushh_mcp.one_adk.encrypted_session_service import EncryptedAdkSessionService
+from hushh_mcp.one_adk.encrypted_session_service import (
+    CLIENT_RUN_ID_KEY,
+    EncryptedAdkSessionService,
+)
 from tests.helpers.chat_keys import static_chat_cipher
 from tests.test_encrypted_adk_session_service import _Rows
 
@@ -73,6 +76,8 @@ async def _run_one_turn(monkeypatch, before_agent):
             user_id="owner",
             session_id="chat",
             new_message=types.Content(role="user", parts=[types.Part(text="hi")]),
+            # The pod stamps every event of a turn with its runId (native_pod_chat).
+            run_config=RunConfig(custom_metadata={CLIENT_RUN_ID_KEY: "run-1"}),
         ):
             pass
     stored = await service.get_session(app_name="one", user_id="owner", session_id="chat")
@@ -102,18 +107,26 @@ async def test_a_stored_state_change_before_the_model_is_still_saved_first(monke
     assert stored.state["hussh:kept"] == 1
 
 
+def _with_temp(**fields) -> Event:
+    """An event that also carries a ``temp:`` value, so the skip rule is consulted."""
+    actions = fields.pop("actions", EventActions())
+    actions.state_delta = {**actions.state_delta, _TEMP_KEY: ["gmail"]}
+    return Event(author="one", actions=actions, **fields)
+
+
 @pytest.mark.parametrize(
     "event",
     [
-        Event(author="one", actions=EventActions(state_delta={"hussh:kept": 1, _TEMP_KEY: []})),
-        Event(author="one", content=types.Content(role="model", parts=[types.Part(text="x")])),
-        Event(author="one", error_code="MODEL_ERROR"),
-        Event(author="one", actions=EventActions(artifact_delta={"file": 1})),
-        Event(author="one", actions=EventActions(end_of_agent=True)),
-        Event(author="one", actions=EventActions(transfer_to_agent="finance")),
-        Event(author="one", long_running_tool_ids={"call-1"}),
-        Event(author="one", custom_metadata={"k": "v"}),
-        Event(author="one", turn_complete=True),
+        _with_temp(actions=EventActions(state_delta={"hussh:kept": 1})),
+        _with_temp(content=types.Content(role="model", parts=[types.Part(text="x")])),
+        _with_temp(error_code="MODEL_ERROR"),
+        _with_temp(actions=EventActions(artifact_delta={"file": 1})),
+        _with_temp(actions=EventActions(end_of_agent=True)),
+        _with_temp(actions=EventActions(transfer_to_agent="finance")),
+        _with_temp(long_running_tool_ids={"call-1"}),
+        _with_temp(custom_metadata={"k": "v"}),
+        _with_temp(custom_metadata={CLIENT_RUN_ID_KEY: "run-1", "k": "v"}),
+        _with_temp(turn_complete=True),
     ],
     ids=[
         "state",
@@ -124,6 +137,7 @@ async def test_a_stored_state_change_before_the_model_is_still_saved_first(monke
         "transfer",
         "long_running",
         "metadata",
+        "run_id_plus_metadata",
         "turn_complete",
     ],
 )
@@ -138,6 +152,20 @@ async def test_any_event_that_carries_something_is_saved(monkeypatch, event) -> 
     await service.append_event(session, event)
 
     assert rows.writes == before + 1
+
+
+async def test_a_temp_only_event_stamped_with_the_run_id_is_not_saved(monkeypatch) -> None:
+    """The pod stamps every event with its runId; that stamp alone is not worth a save."""
+    monkeypatch.setenv("APP_SIGNING_KEY", "a" * 32)
+    service = EncryptedAdkSessionService(static_chat_cipher())
+    rows = _CountingRows()
+    monkeypatch.setattr(service, "_execute", rows.execute)
+    session = await service.create_session(app_name="one", user_id="owner", session_id="chat")
+    before = rows.writes
+
+    await service.append_event(session, _with_temp(custom_metadata={CLIENT_RUN_ID_KEY: "run-1"}))
+
+    assert rows.writes == before
 
 
 async def test_a_temp_only_event_is_kept_in_memory_and_sealed_by_the_next_save(

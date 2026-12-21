@@ -145,7 +145,20 @@ def _carries_nothing_durable(event: Event) -> bool:
         return False
     if _set_fields(event.actions.model_dump(exclude_defaults=True)):
         return False
-    return not (_set_fields(event.model_dump(exclude_defaults=True)) - _EVENT_IDENTITY_FIELDS)
+    extra = _set_fields(event.model_dump(exclude_defaults=True)) - _EVENT_IDENTITY_FIELDS
+    if extra == {"custom_metadata"} and _only_run_id_stamp(event.custom_metadata):
+        # A pod turn's run settings stamp ``runId`` on every event of the run
+        # (native_turn_run_config); the saved user message already holds it.
+        # Live Dev 2026-12-21: this stamp alone kept the empty save in place.
+        return True
+    return not extra
+
+
+def _only_run_id_stamp(metadata: dict[str, Any] | None) -> bool:
+    """True when event metadata is only the per-run ``runId`` stamp."""
+    if not metadata:
+        return False
+    return set(metadata) == {CLIENT_RUN_ID_KEY}
 
 
 def _set_fields(dumped: dict[str, Any]) -> set[str]:
