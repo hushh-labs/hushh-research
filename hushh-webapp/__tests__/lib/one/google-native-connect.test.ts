@@ -51,6 +51,31 @@ describe("google native connect", () => {
     expect(openAuthSession).not.toHaveBeenCalled();
   });
 
+  it("bypasses existing-grant reuse when upgrading a legacy hub-bridged Gmail grant onto Private Pod custody", async () => {
+    ownerPodRequest
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        connectorId: "gmail", status: "connected", capabilities: { read: true, manage: true },
+      })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        connectorId: "gmail", status: "connected",
+      })));
+    const openAuthSession = vi.fn(async (authorizationUrl: string) => {
+      const state = new URL(authorizationUrl).searchParams.get("state");
+      return `${nativeGoogleClient("ios")!.redirectUri}?code=4/0Aupgrade&state=${state}`;
+    });
+    await expect(connectGoogleConnector("gmail", {
+      platform: "ios",
+      vaultOwnerCapability: CAPABILITY,
+      upgradeCustody: true,
+      openAuthSession,
+    })).resolves.toEqual({ ok: true, status: "connected" });
+    expect(apiFetch).toHaveBeenCalledOnce();
+    expect(openAuthSession).toHaveBeenCalledOnce();
+    const putCall = ownerPodRequest.mock.calls.find(([, init]) => init?.method === "PUT");
+    expect(putCall).toBeDefined();
+    expect(JSON.parse(String(putCall?.[1]?.body)).mailAccount).toBeUndefined();
+  });
+
   it("binds transition authority to the application owner and preserves Firebase proof identity", async () => {
     const ownerId = "acct_" + "f".repeat(32);
     publishValidatedAuthSessionPrincipal({ firebaseUid: owner.uid, ownerId, accountGeneration: 1 });
