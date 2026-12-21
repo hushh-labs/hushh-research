@@ -384,8 +384,11 @@ def test_n8_portfolio_context_contract_accepts_asset_bucket_and_price_basis() ->
 
 
 def test_n10_r25_canonical_advisor_ranking_and_distinct_fit_reasons() -> None:
-    discovery_req = Discovery(scope="global", persona="careful")
-    assert discovery_req.persona == "careful"
+    from pydantic import ValidationError
+
+    # Hub /candidates stays zero-knowledge (never accepts private persona over the wire).
+    with pytest.raises(ValidationError):
+        Discovery.model_validate({"scope": "global", "persona": "careful"})
     assert normalize_advisor_persona_key("conservative") == "careful"
     assert normalize_advisor_persona_key("Growth-oriented") == "growth"
 
