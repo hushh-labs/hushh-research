@@ -44,7 +44,7 @@ function dateTile(event: CalendarInvitation, zone: string, today: string) {
   const options = { timeZone: tz };
   const civil = new Intl.DateTimeFormat("en-CA", { ...options, year: "numeric", month: "2-digit", day: "2-digit" }).format(instant);
   const shortDate = civil === today
-    ? "Today"
+    ? null
     : new Intl.DateTimeFormat("en-GB", { ...options, day: "numeric", month: "short" }).format(instant);
   return {
     shortDate,
@@ -124,7 +124,7 @@ export function InvitationCard(props: InvitationCardProps) {
       </button>
     </div>
   ) : reply === "done" ? (
-    <div className={styles.outcome}>
+    <div className={styles.outcome} data-response={status}>
       <span className={styles.replyState}><InvitationGlyph name="check" size={16} />{OUTCOME[status!]}</span>
       {status === "accepted" && tile ? (
         <div className={styles.rsvp}>
@@ -166,7 +166,7 @@ export function InvitationCard(props: InvitationCardProps) {
   return (
     <article className={styles.card} aria-labelledby={titleId} data-status={status ?? "checking"} data-calendar-invitation-row>
       <div className={styles.decision}>
-        <div className={styles.rowGrid}>
+        <div className={styles.rowGrid} data-dated={Boolean(tile?.shortDate)}>
           {/* Zone 1: Avatar + Title + Time & Organizer + Overlaps warning */}
           <header className={styles.zoneInfo}>
             <PersonAvatar className={styles.avatar} name={name || event.title} email={event.organizer?.email} photoUrl={props.organizerPhoto} />
@@ -210,8 +210,7 @@ export function InvitationCard(props: InvitationCardProps) {
             </div>
           </header>
 
-          {/* Zone 2: Compact Date Column (`Today`, `13 Dec`, `16 Dec`) */}
-          <div className={styles.zoneDate}>{tile?.shortDate ?? ""}</div>
+          {tile?.shortDate && <div className={styles.zoneDate}>{tile.shortDate}</div>}
 
           {/* Zone 3: Official HushhMark + clickable `Offer 2:00–2:30 PM` + real availability status */}
           <div className={styles.zoneOffer}>

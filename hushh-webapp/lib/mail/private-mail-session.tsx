@@ -93,6 +93,8 @@ type Session = {
   mailItems: TodoItem[];
   /** All Mail: every readable mailbox, each read on its own. Empty when one mailbox is shown. */
   viewAll: boolean; lanes: MailLane[];
+  /** Already verified, readable grants independent of the Mail screen's filter. */
+  readableLanes: MailLane[]; owner: string | null; decisionsReady: boolean; decisionsFailed: boolean;
   /** In All Mail, work on one mailbox's item (draft, Follow-ups, Receipts) in that mailbox, without leaving All Mail. */
   focusMailbox: (accountId: string) => void;
   /**
@@ -308,11 +310,13 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
   const connection = selected?.credentialId;
   const briefScope = JSON.stringify([scope, account, connection]);
   const [tasks, setTasks] = useState<{scope: string; value: Promise<TodoListState>; loaded: Promise<TodoListState>}>();
-  const [items, setItems] = useState<{scope: string; value: TodoItem[]}>();
+  const [items, setItems] = useState<{scope: string; value: TodoItem[]; failed?: boolean}>();
   useEffect(() => {
     if (!owner || !vaultKey || !vaultOwnerToken || !account || !connection) { setTasks(undefined); setItems(undefined); return; }
     let live = true;
+    let read = 0;
     const restore = () => {
+      const revision = ++read;
       const loaded = TodoListPkmService.load({userId: owner, vaultKey, vaultOwnerToken});
       const value = loaded.then(result => ({
         ...result, tasks: result.tasks.filter(task => task.mailFollowup?.account === account && task.mailFollowup.connection === connection),
@@ -323,8 +327,10 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
       void loaded.then(result => {
         // Every mailbox's decisions, and the Follow-ups already started (a card that moved there is not
         // listed again): each mailbox's count and screen read only their own.
-        if (live) setItems({scope, value: result.tasks.filter(task => task.mailReminder || task.mailFollowup)});
-      }).catch(() => {});
+        if (live && revision === read) setItems({scope, value: result.tasks.filter(task => task.mailReminder || task.mailFollowup)});
+      }).catch(() => {
+        if (live && revision === read) setItems({ scope, value: [], failed: true });
+      });
     };
     restore();
     const stop = subscribeToPkmDomainChanges(({userId, domain}) => {
@@ -404,11 +410,12 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
     // What the owner snoozed or dismissed is not waiting on them, so it is not counted.
     return brief ? [[row.accountId, visibleAttention(brief.attention, decided, {account: row.accountId, connection: row.credentialId}, new Date()).length]] : [];
   }));
-  const lanes = useMemo<MailLane[]>(() => viewAll ? available.map(row => {
+  const readableLanes = useMemo<MailLane[]>(() => available.map(row => {
     const key = JSON.stringify([scope, row.accountId, row.credentialId]);
     const state = summaries[key];
     return { mailbox: row, brief: saved[key]?.brief, updating: state?.updating ?? true, error: state?.error ?? false };
-  }) : [], [viewAll, available, scope, saved, summaries]);
+  }), [available, scope, saved, summaries]);
+  const lanes = useMemo(() => viewAll ? readableLanes : [], [viewAll, readableLanes]);
   const pending = useRef<{ account: string; value: unknown } | null>(null);
   const handoff = useMemo(() => ({
     put: (accountId: string, value: unknown) => { pending.current = { account: accountId, value }; },
@@ -430,6 +437,7 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
       }
     : snapshot?.overviewBanner;
   return <Context.Provider value={{ overviewBanner, extendHistory: selected ? extendHistory : undefined, enterMail, recentScope: selected ? briefScope : undefined, recentRows: selected ? saved[briefScope]?.rows : undefined, rememberRecent, inventoryFailed: current?.failed === true, custodyUpgradeRequired: current?.custodyUpgradeRequired === true, custodyUpgradeEmail: current?.custodyUpgradeEmail ?? null, resolving: Boolean(isAuthenticated && !current), revalidating, private: current?.mode === "private", accounts, selected, expired, reconnectMailbox, choose, focusMailbox, handoff, viewAll, lanes, refresh: retryNow,
+    owner, readableLanes, decisionsReady: items?.scope === scope && !items.failed, decisionsFailed: items?.scope === scope && Boolean(items.failed),
     attentionCounts, allMailTasks, savedTasks: tasks?.scope === briefScope ? tasks.value : undefined,
     mailItems: decided, brief: selected ? saved[briefScope]?.brief : undefined, briefUpdating: visible?.updating ?? true, briefError: visible?.error ?? false, retryBrief }}>
     {owner && vaultKey ? available.map(row => (

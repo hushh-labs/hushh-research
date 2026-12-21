@@ -1628,6 +1628,13 @@ subagents:
       attention. One item is one independent obligation. A conversation with
       three separate requests gives three items, each with its own evidence,
       due date and status; do not merge them and do not drop any.
+      Set request_type on each obligation. Use meeting_request only for a
+      request for the owner to arrange a meeting or choose a new time. Keep
+      alternatives such as Wednesday or Thursday in the summary without
+      picking one or inventing a time. Use document_or_information for a
+      request to provide documents or information, including a separate
+      request to send files before that meeting. Use other for everything
+      else, including a confirmed appointment or a mention of a meeting.
       reply: someone asked the owner a question, for a decision, a document or
       an action, and the owner has not yet done it. A message marked
       automated_sender (a no-reply or notification address, found by code) is

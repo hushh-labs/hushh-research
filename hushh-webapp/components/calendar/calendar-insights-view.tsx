@@ -54,12 +54,12 @@ function MeetingCard({ row, zone, onOpen }: { row: PastRow; zone: string; onOpen
  * page renders with Calendar alone and gains files and email context only where they already exist.
  */
 export function CalendarInsightsView({
-  zone, next, nextBusy, followupsChecking, openCount, waitingCount, onOpenWaiting, dueToday, notesCount, recordingsCount, filesChecking, week,
+  zone, next, nextBusy, partialMail, followupsChecking, openCount, waitingCount, onOpenWaiting, dueToday, notesCount, recordingsCount, filesChecking, week,
   groups, shown, total, query, expanded, historyChecking, canLoadEarlier, earlierBusy, emptyText,
   paging, onPage, onQuery, onToggleAll, onLoadEarlier, onViewRequest, onMarkDone, onOpenFollowups, onOpenNotes, onOpenRecordings, onOpenWeek, onOpenMeeting, banner,
 }: {
   zone: string;
-  next: NextStep | null; nextBusy: boolean; followupsChecking: boolean; openCount: number; waitingCount: number; onOpenWaiting: () => void;
+  next: NextStep | null; nextBusy: boolean; partialMail?: boolean; followupsChecking: boolean; openCount: number; waitingCount: number; onOpenWaiting: () => void;
   /** Of the open steps, those due today or already past due. The rest are due later or have no date. */
   dueToday: number;
   notesCount: number; recordingsCount: number; filesChecking: boolean;
@@ -89,7 +89,7 @@ export function CalendarInsightsView({
       <div className={styles.request}>
         <div>
           <div className={styles.fromOneHead}><HushhMark aria-hidden="true" className="size-5" priority /><span id="insights-from-one-label">From One</span></div>
-          <p className={styles.fromOneTitle}>{next?.title ?? (followupsChecking ? "Checking your follow-ups" : "Nothing needs you right now.")}</p>
+          <p className={styles.fromOneTitle}>{next?.title ?? (followupsChecking ? "Checking your follow-ups" : partialMail ? "Some Mail requests couldn’t be checked." : "Nothing needs you right now.")}</p>
           {next?.detail ? <p className={styles.fromOneDetail}>{next.detail}</p> : null}
         </div>
         {next ? <div className={styles.fromOneActions}>
