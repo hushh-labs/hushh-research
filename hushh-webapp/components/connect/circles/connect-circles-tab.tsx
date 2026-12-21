@@ -1248,7 +1248,7 @@ export function ConnectCirclesTab({
             testId="connect-circle-retry"
           />
         </SettingsGroup>
-      ) : loading ? (
+      ) : loading && owned.length === 0 && joined.length === 0 ? (
         <SettingsGroup>
           <SettingsRow title="Loading circles…" density="compact" disabled />
         </SettingsGroup>

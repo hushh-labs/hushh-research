@@ -154,11 +154,13 @@ import {
   type ConnectionAudience,
   type ConnectionPage,
   type ConnectionRelationship,
+  type ConnectionRequest,
   type ConnectionScopeCatalog,
   type ConnectionSummaryEntry,
   type DirectoryAudience,
   type DirectoryPerson,
 } from "@/lib/services/connections-service";
+import { DirectMessagesService } from "@/lib/services/direct-messages-service";
 import { relationshipCta } from "@/lib/connections/relationship-label";
 import { connectPersonName } from "@/lib/connections/person-label";
 import { connectUnifiedTabs, TOP_SHELL_TAB_REGISTRY } from "@/lib/navigation/top-shell-tabs";
@@ -297,8 +299,9 @@ const CONNECTION_AVATAR_TONES = [
   "bg-[color:var(--app-destructive)]",
 ] as const;
 
-function connectionAvatarTone(userId: string): string {
-  const hash = [...userId].reduce((value, char) => (value * 31 + char.charCodeAt(0)) >>> 0, 0);
+function connectionAvatarTone(userId: string | null | undefined): string {
+  const safeId = userId ?? "";
+  const hash = [...safeId].reduce((value, char) => (value * 31 + char.charCodeAt(0)) >>> 0, 0);
   return CONNECTION_AVATAR_TONES[hash % CONNECTION_AVATAR_TONES.length] ?? CONNECTION_AVATAR_TONES[0];
 }
 
@@ -798,6 +801,14 @@ export default function ConnectPageClient() {
   const [outgoingRequestIds, setOutgoingRequestIds] = useState<
     Record<string, string>
   >({});
+  const [outgoingRequests, setOutgoingRequests] = useState<ConnectionRequest[]>(
+    [],
+  );
+  const [incomingRequests, setIncomingRequests] = useState<ConnectionRequest[]>(
+    [],
+  );
+  const [pendingActionId, setPendingActionId] = useState<string | null>(null);
+  const [blockingConnection, setBlockingConnection] = useState(false);
   const [loading, setLoading] = useState(true);
   const [hasMore, setHasMore] = useState(initialDirectory?.hasMore ?? false);
   const [currentPage, setCurrentPage] = useState(initialDirectory?.page ?? 1);
@@ -984,10 +995,17 @@ export default function ConnectPageClient() {
     if (!user) return;
     try {
       const idToken = await user.getIdToken();
-      const requests = await ConnectionsService.listRequests({
-        idToken,
-        direction: "outgoing",
-      });
+      const [requests, incoming] = await Promise.all([
+        ConnectionsService.listRequests({
+          idToken,
+          direction: "outgoing",
+        }),
+        typeof ConnectionsService.listIncomingRequests === "function"
+          ? ConnectionsService.listIncomingRequests({ idToken }).catch(() => [])
+          : Promise.resolve([] as ConnectionRequest[]),
+      ]);
+      setOutgoingRequests(requests);
+      setIncomingRequests(incoming);
       setOutgoingRequestIds(
         Object.fromEntries(
           requests.map((request) => [request.counterpartUserId, request.id]),
@@ -2272,6 +2290,9 @@ export default function ConnectPageClient() {
               : candidate,
           ),
         );
+        setOutgoingRequests((current) =>
+          current.filter((item) => item.id !== requestId && item.counterpartUserId !== person.userId),
+        );
         setOutgoingRequestIds((current) => {
           const { [person.userId]: _cancelled, ...remaining } = current;
           return remaining;
@@ -2290,6 +2311,91 @@ export default function ConnectPageClient() {
       }
     },
     [outgoingRequestIds, user, userId],
+  );
+
+  const handleRespondIncoming = useCallback(
+    async (request: ConnectionRequest, decision: "accept" | "reject") => {
+      if (!user || !userId || pendingActionId) return;
+      try {
+        setPendingActionId(request.id);
+        const idToken = await user.getIdToken();
+        if (decision === "accept") {
+          await ConnectionsService.accept({ idToken, requestId: request.id });
+          toast.success(
+            `Connected with ${connectPersonName({ displayName: request.counterpartDisplayName }, "Connection")}`,
+            { className: connectTypography.toast },
+          );
+        } else {
+          await ConnectionsService.reject({ idToken, requestId: request.id });
+          toast.success("Connection request declined", { className: connectTypography.toast });
+        }
+        setIncomingRequests((current) => current.filter((item) => item.id !== request.id));
+        CacheSyncService.onConnectionGraphMutated(userId);
+        void loadOutgoingRequestIds();
+      } catch (err) {
+        toast.error(
+          err instanceof Error ? err.message : "Could not update request. Try again.",
+          { className: connectTypography.toast },
+        );
+      } finally {
+        setPendingActionId(null);
+      }
+    },
+    [loadOutgoingRequestIds, pendingActionId, user, userId],
+  );
+
+  const handleCancelPendingOutgoing = useCallback(
+    async (request: ConnectionRequest) => {
+      if (!user || !userId || pendingActionId) return;
+      try {
+        setPendingActionId(request.id);
+        const idToken = await user.getIdToken();
+        await ConnectionsService.cancel({ idToken, requestId: request.id });
+        setOutgoingRequests((current) => current.filter((item) => item.id !== request.id));
+        setOutgoingRequestIds((current) => {
+          const { [request.counterpartUserId]: _removed, ...rest } = current;
+          return rest;
+        });
+        CacheSyncService.onConnectionCapabilityMutated(userId);
+        toast.success("Connection request cancelled", { className: connectTypography.toast });
+      } catch (err) {
+        toast.error(
+          err instanceof Error ? err.message : "Failed to cancel connection request",
+          { className: connectTypography.toast },
+        );
+      } finally {
+        setPendingActionId(null);
+      }
+    },
+    [pendingActionId, user, userId],
+  );
+
+  const handleBlockConnection = useCallback(
+    async (connection: ConnectionSummaryEntry) => {
+      if (!user || !userId || blockingConnection) return;
+      try {
+        setBlockingConnection(true);
+        const idToken = await user.getIdToken();
+        await DirectMessagesService.blockUser({
+          idToken,
+          blockedUserId: connection.userId,
+          ...(connection.publicPersonRef ? { blockedPersonRef: connection.publicPersonRef } : {}),
+        });
+        setPendingRemoveTarget(null);
+        toast.success(
+          `${connectPersonName(connection, "This person")} has been blocked.`,
+          { className: connectTypography.toast },
+        );
+      } catch (err) {
+        toast.error(
+          err instanceof Error ? err.message : "Could not block this user. Try again.",
+          { className: connectTypography.toast },
+        );
+      } finally {
+        setBlockingConnection(false);
+      }
+    },
+    [blockingConnection, user, userId],
   );
 
   // Present connections in a stable, predictable order: alphabetical by the
@@ -3543,6 +3649,114 @@ export default function ConnectPageClient() {
                       aria-label={connectionsHeadingLabel}
                       className={CONNECT_SWIPE_PANE_INSET_CLASSNAME}
                     >
+                      {(incomingRequests.length > 0 || outgoingRequests.length > 0) && !connectionSearch.active ? (
+                        <SettingsGroup
+                          className="mb-3 bg-transparent"
+                          titleControl={
+                            <span className={styles.listMeta}>
+                              Pending requests ({incomingRequests.length + outgoingRequests.length})
+                            </span>
+                          }
+                          separatorInset={false}
+                          headingClassName="items-center !mt-0 !mb-1 !px-0"
+                          shellClassName="!overflow-visible !rounded-none !border-0 !bg-transparent !shadow-none"
+                          contentClassName="!divide-y-0"
+                          testId="connect-pending-requests-group"
+                        >
+                          {incomingRequests.map((req) => {
+                            const reqName = connectPersonName(
+                              {
+                                displayName: req.counterpartDisplayName,
+                              },
+                              "Connection",
+                            );
+                            return (
+                              <ConnectPersonRow
+                                key={`incoming-${req.id}`}
+                                leading={
+                                  <ConnectionPersonAvatar
+                                    size="compact"
+                                    className="!size-9"
+                                    fallbackClassName={cn("text-[11px] font-semibold text-white", connectionAvatarTone(req.counterpartUserId ?? req.id))}
+                                    photoUrl={req.counterpartPhotoUrl ?? null}
+                                    label={reqName}
+                                  />
+                                }
+                                title={reqName}
+                                description="Incoming request"
+                                voiceLabel={reqName}
+                                trailing={
+                                  <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+                                    <Button
+                                      type="button"
+                                      variant="blue-gradient"
+                                      effect="fill"
+                                      size="compact"
+                                      className="h-11 min-h-11 rounded-full px-3 text-[12px]"
+                                      disabled={pendingActionId === req.id}
+                                      onClick={() => void handleRespondIncoming(req, "accept")}
+                                      data-testid={`connect-accept-incoming-${req.id}`}
+                                    >
+                                      Accept
+                                    </Button>
+                                    <Button
+                                      type="button"
+                                      variant="none"
+                                      effect="fade"
+                                      size="compact"
+                                      className="h-11 min-h-11 rounded-full px-3 text-[12px]"
+                                      disabled={pendingActionId === req.id}
+                                      onClick={() => void handleRespondIncoming(req, "reject")}
+                                      data-testid={`connect-decline-incoming-${req.id}`}
+                                    >
+                                      Decline
+                                    </Button>
+                                  </span>
+                                }
+                              />
+                            );
+                          })}
+                          {outgoingRequests.map((req) => {
+                            const reqName = connectPersonName(
+                              {
+                                displayName: req.counterpartDisplayName,
+                              },
+                              "Connection",
+                            );
+                            return (
+                              <ConnectPersonRow
+                                key={`outgoing-${req.id}`}
+                                leading={
+                                  <ConnectionPersonAvatar
+                                    size="compact"
+                                    className="!size-9"
+                                    fallbackClassName={cn("text-[11px] font-semibold text-white", connectionAvatarTone(req.counterpartUserId ?? req.id))}
+                                    photoUrl={req.counterpartPhotoUrl ?? null}
+                                    label={reqName}
+                                  />
+                                }
+                                title={reqName}
+                                description="Request sent"
+                                voiceLabel={reqName}
+                                trailing={
+                                  <Button
+                                    type="button"
+                                    variant="none"
+                                    effect="fade"
+                                    size="compact"
+                                    className="h-11 min-h-11 rounded-full px-3 text-[12px]"
+                                    disabled={pendingActionId === req.id}
+                                    onClick={() => void handleCancelPendingOutgoing(req)}
+                                    data-testid={`connect-cancel-outgoing-${req.id}`}
+                                  >
+                                    Cancel
+                                  </Button>
+                                }
+                              />
+                            );
+                          })}
+                        </SettingsGroup>
+                      ) : null}
                       <SettingsGroup
                         className="bg-transparent"
                         titleControl={<span className={styles.listMeta}>{connectionsLoaded && !connectionsEmptyForNewPerson ? `${connectionsTotalCount} ${isAdvisorTab ? connectionsTotalCount === 1 ? "RIA" : "RIAs" : connectionsTotalCount === 1 ? "connection" : "connections"}` : "Connections"}</span>}
@@ -4425,13 +4639,26 @@ export default function ConnectPageClient() {
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
-              <AlertDialogCancel size="standard" disabled={Boolean(busyId)}>
+              <AlertDialogCancel size="standard" disabled={Boolean(busyId) || blockingConnection}>
                 Cancel
               </AlertDialogCancel>
+              {pendingRemoveConnection ? (
+                <Button
+                  type="button"
+                  variant="none"
+                  effect="fade"
+                  size="standard"
+                  disabled={Boolean(busyId) || blockingConnection}
+                  onClick={() => void handleBlockConnection(pendingRemoveConnection)}
+                  data-testid="connect-block-connection-action"
+                >
+                  {blockingConnection ? "Blocking…" : "Block user"}
+                </Button>
+              ) : null}
               <AlertDialogAction
                 variant="destructive"
                 size="standard"
-                disabled={Boolean(busyId)}
+                disabled={Boolean(busyId) || blockingConnection}
                 onClick={(event) => {
                   event.preventDefault();
                   if (pendingRemoveConnection && !busyId) {
