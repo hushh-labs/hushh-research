@@ -212,6 +212,35 @@ async function openOverview(page: import("@playwright/test").Page, input: { widt
   if (input.zoom) await page.evaluate(value => { (document.body.style as CSSStyleDeclaration & { zoom: string }).zoom = String(value); }, input.zoom);
 }
 
+test("workspace header, tabs and content share the persistent dock edges", async ({ page }) => {
+  await openOverview(page, { width: 1440, height: 850, shell: true, attrs: 'data-dock-width-proof="1"' });
+  await page.addStyleTag({ content: `
+    [data-app-scroll-root] { overflow-y: scroll !important; }
+    [data-app-scroll-root]::-webkit-scrollbar { width: 15px; }
+  ` });
+  const nav = page.locator(".kai-bottom-nav-pill");
+  const voice = page.getByTestId("one-voice-agent-bar");
+  const frames = {
+    "top row": page.getByTestId("top-app-bar-row"),
+    "workspace tabs": page.getByRole("tablist", { name: "Gmail workspace" }),
+    "page content": page.locator(".app-page-content-region"),
+    "voice dock": voice,
+  };
+
+  await expect(nav).toBeVisible();
+  await expect(voice).toBeVisible();
+  for (const width of [1440, 768, 393]) {
+    await page.setViewportSize({ width, height: 850 });
+    const reference = (await nav.boundingBox())!;
+    for (const [name, frame] of Object.entries(frames)) {
+      const box = (await frame.boundingBox())!;
+      expect(Math.abs(box.x - reference.x), `${name} left at ${width}px`).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(box.x + box.width - reference.x - reference.width), `${name} right at ${width}px`).toBeLessThanOrEqual(0.5);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+});
+
 for (const size of [{ width: 1280, height: 900 }, { width: 393, height: 852 }, { width: 360, height: 780 }]) {
   test(`Mail Overview shows the brief with its five shortcuts, at ${size.width}px`, async ({ page }, testInfo) => {
     await openOverview(page, { ...size, shell: true, attrs: REFERENCE_ATTRS });

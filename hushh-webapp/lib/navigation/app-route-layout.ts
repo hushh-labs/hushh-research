@@ -42,6 +42,8 @@ export interface AppRouteInteractionLayerPolicy {
 export interface AppRouteLayoutContractEntry {
   route: string;
   mode: AppRouteLayoutMode;
+  /** Web workspace column shared with the persistent voice and navigation dock. */
+  inlineMeasure?: "bottom-chrome";
   /**
    * Persistent application chrome is normally shared by every signed-in
    * route. Immersive routes opt out explicitly rather than relying on a
