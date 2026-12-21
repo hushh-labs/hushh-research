@@ -67,6 +67,7 @@ from hushh_mcp.agents.calendar.tools import (
     calendar_insights,
     calendar_invitations,
     calendar_summary,
+    confirm_prepared_calendar_proposal,
     open_calendar_invitation,
     propose_calendar_cancellation,
     propose_calendar_event,
@@ -2680,6 +2681,7 @@ def _one_roster_tools(
         propose_calendar_event,
         propose_calendar_reschedule,
         propose_calendar_cancellation,
+        confirm_prepared_calendar_proposal,
     ]
     gmail_tools: list[Any] = [
         open_gmail_email_draft,

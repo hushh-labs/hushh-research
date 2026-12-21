@@ -909,19 +909,19 @@ const SERVER_TOOL_PRESENTATION: Record<
     activity: "Reading stock headlines",
   },
   get_cached_stock_verdict: {
-    label: "Stock verdict",
-    message: "Checking stock thesis and valuation.",
-    activity: "Checking stock verdict",
+    label: "Stock view",
+    message: "Checking the stock's price, value and outlook.",
+    activity: "Checking the stock",
   },
   get_stock_verdict: {
-    label: "Stock verdict",
-    message: "Checking stock quality tier and live quote.",
-    activity: "Checking stock verdict",
+    label: "Stock view",
+    message: "Checking the stock's quality and today's price.",
+    activity: "Checking the stock",
   },
   read_portfolio_snapshot: {
-    label: "Portfolio snapshot",
-    message: "Reading your encrypted portfolio mirror.",
-    activity: "Reading portfolio snapshot",
+    label: "Your portfolio",
+    message: "Reading your saved portfolio.",
+    activity: "Reading your portfolio",
   },
   read_plaid_financial_posture: {
     label: "Linked accounts",
@@ -929,9 +929,9 @@ const SERVER_TOOL_PRESENTATION: Record<
     activity: "Reading linked balances",
   },
   run_portfolio_optimizer: {
-    label: "Portfolio optimizer",
-    message: "Evaluating portfolio diversification and optimization actions.",
-    activity: "Optimizing portfolio",
+    label: "Portfolio review",
+    message: "Reviewing how your money is spread and what to do first.",
+    activity: "Reviewing your portfolio",
   },
   run_stock_debate: {
     label: "Stock research",
@@ -940,7 +940,7 @@ const SERVER_TOOL_PRESENTATION: Record<
   },
   read_advisor_brochure_fees: {
     label: "Advisor fees",
-    message: "Reading Form ADV Part 2A brochure fee schedules.",
+    message: "Reading each advisor's published fees.",
     activity: "Reading advisor fees",
   },
   import_portfolio_artifact: {
@@ -1192,6 +1192,11 @@ const SERVER_TOOL_PRESENTATION: Record<
     label: "Google Calendar",
     message: "Preparing a cancellation for your confirmation.",
     activity: "Preparing a cancellation",
+  },
+  confirm_prepared_calendar_proposal: {
+    label: "Google Calendar",
+    message: "Confirming your calendar change.",
+    activity: "Confirming calendar change",
   },
   calendar_schedules: {
     label: "Google Calendar",
@@ -1483,9 +1488,9 @@ const SERVER_TOOL_PRESENTATION: Record<
     activity: "Checking Drive access",
   },
   load_tools: {
-    label: "Capabilities",
-    message: "Loaded the tools for this request.",
-    activity: "Loading tools",
+    label: "Getting ready",
+    message: "Got ready for this request.",
+    activity: "Getting ready",
   },
   edit_file: {
     label: "Private Files",

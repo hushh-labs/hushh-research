@@ -86,6 +86,23 @@ export function redactReceiptAnswer<T extends ReceiptTurnMessage>(message: T): T
   const unavailable = cards.some(entry => setupState(entry) === "sync_required" || setupState(entry) === null);
   const portfolio = message.receiptPrivate?.kind === "portfolio";
   const account = message.receiptPrivate?.kind === "account";
+  // Owner-encrypted Private Pod portfolio answers stay readable across reload and
+  // chat switches once finished (raw tool payloads remain redacted server-side).
+  if (
+    portfolio &&
+    message.status === "done" &&
+    !unavailable &&
+    !STOPPED_TEXTS.has(message.text) &&
+    Boolean(message.text?.trim())
+  ) {
+    return {
+      ...message,
+      receiptRedacted: false,
+      errorNotice: undefined,
+      structuredExperiences: withoutSyncingReceiptCard(message.structuredExperiences),
+      streamEvents: [],
+    };
+  }
   const completedText = account ? "A private account answer was shown for that turn. Ask again to read your account." : portfolio ? PORTFOLIO_ANSWER_REDACTED_TEXT : RECEIPT_ANSWER_REDACTED_TEXT;
   const unfinishedText = account ? "The account read ended before it finished. Ask again." : portfolio ? PORTFOLIO_ANSWER_UNFINISHED_TEXT : RECEIPT_ANSWER_UNFINISHED_TEXT;
   const text = message.status === "error" ? message.errorNotice ?? (account || portfolio ? unfinishedText : message.text)
