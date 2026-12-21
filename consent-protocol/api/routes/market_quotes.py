@@ -26,6 +26,7 @@ nothing derived from anyone's holdings, picks or vault. It is the same public po
 
 import base64
 import hashlib
+import io
 import logging
 import math
 import re
@@ -375,6 +376,37 @@ async def public_market_quotes(
     }
 
 
+def _is_logo_visible_on_white(content: bytes, content_type: str) -> bool:
+    """Reject empty or all-white raster logos that render as a blank circle on white cards."""
+    if not content:
+        return False
+    if content_type == "image/svg+xml":
+        return b"<svg" in content.lower()
+    try:
+        from PIL import Image
+
+        with Image.open(io.BytesIO(content)) as img:
+            rgba = img.convert("RGBA")
+            rgba.thumbnail((64, 64))
+            raw = rgba.tobytes()
+            visible = 0
+            near_white = 0
+            for idx in range(0, len(raw), 4):
+                r, g, b, a = raw[idx], raw[idx + 1], raw[idx + 2], raw[idx + 3]
+                if a < 24:
+                    continue
+                visible += 1
+                if r >= 235 and g >= 235 and b >= 235:
+                    near_white += 1
+            if visible == 0:
+                return False
+            # If >= 92% of non-transparent pixels are near-white (e.g. white QQQ wordmark),
+            # the logo becomes invisible on light circular badges.
+            return (near_white / visible) < 0.92
+    except Exception:  # noqa: BLE001 - degrade gracefully if image decoder fails
+        return True
+
+
 async def _fetch_upstream_stock_logo(symbol: str) -> dict[str, Any]:
     """Fetch public company logo once from Hub to protect client IP/portfolio privacy."""
     candidates = [symbol]
@@ -397,7 +429,9 @@ async def _fetch_upstream_stock_logo(symbol: str) -> dict[str, Any]:
                 continue
             if res.status_code == 200 and res.content and len(res.content) <= _MAX_LOGO_BYTES:
                 ctype = (res.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
-                if ctype in _ALLOWED_LOGO_CONTENT_TYPES:
+                if ctype in _ALLOWED_LOGO_CONTENT_TYPES and _is_logo_visible_on_white(
+                    res.content, ctype
+                ):
                     return {
                         "found": True,
                         "content_type": ctype,
@@ -422,7 +456,7 @@ async def public_market_logo(
         raise HTTPException(status_code=400, detail="Invalid ticker symbol.")
 
     logo_ttl = provider_logo_ttl_seconds()
-    cache_key = f"logo:sym:v1:{cleaned}"
+    cache_key = f"logo:sym:v2:{cleaned}"
     try:
         payload, _, _, _, _ = await _get_or_refresh_public_module(
             key=cache_key,

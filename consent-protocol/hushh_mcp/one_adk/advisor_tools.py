@@ -532,11 +532,17 @@ async def search_verified_advisors(
             if hits:
                 score += min(32, hits * 11)
                 factors.append("Cross-border / global fit")
-        elif any(p in eff_persona for p in ("conservative", "income", "retire")):
+        elif any(p in eff_persona for p in ("careful", "conservative", "income", "retire")):
             hits = sum(1 for kw in conservative_kws if kw in searchable)
             if hits:
                 score += min(28, hits * 9)
                 factors.append("Retirement & capital-preservation fit")
+            if any(kw in searchable for kw in ("tax-aware", "tax planning", "capital-gains")):
+                score += 18
+                factors.append("Tax-aware planning fit")
+            if any(kw in searchable for kw in ("cfp", "chfc")):
+                score += 12
+                factors.append("Financial planning credential")
         elif any(p in eff_persona for p in ("aggressive", "growth")) or tech_pct >= 35.0:
             hits = sum(1 for kw in aggressive_kws if kw in searchable)
             if hits:

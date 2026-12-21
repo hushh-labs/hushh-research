@@ -182,16 +182,30 @@ export function buildHoldingPlainVerdict(
       action === "BUY"
         ? `Buy or add selectively to ${symbol}`
         : action === "REDUCE"
-          ? `Sell or trim ${symbol} to protect your portfolio`
+          ? `Sell ${symbol} to protect your portfolio`
           : `Hold your ${symbol} shares for now`;
-    reason =
-      savedDecision?.summary?.trim() ||
-      (pct !== null && pct < -10
+    const rawSavedSummary = savedDecision?.summary?.trim() || "";
+    const summaryMentionsStaleLoss =
+      hasValidLive &&
+      pct !== null &&
+      pct > 0 &&
+      /\b(down\s+\d|below\s+your\s+average\s+cost|underwater|at\s+a\s+loss)\b/i.test(rawSavedSummary);
+    const liveReconciliationPrefix =
+      summaryMentionsStaleLoss
+        ? `At today's live price (${livePriceText}), your ${symbol} position is up +${pct.toFixed(1)}%${absGainText ? ` (+${absGainText})` : ""}${avgPriceText ? ` vs your ${avgPriceText} average cost` : ""}. `
+        : "";
+    reason = rawSavedSummary
+      ? `${liveReconciliationPrefix}${rawSavedSummary}`
+      : pct !== null && pct < -10
         ? `${displayName}${sectorNote} trades ${priceContext}, down ${Math.abs(pct).toFixed(1)}%${absLossText ? ` (-${absLossText})` : ""} at ${weight.toFixed(1)}% of your portfolio.`
-        : `${displayName}${sectorNote} trades ${priceContext} and represents ${weight.toFixed(1)}% of your portfolio.`);
+        : pct !== null && pct > 0
+          ? `${displayName}${sectorNote} trades ${priceContext}, up +${pct.toFixed(1)}%${absGainText ? ` (+${absGainText})` : ""} at ${weight.toFixed(1)}% of your portfolio.`
+          : `${displayName}${sectorNote} trades ${priceContext} and represents ${weight.toFixed(1)}% of your portfolio.`;
     whatToWatch =
       action === "REDUCE"
-        ? `Watch whether ${symbol} recovers above your average cost or whether selling part of it reduces single-holding risk.`
+        ? pct !== null && pct < 0
+          ? `Watch whether ${symbol} recovers above your average cost or whether selling reduces single-holding risk.`
+          : `Your ${symbol} shares are currently above your average cost${pct !== null ? ` (+${pct.toFixed(1)}%)` : ""}; decide whether locking in gains fits your risk plan.`
         : `Watch ${symbol}'s next earnings update and keep it sized comfortably within your risk plan.`;
   } else {
     // No saved analysis: fixed loss or weight thresholds are not a recommendation.

@@ -2402,7 +2402,7 @@ def build_verified_advisors_surface(
                 _clamp_table_cell(name, max_len=28),
                 _clamp_table_cell(firm_focus, max_len=36),
                 _clamp_table_cell(crd_label, max_len=14),
-                _clamp_table_cell(fee_str, max_len=24),
+                _clamp_table_cell(fee_str, max_len=64),
             ]
         )
     if not rows:

@@ -6,6 +6,9 @@ import { groupHoldingPositions } from "@/lib/finance/holding-positions";
 import { KaiFinancialResourceService, type KaiFinancialResource } from "@/lib/finance/finance-financial-resource";
 import { sinceBought } from "@/lib/finance/portfolio-performance";
 import { extractHoldingMetrics, summarizePortfolioSnapshot } from "@/lib/finance/portfolio-snapshot-summary";
+import { getCachedPublicStockQuotesSnapshot } from "@/lib/finance/public-quote-cache";
+import { repricePortfolioWithLiveQuotes } from "@/lib/finance/use-portfolio-live-quotes";
+import { loadPublicStockQuotesBatch } from "@/lib/services/public-stock-quote";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 export const PORTFOLIO_CONTEXT_TOOL = "read_portfolio_context";
@@ -75,6 +78,25 @@ const currencyCode = (value: unknown) => {
   return code && /^[A-Z]{3}$/.test(code) ? code : null;
 };
 
+function resolvePositionAssetBucket(
+  position: { is_cash_equivalent?: boolean; asset_type?: string; asset_class?: string; sector?: string; symbol?: string; name?: string },
+): "Cash" | "Equities" | "Fixed Income" | "Real Assets" | "Receivables" | "Other" {
+  if (position.is_cash_equivalent) return "Cash";
+  const sym = String(position.symbol || "").trim().toUpperCase();
+  const hint = `${position.asset_type || ""} ${position.asset_class || ""} ${position.sector || ""} ${position.name || ""}`.toLowerCase();
+  if (["CASH", "USD", "SPAXX", "VMFXX", "SWVXX", "FDRXX", "MMF", "SGOV", "BIL"].includes(sym) || /\b(cash|money market|sweep)\b/.test(hint)) {
+    return "Cash";
+  }
+  if (/\b(receivable|accrued|pending dividend)\b/.test(hint)) return "Receivables";
+  if (["BND", "AGG", "TLT", "SHY", "IEF", "LQD", "HYG", "TIP", "MUB", "VCIT", "VGIT", "SCHZ", "BNDX"].includes(sym) || /\b(fixed income|fixed_income|bond|treasury|municipal|muni)\b/.test(hint)) {
+    return "Fixed Income";
+  }
+  if (["VNQ", "VNQI", "SCHH", "IYR", "XLRE", "GLD", "IAU", "SLV", "DBC", "PDBC", "GSG"].includes(sym) || /\b(real asset|real_asset|real estate|reit|commodity|gold trust|silver trust)\b/.test(hint)) {
+    return "Real Assets";
+  }
+  return "Equities";
+}
+
 function portfolioChatView(resource: KaiFinancialResource, source: PortfolioSource, portfolio: PortfolioData) {
   const asOf = observationDate(resource, source, portfolio);
   const statementSnapshot = source.kind === "statement"
@@ -100,6 +122,21 @@ function portfolioChatView(resource: KaiFinancialResource, source: PortfolioSour
       const valueUnavailable = entries.some(entry =>
         entry.market_value_unavailable || knownNumber(entry.market_value) === null);
       const metrics = extractHoldingMetrics(position as unknown as Record<string, unknown>);
+      const assetBucket = resolvePositionAssetBucket(position);
+      const assetType = typeof position.asset_type === "string" && position.asset_type.trim()
+        ? position.asset_type.trim().slice(0, 100)
+        : typeof position.asset_class === "string" && position.asset_class.trim()
+          ? position.asset_class.trim().slice(0, 100)
+          : undefined;
+      const sector = typeof position.sector === "string" && position.sector.trim()
+        ? position.sector.trim().slice(0, 100)
+        : undefined;
+      const priceBasis = position.price_basis === "live" || position.price_basis === "statement"
+        ? position.price_basis
+        : undefined;
+      const stmtPrice = knownNumber(position.statement_price);
+      const stmtGain = knownNumber(position.statement_unrealized_gain_loss);
+      const stmtGainPct = knownNumber(position.statement_unrealized_gain_loss_pct);
       return { position, facts: {
         ticker, name: name || "Holding",
         currency: currencies.size === 1 ? currencies.values().next().value ?? null : null,
@@ -109,6 +146,13 @@ function portfolioChatView(resource: KaiFinancialResource, source: PortfolioSour
         ...(metrics.cost_basis !== null ? { cost_basis: metrics.cost_basis } : {}),
         ...(metrics.unrealized_gain !== null ? { unrealized_gain: metrics.unrealized_gain } : {}),
         ...(metrics.unrealized_gain_pct !== null ? { unrealized_gain_pct: metrics.unrealized_gain_pct } : {}),
+        asset_bucket: assetBucket,
+        ...(assetType ? { asset_type: assetType } : {}),
+        ...(sector ? { sector } : {}),
+        ...(priceBasis ? { price_basis: priceBasis } : {}),
+        ...(stmtPrice !== null ? { statement_price: stmtPrice } : {}),
+        ...(stmtGain !== null ? { statement_unrealized_gain: stmtGain } : {}),
+        ...(stmtGainPct !== null ? { statement_unrealized_gain_pct: stmtGainPct } : {}),
       } };
     })
     .sort(({ facts: a }, { facts: b }) =>
@@ -320,11 +364,45 @@ export async function readPortfolioContext(
     resource.financialDomain && resolveFinancePortfolio(resource.financialDomain, source);
   if (!portfolio) return unavailable(reference ? "card_unavailable" : "source_unavailable");
 
-  const { positions, allocation, performance, cash, receivables, ...metadata } = portfolioFacts(resource, source, portfolio);
-  if (reference && (await fingerprint({ ...metadata, positions, allocation, performance, cash, receivables })) !== reference.fingerprint) {
+  const baseFacts = portfolioFacts(resource, source, portfolio);
+  if (reference && (await fingerprint(baseFacts)) !== reference.fingerprint) {
     return unavailable("card_unavailable");
   }
   if (!read.isCurrent()) return unavailable("portfolio_changed");
+
+  // Reprice holdings with live quotes for active answers so Chat never cites stale statement
+  // losers or stale tax-loss numbers when live market prices show a gain (N1, K2).
+  let effectivePortfolio = portfolio;
+  if (request.section === "holdings" && Array.isArray(portfolio.holdings) && portfolio.holdings.length > 0) {
+    const cachedQuotes = getCachedPublicStockQuotesSnapshot();
+    const missingSymbols = Array.from(
+      new Set(
+        portfolio.holdings
+          .filter((row) => !row.is_cash_equivalent && typeof row.symbol === "string" && TICKER.test(row.symbol.trim().toUpperCase()))
+          .map((row) => row.symbol.trim().toUpperCase())
+          .filter((sym) => !cachedQuotes[sym]),
+      ),
+    ).slice(0, 50);
+    let mergedQuotes = cachedQuotes;
+    if (missingSymbols.length > 0) {
+      try {
+        const fetched = await loadPublicStockQuotesBatch(missingSymbols, undefined, false);
+        mergedQuotes = { ...cachedQuotes, ...fetched };
+      } catch {
+        // Non-blocking: fall back to cached or statement prices.
+      }
+    }
+    if (Object.keys(mergedQuotes).length > 0) {
+      const repriced = repricePortfolioWithLiveQuotes(portfolio, mergedQuotes);
+      if (repriced.hasLivePricing) {
+        effectivePortfolio = repriced.portfolio;
+      }
+    }
+  }
+  if (!read.isCurrent()) return unavailable("portfolio_changed");
+
+  const { positions, allocation, performance, cash, receivables, ...metadata } =
+    effectivePortfolio === portfolio ? baseFacts : portfolioFacts(resource, source, effectivePortfolio);
 
   const result = { status: "ok", source: source.kind, selection: request.source, ...metadata };
   if (request.section === "allocation") {

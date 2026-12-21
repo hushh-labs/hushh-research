@@ -40,6 +40,7 @@ router = APIRouter(
 class Discovery(StrictObject):
     scope: Literal["connections", "global", "nearby", "recommended"] | None = None
     service: AdvisorService | None = None
+    persona: Literal["careful", "balanced", "growth"] | None = None
     page: int = Field(default=1, ge=1, le=1000)
     query: str = Field(default="", max_length=100)
     latitude: float | None = Field(default=None, ge=-90, le=90)
@@ -66,7 +67,12 @@ async def discover(request: Request, body: Discovery, viewer: str = Depends(iden
         ):
             raise AdvisorReviewError("ADVISOR_SERVICE_REQUIRED", 422)
         people = await asyncio.to_thread(
-            candidates, viewer, service=body.service, query=body.query, page=body.page
+            candidates,
+            viewer,
+            service=body.service,
+            query=body.query,
+            page=body.page,
+            persona=body.persona,
         )
         return {**people, "directory": None}
     if body.service is not None:
@@ -96,10 +102,15 @@ async def discover(request: Request, body: Discovery, viewer: str = Depends(iden
             for item in directory["items"]
             if item.get("kind") == "advisor" and item.get("crd")
         ]
-        people = await asyncio.to_thread(candidates, viewer, crds=crds)
+        people = await asyncio.to_thread(candidates, viewer, crds=crds, persona=body.persona)
         return {**people, "hasMore": directory["meta"]["hasMore"], "directory": directory}
     people = await asyncio.to_thread(
-        candidates, viewer, query=body.query, connected=body.scope == "connections", page=body.page
+        candidates,
+        viewer,
+        query=body.query,
+        connected=body.scope == "connections",
+        page=body.page,
+        persona=body.persona,
     )
     return {**people, "directory": None}
 

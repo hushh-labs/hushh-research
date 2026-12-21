@@ -415,12 +415,13 @@ export function RiaPicksList({
     searchedQuotesBySymbol,
     sharedQuotesBySymbol,
   ]);
+  const sessionLive = Boolean(loadQuote?.live) && isMarketSessionOpen("US");
   const missingSearchedSymbolsKey = missingSearchedSymbols.join(",");
   useEffect(() => {
     if (!missingSearchedSymbolsKey) return;
     const controller = new AbortController();
     const batchSymbols = missingSearchedSymbolsKey.split(",");
-    void loadPublicStockQuotesBatch(batchSymbols, controller.signal, false)
+    void loadPublicStockQuotesBatch(batchSymbols, controller.signal, sessionLive)
       .then((batch) => {
         if (!controller.signal.aborted && Object.keys(batch).length > 0) {
           setSearchedQuotesBySymbol((current) => {
@@ -436,9 +437,8 @@ export function RiaPicksList({
       })
       .catch(() => undefined);
     return () => controller.abort();
-  }, [missingSearchedSymbolsKey]);
+  }, [missingSearchedSymbolsKey, sessionLive]);
 
-  const sessionLive = Boolean(loadQuote?.live) && isMarketSessionOpen("US");
   const { quotes: liveQuotes, flashBySymbol } = useLiveMarketQuotes({
     symbols: networkSymbols,
     enabled: sessionLive && !baseSelectedRow && networkSymbols.length > 0,
