@@ -134,16 +134,16 @@ describe("Wave 5 Report 12 intelligence", () => {
       />,
     );
 
-    const sendBtn = await screen.findByRole("button", { name: "Send check-in" });
-    fireEvent.click(sendBtn);
-
+    // Row 21 (P0): mount-time pre-check flags the Taj Hotel vs Pune mismatch BEFORE Send.
     expect(await screen.findByText("Check your check-in location")).toBeTruthy();
     expect(executePrivateCheckInMock).not.toHaveBeenCalled();
-    expect(transcript).toHaveBeenCalledWith(
-      expect.stringContaining("Baner Road, Pune, Maharashtra"),
+    await waitFor(() =>
+      expect(transcript).toHaveBeenCalledWith(
+        expect.stringContaining("Baner Road, Pune, Maharashtra"),
+      ),
     );
 
-    const confirmAnyway = screen.getByRole("button", { name: "Send check-in anyway" });
+    const confirmAnyway = await screen.findByRole("button", { name: "Send check-in anyway" });
     fireEvent.click(confirmAnyway);
     await waitFor(() => expect(executePrivateCheckInMock).toHaveBeenCalledTimes(1));
   });

@@ -1078,6 +1078,11 @@ function PrivateCheckIn({ proposal, ownerId, token, vaultKey, capturePoint, onBa
         ? evaluateCheckInPlaceMismatch(typedPlace, detected, hasGeocodedAddress, pt, savedLocations)
         : false;
       setPrecheckGps({ detected, point: pt, mismatch });
+      if (mismatch && typedPlace) {
+        onConversationText?.(
+          `Your device GPS is near ${detected}, which doesn’t look like “${typedPlace}”. Check-ins always pin your real device location. Review and tap Send check-in anyway or Cancel.`,
+        );
+      }
     })();
     return () => { active = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps

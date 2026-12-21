@@ -1148,7 +1148,7 @@ export function NearbyCheckInSheet({
           return;
         }
 
-        const nextPoint = await captureCurrentPosition({ fastNetworkFallback: true });
+        const nextPoint = await captureCurrentPosition();
         if (
           ownerEpochRef.current !== expectedOwnerEpoch ||
           requestGenerationRef.current !== generation
@@ -1806,7 +1806,7 @@ export function NearbyCheckInSheet({
           try {
             const sample = await captureCurrentPosition(forceNew
               ? { maxAgeMs: 0, requireMeasurement: true, fastNetworkFallback: true }
-              : { maxAgeMs: 30_000, requireMeasurement: true, fastNetworkFallback: true });
+              : { fresh: true, requireMeasurement: true, fastNetworkFallback: true });
             if (!hasCheckInAccuracy(sample)) {
               captureError = "Turn on precise location, then try again.";
               throw new Error(captureError);
@@ -2025,7 +2025,7 @@ export function NearbyCheckInSheet({
           capture: async (forceNew) => {
             const point = await captureCurrentPosition(forceNew
               ? { maxAgeMs: 0, requireMeasurement: true, fastNetworkFallback: true }
-              : { maxAgeMs: 30_000, requireMeasurement: true, fastNetworkFallback: true });
+              : { fresh: true, requireMeasurement: true, fastNetworkFallback: true });
             if (!hasCheckInAccuracy(point)) {
               accuracyUnavailable = true;
               throw Error(
