@@ -16,6 +16,7 @@ import asyncio
 import logging
 import math
 import os
+import sys
 import threading
 import time
 import urllib.parse
@@ -1047,13 +1048,31 @@ async def _fetch_finnhub_peers(ticker: str) -> List[str]:
         return peers
 
 
+def _import_yfinance() -> Any:
+    import yfinance  # noqa: PLC0415
+
+    return yfinance
+
+
+async def _yfinance_module() -> Any:
+    """yfinance, imported on a worker thread the first time.
+
+    Its first import loads pandas and takes seconds; done on the event loop it
+    froze every other request on the agent (2.6 s on Dev, 21 Dec).
+    """
+    loaded = sys.modules.get("yfinance")
+    if loaded is not None and hasattr(loaded, "Ticker"):
+        return loaded
+    try:
+        return await asyncio.to_thread(_import_yfinance)
+    except ImportError as exc:
+        raise RuntimeError("yfinance_not_installed") from exc
+
+
 async def _fetch_yfinance_quote(
     ticker: str, *, timeout_seconds: float = 3.5, require_price: bool = True
 ) -> Dict[str, Any]:
-    try:
-        import yfinance as yf
-    except ImportError as exc:
-        raise RuntimeError("yfinance_not_installed") from exc
+    yf = await _yfinance_module()
 
     async def _get_info() -> Dict[str, Any]:
         def _blocking_fetch() -> Dict[str, Any]:

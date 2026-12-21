@@ -200,7 +200,9 @@ async def _initialize_pod_pkm_store(owner: str, *, log: Any) -> Optional[Any]:
                 resolve_pod_storage,
             )
 
-            storage = resolve_pod_storage()
+            # Off the event loop: resolving storage unwraps the log key over
+            # the network (broker_dek_envelope), which froze the agent 1.3 s.
+            storage = await asyncio.to_thread(resolve_pod_storage)
             if getattr(storage, "backend_id", "") != BACKEND_COMMIT_LOG:
                 # No durable log means there is nothing to rebuild an index FROM.
                 # Not an error: a pod without durable storage has always been
