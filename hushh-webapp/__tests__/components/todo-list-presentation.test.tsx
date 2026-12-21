@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { groupByDate, groupTasksForWorkspace, TodoRow, TodoRows, type DueReceiptItem } from "@/components/todos/todo-list-presentation";
 import { TodoCompactRow } from "@/components/todos/todo-compact-row";
 import { TodoTaskDetail } from "@/components/todos/todo-task-detail";
+import { TodoAddItemSheet } from "@/components/todos/todo-add-item-sheet";
 import { todoDueDateError } from "@/lib/todos/todo-due-date";
 import type { TodoItem } from "@/lib/services/todo-list-pkm-service";
 
@@ -165,5 +166,23 @@ describe("TodoRows presentation", () => {
     expect(restoreButton).toHaveAttribute("aria-checked", "true");
     fireEvent.click(restoreButton);
     expect(onToggle).toHaveBeenCalledExactlyOnceWith(doneTask, false);
+  });
+
+  it("shows live inline validation and disables Save when Add item receives a past date/time", () => {
+    render(
+      <TodoAddItemSheet
+        presentation="pane"
+        open
+        saving={false}
+        draft={{ title: "Past task", date: "2020-01-01", time: "09:00", notes: "" }}
+        onDraftChange={vi.fn()}
+        onOpenChange={vi.fn()}
+        onSave={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent(/already passed/i);
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(screen.getByLabelText("Due date")).toHaveAttribute("aria-invalid", "true");
   });
 });
