@@ -67,7 +67,7 @@ import {
   mergeRecipientsByUserId,
   type CircleRecipientSelection,
 } from "@/lib/one-location/circle-recipient-selection";
-import { isShareableLocationCircle } from "@/lib/one-location/system-circles";
+import { isForeignSmsSystemCircle } from "@/lib/one-location/system-circles";
 import { CircleGrowActions } from "@/components/one-location/redesign/circles/circle-grow-actions";
 
 import { TaskFlowHeader } from "./primitives";
@@ -186,7 +186,11 @@ export function CheckInFlow({
   // contacts are selectable here. Someone else's SMS Circle cannot authorize
   // recipients, so it is hidden rather than offered and refused.
   const selectableCircles = useMemo(
-    () => vm.circles.filter((circle) => isShareableLocationCircle(circle)),
+    () =>
+      vm.circles.filter(
+        (circle) =>
+          circle.systemKind !== "trusted" && !isForeignSmsSystemCircle(circle),
+      ),
     [vm.circles],
   );
   const [confirmedPoint, setConfirmedPoint] =

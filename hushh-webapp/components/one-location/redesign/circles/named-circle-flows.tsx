@@ -681,8 +681,7 @@ export function useCreateCircleFlow({
   const [name, setName] = useState("");
   const [nameRequirementActive, setNameRequirementActive] = useState(false);
   const [nameFocused, setNameFocused] = useState(false);
-  const defaultKind: OneLocationCircleKind = showCircleType ? "family" : "other";
-  const [kind, setKind] = useState<OneLocationCircleKind>(defaultKind);
+  const [kind, setKind] = useState<OneLocationCircleKind>("family");
   const [customTypeLabel, setCustomTypeLabel] = useState("");
   const nameInputRef = useRef<HTMLInputElement | null>(null);
   const [step, setStep] = useState<"details" | "people">("details");
@@ -690,7 +689,7 @@ export function useCreateCircleFlow({
   const [saving, setSaving] = useState(false);
   const [addingPeople, setAddingPeople] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const input = useRef({ name: "", kind: defaultKind as OneLocationCircleKind, customTypeLabel: "", revision: 0 });
+  const input = useRef({ name: "", kind: "family" as OneLocationCircleKind, customTypeLabel: "", revision: 0 });
   const inputRevision = useCallback(() => input.current.revision, []);
   const changeDraft = useCallback((draft: { name: string; kind: OneLocationCircleKind; customTypeLabel?: string }, expectedRevision?: number) => {
     if (!mounted.current || session.current.revision !== sessionRevision || submittingRef.current || expectedRevision !== undefined && input.current.revision !== expectedRevision ||

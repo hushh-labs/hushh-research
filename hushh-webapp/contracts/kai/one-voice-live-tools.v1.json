@@ -2509,6 +2509,19 @@
             "default": null,
             "title": "Includeeta"
           },
+          "intendedAudience": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Intendedaudience"
+          },
           "neverShareHistory": {
             "anyOf": [
               {
@@ -2583,6 +2596,23 @@
             ],
             "default": null,
             "title": "Placelongitude"
+          },
+          "placeOp": {
+            "anyOf": [
+              {
+                "enum": [
+                  "review",
+                  "save",
+                  "delete"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Placeop"
           },
           "precision": {
             "anyOf": [
