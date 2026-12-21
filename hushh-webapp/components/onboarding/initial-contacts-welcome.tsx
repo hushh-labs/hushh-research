@@ -215,7 +215,8 @@ function WelcomeForOwner({ user, userId, vaultOwnerToken }: { user: User; userId
     setBusy(true);
     const opening = OneLocationService.ensureTrustedSystemCircle({ vaultOwnerToken, summaryOnly: true });
     morphyToast.promise(opening, {
-      loading: "Opening Trusted…", success: "Choose your trusted people.",
+      // No success label: the picker opening is the confirmation, and a toast covers its title.
+      loading: "Opening Trusted…", success: undefined,
       error: "Could not open Trusted. Try again.",
     });
     try {
