@@ -479,6 +479,24 @@ function UnlockLocationCard({ onUnlock }: { onUnlock: () => void }) {
   }} onRecover={onUnlock} />;
 }
 
+const withdrawnLocationRequestIds = new Set<string>();
+const withdrawnRequestListeners = new Set<() => void>();
+let withdrawnRequestsVersion = 0;
+
+function markLocationRequestWithdrawn(requestId: string): void {
+  if (!requestId || withdrawnLocationRequestIds.has(requestId)) return;
+  withdrawnLocationRequestIds.add(requestId);
+  withdrawnRequestsVersion += 1;
+  withdrawnRequestListeners.forEach((listener) => listener());
+}
+
+function subscribeWithdrawnLocationRequests(listener: () => void): () => void {
+  withdrawnRequestListeners.add(listener);
+  return () => {
+    withdrawnRequestListeners.delete(listener);
+  };
+}
+
 function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposal, companionProposals, ownerId, token, vaultKey, onUnlock, allowReview, onContinuationChange, claimEnable, claimDirectShare, onOpenLocation, afterSetup, isFreshProposal, onConversationReply, onConversationText, nearViewport, childConversation, firstObservation }: PanelProps & {
   firstObservation: { settings: Awaited<ReturnType<typeof getLocationAccountSettings>>; observedAt: number } | null;
   nearViewport: boolean;
@@ -503,6 +521,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
   }
   const now = useCoarseClock(15_000);
   useSyncExternalStore(subscribeLocationStopQueue, locationStopQueueRevision, () => 0);
+  useSyncExternalStore(subscribeWithdrawnLocationRequests, () => withdrawnRequestsVersion, () => 0);
   const [intent, setIntent] = useState(proposal);
   const companionAskProposal =
     (intent.action === "share_live" || intent.action === "share_private")
@@ -1452,7 +1471,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
           return [{
             requestId: reqId,
             label: outcome.personDisplayLabel || "Recipient",
-            expiresAt: outcome.nextExpiresAt ?? outcome.expiresAt ?? null,
+            expiresAt: outcome.nextExpiresAt ?? null,
           }];
         });
         if (newRequests.length) {
@@ -1527,7 +1546,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
               const askOutcome = await executeMainLocationPlan(token, askPlan.planId);
               if (askOutcome.status === "executed") {
                 const reqId = askOutcome.receipt?.requestId ?? askOutcome.requestId;
-                const expIso = askOutcome.nextExpiresAt ?? askOutcome.expiresAt ?? null;
+                const expIso = askOutcome.nextExpiresAt ?? null;
                 if (reqId) {
                   newAskWithdrawables.push({ requestId: reqId, label: target.label, expiresAt: expIso });
                 }
@@ -2342,9 +2361,12 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
         onSend={() => switchViewToAsk(currentChoice.label)}
         onCancel={dismiss} />
     ) : null}
-    {stage === "settled" && withdrawableRequests.length > 0 ? (
+    {stage === "settled" &&
+    withdrawableRequests.some((req) => !withdrawnLocationRequestIds.has(req.requestId)) ? (
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        {withdrawableRequests.map((req) => (
+        {withdrawableRequests
+          .filter((req) => !withdrawnLocationRequestIds.has(req.requestId))
+          .map((req) => (
           <button
             key={req.requestId}
             type="button"
@@ -2357,6 +2379,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
                   vaultOwnerToken: token,
                   requestId: req.requestId,
                 });
+                markLocationRequestWithdrawn(req.requestId);
                 setWithdrawableRequests((prev) => prev.filter((item) => item.requestId !== req.requestId));
                 setStandaloneStatus(`Withdrew your location request to ${req.label}.`);
                 announce();
@@ -2402,6 +2425,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
                     vaultOwnerToken: token,
                     requestId: item.requestId,
                   });
+                  markLocationRequestWithdrawn(item.requestId);
                   setChoices((prev) =>
                     prev
                       ? prev.map((choice) => ({

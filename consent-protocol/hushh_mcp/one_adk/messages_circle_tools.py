@@ -472,6 +472,8 @@ async def list_circle_members(
             "kind": circle.get("kind"),
             "role": circle.get("role"),
             "member_count": max(int(circle.get("memberCount") or 0), len(members)),
+            "has_other_members": len(other_member_names) > 0,
+            "shareable_for_location": len(other_member_names) > 0,
             "member_names": member_names,
             "other_member_names": other_member_names,
             "members": [

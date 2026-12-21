@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { useId, useState, type MouseEvent, type ReactNode } from "react";
 import {
   SurfaceCard,
@@ -36,6 +37,7 @@ export type LocationChatActionRecovery = {
   id: string;
   label: string;
   variant?: "primary" | "secondary";
+  href?: string;
 };
 
 type DurationMode = "timed" | "until_stopped";
@@ -430,16 +432,28 @@ export function LocationChatActionCard({
             ) : null}
             {stop ? <DeclineOrStopButton label="Stop sharing" busy={busy} onClick={stop} /> : null}
             {onRecover && actions?.map((action) => (
-              <Button
-                key={action.id}
-                size={action.variant === "primary" ? "standard" : "compact"}
-                variant={action.variant === "primary" ? "default" : "secondary"}
-                className={BUTTON_CLASS}
-                disabled={busy}
-                onClick={(event) => onRecover(action.id, event)}
-              >
-                {action.label}
-              </Button>
+              action.href ? (
+                <Button
+                  key={action.id}
+                  asChild
+                  size={action.variant === "primary" ? "standard" : "compact"}
+                  variant={action.variant === "primary" ? "default" : "secondary"}
+                  className={BUTTON_CLASS}
+                >
+                  <Link href={action.href} prefetch={false}>{action.label}</Link>
+                </Button>
+              ) : (
+                <Button
+                  key={action.id}
+                  size={action.variant === "primary" ? "standard" : "compact"}
+                  variant={action.variant === "primary" ? "default" : "secondary"}
+                  className={BUTTON_CLASS}
+                  disabled={busy}
+                  onClick={(event) => onRecover(action.id, event)}
+                >
+                  {action.label}
+                </Button>
+              )
             ))}
           </div>
         ) : null}

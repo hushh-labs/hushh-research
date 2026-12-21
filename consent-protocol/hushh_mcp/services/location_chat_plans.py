@@ -1011,7 +1011,11 @@ class LocationChatPlanService:
                 _reviewed_grant=grant or {},
                 _reviewed_circle_id=terms["circleId"],
             )
-            return {"requestId": request["id"], "grantId": request.get("extendsGrantId")}
+            return {
+                "requestId": request["id"],
+                "grantId": request.get("extendsGrantId"),
+                "expiresAt": request.get("expiresAt"),
+            }
         if action == "view":
             # The normal recipient route enforces key/expiry again and supplies
             # ciphertext only when the user opens the pinned Location target.

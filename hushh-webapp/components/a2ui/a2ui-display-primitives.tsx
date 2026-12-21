@@ -44,6 +44,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import {
+  formatMarketQuoteCurrencyValue,
   humanizeA2uiCellValue,
   humanizeA2uiCopy,
   humanizeA2uiKeyLabel,
@@ -394,7 +395,15 @@ function SurfaceTable({
                           <ExternalLink aria-hidden="true" className="size-3" />
                         </a>
                       ) : (
-                        humanizeA2uiCellValue(cell)
+                        (() => {
+                          const displayCell = humanizeA2uiCellValue(cell);
+                          const isMarketQuotesSurface =
+                            surface?.dataModel?.surfaceKind === "market_quotes";
+                          if (isMarketQuotesSurface && columnIndex > 0 && typeof row[0] === "string") {
+                            return formatMarketQuoteCurrencyValue(row[0], displayCell);
+                          }
+                          return displayCell;
+                        })()
                       )}
                     </TableCell>
                   );
@@ -788,7 +797,11 @@ export function renderA2uiDisplayPrimitive(
           className={cn("grid gap-3", gridColsClass)}
         >
           {node.items.map((item, idx) => {
-            const val = humanizeA2uiCellValue(readA2uiString(surface, item.value) ?? "");
+            const rawVal = humanizeA2uiCellValue(readA2uiString(surface, item.value) ?? "");
+            const val =
+              surface.dataModel?.surfaceKind === "market_quotes"
+                ? formatMarketQuoteCurrencyValue(item.label, rawVal)
+                : rawVal;
             const delta = humanizeA2uiCopy(readA2uiString(surface, item.delta));
             const inferredRole =
               item.semanticRole ??
