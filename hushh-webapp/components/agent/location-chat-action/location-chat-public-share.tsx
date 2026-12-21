@@ -121,8 +121,11 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, proposalId, 
   }
 
   const active = invite?.status === "active" && Boolean(invite.expiresAt && Date.parse(invite.expiresAt) > now);
-  const effectiveLinkLabel = invite?.linkLabel?.trim() || linkLabel?.trim() || undefined;
-  const effectiveIntendedAudience = invite?.intendedAudience?.trim() || intendedAudience?.trim() || undefined;
+  const rawLabel = invite?.linkLabel?.trim() || linkLabel?.trim() || undefined;
+  const rawAudience = invite?.intendedAudience?.trim() || intendedAudience?.trim() || undefined;
+  const parsedFor = !rawAudience && rawLabel ? /^(.+?)\s+for\s+([A-Za-z][A-Za-z0-9' -]{0,40})$/i.exec(rawLabel) : null;
+  const effectiveLinkLabel = parsedFor ? parsedFor[1]!.trim() : rawLabel;
+  const effectiveIntendedAudience = rawAudience || (parsedFor ? parsedFor[2]!.trim() : undefined);
   async function publish(location: PlainLocationPoint, durationMinutes: number, isCurrent: () => boolean) {
     if (!isCurrent() || cancelledRef.current) return;
     const existing = activeLink(await loadState(), ownerId);

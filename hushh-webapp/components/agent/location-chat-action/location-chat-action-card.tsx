@@ -75,6 +75,7 @@ type LocationChatActionReceipt = {
   updatedAt?: string | null;
   actions?: readonly LocationChatActionRecovery[];
   canStop?: boolean;
+  stopLabel?: string;
 };
 
 export type LocationChatActionModel = {
@@ -377,7 +378,8 @@ export function LocationChatActionCard({
   const updatedAt = isReceipt && parseTimestamp(model.updatedAt) !== null ? model.updatedAt : undefined;
   const actions = isReview ? undefined : model.actions;
   const stop = isReceipt && model.canStop ? onStop : undefined;
-  const showActions = !!(actions?.length && onRecover) || !!stop || (!isReview && !!onDismiss);
+  const hasActionLinks = Boolean(actions?.some((action) => Boolean(action.href)));
+  const showActions = !!(actions?.length && (onRecover || hasActionLinks)) || !!stop || (!isReview && !!onDismiss);
   const showFacts = !!model.facts?.length || endsAt !== undefined || !!updatedAt;
 
   return (
@@ -431,8 +433,8 @@ export function LocationChatActionCard({
             {onDismiss ? (
               <Button size="compact" variant="ghost" className={BUTTON_CLASS} disabled={busy} onClick={onDismiss}>Dismiss</Button>
             ) : null}
-            {stop ? <DeclineOrStopButton label="Stop sharing" busy={busy} onClick={stop} /> : null}
-            {onRecover && actions?.map((action) => (
+            {stop ? <DeclineOrStopButton label={isReceipt && model.stopLabel ? model.stopLabel : "Stop sharing"} busy={busy} onClick={stop} /> : null}
+            {actions?.map((action) => (
               action.href ? (
                 <Button
                   key={action.id}
@@ -441,9 +443,13 @@ export function LocationChatActionCard({
                   variant={action.variant === "primary" ? "default" : "secondary"}
                   className={BUTTON_CLASS}
                 >
-                  <Link href={action.href} prefetch={false}>{action.label}</Link>
+                  {/^https?:\/\//i.test(action.href) ? (
+                    <a href={action.href} target="_blank" rel="noopener noreferrer">{action.label}</a>
+                  ) : (
+                    <Link href={action.href} prefetch={false}>{action.label}</Link>
+                  )}
                 </Button>
-              ) : (
+              ) : onRecover ? (
                 <Button
                   key={action.id}
                   size={action.variant === "primary" ? "standard" : "compact"}
@@ -454,7 +460,7 @@ export function LocationChatActionCard({
                 >
                   {action.label}
                 </Button>
-              )
+              ) : null
             ))}
           </div>
         ) : null}

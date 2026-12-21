@@ -707,6 +707,7 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
     place?: string;
     endsAt?: string;
     note?: string;
+    directionsUrl?: string;
   } | null>(() => (savedSettlement ? { recipients: savedSettlement.status } : null));
   const [sentGrantIds, setSentGrantIds] = useState<string[]>([]);
   const [checkInEnded, setCheckInEnded] = useState(false);
@@ -749,7 +750,14 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
       if (placeMismatch && decision === "confirm") {
         const pending = placeMismatch;
         setPlaceMismatch(null);
-        void run((isCurrent) => executeCheckInDelivery(pending.point, pending.minutes, isCurrent));
+        void run(async (isCurrent) => {
+          const capturedMs = Date.parse(pending.point.capturedAt);
+          const freshPoint = Number.isFinite(capturedMs) && Date.now() - capturedMs <= 45_000
+            ? pending.point
+            : await capturePoint();
+          if (!isCurrent()) return;
+          await executeCheckInDelivery(freshPoint, pending.minutes, isCurrent);
+        });
         return true;
       }
       return false;
@@ -1022,11 +1030,13 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
       });
       const placeBit = proposal.checkInPlace?.trim() ? ` at ${proposal.checkInPlace.trim()}` : "";
       const summaryMsg = `Check-in sent to ${names}${placeBit} (visible until ${endsAtLabel})${trimmedNote ? ` (“${trimmedNote}”)` : ""}. No continuous live tracking started.`;
+      const directionsUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${point.latitude.toFixed(6)},${point.longitude.toFixed(6)}`)}&travelmode=driving`;
       setSettledReceipt({
         recipients: summaryMsg,
         place: proposal.checkInPlace?.trim() || undefined,
         endsAt: endsAtLabel,
         note: trimmedNote || undefined,
+        directionsUrl,
       });
       void OneLocationService.getState(token)
         .then((freshState) => {
@@ -1166,6 +1176,10 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
       title: checkInEnded ? "Check-in ended" : "Check-in sent",
       status: checkInEnded ? "Check-in ended. Nobody can see this check-in now." : undefined,
       canStop: Boolean(sentGrantIds.length && !checkInEnded),
+      stopLabel: "End check-in",
+      actions: !checkInEnded && settledReceipt?.directionsUrl
+        ? [{ id: "directions", label: "Directions", href: settledReceipt.directionsUrl, variant: "secondary" }]
+        : undefined,
       facts: [
         { label: "Recipients", value: succeeded.map(({ person }) => person.displayName).join(", ") },
         ...(proposal.checkInPlace?.trim() ? [{ label: "Place", value: proposal.checkInPlace.trim() }] : []),
@@ -1213,7 +1227,14 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
           if (!event.nativeEvent.isTrusted) return;
           const pending = placeMismatch;
           setPlaceMismatch(null);
-          void run((isCurrent) => executeCheckInDelivery(pending.point, pending.minutes, isCurrent));
+          void run(async (isCurrent) => {
+            const capturedMs = Date.parse(pending.point.capturedAt);
+            const freshPoint = Number.isFinite(capturedMs) && Date.now() - capturedMs <= 45_000
+              ? pending.point
+              : await capturePoint();
+            if (!isCurrent()) return;
+            await executeCheckInDelivery(freshPoint, pending.minutes, isCurrent);
+          });
         }}
       />
     ) : null}
@@ -1246,7 +1267,14 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
       const minutes = input.durationMinutes ?? draftMinutes;
       setDraftMinutes(minutes);
       void run(async (isCurrent) => {
-        const point = precheckGps?.mismatch && precheckGps.point ? precheckGps.point : await capturePoint();
+        const precheckCapturedMs = precheckGps?.point ? Date.parse(precheckGps.point.capturedAt) : NaN;
+        const canReusePrecheck = Boolean(
+          precheckGps?.mismatch &&
+          precheckGps.point &&
+          Number.isFinite(precheckCapturedMs) &&
+          Date.now() - precheckCapturedMs <= 45_000,
+        );
+        const point = canReusePrecheck ? precheckGps!.point : await capturePoint();
         if (!isCurrent()) return;
         const typedPlace = proposal.checkInPlace?.trim();
         if (!precheckGps?.mismatch && typedPlace && typeof OneLocationService.reverseGeocode === "function") {

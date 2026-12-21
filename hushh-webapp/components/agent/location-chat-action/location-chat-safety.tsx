@@ -569,13 +569,13 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
           onSend={() => { setError(undefined); void send(alertNote || null, true); }}
           onCancel={close}
         /> : null}
-    {!hidden && allowReview && (action === "sos_stop" || (action === "sos_review" && Boolean(delivery))) && review && !closed && active && !status
+    {!hidden && ((allowReview && action === "sos_stop") || (action === "sos_review" && Boolean(delivery))) && review && !closed && active && !status
       ? <LocationChatSend
           host={sendHost}
           label={error ? "Try again" : "Stop Save My Soul alert"}
           busy={Boolean(busyKey)}
           onSend={() => { setError(undefined); void stop(); }}
-          onCancel={close}
+          onCancel={action === "sos_stop" ? close : undefined}
         /> : null}
     {!hidden && allowReview && action === "sms_contacts" && contactEdit && !closed && !status
       ? <LocationChatSend
