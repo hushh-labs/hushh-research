@@ -71,7 +71,9 @@ describe("opening the picker", () => {
     expect(within(list).getAllByRole("listitem")).toHaveLength(2);
     expect(within(list).getAllByText("Re: Head start")).toHaveLength(2);
     expect(within(list).getAllByRole("button")).toHaveLength(3);
-    fireEvent.click(within(list).getByRole("button", { name: /Priya · .*16/ }));
+    const thread = within(list).getByRole("group", { name: "Re: Head start" });
+    expect(within(list).getByText("2 emails")).toBeInTheDocument();
+    fireEvent.click(within(thread).getByRole("button", { name: /Priya.*16/ }));
     await waitFor(() => expect(mail.track).toHaveBeenCalledWith(box, sid("older"), expect.anything(), expect.anything(), []));
   });
 });
