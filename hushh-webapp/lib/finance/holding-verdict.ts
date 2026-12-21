@@ -184,7 +184,17 @@ export function buildHoldingPlainVerdict(
         : action === "REDUCE"
           ? `Sell ${symbol} to protect your portfolio`
           : `Hold your ${symbol} shares for now`;
-    const rawSavedSummary = savedDecision?.summary?.trim() || "";
+    const rawSavedSummary = (savedDecision?.summary?.trim() || "")
+      .replace(/\bhigh[- ]conviction\b/gi, "strong")
+      .replace(/\bconviction\b/gi, "confidence")
+      .replace(/\bcommittee\s+debate\b/gi, "full analysis")
+      .replace(/\bthe\s+committee\b/gi, "this analysis")
+      .replace(/\bspecialist\s+desks?\b/gi, "review")
+      .replace(/\bstaged\s+(?:adds?|buys?|tranches?)\b/gi, "buying gradually")
+      .replace(/\btrimming\b/gi, "selling part of")
+      .replace(/\bReduce\s+your\b/g, "Sell part or all of your")
+      .replace(/\s{2,}/g, " ")
+      .trim();
     const summaryMentionsStaleLoss =
       hasValidLive &&
       pct !== null &&

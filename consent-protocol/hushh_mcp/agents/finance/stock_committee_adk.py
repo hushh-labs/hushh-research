@@ -1746,18 +1746,10 @@ def build_kai_stock_committee_agent(
             f"{active_keys_text}, and {TEMP_KEY_CONSENSUS} for risk profile '{profile}' "
             f"(weights: {AGENT_WEIGHTS[profile]}).{unavailable_note} "
             "Lead with plain, everyday English that a non-technical investor can act on immediately: "
-            "state clearly whether to Buy, Hold, or Sell, why in plain words, and what to watch. "
-            "Use plain words (Buy, Hold, Sell) and avoid jargon such as Reduce, Trimming, staged adds, "
-            "conviction, committee debate, or specialist desks. "
+            "state clearly whether to buy, hold, or reduce, why in plain words, and what to watch. "
             "Do NOT lead with P/E, EV/EBITDA, or technical valuation jargon before the plain answer, "
             "never mention internal tier names (Renaissance, ACE, KING, CORE, STRONG_BUY), "
-            "and ensure the recommendation text strictly matches the final decision badge. "
-            "For portfolio facts, cite ONLY portfolio_facts.total_holdings_count and "
-            "portfolio_facts.asset_allocation_pct (never claim 100% equities or 30 holdings when the "
-            "portfolio has more holdings or cash/bonds/real assets). "
-            "If target_holding_live_position is present, quote ONLY live_price, live_market_value, "
-            "and live_unrealized_gain_loss_pct vs average_cost; never claim a profitable holding is "
-            "down or waiting to recover above average cost."
+            "and ensure the recommendation text strictly matches the final decision badge."
         ),
     )
 

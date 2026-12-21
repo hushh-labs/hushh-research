@@ -284,6 +284,16 @@ export function marketSnapshotForTicker(
   return snapshot?.ticker === ticker.trim().toUpperCase() ? snapshot : null;
 }
 
+function isLivePublicQuoteSource(source: string | null | undefined): boolean {
+  const clean = String(source || "").trim().toLowerCase();
+  return (
+    clean === "public_quote" ||
+    clean === "public_market_quotes" ||
+    clean.startsWith("yahoo") ||
+    clean.startsWith("live_quote")
+  );
+}
+
 export function pickPreferredMarketSnapshot(
   current: TickerMarketSnapshot | null,
   candidate: TickerMarketSnapshot | null,
@@ -297,6 +307,14 @@ export function pickPreferredMarketSnapshot(
   if (!current || current.last_price === null || current.last_price <= 0) {
     return candidate;
   }
+  // Keep one unified live spot price across Stocks list, Quick View, Analysis header,
+  // Price Comparison, and Holdings (N5): a live public quote always supersedes a
+  // point-in-time saved analysis snapshot or stale market-home cache entry.
+  const currentIsLivePublic = isLivePublicQuoteSource(current.source);
+  const candidateIsLivePublic = isLivePublicQuoteSource(candidate.source);
+  if (candidateIsLivePublic && !currentIsLivePublic) return candidate;
+  if (currentIsLivePublic && !candidateIsLivePublic) return current;
+
   const currentEpoch = toEpoch(current.observed_at);
   const candidateEpoch = toEpoch(candidate.observed_at);
   if (candidateEpoch > currentEpoch) return candidate;

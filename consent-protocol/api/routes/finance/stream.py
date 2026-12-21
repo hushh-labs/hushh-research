@@ -2857,7 +2857,7 @@ async def analyze_stream_generator(
 
         committee_summary = str(committee_payload.get("summary") or debate_result.final_statement)
         try:
-            from hushh_mcp.one_adk.finance_domain_toolset import record_recent_committee_verdict
+            from hushh_mcp.one_adk.live_portfolio_valuation import record_recent_committee_verdict
 
             record_recent_committee_verdict(
                 owner_id=user_id,

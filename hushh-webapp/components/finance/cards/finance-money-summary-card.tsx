@@ -38,12 +38,20 @@ export function buildMoneyOneThingToKnow(portfolio: PortfolioData, currency: str
   const biggestGain = gains[0];
   const topHolding = model.concentration[0];
 
+  const totalValue = model.hero.totalValue;
+  const equitiesAllocation = model.allocation.find((row) => /equit/i.test(row.name));
+  const equitiesPct =
+    equitiesAllocation && totalValue > 0 ? (equitiesAllocation.value / totalValue) * 100 : null;
+
   if (
     biggestLoss &&
     typeof biggestLoss.gainLossPct === "number" &&
     biggestLoss.gainLossPct <= -10
   ) {
     return `One thing to know: ${biggestLoss.displaySymbol} is your biggest drag (${biggestLoss.gainLossPct.toFixed(1)}%), worth reviewing before making new buys.`;
+  }
+  if (equitiesPct !== null && equitiesPct >= 85) {
+    return `One thing to know: Equities make up ${equitiesPct.toFixed(1)}% of your portfolio (${formatSavedPortfolioMoney(model.canonicalModel.totals.cashValue, currency)} in cash), so a market pullback would move most of your balance.`;
   }
   if (topHolding && topHolding.weightPct >= 20) {
     return `One thing to know: ${topHolding.symbol} makes up ${topHolding.weightPct.toFixed(1)}% of your portfolio (${formatSavedPortfolioMoney(topHolding.marketValue, currency)}), so keep an eye on concentration.`;

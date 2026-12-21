@@ -125,23 +125,75 @@ def format_numeric_fee_summary(
     return benchmark
 
 
-def _score_candidate_for_persona(candidate: dict[str, Any], persona: str) -> int:
+def normalize_advisor_persona_key(persona: str | None) -> str | None:
+    """Normalize persona labels across Finance UI and Chat into careful / balanced / growth."""
+    clean = str(persona or "").strip().lower()
+    if not clean:
+        return None
+    if any(tok in clean for tok in ("careful", "conserv", "income", "retire")):
+        return "careful"
+    if any(tok in clean for tok in ("growth", "aggress")):
+        return "growth"
+    if any(tok in clean for tok in ("balanc", "moder")):
+        return "balanced"
+    return None
+
+
+def score_advisor_for_persona(
+    candidate: dict[str, Any],
+    persona: str | None,
+    *,
+    equity_pct: float | None = None,
+    largest_weight_pct: float | None = None,
+    losing_count: int = 0,
+    locality: str = "",
+) -> int:
+    """Canonical advisor persona score shared by Finance discovery and One Chat tools (R25)."""
+    clean_persona = normalize_advisor_persona_key(persona) or ""
+    services = candidate.get("servicesOffered") or candidate.get("specialties") or []
+    firm = candidate.get("firmName") or candidate.get("firm") or ""
+    fee = candidate.get("feeSummary") or candidate.get("feeStructure") or ""
+    fee_text = " ".join(str(x) for x in fee) if isinstance(fee, (list, tuple)) else str(fee)
     text_blob = " ".join(
         [
             str(candidate.get("name") or ""),
             str(candidate.get("bio") or ""),
-            str(candidate.get("firmName") or ""),
-            str(candidate.get("feeSummary") or ""),
-            " ".join(str(s) for s in (candidate.get("servicesOffered") or [])),
+            str(firm),
+            fee_text,
+            " ".join(str(s) for s in services),
             " ".join(str(c) for c in (candidate.get("certifications") or [])),
         ]
     ).lower()
     score = 0
-    if persona == "careful":
+    clean_loc = str(locality or "").strip().lower()
+    adv_loc = " ".join(
+        [
+            str(candidate.get("locality") or ""),
+            str(candidate.get("city") or ""),
+            str(candidate.get("state") or ""),
+            str(candidate.get("bio") or ""),
+        ]
+    ).lower()
+    if clean_loc and clean_loc in adv_loc:
+        score += 18
+    if losing_count > 0 and any(k in text_blob for k in ("tax", "harvest", "rebalanc")):
+        score += 14
+    if (
+        (largest_weight_pct is not None and largest_weight_pct >= 15.0)
+        or (equity_pct is not None and equity_pct >= 80.0)
+    ) and any(k in text_blob for k in ("concentration", "rebalanc", "portfolio construction")):
+        score += 10
+    if clean_persona == "careful":
         if any(k in text_blob for k in ("tax-aware", "tax planning", "capital-gains")):
-            score += 34
-        if any(k in text_blob for k in ("estate", "preservation", "income", "retirement")):
-            score += 28
+            score += 26
+        if any(
+            k in text_blob for k in ("fixed income", "preservation", "downside", "conservative")
+        ):
+            score += 16
+        if any(k in text_blob for k in ("income", "retirement")):
+            score += 16
+        if "estate" in text_blob:
+            score += 20
         if any(k in text_blob for k in ("estate", "capital-gains", "cfp")):
             score += 6
         if any(k in text_blob for k in ("cfp", "chfc")):
@@ -150,7 +202,7 @@ def _score_candidate_for_persona(candidate: dict[str, Any], persona: str) -> int
             score += 10
         if any(k in text_blob for k in ("equity concentration", "aggressive")):
             score -= 12
-    elif persona == "growth":
+    elif clean_persona == "growth":
         if any(k in text_blob for k in ("equity", "concentration", "portfolio construction")):
             score += 36
         if "cfa" in text_blob:
@@ -159,7 +211,7 @@ def _score_candidate_for_persona(candidate: dict[str, Any], persona: str) -> int
             score += 18
         if "estate" in text_blob:
             score -= 8
-    elif persona == "balanced":
+    elif clean_persona == "balanced":
         if any(k in text_blob for k in ("cross-border", "long-horizon", "tax optimization")):
             score += 26
         if any(k in text_blob for k in ("rebalanc", "retirement")):
@@ -169,6 +221,10 @@ def _score_candidate_for_persona(candidate: dict[str, Any], persona: str) -> int
     if candidate.get("ready") is False:
         score -= 25
     return score
+
+
+def _score_candidate_for_persona(candidate: dict[str, Any], persona: str) -> int:
+    return score_advisor_for_persona(candidate, persona)
 
 
 def build_advisor_persona_fit_reason(candidate: dict[str, Any], persona: str | None) -> str:
@@ -210,7 +266,10 @@ def build_advisor_persona_fit_reason(candidate: dict[str, Any], persona: str | N
     elif "fee-only" in blob:
         distinct_details.append("fee-only fiduciary model")
 
-    if firm:
+    is_unregistered_firm = bool(
+        re.search(r"\bnot\s+currently\s+registered\b|\bunregistered\b|\binactive\b", firm, re.I)
+    )
+    if firm and not is_unregistered_firm:
         distinct_details.append(f"at {firm}")
     elif locality:
         distinct_details.append(f"based in {locality}")
@@ -223,7 +282,7 @@ def rank_candidates_by_persona(
     items: list[dict[str, Any]], persona: str | None
 ) -> list[dict[str, Any]]:
     """Deterministically rank verified advisor candidates by investing persona."""
-    clean = str(persona or "").strip().lower()
+    clean = normalize_advisor_persona_key(persona) or ""
     enriched = [
         {
             **item,
@@ -233,14 +292,23 @@ def rank_candidates_by_persona(
     ]
     if len(enriched) <= 1 or clean not in {"careful", "balanced", "growth"}:
         return enriched
-    indexed = list(enumerate(enriched))
-    indexed.sort(
-        key=lambda pair: (
-            -_score_candidate_for_persona(pair[1], clean),
-            -pair[0] if clean == "careful" else pair[0],
-        )
+    enriched.sort(
+        key=lambda item: (
+            _score_candidate_for_persona(item, clean),
+            1 if item.get("ready", True) else 0,
+            str(item.get("name") or "").lower(),
+        ),
+        reverse=(clean == "careful"),
     )
-    return [item for _, item in indexed]
+    if clean != "careful":
+        enriched.sort(
+            key=lambda item: (
+                -_score_candidate_for_persona(item, clean),
+                0 if item.get("ready", True) else 1,
+                str(item.get("name") or "").lower(),
+            )
+        )
+    return enriched
 
 
 def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=None, persona=None):

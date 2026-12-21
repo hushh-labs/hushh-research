@@ -1193,7 +1193,7 @@ export function KaiAnalysisPageContent() {
           <KaiWorkspaceHeader
               workspace="analysis"
               title="Analysis"
-              description="Review the live debate and detailed recommendation."
+              description="Review the stock analysis and plain-English recommendation."
               actions={
                 <>
                   {!liveIntentReady ? (

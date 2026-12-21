@@ -10,6 +10,8 @@ import {
   repriceHoldingWithLiveQuote,
   repricePortfolioWithLiveQuotes,
 } from "@/lib/finance/use-portfolio-live-quotes";
+import { pickPreferredMarketSnapshot } from "@/lib/finance/market-snapshot";
+import { toInvestorDecisionLabel } from "@/lib/copy/investor-language";
 import { localCompanyMark, matchesLocalCompanyMark } from "@/lib/finance/company-mark";
 import {
   buildAdvisorPersonaFitLine,
@@ -327,5 +329,59 @@ describe("21 Dec 2026 Finance QA regressions (#10926)", () => {
       null,
     );
     expect(single.price_basis).toBe("statement");
+  });
+
+  it("N5 + R26: live public quote supersedes saved analysis snapshot and verdict copy avoids jargon", () => {
+    const unified = pickPreferredMarketSnapshot(
+      {
+        ticker: "SPY",
+        last_price: 727.93,
+        change_pct: 1.55,
+        observed_at: "2026-12-21T15:33:00Z",
+        source: "decision_payload.market_snapshot",
+      },
+      {
+        ticker: "SPY",
+        last_price: 727.34,
+        change_pct: 1.47,
+        observed_at: "2026-12-18T22:27:00Z",
+        source: "public_market_quotes",
+      },
+      "SPY",
+    );
+    expect(unified?.last_price).toBe(727.34);
+    expect(unified?.change_pct).toBe(1.47);
+
+    const sellLabel = toInvestorDecisionLabel("reduce", true);
+    expect(sellLabel.label).toBe("SELL");
+    expect(sellLabel.guidance.toLowerCase()).not.toContain("trim");
+    expect(sellLabel.guidance).not.toContain("\u2014");
+
+    const sanitized = buildHoldingPlainVerdict(
+      {
+        id: "meta-jargon",
+        symbol: "META",
+        name: "Meta Platforms",
+        shares: 100,
+        averagePrice: 416.01,
+        currentPrice: 343.51,
+        marketValue: 34351,
+        costBasis: 41601,
+        gainLossValue: -7250,
+        gainLossPct: -17.43,
+        portfolioWeightPct: 3.8,
+        sector: "Communication Services",
+        currency: "USD",
+        isCash: false,
+      },
+      {
+        decision: "buy",
+        summary: "The committee reached a high-conviction decision for staged adds.",
+      },
+      { price: 712.46, isLive: true },
+    );
+    expect(sanitized.reason.toLowerCase()).not.toContain("committee");
+    expect(sanitized.reason.toLowerCase()).not.toContain("conviction");
+    expect(sanitized.reason.toLowerCase()).not.toContain("staged adds");
   });
 });
