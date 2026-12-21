@@ -181,7 +181,9 @@ async def _scan_event(scan, event, calendar_id):
             row["file_state"] = scan.file_preflight_error
             row["discovery"] = scan.file_preflight_error
         return
-    if not event.get("conference_id") and not event.get("artifact_refs"):
+    # An invited participant may have only a shared Drive copy. Let the
+    # existing resolver check that account, even without a Meet attachment.
+    if not (event.get("conference_id") or event.get("artifact_refs") or event.get("attendees")):
         if not row["artifact_kinds"]:
             row["file_state"] = "unknown"
         return
@@ -194,6 +196,8 @@ async def _scan_event(scan, event, calendar_id):
                 event_id=event["id"],
                 expected_grant=scan.context["grant_id"],
                 occurrence_id=occurrence,
+                date=scan.date,
+                time_zone=scan.time_zone,
                 content=False,
             )
     except TimeoutError:

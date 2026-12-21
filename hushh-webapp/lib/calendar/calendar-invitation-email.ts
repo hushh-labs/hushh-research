@@ -31,11 +31,12 @@ export function isFindable(request: FollowupRequest, now: number): boolean {
   return Number.isFinite(start) && start > now;
 }
 
-export async function readEmailMeetings(params: { userId: string; accountId: string; idToken: string; zone: string; now: number; signal?: AbortSignal }): Promise<EmailMeeting[]> {
+export async function readEmailMeetings(params: { userId: string; accountId: string; idToken: string; zone: string; now: number; signal?: AbortSignal; onMissingMail?: () => void }): Promise<EmailMeeting[]> {
   if (await sessionUsesPrivateConnectorCustody()) return [];
   const status = await CalendarFollowupsService.status(params.userId, params.accountId, params.idToken, params.signal);
   // Follow-ups are an opt-in of the account. Off is not an error and not a request.
-  if (!status.mail_connected || !status.monitoring_enabled) return [];
+  if (!status.mail_connected) { params.onMissingMail?.(); return []; }
+  if (!status.monitoring_enabled) return [];
   const list = await CalendarFollowupsService.list(params.userId, params.accountId, params.idToken, params.signal, 0, "upcoming");
   const candidates = list.conversations.filter(conversation => conversation.preview_requests.some(request => request.meeting_state === "proposed" && !CLOSED.includes(request.state))).slice(0, MAX_CONVERSATIONS);
   const found: EmailMeeting[] = [];

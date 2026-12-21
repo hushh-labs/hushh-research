@@ -26,6 +26,7 @@ from hushh_mcp.services.google_calendar_account_status import (
     account_coverage,
     calendar_account_capacity,
 )
+from hushh_mcp.services.google_calendar_meeting_grant import CalendarGrantIdentity
 from hushh_mcp.services.google_calendar_service import GoogleCalendarService
 from hushh_mcp.services.google_connection_service import (
     _SERVICE_SCOPES,
@@ -396,10 +397,6 @@ class PodGoogleConnections:
         self, *, user_id: str, account_id: str = "default"
     ) -> Any:
         """The agent's own Calendar login as the one grant a meeting read is checked against."""
-        from hushh_mcp.services.google_calendar_meeting_grant import (  # noqa: PLC0415
-            CalendarGrantIdentity,
-        )
-
         if account_id != self._account_id:
             return None
         binding = await self.read_grant_binding(user_id=user_id, service="calendar")
@@ -487,6 +484,34 @@ class PodGoogleConnections:
             ) from None
         await credentials.read_login(self.require_current, service)
         return token
+
+    async def meeting_drive_token(
+        self, *, user_id: str, grant: CalendarGrantIdentity, force_refresh: bool = False
+    ) -> str | None:
+        """Match the selected Calendar subject to its own independently sealed Drive login."""
+        del force_refresh  # The local token source owns renewal.
+        if (
+            not user_id
+            or user_id != (self._owner or _pod_owner())
+            or grant.user_id != user_id
+            or grant.account_id != self._account_id
+            or not grant.provider_subject
+        ):
+            return None
+        await credentials.ensure_loaded()
+        # Keep Calendar's credential_id pinned. Drive has its own connector slot
+        # and cannot be resolved by the Calendar account ID or email address.
+        for held in credentials.connector_account_credentials("drive", include_hub_bridge=False):
+            if (
+                held.account_subject == grant.provider_subject
+                and credentials.effective_credential_status(held) == credentials.STATUS_CONNECTED
+            ):
+                drive = self.for_calendar_account(held.account_id or "default")
+                drive.credential_id = held.credential_id
+                return await drive.access_token(
+                    user_id=user_id, service="drive", access_level="read"
+                )
+        return None
 
     async def _local_access_token(self, service: str, access_level: str) -> str:
         held = await credentials.read_login(self.require_current, service)
