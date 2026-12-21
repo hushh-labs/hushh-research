@@ -118,7 +118,6 @@ export function CalendarOfferTimeFlow({
   initialOpening,
   initialMode = "offer",
   initialDayView = null,
-  ownerName = "You",
   ownerEvents = [],
   zone,
   now,
@@ -132,7 +131,6 @@ export function CalendarOfferTimeFlow({
   initialOpening: InvitationOpening;
   initialMode?: "offer" | "change";
   initialDayView?: InvitationDayView | null;
-  ownerName?: string;
   ownerEvents?: readonly CalendarEventSummary[];
   zone: string;
   now: number;
@@ -216,12 +214,12 @@ export function CalendarOfferTimeFlow({
   const bounds = useMemo(() => dayBounds(activeDate, zone), [activeDate, zone]);
   const stepMinutes = durationMinutes <= 15 ? 15 : 30;
   const gridSlots = useMemo(() => {
-    const startOfWindow = Math.max(bounds.start, selectedSlot.start - 2 * 60 * MINUTE);
-    const alignedStart = bounds.start + Math.floor((startOfWindow - bounds.start) / (stepMinutes * MINUTE)) * stepMinutes * MINUTE;
-    const count = 10;
+    const step = stepMinutes * MINUTE;
     const list: ScheduleInterval[] = [];
-    for (let i = 0; i < count; i++) {
-      const start = alignedStart + i * stepMinutes * MINUTE;
+    // Preserve off-hour openings (for example 10:15) on every step.
+    const startOfWindow = selectedSlot.start - Math.min(4, Math.floor((selectedSlot.start - bounds.start) / step)) * step;
+    for (let i = 0; i < 10; i++) {
+      const start = startOfWindow + i * step;
       const end = start + durationMinutes * MINUTE;
       if (end <= bounds.end) list.push({ start, end });
     }
@@ -233,12 +231,12 @@ export function CalendarOfferTimeFlow({
       return [
         {
           key: "you",
-          name: ownerName === "You" ? "You" : ownerName.split(/\s+/)[0] || "You",
+          name: "You",
           isOwner: true,
           known: dayView.you.complete,
           busy: dayView.you.busy,
         },
-        ...dayView.people.slice(0, 4).map(person => ({
+        ...dayView.people.map(person => ({
           key: person.key,
           name: person.label.split(/\s+/)[0] || person.label,
           isOwner: false,
@@ -247,14 +245,14 @@ export function CalendarOfferTimeFlow({
         })),
       ];
     }
-    return participants.slice(0, 5).map((p, idx) => ({
+    return participants.map((p, idx) => ({
       key: p.key,
-      name: idx === 0 ? (ownerName.split(/\s+/)[0] || "You") : (p.name.split(/\s+/)[0] || p.name),
+      name: idx === 0 ? "You" : (p.name.split(/\s+/)[0] || p.name),
       isOwner: idx === 0,
       known: false,
       busy: [] as ScheduleInterval[],
     }));
-  }, [dayView, ownerName, participants]);
+  }, [dayView, participants]);
 
   const stepSlot = (delta: -1 | 1) => {
     const nextStart = selectedSlot.start + delta * stepMinutes * MINUTE;
@@ -267,11 +265,15 @@ export function CalendarOfferTimeFlow({
   const canStepPrev = selectedSlot.start - stepMinutes * MINUTE >= Math.max(bounds.start, now);
   const canStepNext = selectedSlot.end + stepMinutes * MINUTE <= bounds.end;
   const tz = tzShort(selectedSlot.start, zone);
-  const originalLine = original ? `${shortDayStamp(original.start, zone)} · ${upperRange(original, zone)}${tz ? ` ${tz}` : ""}` : "";
+  const originalTz = original ? tzShort(original.start, zone) : "";
+  const originalLine = original ? `${shortDayStamp(original.start, zone)} · ${upperRange(original, zone)}${originalTz ? ` ${originalTz}` : ""}` : "";
   const chosenRangeText = `${upperRange(selectedSlot, zone)}${tz ? ` ${tz}` : ""}`;
   const chosenShortRange = upperRange(selectedSlot, zone);
 
+  const ownerBusy = Boolean(dayView && overlaps(selectedSlot, dayView.you.busy));
+  const cannotReview = busy || ownerBusy || selectedSlot.start <= now;
   const handleReviewDraft = () => {
+    if (cannotReview) return;
     const unchanged =
       selectedSlot.start === Date.parse(initialOpening.start_at) &&
       selectedSlot.end === Date.parse(initialOpening.end_at);
@@ -330,7 +332,7 @@ export function CalendarOfferTimeFlow({
           <button type="button" className={styles.btnSoft} disabled={busy} onClick={() => setStep("change")}>
             Change time
           </button>
-          <button type="button" className={styles.btnPrimary} disabled={busy} onClick={handleReviewDraft}>
+          <button type="button" className={styles.btnPrimary} disabled={cannotReview} onClick={handleReviewDraft}>
             {busy ? "Preparing…" : "Review draft"}
           </button>
         </div>
@@ -358,14 +360,11 @@ export function CalendarOfferTimeFlow({
       </div>
 
       <div className={styles.gridWrap} data-change-time-grid>
+        <div style={{ minWidth: 70 + gridColumns.length * 68 }}>
         <div className={styles.gridHead} style={{ gridTemplateColumns: colTemplate }}>
           <span className={styles.tzCell}>{tz || "Local"}</span>
           {gridColumns.map(col => {
-            const state: "free" | "busy" | "unknown" = !col.known
-              ? "unknown"
-              : overlaps(selectedSlot, col.busy)
-                ? "busy"
-                : "free";
+            const state = participants.find(person => person.key === col.key)?.state ?? "unknown";
             return (
               <div key={col.key} className={styles.colHead}>
                 <PersonAvatar className={styles.colAvatar} name={col.name} />
@@ -382,7 +381,7 @@ export function CalendarOfferTimeFlow({
           {gridSlots.map(slot => {
             const isSelected = slot.start === selectedSlot.start;
             const slotLabel = clockLabel(slot.start, zone).replace(/\b(am|pm)\b/gi, m => m.toUpperCase());
-            const isHour = new Date(slot.start).getMinutes() === 0 || isSelected;
+            const isHour = slotLabel.includes(":00") || isSelected || (stepMinutes === 30 && slotLabel.includes(":15"));
             const axisText = isHour ? slotLabel.replace(/:00\s/, " ") : "";
             return (
               <button
@@ -393,7 +392,7 @@ export function CalendarOfferTimeFlow({
                 aria-label={`${dayLabel(slot.start, zone)}, ${upperRange(slot, zone)}`}
                 className={styles.slotRow}
                 style={{ gridTemplateColumns: `70px minmax(0, 1fr)` }}
-                disabled={busy}
+                disabled={busy || slot.start <= now || Boolean(dayView && overlaps(slot, dayView.you.busy))}
                 onClick={() => setSelectedSlot(slot)}
               >
                 <span className={styles.axisCell} data-active={isSelected || undefined}>
@@ -419,6 +418,7 @@ export function CalendarOfferTimeFlow({
               </button>
             );
           })}
+        </div>
         </div>
       </div>
 
@@ -448,7 +448,7 @@ export function CalendarOfferTimeFlow({
       {notice ? <p className={styles.noticeText} role="alert">{notice}</p> : null}
 
       <div className={styles.centerCta}>
-        <button type="button" className={styles.btnPrimary} disabled={busy} onClick={handleReviewDraft}>
+        <button type="button" className={styles.btnPrimary} disabled={cannotReview} onClick={handleReviewDraft}>
           {busy ? "Preparing…" : "Review draft"}
         </button>
       </div>

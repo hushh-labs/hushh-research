@@ -98,13 +98,13 @@
 
 .summary { display: grid; gap: 6px; min-width: 0; padding: 4px 4px 2px 8px; }
 .summary[data-align="center"] { justify-items: center; text-align: center; padding: 2px 4px; }
-.headline {
+.summary .headline {
   --foundation-title2-size: var(--one-type-label-size); --foundation-title2-line: 1.35; --foundation-title2-weight: 400; --foundation-title2-tracking: 0;
   --foundation-title3-size: var(--one-type-label-size); --foundation-title3-line: 1.35; --foundation-title3-weight: 400; --foundation-title3-tracking: 0;
   --foundation-headline-size: var(--one-type-label-size); --foundation-headline-line: 1.35; --foundation-headline-weight: 400; --foundation-headline-tracking: 0;
   margin: 0;
   color: var(--hb-crimson);
-  font-family: var(--font-pacifico), "Pacifico", cursive;
+  font-family: var(--font-pacifico, "Pacifico"), cursive;
   font-size: var(--one-type-label-size, 14px);
   line-height: 1.35;
   font-weight: 400;
@@ -140,7 +140,7 @@
 .detail {
   margin: 0;
   color: var(--hb-forest);
-  font-family: var(--font-pacifico), "Pacifico", cursive;
+  font-family: var(--font-pacifico, "Pacifico"), cursive;
   font-size: var(--one-type-caption-size, 12px);
   line-height: 1.4;
   font-weight: 400;

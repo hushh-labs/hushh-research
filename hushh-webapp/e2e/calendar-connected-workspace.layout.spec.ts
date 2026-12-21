@@ -476,6 +476,41 @@ test("invitation titles retain source spacing and wrap within the card", async (
   expect(errors).toEqual([]); expect(unexpectedRequests).toEqual([]);
 });
 
+for (const width of [390, 820, 1200]) {
+  test(`Calendar canvas, free time and meeting brief at ${width}px`, async ({ page }) => {
+    const { errors, unexpectedRequests } = await openFixture(page, width, false, "standard", false, true);
+    for (const dark of [false, true]) {
+      await page.evaluate(value => document.documentElement.classList.toggle("dark", value), dark);
+      for (const tab of ["Schedule", "Invitations", "Insights"]) {
+        await page.getByRole("tab", { name: tab, exact: true }).click();
+        const banner = page.locator("[data-calendar-pacifico-banner]");
+        await expect(banner.locator("h2")).toHaveCSS("font-size", "14px");
+        await expect(banner.locator("h2")).toHaveCSS("color", dark ? "rgb(251, 113, 133)" : "rgb(184, 20, 72)");
+        await expect(banner.locator("p")).toHaveCSS("font-size", "12px");
+        for (const line of ["h2", "p"]) await expect(banner.locator(line)).toHaveCSS("font-family", /Pacifico/i);
+        const canvas = await page.locator("body").evaluate(body => getComputedStyle(body).backgroundColor);
+        await expect(page.locator("[data-app-top-bar]")).toHaveCSS("background-color", canvas);
+        await expect(page.locator("[data-app-shell-root]")).toHaveCSS("background-color", canvas);
+        expect((await page.locator("[data-calendar-hero-banner]").boundingBox())!.width).toBeLessThanOrEqual(880);
+        if (tab !== "Schedule") continue;
+        const toggle = page.getByRole("button", { name: "Find free time" });
+        await expect(toggle).toHaveAttribute("aria-expanded", "false");
+        await toggle.click();
+        await expect(page.getByText("All calendars checked")).toBeVisible();
+        await page.getByRole("button", { name: /^QA Design Review/ }).click();
+        const dialog = page.getByRole("dialog");
+        await dialog.getByRole("button", { name: "View brief" }).click();
+        await expect(dialog.getByLabel("Meeting brief")).toBeVisible();
+        await expect(dialog.getByRole("button", { name: /connect|allow access/i })).toHaveCount(0);
+        await dialog.getByRole("button", { name: "Close meeting details" }).click();
+        await expect(dialog).toHaveCount(0);
+      }
+    }
+    expect(errors).toEqual([]);
+    expect(unexpectedRequests).toEqual([]);
+  });
+}
+
 for (const width of [390, 768, 1280]) {
   test(`Calendar header covers the scrolled Insights page at ${width}px`, async ({ page }) => {
     await openFixture(page, width, false, "standard", false, true);

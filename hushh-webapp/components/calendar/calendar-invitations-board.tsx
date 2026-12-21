@@ -311,9 +311,7 @@ export function CalendarInvitationsBoard(props: Props) {
     try { setNotice(null); await work(); }
     catch (failure) { if (mailCannotSend(failure)) { setNotice(unavailable); return; } throw failure; }
   };
-  // When Mail is already connected, draftEmail produces a real review-first Mail draft.
-  // When Mail is NOT connected, never trigger Calendar OAuth: guide the user cleanly to Connectors
-  // (with "Decline on Calendar only" on decline, or a review-first copy preview on offer).
+  // An unconnected mailbox can still preview a proposal or decline on Calendar alone.
   const draft = (event: CalendarInvitation, reason: string, opening?: InvitationOpening) => run(async () => {
     try {
       setNotice(null);
@@ -436,7 +434,7 @@ export function CalendarInvitationsBoard(props: Props) {
         onDraftEmail={reason => void draft(event, reason)} onClose={close} />;
       case "mail_connector": return <CalendarConnectorRequiredDialog open connector="mail" secondaryLabel="Decline on Calendar only" secondaryBusy={working}
         onSecondaryAction={() => void decline(event, sheet.reason)} onClose={close} />;
-      case "draft": return <DraftReplySheet draft={sheet.plan.draft} offer={Boolean(sheet.plan.opening)} organizerFirst={first} busy={working} notice={sheet.mailFallback ? MAIL_UNAVAILABLE_FOR_PROPOSAL : notice} mailBlocked={Boolean(sheet.mailFallback) || notice === MAIL_UNAVAILABLE_FOR_PROPOSAL} onSend={body => void send(event, sheet.plan, body)}
+      case "draft": return <DraftReplySheet draft={sheet.plan.draft} offer={Boolean(sheet.plan.opening)} organizerFirst={first} busy={working} notice={sheet.mailFallback ? MAIL_UNAVAILABLE_FOR_PROPOSAL : notice} mailBlocked={Boolean(sheet.mailFallback) || notice === MAIL_UNAVAILABLE_FOR_PROPOSAL} onSend={body => { if (!sheet.mailFallback && notice !== MAIL_UNAVAILABLE_FOR_PROPOSAL) void send(event, sheet.plan, body); }}
         onBack={() => { setNotice(null); setSheet(sheet.plan.opening ? { kind: "offer", event, opening: sheet.plan.opening, initialMode: "change" } : { kind: "decline", event, reason: sheet.plan.reason }); }} onClose={close} />;
       case "offer": {
         const read = async () => ({ firebaseIdToken: await tokenGetter.current(), ...(data?.window ?? window_), event, timeZone: zone, custody: data?.custody ?? "shared" as const, accountId, expectedAccountEmail: emailOf });
@@ -447,7 +445,6 @@ export function CalendarInvitationsBoard(props: Props) {
           initialOpening={sheet.opening}
           initialMode={sheet.initialMode ?? "offer"}
           initialDayView={cachedView && cachedView !== "failed" ? cachedView : null}
-          ownerName={emailOf ? emailOf.split("@")[0] : "You"}
           ownerEvents={props.ownerEvents}
           zone={zone}
           now={now}
