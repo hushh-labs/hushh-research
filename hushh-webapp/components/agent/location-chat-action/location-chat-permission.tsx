@@ -202,7 +202,7 @@ export async function captureChatLocation() {
   if (blocked) throw new ChatLocationBlocked(blocked);
   if (permission?.state === "denied") OneLocationService.invalidateCapturedPosition();
   // The bus prompts if the host allows it and only accepts a measured fix.
-  const read = () => OneLocationService.captureCurrentPosition({ fresh: true, requireMeasurement: true });
+  const read = () => OneLocationService.captureCurrentPosition({ fresh: true, requireMeasurement: true, fastNetworkFallback: true });
   try {
     return { point: await read(), reducedAccuracy: permission?.precise === false };
   } catch (error) {
