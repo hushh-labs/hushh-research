@@ -12708,6 +12708,13 @@ html.native-android [data-agent-settled-row="true"] {
   contain-intrinsic-size: none;
 }
 
+@media (hover: hover) and (pointer: fine) and (min-width: 640px) {
+  [data-one-chat-surface] [data-agent-settled-row="true"]:hover,
+  [data-one-chat-surface] [data-agent-settled-row="true"]:focus-within {
+    content-visibility: visible;
+  }
+}
+
 /* Preserve full-bleed surface colors under floating top controls across both
    Agent Chat and Route Stages (Feed, Vault, Portfolio, Calendar, Mail, etc.).
    Erasing the top to alpha=0 turned dark-mode routes into a black curtain;
