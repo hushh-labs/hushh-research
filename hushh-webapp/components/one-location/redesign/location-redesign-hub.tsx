@@ -230,7 +230,10 @@ import {
   sectionRecipients,
 } from "@/lib/one-location/recipient-sections";
 import { ROUTES } from "@/lib/navigation/routes";
-import { circleSharePickerCountLabel } from "@/lib/one-location/circle-member-count";
+import {
+  circleMemberCountLabel,
+  circleSharePickerCountLabel,
+} from "@/lib/one-location/circle-member-count";
 import { useScrollReset } from "@/lib/navigation/use-scroll-reset";
 import { usePageEnterAnimation } from "@hushh/morphy/ui/hooks/use-page-enter";
 import { resolveSmsContactsBackAction } from "@/lib/navigation/top-shell-breadcrumbs";
@@ -6186,7 +6189,7 @@ function ShareFlow({
     ...(shareReplacementRows.length ? [{ key: "replacement", title: "Existing sharing will change", rows: shareReplacementRows.map(row => ({ key: `replacement:${row.recipientUserId}`, label: row.label, detail: `${row.remainingLabel}. New duration: ${shareReplacementDurationLabel}.` })) }] : []),
   ] : [
     { key: "selection", rows: [{ key: "selection-summary", label: "Who can see you?", detail: shareAudienceSelectionCopy(vm.selectedShareCircleSelections.length, vm.selectedDirectRecipientIds.length) }] },
-    ...shareCircleGroups.map(group => ({ key: group.key, title: group.title, rows: group.circles.map(circle => ({ key: circle.id, label: circle.name, detail: circleSharePickerCountLabel(circle),
+    ...shareCircleGroups.map(group => ({ key: group.key, title: group.title, rows: group.circles.map(circle => ({ key: circle.id, label: circle.name, detail: circle.systemKind === "sms" ? circleSharePickerCountLabel(circle) : circleMemberCountLabel(circle.memberCount),
       selected: vm.selectedShareCircleSelections.some(selection => selection.circle.id === circle.id), pending: vm.pendingShareCircleIds.includes(circle.id), enabled: !vm.pendingShareCircleIds.includes(circle.id), run: () => vm.onSelectShareCircle(circle.id) })) })),
     ...[alreadySharing, notSharing].filter(people => people.length).map((people, index) => ({ key: `recipients-${index}`, title: people === alreadySharing ? "Already sharing" : "People", layout: "cards" as const, rows: people.map(person => {
       const active = activeOrdinaryGrantByRecipientId.get(person.userId), included = selectedCircleByRecipientId.get(person.userId);
@@ -6478,7 +6481,10 @@ function ShareFlow({
             const pending = vm.pendingShareCircleIds.includes(circle.id);
             const isEmptyCircle = circle.memberCount <= 1;
             const circleDisplayName = circle.name;
-            const circleSelectionDescription = circleSharePickerCountLabel(circle);
+            const circleSelectionDescription =
+              circle.systemKind === "sms"
+                ? circleSharePickerCountLabel(circle)
+                : circleMemberCountLabel(circle.memberCount);
             const circleRole = roleClasses("people");
             return (
               <SettingsRow
