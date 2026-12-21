@@ -41,6 +41,7 @@ from hushh_mcp.agents.email.runtime import EMAIL_OVERVIEW_BRIEF_SCHEMA, run_emai
 from hushh_mcp.services import mail_card_copy, mail_related, mail_repeats, mail_roles
 from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
 from hushh_mcp.services.gmail_receipts_service import GmailReceiptsService
+from hushh_mcp.services.mail_followup_qualification import direct_recipient, qualifies
 from hushh_mcp.services.mail_overview import (
     BRIEF_MAX_MESSAGES,
     BRIEF_WINDOW_CHOICES,
@@ -55,7 +56,7 @@ from hushh_mcp.services.mail_overview import (
     seal_source_id,
 )
 from hushh_mcp.services.mail_overview_window import ConnectionRowStore, WindowStore
-from hushh_mcp.services.mail_priority import clean_priority, tier_of
+from hushh_mcp.services.mail_priority import attention_key, clean_priority, tier_of
 
 _logger = logging.getLogger(__name__)
 
@@ -236,6 +237,7 @@ class Message:
     # address. Both are read from the headers by code, never from the model.
     cc: str | None = None
     sender_is_owner: bool = False
+    automated: bool = False
     # Who the owner wrote to, for the owner's own contact counts. Never shown, never sent to the model.
     to_addresses: list[str] = field(default_factory=list)
 
@@ -290,7 +292,22 @@ class Packet:
     @property
     def digest(self) -> str:
         body = json.dumps(
-            [(m.message_id, m.direction, m.subject, m.text) for m in self.messages],
+            [
+                (
+                    m.message_id,
+                    m.thread_id,
+                    m.direction,
+                    m.subject,
+                    m.text,
+                    m.cut,
+                    m.automated,
+                    m.from_address,
+                    m.owner_role,
+                    m.to_addresses,
+                    m.recipients,
+                )
+                for m in self.messages
+            ],
             separators=(",", ":"),
         )
         return hashlib.sha256(body.encode("utf-8")).hexdigest()[:24]
@@ -352,6 +369,7 @@ def build_packet(
                 recipients=row["recipients"] if isinstance(row.get("recipients"), int) else None,
                 cc=str(row["cc"])[:120] if isinstance(row.get("cc"), str) and row["cc"] else None,
                 sender_is_owner=row.get("sender_is_owner") is True,
+                automated=row.get("automated") is True,
                 to_addresses=[str(a) for a in row.get("to_addresses") or []][:8],
             )
         )
@@ -402,10 +420,10 @@ CORRECTION_TEXT: dict[str, str] = {
     "quote_length": "A quote must be an exact, short piece of one message.",
     "quote_not_in_message": "A quote must appear word for word in the message it names.",
     "ref_not_in_thread": "A quote must come from a message of the conversation it is about.",
-    "primary_not_received": "The first quote of a request must come from a message the owner received.",
+    "primary_not_received": "Use received mail first, except a direct sent request still awaiting its recipient.",
     "evidence_count": "Give one to three quotes as evidence.",
     "role_asker_is_owner": (
-        "A request or a promise is never the owner's own message: quote what someone else wrote."
+        "An owner cannot owe a reply to their own message. Use a received request for a reply."
     ),
     "role_promise_not_to_owner": (
         "A promise to the owner is never taken from a message that only copied the owner "
@@ -460,7 +478,7 @@ def model_prompt(
             # Found by code from the address: a no-reply or notification sender, whom nobody can answer.
             **(
                 {"automated_sender": True}
-                if mail_card_copy.is_automated_sender(m.from_address)
+                if m.automated or mail_card_copy.is_automated_sender(m.from_address)
                 else {}
             ),
             # Found by code: the sender says a colleague will follow up and the owner is on the message,
@@ -494,16 +512,17 @@ def model_prompt(
             "contradicted: sender means the owner wrote the message, direct means the owner is on "
             "the To line, cc_only means the owner was only copied; it is left out when the headers do "
             "not say. A reply is something someone else asks of the owner, so its first quote is "
-            "never the owner's own message. A follow_up is something someone promised to the owner, "
-            "so it is never taken from a message where the owner was only copied. hands_over, when "
+            "never the owner's own message. A follow_up can be someone else's promise or an "
+            "explicit sent request still awaiting a reply from one recipient. Quote that sent "
+            "request first for the latter. Exclude mail where the owner was only copied. hands_over, when "
             "present, was found by code: the sender says a colleague will follow up with the person "
             "written to. When the owner was copied on it and is the only other person copied, the owner "
             "is that colleague and owes that person the follow-up: that is a reply the owner owes, "
             "never a request the owner makes of anyone. Its title names the task and the person written "
             "to (never the owner, never the sender who handed it over), and its reason says who handed "
             "it over and what is owed. Never ask the sender who handed it over for anything. automated_sender true, when present, was "
-            "found by code from the address: a no-reply, notification or automated sender that nobody can "
-            "answer. A message from one is never an attention item, even when it states a date or says "
+            "found from a machine address or bulk, calendar or automation headers. "
+            "A message from one is never an attention item, even when it states a date or says "
             "action is required. people counts how often the owner and a sender have written to "
             "each other in the mail read so far; it says nothing about who anyone is."
         ),
@@ -872,14 +891,17 @@ def _verify_obligation(
     if not isinstance(evidence_raw, list) or not 1 <= len(evidence_raw) <= 3:
         raise Reject("evidence_count")
     evidence = [_quote(item, packet, thread) for item in evidence_raw]
-    primary, _ = evidence[0]
-    if primary.direction != "received":
+    primary, first_quote = evidence[0]
+    recipient = direct_recipient(primary)
+    if primary.direction != "received" and not (
+        recipient
+        and kind == "follow_up"
+        and raw.get("commitment") in ("direct_request", "operational_blocker")
+    ):
         raise Reject("primary_not_received")
-    # Roles come from the headers, never from the model's reading. Whoever asks the owner for
-    # something, or promises the owner something, is someone else, and a promise made in a message
-    # that only copied the owner was made to the people it was written to. Where the headers do not
-    # say, nothing is dropped.
-    if primary.owner_role == "sender":
+    # Only the direct sent request above may cite the owner as the author.
+    # A promise that only copied the owner was made to other recipients.
+    if primary.owner_role == "sender" and not recipient:
         raise Reject("role_asker_is_owner")
     if kind == "follow_up" and primary.owner_role == "cc_only":
         raise Reject("role_promise_not_to_owner")
@@ -910,7 +932,7 @@ def _verify_obligation(
         or author.casefold() not in {word.casefold() for word in _WORD.findall(primary.text)}
     ):
         author = ""
-    display = author or primary.person
+    display = recipient or author or primary.person
     # A delegate supplies the times. Never use this label as an address or
     # present the owner's availability to someone scheduling on another's behalf.
     event = plain(raw.get("delegated_event"), 32)
@@ -1046,11 +1068,28 @@ def _verify_obligation(
         reason = mail_card_copy.compose_reason(
             person=primary.person, kind=kind, asked_on=primary.at.date(), due_label=due_label
         )
+    if recipient:
+        # A request is not a promise from its recipient. Keep attribution
+        # factual even when the default follow-up summary would say "promised".
+        if reason_repaired:
+            reason = f"You asked on {_day_label(primary.at.date())}."
+        if not summary_is_models:
+            summary = reason
+
+    eligible = qualifies(
+        raw,
+        primary,
+        first_quote,
+        priority=priority,
+        members=members,
+        total=packet.sizes.get(thread, len(members)),
+    )
     return {
         "kind": kind,
         "title": title,
         "reason": reason,
         "summary": summary,
+        "auto_track": eligible,
         "reschedule_missed": raw.get("reschedule_missed") is True
         and kind == "reply"
         and not delegated,
@@ -1064,7 +1103,7 @@ def _verify_obligation(
         "priority": priority,
         "_downgraded": downgraded,
         "context": context,
-        "person": primary.person,
+        "person": recipient or primary.person,
         "due": due_out,
         "term": term,
         "status": status,
@@ -1100,6 +1139,7 @@ def _obligation_out(item: dict[str, Any], *, owner_user_id: str, account: str) -
         "title": item["title"],
         "reason": item["reason"],
         "summary": item["summary"],
+        **({"auto_track": True} if item.get("auto_track") else {}),
         **({"reschedule_missed": True} if item.get("reschedule_missed") else {}),
         "priority": item["priority"],
         "due": item["due"],
@@ -1503,7 +1543,7 @@ def verify_items(
         # Among requests due the same day, one the owner starred comes first. A mark orders the list;
         # it never creates, completes or authorizes anything.
         card["_sort"] = (due_day, 0 if marks.get("starred") else 1, recency)
-    attention.sort(key=lambda card: (tier_of(card), card["_sort"]))
+    attention.sort(key=lambda card: attention_key(card, packet.today))
     open_threads = {card["_thread"] for card in attention}
     # Every open request of a conversation guards its own day, not only the one the card leads with: a
     # conversation that asks for two things holds two days, and a reminder for the second is that request,
@@ -1644,8 +1684,10 @@ def verify_items(
         "reasons": {key: sorted(codes) for key, codes in reasons.items()},
         "incomplete": sorted(incomplete),
         "flagged": flagged,
-        "reviewed": reviewed,
-        "earlier": earlier - reviewed,
+        # A provisional finding must not swallow an explicit request to read
+        # omitted messages. The private reader widens these threads once.
+        "reviewed": reviewed - earlier,
+        "earlier": earlier,
     }
 
 
@@ -1668,7 +1710,7 @@ def verify_brief(
     # A card with several open requests names all of them (see mail_card_copy.finish_card).
     attention = [mail_card_copy.finish_card(card, today=packet.today) for card in attention]
     if len(attention) != len(checked["attention"]):
-        attention.sort(key=lambda card: (tier_of(card), card["_sort"]))
+        attention.sort(key=lambda card: attention_key(card, packet.today))
     for item in attention + updates:
         item.pop("_thread", None)
         item.pop("_sort", None)
@@ -1875,7 +1917,7 @@ async def build_brief(
     coverage = {
         "messages": len(packet.messages),
         "window_days": days,
-        "may_be_partial": reader.brief_has_more,
+        "may_be_partial": reader.brief_has_more or any(m.cut for m in packet.messages),
     }
     base = {
         "account": account,
@@ -1889,6 +1931,7 @@ async def build_brief(
     stamp = time.monotonic()
     cached = _cache.get(key, stamp)
     if cached is not None:
+        coverage["may_be_partial"] |= bool(cached.get("incomplete"))
         return base | cached
     await _report(on_stage, "assessing", messages=len(packet.messages))
     if user_id in _active:
@@ -1910,6 +1953,7 @@ async def build_brief(
         _logger.info(
             "one.mail_overview.brief_repaired %s", json.dumps(result["repaired"], sort_keys=True)
         )
+    coverage["may_be_partial"] |= bool(result["incomplete"])
     payload = {key: result[key] for key in ("attention", "updates", "incomplete")}
     _cache.put(key, stamp, payload)
     if history_key is not None:

@@ -27,7 +27,7 @@ async function sharedReadingGutter(page: Page): Promise<number> {
 for (const width of [360, 393, 430, 768, 1024, 1440]) {
   for (const theme of ["light", "dark"] as const) {
     for (const workspace of ["overview", "followups", "receipts"] as const) {
-      test(`Mail ${workspace} ${theme} at ${width}px uses Location's agent column`, async ({ page }, testInfo) => {
+      test(`Mail ${workspace} ${theme} at ${width}px uses the Mail agent column`, async ({ page }, testInfo) => {
         await page.setViewportSize({ width, height: width >= 768 ? 1000 : 852 });
         await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
         const errors: string[] = [];
@@ -42,7 +42,7 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
         await awaitProductFont(page);
         const frame = page.locator(".app-page-shell");
         const geometry = await frame.evaluate(element => ({ width: element.getBoundingClientRect().width, gutter: parseFloat(getComputedStyle(element).paddingLeft) }));
-        // Location's agent column (--app-shell-agent: 55rem), the same measure as the top bar and the tab strip.
+        // The Mail agent column (--app-shell-agent: 55rem), the same measure as the top bar and the tab strip.
         expect(geometry.width).toBe(Math.min(width, 880));
         expect(geometry.gutter).toBe(await sharedReadingGutter(page));
         const header = page.getByTestId("top-app-bar-breadcrumb-trail");
@@ -52,6 +52,9 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
         const tabs = page.getByRole("tablist", { name: "Gmail workspace" });
         const strip = (await tabs.boundingBox())!;
         expect(strip.height).toBe(36);
+        for (const tab of await tabs.getByRole("tab").all()) {
+          expect((await tab.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        }
         // The strip and the page under it are one column: the strip spans the shell's content box.
         const shellBox = (await frame.boundingBox())!;
         expect(strip.x).toBeCloseTo(shellBox.x + geometry.gutter, 0);
@@ -81,29 +84,31 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
           for (const control of controls) {
             expect(control.right, control.name).toBeLessThanOrEqual(frameBox.x + frameBox.width + 1);
             expect(control.left, control.name).toBeGreaterThanOrEqual(frameBox.x - 1);
-            expect(control.height, control.name).toBeGreaterThanOrEqual(36);
+            expect(control.height, control.name).toBeGreaterThanOrEqual(44);
           }
-          // The brief is the whole Overview: no Recent mail list, no Search mail field, no Updated/Refresh line.
+          for (const name of ["Inbox","Sent","Drafts","Search","Compose","Review emails"]) await expect(overviewPanel.getByRole("button",{name,exact:true})).toBeVisible();
           await expect(overviewPanel.getByTestId("mail-write")).toHaveCount(0);
           await expect(page.getByRole("searchbox", { name: "Search mail" })).toHaveCount(0);
           await expect(page.getByRole("heading", { name: "Recent mail" })).toHaveCount(0);
           await expect(page.getByTestId("mail-row")).toHaveCount(0);
           await expect(overviewPanel.getByRole("button", { name: "Refresh", exact: true })).toHaveCount(0);
           await expect(page.getByText("Draft with One.")).toHaveCount(0);
-          const chip = page.getByTestId("mail-account-chip");
-          await chip.click();
-          const menu = page.getByRole("menu");
-          await expect(menu).toBeVisible();
-          const box = (await menu.boundingBox())!;
+          // This shared fixture has only a static address. The private switcher is exercised
+          // with real selectable rows in mail-mailbox-menu-glass.layout.spec.ts.
+          await expect(page.getByTestId("mail-account-chip")).not.toHaveAttribute("aria-haspopup", "menu");
+          await overviewPanel.getByRole("button", { name: /history/i }).click();
+          const history = page.getByRole("dialog", { name: "Mail history" });
+          await expect(history).toBeVisible();
+          const box = (await history.boundingBox())!;
           expect(box.x).toBeGreaterThanOrEqual(0);
           expect(box.x + box.width).toBeLessThanOrEqual(width);
           await page.keyboard.press("Escape");
-          await expect(chip).toBeFocused();
+          await expect(history).not.toBeVisible();
         }
         if (workspace === "followups") {
           // The tab opens the Follow-ups inside the same reading frame, with no buttons around them.
           await expect(page.getByRole("button", { name: "View Overview follow-ups" })).toHaveCount(0);
-          await expect(page.getByRole("heading", { name: "Follow-ups", level: 2 })).toBeVisible();
+          await expect(page.getByRole("heading", { name: "Follow-ups", exact: true, level: 2 })).toBeVisible();
           const followupsPanel = page.getByRole("tabpanel", { name: "Follow-ups" });
           await expect(followupsPanel.getByTestId("attention-card")).toHaveCount(4);
           await expect(followupsPanel.getByTestId("followups-count")).toHaveText("4 need you");
@@ -121,7 +126,7 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
             const style = getComputedStyle(element);
             return [style.fontSize, style.lineHeight, style.fontWeight, style.letterSpacing];
           });
-          expect(month).toEqual(["17px", "22px", "600", "normal"]);
+          expect(month).toEqual(["14px", "22px", "600", "normal"]);
         }
         expect(errors).toEqual([]);
         await page.screenshot({ path: testInfo.outputPath(`mail-${workspace}-${width}-${theme}.png`) });
@@ -169,7 +174,7 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
         const style = getComputedStyle(element);
         return [style.fontSize, style.lineHeight, style.fontWeight];
       });
-      expect(inputType).toEqual([width <= 620 ? "16px" : "14px", "21px", "400"]);
+      expect(inputType).toEqual([width <= 620 ? "16px" : "14px", width <= 620 ? "24px" : "21px", "400"]);
       const utility = dialog.getByRole("button", { name: "Copy prompt to clipboard" });
       const utilityType = await utility.evaluate(element => {
         const style = getComputedStyle(element);
@@ -200,13 +205,16 @@ async function openOverview(page: import("@playwright/test").Page, input: { widt
 }
 
 for (const size of [{ width: 1280, height: 900 }, { width: 393, height: 852 }, { width: 360, height: 780 }]) {
-  test(`Mail Overview is the brief alone, with only Compose beside it, at ${size.width}px`, async ({ page }, testInfo) => {
+  test(`Mail Overview shows the brief with its five shortcuts, at ${size.width}px`, async ({ page }, testInfo) => {
     await openOverview(page, { ...size, shell: true, attrs: REFERENCE_ATTRS });
     const overview = page.getByRole("tabpanel", { name: "Overview" });
     await expect(overview.getByTestId("attention-card").first()).toBeVisible();
-    // Retired by the Overview simplification: the recent-mail list, mail search, and the Updated/Refresh line.
+    // Search opens on demand. The inbox and refresh controls stay out of the brief.
     await expect(page.getByRole("searchbox", { name: "Search mail" })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Search", exact: true })).toHaveCount(0);
+    const shortcuts = overview.getByRole("group", { name: "Mail shortcuts" });
+    for (const name of ["Inbox", "Sent", "Drafts", "Search", "Compose"]) {
+      await expect(shortcuts.getByRole("button", { name, exact: true })).toBeVisible();
+    }
     await expect(page.getByRole("heading", { name: "Recent mail" })).toHaveCount(0);
     await expect(page.getByTestId("mail-row")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Refresh", exact: true })).toHaveCount(0);
@@ -412,7 +420,7 @@ test.describe("Mail Overview touch scrolling", () => {
     const scroll = page.locator("[data-app-scroll-root]");
     await scroll.evaluate(el => { el.scrollTop = el.scrollHeight; });
     const bottom = (await page.locator("[data-app-bottom-shell]").boundingBox())!.y;
-    const last = overview.getByRole("button", { name: "Compose" });
+    const last = overview.getByRole("button").last();
     const button = (await last.boundingBox())!;
     expect(button.y + button.height).toBeLessThan(bottom);
     expect(await last.evaluate(el => {
@@ -654,7 +662,7 @@ for (const width of [393, 1024, 1440]) {
       const style = getComputedStyle(element);
       return [style.fontSize, style.lineHeight, style.fontWeight];
     });
-    expect(headingType).toEqual(["14px", "22px", "600"]);
+    expect(headingType).toEqual(["16px", "22px", "600"]);
     const connect = status.getByRole("button", { name: "Connect Mail" });
     const geometry = await connect.evaluate(element => {
       const pill = element.querySelector<HTMLElement>("[data-slot=mail-action-pill]")!;
@@ -679,11 +687,13 @@ for (const width of [393, 1024, 1440]) {
       body: `<!doctype html><html class="light" data-reference="location"><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
     }));
     await page.goto("http://localhost/location-reference");
+    // The Location fixture uses the 47.5rem reading column. Mail above uses the 55rem agent column.
+    const readingLeft = (width - Math.min(width, 760)) / 2 + gutter;
     for (const reference of [page.getByRole("tablist"), page.getByTestId("one-location-share-row")]) {
       await expect(reference).toBeVisible();
       const box = (await reference.boundingBox())!;
-      expect(box.x).toBeCloseTo(left, 0);
-      expect(box.x + box.width).toBeCloseTo(width - left, 0);
+      expect(box.x).toBeCloseTo(readingLeft, 0);
+      expect(box.x + box.width).toBeCloseTo(width - readingLeft, 0);
     }
 
   });
@@ -726,7 +736,7 @@ for (const width of [393, 1024, 1440]) {
       const style = getComputedStyle(element);
       return [style.fontSize, style.lineHeight, style.fontWeight, element.getBoundingClientRect().height];
     });
-    expect(utility).toEqual([width <= 620 ? "12px" : "13px", "21px", "550", 44]);
+    expect(utility).toEqual(["12px", "18px", "550", 44]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   });
 
@@ -814,6 +824,9 @@ test("Mail disconnected setup and prerequisite skeleton keep their own labels", 
     body: `<!doctype html><html class="light" data-workspace="skeleton-hidden"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
   }));
   await page.goto("http://localhost/mail-hidden-skeleton");
+  const firstBanner = page.locator('[data-mail-hero="overview"]');
+  await expect(firstBanner).toBeInViewport();
+  await expect(firstBanner).toHaveText("Your mail");
   await expect(page.getByRole("heading", { level: 1, name: "Gmail" })).toHaveClass(/sr-only/);
   await expect(page.getByTestId("top-app-bar-breadcrumb-trail")).toHaveText("Mail");
 });
@@ -925,13 +938,13 @@ for (const width of [393, 1024]) {
       body: `<!doctype html><html class="light" data-workspace="callback-loading"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
     }));
     await page.goto("http://localhost/mail-callback");
-    const status = page.getByText("Connecting your Gmail…");
+    const status = page.getByText("Connecting Gmail…");
     await expect(status).toBeVisible();
     const role = await status.evaluate(element => {
       const style = getComputedStyle(element);
       return [style.fontSize, style.lineHeight, style.fontWeight];
     });
-    expect(role).toEqual(["13px", "18px", "600"]);
+    expect(role).toEqual(["12px", "18px", "600"]);
   });
 }
 
@@ -946,7 +959,7 @@ test("Cloud callback keeps its existing loading presentation", async ({ page }) 
   await page.goto("http://localhost/cloud-callback");
   const cloudStatus = page.getByText("Setting up your cloud. This can take a few minutes…");
   await expect(cloudStatus).toBeVisible();
-  expect(await cloudStatus.evaluate(element => getComputedStyle(element).fontSize)).toBe("14px");
+  expect(await cloudStatus.evaluate(element => getComputedStyle(element).fontSize)).toBe("13px");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(393);
 });
 
@@ -968,7 +981,7 @@ for (const width of [360, 1024]) {
         const box = (await chip.boundingBox())!;
         expect(box.x + box.width).toBeLessThanOrEqual(width);
       } else {
-        await expect(page.getByText("Connected to alexander.morgan.with.a.very.long.name@international-research-and-services.example")).toBeVisible();
+        await expect(page.getByTestId("mail-account-chip")).toContainText("alexander.morgan.with.a.very.long.name@international-research-and-services.example");
       }
       if (workspace === "receipts") {
         const merchant = page.getByText("The Very Long International Merchant and Services Group Limited", { exact: true });
@@ -1109,4 +1122,36 @@ test("Mail avatar touch hold exposes identity after release without opening the 
   await expect(page.getByTestId("attention-detail")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(avatar).toBeFocused();
+});
+
+test("all three Mail banners are mounted before a warm switch and remain available during it", async ({ page }, info) => {
+  await openOverview(page, { width: 393, height: 852, attrs: REFERENCE_ATTRS });
+  await expect(page.getByTestId("attention-card").first()).toBeVisible();
+  // A normal motion preference must also place the pane immediately.
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const times: number[] = [];
+  for (const [index, name] of [[1, "followups"], [2, "receipts"], [0, "overview"]] as const) {
+    const tab = page.getByRole("tablist", { name: "Gmail workspace" }).getByRole("tab").nth(index);
+    const elapsed = await tab.evaluate((button, variant) => {
+      const hero = document.querySelector('[data-mail-hero="' + variant + '"]');
+      if (!hero || !hero.getBoundingClientRect().height) throw new Error("Banner was not retained");
+      const start = performance.now();
+      button.click();
+      return new Promise<number>((resolve) => queueMicrotask(() => {
+        resolve(hero.isConnected && hero.getBoundingClientRect().height > 0 ? performance.now() - start : Infinity);
+      }));
+    }, name);
+    times.push(elapsed);
+    expect(elapsed).toBeLessThan(100);
+    await expect(tab).toHaveAttribute("aria-selected", "true");
+    const inView = await page.locator('[data-mail-hero="' + name + '"]').evaluate(
+      hero => new Promise<boolean>(resolve => requestAnimationFrame(() => {
+        const { left, right } = hero.getBoundingClientRect();
+        resolve(left >= -1 && right <= window.innerWidth + 1);
+      })),
+    );
+    expect(inView).toBe(true);
+    await expect(page.getByText(/Scanning your last 7 days/)).toHaveCount(0);
+  }
+  info.annotations.push({ type: "retained banner layout (ms)", description: times.join(", ") });
 });

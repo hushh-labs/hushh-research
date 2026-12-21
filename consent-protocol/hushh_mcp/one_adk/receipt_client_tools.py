@@ -146,8 +146,43 @@ def _validate_admitted_request(name: str, args: Any, state: Any) -> dict:
     if name == PORTFOLIO_CONTEXT_TOOL:
         expanded = state.get(STATE_PORTFOLIO_CONTEXT_ENABLED) == 2
         if expanded != (request.get("detail") == "expanded"):
-            raise ValueError("Portfolio detail does not match the admitted client.")
+            raise ValueError(
+                "Portfolio detail does not match the admitted client. "
+                + ('Set detail to "expanded".' if expanded else "Omit detail.")
+            )
     return request
+
+
+def _device_read_refusal(call: Any, state: Any) -> str | None:
+    """Why this device read cannot run as asked, in words for the model only."""
+    if (call.name == ACCOUNT_CONTEXT_TOOL and not state.get(STATE_ACCOUNT_CONTEXT_ENABLED)) or (
+        call.name == PORTFOLIO_CONTEXT_TOOL and not state.get(STATE_PORTFOLIO_CONTEXT_ENABLED)
+    ):
+        return "This tool is not available in this conversation. Do not call it again."
+    try:
+        _validate_admitted_request(call.name, call.args, state)
+    except (ValueError, KeyError, TypeError) as exc:
+        # May quote the model's own arguments, so it never goes to a log.
+        return f"Its arguments were refused: {str(exc)[:400]}"
+    return None
+
+
+def refused_device_reads(state: Any, content: Any) -> list[tuple[str, str]]:
+    """Each refused device read and its reason, only when the step holds nothing else."""
+    refused: list[tuple[str, str]] = []
+    for part in getattr(content, "parts", None) or []:
+        call = part.function_call
+        if call is None:
+            if part.text and not part.thought:
+                return []
+            continue
+        if call.name not in PRIVATE_DEVICE_READ_TOOLS:
+            return []
+        reason = _device_read_refusal(call, state)
+        if reason is None:
+            return []
+        refused.append((call.name, reason))
+    return refused
 
 
 def before_receipt_tool(tool: Any, args: dict, context: Any) -> dict | None:
@@ -901,7 +936,10 @@ def receipt_after_model(callback_context: Any, llm_response: Any) -> None:
                     break
         content.parts = surviving
         if invalid:
-            logger.info("one.receipt_call outcome=invalid_dropped")
+            logger.info(
+                "one.receipt_call outcome=invalid_dropped tools=%s",
+                ",".join(sorted({part.function_call.name for part in invalid})),
+            )
         if deferred_portfolio:
             logger.info(
                 "one.portfolio_call outcome=deferred_parallel count=%d", len(deferred_portfolio)

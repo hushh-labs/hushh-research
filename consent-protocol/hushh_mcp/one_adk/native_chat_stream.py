@@ -15,9 +15,11 @@ from google.adk.events import Event
 from hushh_mcp.one_adk.follow_up_suggestions import (
     FINANCE_FOLLOW_UP_TOOL_NAMES,
     FOLLOW_UP_TOOL_NAME,
+    LOCATION_FOLLOW_UP_TOOL_NAMES,
     SIDECAR_PRESENTATION_TOOL_NAMES,
     encode_follow_up_suggestions_frame,
     synthesize_finance_follow_ups,
+    synthesize_location_follow_ups,
 )
 from hushh_mcp.one_adk.native_chat_output import (
     encode_native_activity_frames,
@@ -134,6 +136,7 @@ async def native_chat_frames(
     location_chat_review: bool = False,
     portfolio_offer: Callable[[Event], bytes | None] | None = None,
     plaid_offer: Callable[[Event], bytes | None] | None = None,
+    receipt_offer: Callable[[Event], bytes | None] | None = None,
 ) -> AsyncGenerator[bytes, None]:
     """Deliver read-only native output and report success after the session settles."""
 
@@ -143,12 +146,15 @@ async def native_chat_frames(
         opened = checked_at
         visible = False
         final_answer_id: str | None = None
+        last_visible_answer_id: str | None = None
         final_answer_text = ""
         awaiting_review = False
         unfinished_work = False
         started = False
         saw_follow_ups = False
+        saw_location_proposal = False
         finance_tool_calls: list[tuple[str, dict[str, Any]]] = []
+        location_tool_calls: list[str] = []
         seen_thoughts: set[str] = set()
         async with aclosing(open_source()) as source:
             async for event in source:
@@ -163,9 +169,16 @@ async def native_chat_frames(
                 is_pure_sidecar_response = bool(responses) and all(
                     r.name in SIDECAR_PRESENTATION_TOOL_NAMES for r in responses
                 )
-                if not is_pure_sidecar_response:
+                is_skip_summarization_response = bool(responses) and bool(
+                    getattr(getattr(event, "actions", None), "skip_summarization", False)
+                )
+                if is_skip_summarization_response:
+                    if announce_start and last_visible_answer_id and not final_answer_id:
+                        final_answer_id = last_visible_answer_id
+                elif not is_pure_sidecar_response:
                     # A later tool or model step supersedes an earlier answer.
                     final_answer_id = None
+                    last_visible_answer_id = None
                 if event.error_code or event.error_message:
                     logger.warning(
                         "one.native_stream_event_error code=%s",
@@ -203,6 +216,17 @@ async def native_chat_frames(
                                         _extract_finance_follow_up_meta(resp.name, raw_payload),
                                     )
                                 )
+                        elif resp.name == "propose_location_action":
+                            saw_location_proposal = True
+                        elif resp.name in LOCATION_FOLLOW_UP_TOOL_NAMES:
+                            raw_payload = resp.response if isinstance(resp.response, dict) else {}
+                            if raw_payload.get("status") not in {
+                                "blocked",
+                                "unavailable",
+                                "error",
+                                "needs_location_permission",
+                            }:
+                                location_tool_calls.append(resp.name)
                 if announce_start and (
                     activity := encode_native_activity_frames(event, seen_thoughts=seen_thoughts)
                 ):
@@ -211,6 +235,8 @@ async def native_chat_frames(
                     yield offer
                 if plaid_offer is not None and (p_offer := plaid_offer(event)):
                     yield p_offer
+                if receipt_offer is not None and (r_offer := receipt_offer(event)):
+                    yield r_offer
                 if frame := encode_native_chat_output(
                     event, location_chat_review=location_chat_review
                 ):
@@ -230,6 +256,7 @@ async def native_chat_frames(
                         ]
                         if visible_chunks:
                             final_answer_text = "\n".join(visible_chunks)
+                            last_visible_answer_id = event.id
                             if announce_start and event.is_final_response():
                                 final_answer_id = event.id
                     yield frame
@@ -239,18 +266,21 @@ async def native_chat_frames(
             # reported as an empty answer that is safe to send again.
             yield _failed(UNFINISHED_WORK_CODE if unfinished_work else EMPTY_RESPONSE_CODE)
             return
-        if (
-            not awaiting_review
-            and visible
-            and not unfinished_work
-            and not saw_follow_ups
-            and finance_tool_calls
-        ):
-            fallback_chips = synthesize_finance_follow_ups(
-                finance_tool_calls,
-                answer_text=final_answer_text,
-            )
-            if fallback_frame := encode_follow_up_suggestions_frame(fallback_chips):
+        if not awaiting_review and visible and not unfinished_work and not saw_follow_ups:
+            fallback_chips: list[str] = []
+            if finance_tool_calls:
+                fallback_chips = synthesize_finance_follow_ups(
+                    finance_tool_calls,
+                    answer_text=final_answer_text,
+                )
+            elif location_tool_calls and not saw_location_proposal:
+                fallback_chips = synthesize_location_follow_ups(
+                    location_tool_calls,
+                    answer_text=final_answer_text,
+                )
+            if fallback_chips and (
+                fallback_frame := encode_follow_up_suggestions_frame(fallback_chips)
+            ):
                 yield fallback_frame
         await require_access()
         # The runner and its tools have closed. End cancellation only. A failed

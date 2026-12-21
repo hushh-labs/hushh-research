@@ -1060,19 +1060,29 @@ final class AppUITests: XCTestCase {
             XCTFail("Vault gate remained visible; this app session cannot retry private entry")
             return
         }
-        let navigationReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            app.buttons["one-native-tab-chat"].exists || web.buttons["One"].exists
-        }, object: app)
-        XCTAssertEqual(XCTWaiter.wait(for: [navigationReady], timeout: 15), .completed, "SESSION_NAVIGATION_NOT_SETTLED")
         let nativeTabs = app.descendants(matching: .any)
             .matching(identifier: "one-native-navigation").firstMatch
-        let initialChatTab = nativeTabs.buttons.matching(NSPredicate(format: "label == %@", "One")).firstMatch
+        let nativeChatTabById = app.buttons["one-native-tab-chat"].firstMatch
+        let nativeChatTabByLabel = nativeTabs.buttons.matching(NSPredicate(format: "label == %@", "One")).firstMatch
+        let webChatTabRadio = web.radioButtons.matching(NSPredicate(format: "label == %@", "One")).firstMatch
+        let webChatTabButton = web.buttons.matching(NSPredicate(format: "label == %@", "One")).firstMatch
+        let navigationReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            nativeChatTabById.exists || nativeChatTabByLabel.exists || webChatTabRadio.exists || webChatTabButton.exists
+        }, object: app)
+        XCTAssertEqual(XCTWaiter.wait(for: [navigationReady], timeout: 15), .completed, "SESSION_NAVIGATION_NOT_SETTLED")
+        let initialChatTab: XCUIElement = nativeChatTabById.exists
+            ? nativeChatTabById
+            : (nativeChatTabByLabel.exists
+                ? nativeChatTabByLabel
+                : (webChatTabRadio.exists ? webChatTabRadio : webChatTabButton))
         guard waitForAdmittedControl(initialChatTab) else {
             XCTFail("WALLET_WARM_CHAT_TAB_NOT_ADMITTED"); return
         }
         initialChatTab.tap()
         let chatSelected = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "selected == true"), object: initialChatTab
+            predicate: NSPredicate { _, _ in
+                initialChatTab.isSelected || (initialChatTab.value as? String) == "1"
+            }, object: initialChatTab
         )
         guard XCTWaiter.wait(for: [chatSelected], timeout: 10) == .completed else {
             XCTFail("WALLET_WARM_CHAT_TAB_DID_NOT_SETTLE"); return

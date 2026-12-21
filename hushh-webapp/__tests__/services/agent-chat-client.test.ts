@@ -329,7 +329,7 @@ describe("native Cloud chat", () => {
       const turn = streamAgentChat({ ...input, handlers: { onNativeOutput: vi.fn() } });
       const result = expect(turn).rejects.toThrow(/your message was not sent/);
       await started;
-      await vi.advanceTimersByTimeAsync(30_000);
+      await vi.advanceTimersByTimeAsync(125_000);
       await result;
       expect(pod).toHaveBeenCalledTimes(1);
       expect(mockTransport.runAgent).not.toHaveBeenCalled();
@@ -681,6 +681,78 @@ describe("native Cloud chat", () => {
     expect(forwardedProps.singleMemory).toBe(sent);
   });
 
+  it.each([
+    { name: "pod advertising pendingEmailDraftVersion=1", supported: 1, sent: true },
+    { name: "older pod without pendingEmailDraftVersion", supported: undefined, sent: false },
+  ])("keeps pendingEmailDraft follow-ups on native-adk-v1 for $name", async ({ supported, sent }) => {
+    const pendingEmailDraft = {
+      to: "pat@example.com",
+      cc: "",
+      bcc: "",
+      subject: "Launch notes",
+      body: "Hi Pat, please review.",
+      sourceBound: false,
+    };
+    const draftFrame = `data: ${JSON.stringify({
+      id: "evt-draft-1",
+      author: "one",
+      partial: false,
+      content: {
+        parts: [{
+          functionResponse: {
+            id: "call-draft-1",
+            name: "open_gmail_email_draft",
+            response: {
+              status: "draft_opened",
+              envelope: { to: "pat@example.com", cc: "priya@example.com", bcc: "" },
+              draft: {
+                instruction: "Add priya@example.com to cc",
+                to: "pat@example.com",
+                cc: "priya@example.com",
+                bcc: "",
+                subject: "Launch notes",
+                body: "Hi Pat, please review.",
+              },
+              gmail_send: "ready",
+            },
+          },
+        }],
+      },
+    })}\n\n`;
+    const pod = vi.mocked(ApiService.ownerPodRequest).mockReset()
+      .mockResolvedValueOnce(Response.json({ nativeAdkChatVersion: 1, pendingEmailDraftVersion: supported }))
+      .mockResolvedValueOnce(stream(`${start}${draftFrame}event: done\ndata: {}\n\n`));
+    const onToolResult = vi.fn();
+    await streamAgentChat({
+      ...input,
+      message: "Add priya@example.com to cc",
+      pendingEmailDraft,
+      handlers: { onNativeOutput: vi.fn(), onToolResult },
+    });
+    expect(mockTransport.runAgent).not.toHaveBeenCalled();
+    const { forwardedProps } = JSON.parse(String(pod.mock.calls[1]![1]?.body));
+    if (sent) {
+      expect(forwardedProps.pendingEmailDraft).toEqual(pendingEmailDraft);
+    } else {
+      expect(forwardedProps).not.toHaveProperty("pendingEmailDraft");
+    }
+    expect(onToolResult).toHaveBeenCalledWith(expect.objectContaining({
+      callId: "call-draft-1",
+      slots: expect.objectContaining({
+        request: "Add priya@example.com to cc",
+        to: "pat@example.com",
+        cc: "priya@example.com",
+        subject: "Launch notes",
+        body: "Hi Pat, please review.",
+      }),
+      raw: expect.objectContaining({
+        protocol: "native-adk",
+        toolName: "open_gmail_email_draft",
+        result: expect.objectContaining({ status: "draft_opened", gmail_send: "ready" }),
+      }),
+    }));
+  });
+
   it.each(["owner", "vault", "stop"] as const)("discards a native Browser receipt after %s retirement", async retirement => {
     const abort = new AbortController();
     const receipt = { invocationId: "run-1", toolCallId: "call-1", status: "accepted",
@@ -833,6 +905,60 @@ describe("native Cloud chat", () => {
     expect(route).toBe("agent-chat/portfolio-context");
     expect(pod).toBe("dev-pod");
     expect(JSON.parse(String(reply?.body))).toMatchObject({ requestId, runId: request.runId, threadId: input.conversationId });
+  });
+
+  // QA 11466: private chat said it could not see bills that were saved on this device.
+  it("answers two receipt reads that arrive together, each from this device and once", async () => {
+    const ownerPod = vi.mocked(ApiService.ownerPodRequest);
+    const query = (year: number) => ({ from_date: `${year}-01-01`, to_date: `${year + 1}-01-01`, timezone: "UTC", limit: 10 });
+    const reads = [["a", 2025], ["b", 2026]].map(([id, year]) => ({
+      requestId: String(id).repeat(48), tool: "list_recent_receipts", request: query(Number(year)),
+    }));
+    const frames = reads.map(read => `event: receipt_context\ndata: ${JSON.stringify(read)}\n\n`).join("");
+    receiptTools.run.mockReset().mockImplementation(async (_session, operation, request) =>
+      ({ operation, from: request.from_date, merchant: "PRIVATE_MERCHANT" }));
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const encode = (text: string) => new TextEncoder().encode(text);
+    const replies: Array<Record<string, unknown>> = [];
+    ownerPod.mockReset().mockImplementation(async (route, request, _wake, admitted, pod) => {
+      if (route === "agent-chat/capabilities") return Response.json({ nativeAdkChatVersion: 1, nativeReceiptReadVersion: 1 });
+      if (route === "agent-chat") {
+        admitted?.("owner-pod");
+        return new Response(new ReadableStream<Uint8Array>({ start(value) {
+          controller = value;
+          // The same read repeated is still answered once.
+          value.enqueue(encode(`event: start\ndata: {"sessionId":"native-thread"}\n\n${frames}${frames}`));
+        } }), { headers: { "Content-Type": "text/event-stream" } });
+      }
+      expect([route, pod]).toEqual(["agent-chat/receipt-context", "owner-pod"]);
+      replies.push(JSON.parse(String(request?.body)));
+      if (replies.length === 2) {
+        controller.enqueue(encode('data: {"author":"one","content":{"parts":[{"text":"Compared."}]}}\n\nevent: done\ndata: {}\n\n'));
+        controller.close();
+      }
+      return new Response(null, { status: 204 });
+    });
+    const onReceiptPrivate = vi.fn();
+    const onNativeOutput = vi.fn();
+    await streamAgentChat({ ...input, handlers: { onReceiptPrivate, onNativeOutput } });
+
+    const sent = JSON.parse(String(ownerPod.mock.calls.find(([route]) => route === "agent-chat")![1]?.body));
+    expect(sent.receiptContext).toBe(true);
+    expect(replies.map(({ requestId, result }) => [requestId, (result as { from: string }).from]).sort())
+      .toEqual(reads.map(read => [read.requestId, read.request.from_date]));
+    expect(replies.every(reply => reply.runId === sent.runId && reply.threadId === "native-thread")).toBe(true);
+    // The turn is marked private, and neither the read nor its values reach the screen's output.
+    expect(onReceiptPrivate).toHaveBeenCalled();
+    expect(onNativeOutput.mock.calls.every(([output]) => !("receiptContexts" in output))).toBe(true);
+    expect(JSON.stringify(onNativeOutput.mock.calls)).not.toContain("PRIVATE_MERCHANT");
+  });
+
+  it("never offers receipt reads to an agent that does not know them", async () => {
+    const ownerPod = vi.mocked(ApiService.ownerPodRequest).mockReset()
+      .mockResolvedValueOnce(Response.json({ nativeAdkChatVersion: 1 }))
+      .mockResolvedValueOnce(stream(`${start}event: done\ndata: {}\n\n`));
+    await streamAgentChat(input).catch(() => undefined);
+    expect(JSON.parse(String(ownerPod.mock.calls[1]![1]?.body))).not.toHaveProperty("receiptContext");
   });
 });
 

@@ -8,6 +8,7 @@ import { loadReceiptSnapshot, receiptStoreVersion, runReceiptFunction, writeRece
 import { captureReceiptSnapshot, receiptSnapshotRows, validateReceiptSnapshot, RECEIPT_SNAPSHOT_PREFIX, RECEIPT_SNAPSHOT_V2_PREFIX, LEGACY_RECEIPT_SNAPSHOT_PREFIX } from "@/lib/mail/receipt-snapshot";
 import { applyReceiptPreferencesToSnapshot, buildOwnerScanHints, emptyReceiptPreferences, loadReceiptPreferences, loadReceiptPreferencesWithRevision, mergeReceiptPreferences, saveReceiptPreferences, saveReceiptPreferencesWithRevision, upsertReceiptCategoryOverride, type ReceiptPreferencesV1 } from "@/lib/mail/receipt-preferences";
 import { PrivateMailStateService } from "@/lib/services/private-mail-state-service";
+import { ApiService, webFetchTimeoutMsForPath } from "@/lib/services/api-service";
 import { DurableResourceError } from "@/lib/services/durable-resource-error";
 import { analyzeReceipts } from "@/lib/mail/receipt-analysis";
 import { buildRecentReceiptRows } from "@/lib/profile/gmail-receipt-presentation";
@@ -1266,4 +1267,86 @@ describe("receipt continuity failure boundaries", () => {
     }
     expect(performance.now() - started).toBeLessThan(2_000);
   }, 20_000);
+
+  it("aligns /receipts/resolve web fetch timeouts (hub + pod), retries PrivateMailStateService.write on cold pod 503, and isolates manual resolve from background auto-enrich abort", async () => {
+    // 1. Timeout alignment: /receipts/resolve on both hub and private pod gets 80s (> 65s RESOLVE_OPERATION_MS).
+    expect(webFetchTimeoutMsForPath("/api/kai/gmail/receipts/resolve")).toBe(80_000);
+    expect(
+      webFetchTimeoutMsForPath("/api/one/pod/connectors/gmail/accounts/acct_1/receipts/resolve"),
+    ).toBe(80_000);
+    expect(
+      webFetchTimeoutMsForPath(
+        "https://pod.example.test/u/h1/api/one/pod/connectors/gmail/accounts/acct_1/receipts/resolve?x=1",
+      ),
+    ).toBe(80_000);
+
+    // 2. PrivateMailStateService.write retries through sendWhileAgentWakes when the pod returns 503 while waking.
+    const ownerPodSpy = vi
+      .spyOn(ApiService, "ownerPodRequest")
+      .mockResolvedValueOnce(new Response(JSON.stringify({ detail: "waking" }), { status: 503 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ revision: 1 }), { status: 200 }));
+    const rev = await PrivateMailStateService.write(
+      session,
+      { accountId: "acct-wake", credentialId: "cred-wake" },
+      "receipt_prefs",
+      { schema: "mail_receipt_prefs.v1" },
+      0,
+    );
+    expect(rev).toBe(1);
+    expect(ownerPodSpy).toHaveBeenCalledTimes(2);
+    ownerPodSpy.mockRestore();
+
+    // 3. Manual resolve joining a shorter 20s background auto-enrich flight survives when auto-enrich aborts.
+    const unresolved = receipt(77, {
+      event_id: "7".repeat(64),
+      merchant_name: "Slow Invoice Vendor",
+      amount: null,
+      amount_decimal: null,
+      currency: null,
+      status: null,
+      attention_state: "needs_review",
+      durable_source_ref: "grs1_" + "7".repeat(40),
+      resolvable_signals: ["attachment_ocr"],
+    });
+    vi.spyOn(GmailReceiptsService, "scanReceipts").mockResolvedValueOnce(
+      scanPage([unresolved], { checkpoint: checkpoint("iso") }),
+    );
+    await Resource.refresh(session, "iso-acct", async () => "synthetic");
+
+    let capturedSignal: AbortSignal | undefined;
+    let finishResolve!: (value: { status: "resolved"; item: typeof unresolved; tools_used: string[] }) => void;
+    const resolveSpy = vi.spyOn(GmailReceiptsService, "resolveReceipt").mockImplementationOnce(
+      (params) =>
+        new Promise((resolve) => {
+          capturedSignal = params.signal;
+          finishResolve = resolve;
+        }),
+    );
+
+    const autoAbort = new AbortController();
+    const manualAbort = new AbortController();
+    const autoFlight = Resource.resolveReceipt(session, "iso-acct", "7".repeat(64), async () => "synthetic", {
+      signal: autoAbort.signal,
+      timeoutMs: 20_000,
+    });
+    const manualFlight = Resource.resolveReceipt(session, "iso-acct", "7".repeat(64), async () => "synthetic", {
+      signal: manualAbort.signal,
+    });
+    await vi.waitFor(() => expect(capturedSignal).toBeDefined());
+
+    // Background auto-enrich aborts (e.g. at 20s) -> underlying flight MUST stay alive for manual caller!
+    autoAbort.abort(new DOMException("Auto-enrich timed out.", "TimeoutError"));
+    await expect(autoFlight).rejects.toThrow();
+    expect(capturedSignal?.aborted).toBe(false);
+
+    finishResolve({
+      status: "resolved",
+      item: { ...unresolved, amount: 99, amount_decimal: "99.00", currency: "USD", status: "paid" },
+      tools_used: ["attachment_ocr"],
+    });
+    const manualOutcome = await manualFlight;
+    expect(manualOutcome.status).toBe("resolved");
+    expect(manualOutcome.item?.amount_decimal).toBe("99.00");
+    resolveSpy.mockRestore();
+  });
 });

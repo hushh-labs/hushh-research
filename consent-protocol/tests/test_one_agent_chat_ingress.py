@@ -527,7 +527,7 @@ async def test_browser_cannot_supply_system_instructions_on_either_chat_surface(
     assert private.value.detail["code"] == "AGENT_SYSTEM_MESSAGE_REFUSED"
 
 
-@pytest.mark.parametrize("field", ["driveSearchSelection", "pendingEmailDraft"])
+@pytest.mark.parametrize("field", ["driveSearchSelection", "gmailInformationRequestWorkflowId"])
 def test_private_chat_refuses_unavailable_shared_authority_instead_of_dropping_it(field):
     from types import SimpleNamespace
 
@@ -537,6 +537,42 @@ def test_private_chat_refuses_unavailable_shared_authority_instead_of_dropping_i
         trusted_state(incoming(forwarded_props={field: {"synthetic": True}}), SimpleNamespace())
     assert refused.value.status_code == 409
     assert refused.value.detail["code"] == "POD_CHAT_AUTHORITY_UNAVAILABLE"
+
+
+async def test_private_chat_admits_pending_email_draft_as_ephemeral_secret_ref():
+    from types import SimpleNamespace
+
+    from api.routes.one.pod_agent_chat import trusted_state
+    from hushh_mcp.one_adk.pending_email_draft import (
+        STATE_PENDING_EMAIL_DRAFT,
+        pending_email_draft_instruction,
+    )
+
+    owner = SimpleNamespace(
+        owner="owner-1",
+        claims={"sub": "owner-1"},
+        authority=SimpleNamespace(environment="dev", local_token=lambda _claims: "local-tok"),
+    )
+    data = incoming(
+        forwarded_props={
+            "pendingEmailDraft": {
+                "to": "pat@example.com",
+                "cc": "",
+                "bcc": "",
+                "subject": "Launch notes",
+                "body": "Hi Pat, please review the deck.",
+                "sourceBound": False,
+            }
+        }
+    )
+    state, _options = trusted_state(data, owner)
+    assert "pendingEmailDraft" not in data.forwarded_props
+    ref = state[STATE_PENDING_EMAIL_DRAFT]
+    assert isinstance(ref, str) and ref.startswith("one_secret_ref:")
+    instruction = pending_email_draft_instruction(state.get)
+    assert "PENDING MAIL DRAFT" in instruction
+    assert "pat@example.com" in instruction
+    assert "Launch notes" in instruction
 
 
 @pytest.mark.parametrize("fail", [False, True])

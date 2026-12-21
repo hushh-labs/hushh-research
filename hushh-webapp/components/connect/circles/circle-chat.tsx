@@ -242,7 +242,7 @@ export function CircleChat({ session, circleName, initialOpen = false, onOpenInt
         {state && state.unreadCount > 0 ? <span aria-label={`${state.unreadCount} unread messages`} className="rounded-full bg-primary px-2 py-0.5 text-xs text-primary-foreground">{state.unreadCount}</span> : null}</div>}
       {alertsControl}
     </div> : null}
-    {open && paneActive && state && !state.muted && !revoked ? <div className="px-3 pt-3"><FeedPushPrompt context="chat" /></div> : null}
+    {open && paneActive && state && !state.muted && !revoked ? <div className="px-3 pt-3 empty:hidden"><FeedPushPrompt context="chat" dismissible /></div> : null}
     {revoked ? <div role="alert" className="flex flex-col items-center gap-2 p-4 text-center text-sm">
       <p>You no longer have access to this circle chat.</p>
       {onBackToCircles ? (
@@ -728,11 +728,13 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
     } catch (caught) { fail(caught); }
     finally { if (active.current && generation === historyGeneration.current) setJumping(false); }
   };
-  const jump = (target: OpenMessage) => {
+  const showWindowRef = useRef(showWindow);
+  useEffect(() => { showWindowRef.current = showWindow; });
+  const jump = useCallback((target: OpenMessage) => {
     const row = Array.from(messageList.current?.querySelectorAll<HTMLElement>("[data-chat-message]") ?? []).find((item) => item.dataset.chatMessage === target.id);
     if (row) { const bubble = row.querySelector<HTMLElement>("[data-chat-bubble]") ?? row; bubble.tabIndex = -1; bubble.focus({ preventScroll: true }); row.scrollIntoView({ block: "center", behavior: "instant" }); }
-    else void showWindow(target);
-  };
+    else void showWindowRef.current(target);
+  }, []);
   const mutationResult = async (result: ChatMutationResult) => {
     if (!active.current) return;
     if (result.hiddenId) {

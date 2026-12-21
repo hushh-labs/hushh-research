@@ -2726,7 +2726,7 @@
       "surface_map_present": true,
       "route_contract_present": true,
       "evidence": {
-        "cache_service": false,
+        "cache_service": true,
         "use_stale_resource": false,
         "device_cache": false,
         "secure_cache": true,
@@ -3590,7 +3590,7 @@
       "surface_map_present": true,
       "route_contract_present": true,
       "evidence": {
-        "cache_service": false,
+        "cache_service": true,
         "use_stale_resource": false,
         "device_cache": false,
         "secure_cache": false,
@@ -6659,7 +6659,7 @@
       "surface_map_present": true,
       "route_contract_present": true,
       "evidence": {
-        "cache_service": false,
+        "cache_service": true,
         "use_stale_resource": false,
         "device_cache": false,
         "secure_cache": false,
@@ -8237,5 +8237,5 @@
       ]
     }
   ],
-  "content_sha256": "396074315272c7ef7e21eb44d9c0fe1f3647fb713143f97d5037f3beb5bc9e95"
+  "content_sha256": "5c648224186b0fe988d77ec9cb7d0d01cc01d3b53639e1ebca4d6d460c80dea1"
 }

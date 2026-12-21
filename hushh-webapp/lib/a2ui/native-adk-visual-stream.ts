@@ -5,6 +5,7 @@ import { readFileScheduleProposal, type FileScheduleProposal } from "../agent/fi
 import { readPodScheduleControl, readPodScheduleProposal, type PodScheduleReview } from "../agent/pod-schedule-proposal";
 import { FOLLOW_UP_TOOL_NAME, parseFollowUpSuggestions } from "../agent/follow-up-suggestions";
 import { readGoalChatProposal, type GoalChatProposal } from "../goals/goal-plan-proposal";
+import { RECEIPT_FUNCTIONS, type ReceiptFunction } from "../mail/receipt-analysis";
 import { applyA2uiMessage, type A2uiSurfaces } from "./surface-store";
 
 const ONE_ROOT = "one";
@@ -15,6 +16,23 @@ const STRUCTURED_REVIEW_TOOLS = new Set([
   "propose_drive_share",
   "propose_drive_bulk_share",
 ]);
+const MAIL_DRAFT_TOOLS = new Set([
+  "open_gmail_email_draft",
+  "open_gmail_reply_draft",
+  "open_gmail_forward_draft",
+  "open_gmail_information_request_reply",
+]);
+export type NativeMailDraftToolName =
+  | "open_gmail_email_draft"
+  | "open_gmail_reply_draft"
+  | "open_gmail_forward_draft"
+  | "open_gmail_information_request_reply";
+export type NativeMailDraftToolEvent = {
+  id: string;
+  callId: string;
+  toolName: NativeMailDraftToolName;
+  response: Record<string, unknown>;
+};
 const NATIVE_ERROR_CODES = [
   "CHAT_LIMIT_REACHED",
   "POD_CHAT_BUSY", "POD_CHAT_UPDATING", "AGENT_ERROR", "PUPPY_NOT_CONFIGURED",
@@ -30,6 +48,7 @@ const NATIVE_EVENTS = new Set([
   "activity",
   "portfolio_context",
   "plaid_context",
+  "receipt_context",
   "settling",
   "review",
   "done",
@@ -66,6 +85,7 @@ export type NativeAdkTurnOutput = {
   serverMessageId?: string;
   activity?: string[];
   locationChatProposal?: MainLocationProposal;
+  locationChatProposals?: MainLocationProposal[];
   goalPlanProposal?: GoalChatProposal;
   fileScheduleProposal?: FileScheduleProposal;
   podScheduleProposal?: PodScheduleReview;
@@ -74,9 +94,12 @@ export type NativeAdkTurnOutput = {
     toolName: string;
     response: Record<string, unknown>;
   }>;
+  emailDraftEvents?: NativeMailDraftToolEvent[];
   followUps?: string[];
   portfolioContext?: { requestId: string; request: unknown; allocationValues?: true };
   plaidContext?: { requestId: string; tool: "read_plaid_mirror" | "sync_plaid_connector"; request: unknown };
+  /** Every read this turn asked for: reads asked for together can share one update. */
+  receiptContexts?: Array<{ requestId: string; tool: ReceiptFunction; request: unknown }>;
 };
 
 export function createNativeAdkTurnOutput(): NativeAdkTurnOutput {
@@ -124,10 +147,12 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
   }
   let surfaces = output.surfaces;
   let locationChatProposal = output.locationChatProposal;
+  let locationChatProposals = output.locationChatProposals;
   let goalPlanProposal = output.goalPlanProposal;
   let fileScheduleProposal = output.fileScheduleProposal;
   let podScheduleProposal = output.podScheduleProposal;
   let structuredToolResponses = output.structuredToolResponses;
+  let emailDraftEvents = output.emailDraftEvents;
   let followUps = output.followUps;
   const rawEventId = typeof event.id === "string" && /^[A-Za-z0-9_.:-]{1,160}$/.test(event.id)
     ? event.id : "native";
@@ -137,6 +162,29 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
     partIdx += 1;
     if (response?.name === FOLLOW_UP_TOOL_NAME) {
       followUps = parseFollowUpSuggestions(response.response) ?? followUps;
+      continue;
+    }
+    if (
+      output.sessionId &&
+      typeof response?.name === "string" &&
+      MAIL_DRAFT_TOOLS.has(response.name)
+    ) {
+      const payload = object(response.response);
+      if (payload && payload.status === "draft_opened") {
+        const toolName = response.name as NativeMailDraftToolName;
+        const entryId = `${rawEventId}:${toolName}:${partIdx}`;
+        const callId =
+          typeof response.id === "string" && /^[A-Za-z0-9_.:-]{1,200}$/.test(response.id)
+            ? response.id
+            : `${toolName}:${rawEventId}`;
+        const existing = emailDraftEvents ?? [];
+        if (!existing.some((item) => item.id === entryId)) {
+          emailDraftEvents = [
+            ...existing,
+            { id: entryId, callId, toolName, response: payload },
+          ];
+        }
+      }
       continue;
     }
     if (
@@ -179,7 +227,15 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
       continue;
     }
     if (locationChatReview && output.sessionId && response?.name === "propose_location_action") {
-      locationChatProposal = parseMainLocationProposal(response.response) ?? locationChatProposal;
+      const parsedProposal = parseMainLocationProposal(response.response);
+      if (parsedProposal) {
+        const existing = locationChatProposals ?? (locationChatProposal ? [locationChatProposal] : []);
+        const nextList = existing.some((item) => item.id === parsedProposal.id)
+          ? existing
+          : [...existing, parsedProposal];
+        locationChatProposals = nextList;
+        locationChatProposal = nextList[0];
+      }
       continue;
     }
     if (response?.name !== A2UI_TOOL) continue;
@@ -188,18 +244,22 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
     for (const message of messages) surfaces = applyA2uiMessage(surfaces, message);
   }
   if (!text && surfaces === output.surfaces && locationChatProposal === output.locationChatProposal &&
+      locationChatProposals === output.locationChatProposals &&
       goalPlanProposal === output.goalPlanProposal && fileScheduleProposal === output.fileScheduleProposal &&
       podScheduleProposal === output.podScheduleProposal &&
       structuredToolResponses === output.structuredToolResponses &&
+      emailDraftEvents === output.emailDraftEvents &&
       followUps === output.followUps) return output;
   const next = {
     ...output,
     surfaces,
     locationChatProposal,
+    locationChatProposals,
     goalPlanProposal,
     fileScheduleProposal,
     podScheduleProposal,
     structuredToolResponses,
+    emailDraftEvents,
     followUps,
   };
   if (!text) return next;
@@ -290,6 +350,15 @@ export function consumeNativeAdkFrames(
         tool: payload.tool,
         request: payload.request,
       } };
+    } else if (event === "receipt_context" && next.sessionId &&
+        typeof payload.requestId === "string" && /^[a-f0-9]{48}$/.test(payload.requestId) &&
+        RECEIPT_FUNCTIONS.includes(payload.tool as ReceiptFunction) &&
+        (next.receiptContexts?.length ?? 0) < 4) {
+      next = { ...next, receiptContexts: [...(next.receiptContexts ?? []), {
+        requestId: payload.requestId,
+        tool: payload.tool as ReceiptFunction,
+        request: payload.request,
+      }] };
     } else if (event === "settling" && next.sessionId && next.serverMessageId &&
         payload.messageId === next.serverMessageId && Object.keys(payload).length === 1 &&
         next.settledText.trim() && !next.partialText) {

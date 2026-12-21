@@ -6718,7 +6718,9 @@ describe("OneLocationAgentPage", () => {
         active_invite_count: 1,
       }),
     );
-    expect(screen.queryByText(longPublicUrl)).toBeNull();
+    expect(screen.getByTestId("one-location-links-live-url")).toHaveTextContent(
+      longPublicUrl,
+    );
     // The result replaces the form in place, on the same tab -- no third
     // screen, and no "Done" to dismiss back to where you already are.
     expect(await screen.findByText("Public location link")).toBeTruthy();

@@ -288,7 +288,10 @@ def _iso(value: Any) -> str | None:
         if value.tzinfo is None:
             value = value.replace(tzinfo=timezone.utc)
         return str(value.astimezone(timezone.utc).isoformat())
-    return str(value)
+    text = str(value).strip()
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?", text):
+        return f"{text}+00:00"
+    return text
 
 
 def _parse_datetime(value: datetime | str | None, *, field_name: str) -> datetime:
@@ -567,6 +570,87 @@ def _submit_notification_send(
 
     try:
         _NOTIFICATION_EXECUTOR.submit(_deliver)
+        return True
+    except Exception as exc:
+        logger.warning(
+            "one.location.notification_submit_failed type=%s user=%s error=%s",
+            notification_type,
+            redact_log_field("user_id", user_id),
+            exc,
+        )
+        return False
+
+
+def _submit_notification_batch(
+    *,
+    messaging: Any,
+    items: list[tuple[str, Any]],
+    notification_type: str,
+    user_id: str,
+) -> bool:
+    """Deliver one or more FCM messages on the background executor, batching via send_each when supported."""
+    if not items:
+        return False
+    if len(items) == 1 or not callable(getattr(messaging, "send_each", None)):
+        submitted = False
+        for token, message in items:
+            queued = _submit_notification_send(
+                messaging=messaging,
+                message=message,
+                token=token,
+                notification_type=notification_type,
+                user_id=user_id,
+            )
+            submitted = submitted or queued
+        return submitted
+
+    def _deliver_batch() -> None:
+        stale_errors = tuple(
+            err
+            for err in (
+                getattr(messaging, "UnregisteredError", None),
+                getattr(messaging, "SenderIdMismatchError", None),
+            )
+            if isinstance(err, type) and issubclass(err, BaseException)
+        )
+        # FCM send_each accepts up to 500 messages per call.
+        for start in range(0, len(items), 500):
+            chunk = items[start : start + 500]
+            try:
+                batch_response = messaging.send_each([msg for _, msg in chunk])
+                responses = getattr(batch_response, "responses", None) or []
+                for (token, _), resp in zip(chunk, responses, strict=False):
+                    if getattr(resp, "success", True):
+                        continue
+                    exc = getattr(resp, "exception", None)
+                    if stale_errors and isinstance(exc, stale_errors):
+                        try:
+                            remove_stale_push_token(get_db(), user_id, token)
+                        except Exception as cleanup_exc:
+                            logger.warning(
+                                "one.location.notification_token_cleanup_failed type=%s user=%s error=%s",
+                                notification_type,
+                                redact_log_field("user_id", user_id),
+                                cleanup_exc,
+                            )
+                    elif exc is not None:
+                        logger.warning(
+                            "one.location.notification_send_failed type=%s user=%s error=%s",
+                            notification_type,
+                            redact_log_field("user_id", user_id),
+                            exc,
+                        )
+            except Exception as exc:
+                logger.warning(
+                    "one.location.notification_batch_failed type=%s user=%s count=%d error=%s",
+                    notification_type,
+                    redact_log_field("user_id", user_id),
+                    len(chunk),
+                    exc,
+                )
+
+    try:
+        _NOTIFICATION_EXECUTOR.submit(_deliver_batch)
         return True
     except Exception as exc:
         logger.warning(
@@ -2022,7 +2106,7 @@ class OneLocationAgentService:
                     redact_log_field("user_id", user_id),
                 )
                 return False
-            submitted = False
+            batch_items: list[tuple[str, Any]] = []
             seen: set[str] = set()
             for row in rows:
                 token = str(row.get("token") or "").strip()
@@ -2042,15 +2126,13 @@ class OneLocationAgentService:
                     show_alert=show_alert,
                     sms_alarm_version=int(row.get("sms_alarm_version") or 0),
                 )
-                queued = _submit_notification_send(
-                    messaging=messaging,
-                    message=message,
-                    token=token,
-                    notification_type=notification_type,
-                    user_id=user_id,
-                )
-                submitted = submitted or queued
-            return submitted
+                batch_items.append((token, message))
+            return _submit_notification_batch(
+                messaging=messaging,
+                items=batch_items,
+                notification_type=notification_type,
+                user_id=user_id,
+            )
         except Exception as exc:
             logger.warning(
                 "one.location.notification_skipped type=%s user=%s error=%s",
@@ -3493,6 +3575,13 @@ class OneLocationAgentService:
         }
         if safe_label:
             payload["ownerLabel"] = safe_label
+        if isinstance(metadata, dict):
+            link_label = str(metadata.get("link_label") or "").strip()
+            intended_audience = str(metadata.get("intended_audience") or "").strip()
+            if link_label:
+                payload["linkLabel"] = link_label
+            if intended_audience:
+                payload["intendedAudience"] = intended_audience
         # The owner's own link, handed back on every read.
         #
         # This branch is owner-only -- the `public` branch above is what a
@@ -9288,6 +9377,8 @@ class OneLocationAgentService:
         owner_user_id: str,
         duration_hours: float,
         location_snapshot: dict[str, Any] | None = None,
+        link_label: str | None = None,
+        intended_audience: str | None = None,
         command_operation_id: str | None = None,
         command_binding: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
@@ -9322,6 +9413,8 @@ class OneLocationAgentService:
                     owner_user_id=owner_user_id,
                     duration_hours=duration_hours,
                     location_snapshot=location_snapshot,
+                    link_label=link_label,
+                    intended_audience=intended_audience,
                 ),
             )
         except ActionDirectiveAuthorityError as exc:
@@ -9355,11 +9448,23 @@ class OneLocationAgentService:
         owner_user_id: str,
         duration_hours: float,
         location_snapshot: dict[str, Any] | None = None,
+        link_label: str | None = None,
+        intended_audience: str | None = None,
     ) -> dict[str, Any]:
         if not owner_user_id:
             raise OneLocationAgentError(
                 "LOCATION_AUTH_REQUIRED", "A user is required.", status_code=401
             )
+        cleaned_link_label = (
+            " ".join(str(link_label).split())[:80]
+            if link_label and str(link_label).strip()
+            else None
+        )
+        cleaned_intended_audience = (
+            " ".join(str(intended_audience).split())[:120]
+            if intended_audience and str(intended_audience).strip()
+            else None
+        )
         try:
             duration = normalize_duration_hours(duration_hours)
         except ValueError as exc:
@@ -9460,6 +9565,10 @@ class OneLocationAgentService:
                     refreshed_metadata["publicLocation"] = public_location
                 if owner_safe_label:
                     refreshed_metadata["owner_safe_label"] = owner_safe_label
+                if cleaned_link_label:
+                    refreshed_metadata["link_label"] = cleaned_link_label
+                if cleaned_intended_audience:
+                    refreshed_metadata["intended_audience"] = cleaned_intended_audience
                 refreshed = self._execute_one(
                     """
                     UPDATE one_location_public_invites
@@ -9540,6 +9649,10 @@ class OneLocationAgentService:
         # reads `metadata.owner_safe_label` and nothing ever wrote it.
         if owner_safe_label:
             metadata["owner_safe_label"] = owner_safe_label
+        if cleaned_link_label:
+            metadata["link_label"] = cleaned_link_label
+        if cleaned_intended_audience:
+            metadata["intended_audience"] = cleaned_intended_audience
         # `expires_at` is computed by the database, from the same clock every
         # read of this row is compared against. Stamping it from the app host
         # instead put the start of the window on one clock and the end of it on
@@ -10529,7 +10642,11 @@ class OneLocationAgentService:
                     FROM one_location_share_grants g
                     LEFT JOIN actor_identity_cache r ON r.user_id = g.recipient_user_id
                     WHERE g.owner_user_id = :user_id
-                    ORDER BY g.created_at DESC
+                    ORDER BY (
+                      g.status = 'active'
+                      AND (g.expires_at IS NULL OR g.expires_at > clock_timestamp())
+                    ) DESC,
+                    g.created_at DESC
                     LIMIT :source_limit
                     """,
                 {"user_id": user_id, "source_limit": None if require_complete else 50},
@@ -13780,6 +13897,7 @@ class OneLocationAgentService:
         owner_user_id: str,
         include_sos: bool = False,
         include_public_links: bool = True,
+        include_nearby_check_in: bool = False,
     ) -> dict[str, Any]:
         """Immediately revoke all active outgoing shares (US-022 instant stop / US-034 Home arrival)."""
         lane_filter = "" if include_sos else _SHARE_LANE_MATCH_SQL.format(alias="")
@@ -13793,11 +13911,36 @@ class OneLocationAgentService:
             WHERE owner_user_id = :owner_user_id
               AND status = 'active'
               {lane_filter}
-            RETURNING id, recipient_user_id
+            RETURNING id, recipient_user_id, metadata
             """,  # nosec B608 - static lane filter fragment with bound :is_sos_lane
             query_params,
         )
         revoked_ids = [str(r["id"]) for r in rows if r.get("id")]
+        revoked_recipient_ids: list[str] = []
+        revoked_sos_recipient_ids: list[str] = []
+        for r in rows:
+            uid = str(r.get("recipient_user_id") or "")
+            if not uid:
+                continue
+            if uid not in revoked_recipient_ids:
+                revoked_recipient_ids.append(uid)
+            meta = _loads_json(r.get("metadata"))
+            meta_dict = meta if isinstance(meta, dict) else {}
+            is_sos_row = str(meta_dict.get("share_kind") or "") == "sos" or str(
+                meta_dict.get("reason") or ""
+            ) in {"sos", "sos_panic", "emergency_override"}
+            if is_sos_row and uid not in revoked_sos_recipient_ids:
+                revoked_sos_recipient_ids.append(uid)
+        revoked_recipient_names = self._resolve_recipient_display_names(revoked_recipient_ids)
+        revoked_sos_recipient_names = self._resolve_recipient_display_names(
+            revoked_sos_recipient_ids
+        )
+        if include_sos and revoked_sos_recipient_ids:
+            self._notify_sos_safe_stopped(
+                owner_user_id=owner_user_id,
+                recipient_ids=revoked_sos_recipient_ids,
+                stopped_count=len(revoked_sos_recipient_ids),
+            )
         revoked_links: list[str] = []
         if include_public_links:
             link_rows = self._execute_many(
@@ -13814,7 +13957,25 @@ class OneLocationAgentService:
                 {"owner_user_id": owner_user_id},
             )
             revoked_links = [str(r["id"]) for r in link_rows if r.get("id")]
-        if revoked_ids or revoked_links:
+        checked_out_place: str | None = None
+        if include_nearby_check_in:
+            try:
+                from hushh_mcp.services.one_location_nearby_presence_service import (
+                    OneLocationNearbyPresenceService,
+                )
+
+                nearby_svc = OneLocationNearbyPresenceService()
+                nearby_state = nearby_svc.get_state(user_id=owner_user_id)
+                presence = nearby_state.get("presence") if isinstance(nearby_state, dict) else None
+                if isinstance(presence, dict) and presence.get("status") == "active":
+                    checked_out_place = (
+                        str(presence.get("placeLabel") or "Nearby check-in").strip()
+                        or "Nearby check-in"
+                    )
+                    nearby_svc.checkout(user_id=owner_user_id)
+            except Exception:  # noqa: BLE001
+                logger.warning("one_location.revoke_all.nearby_checkout_failed")
+        if revoked_ids or revoked_links or checked_out_place:
             try:
                 self._insert_event(
                     owner_user_id=owner_user_id,
@@ -13824,6 +13985,7 @@ class OneLocationAgentService:
                         "reason": "stop_all_chat",
                         "revoked_grant_count": len(revoked_ids),
                         "revoked_link_count": len(revoked_links),
+                        "checked_out_nearby": bool(checked_out_place),
                     },
                     required=False,
                 )
@@ -13833,7 +13995,93 @@ class OneLocationAgentService:
             "revokedCount": len(revoked_ids),
             "revokedGrantIds": revoked_ids,
             "revokedLinkIds": revoked_links,
+            "revokedRecipientNames": revoked_recipient_names,
+            "revokedSosRecipientNames": revoked_sos_recipient_names,
+            "checkedOutPlace": checked_out_place,
         }
+
+    def _resolve_recipient_display_names(self, recipient_ids: list[str]) -> list[str]:
+        if not recipient_ids:
+            return []
+        names: list[str] = []
+        seen: set[str] = set()
+        for uid in recipient_ids:
+            label = ""
+            try:
+                row = self._identity_row(uid)
+                if isinstance(row, dict):
+                    label = str(row.get("display_name") or row.get("email") or "").strip()
+            except Exception:  # noqa: BLE001
+                label = ""
+            if label and label not in seen:
+                seen.add(label)
+                names.append(label)
+        return names
+
+    def _notify_sos_safe_stopped(
+        self,
+        *,
+        owner_user_id: str,
+        recipient_ids: list[str],
+        stopped_count: int,
+    ) -> tuple[int, int]:
+        owner_label = "Someone"
+        if recipient_ids:
+            try:
+                owner_label = _identity_notification_label(self._identity_row(owner_user_id))
+            except Exception:  # noqa: BLE001
+                owner_label = "Someone"
+        notified_count = 0
+        push_queued_count = 0
+        for recipient_uid in recipient_ids:
+            event_tag = f"one-location-sos-stopped:{owner_user_id}:{recipient_uid}"
+            event_data: dict[str, str | None] = {
+                "owner_user_id": owner_user_id,
+                "owner_display_label": owner_label,
+                "share_kind": "sos",
+                "status": "sos_stopped",
+                "stopped_grant_count": str(stopped_count),
+            }
+            sse_sent = False
+            try:
+                from api.consent_listener import publish_user_state_event_threadsafe
+
+                publish_user_state_event_threadsafe(
+                    recipient_uid,
+                    {
+                        "type": "location_sos_safe_stopped",
+                        "user_id": recipient_uid,
+                        "title": "Save My Soul ended",
+                        "body": f"{owner_label} ended their Save My Soul alert.",
+                        "request_url": _one_location_url(section="shared"),
+                        "deep_link": "/one/location",
+                        "notification_tag": event_tag,
+                        "notification_category": "ONE_LOCATION",
+                        **{k: v for k, v in event_data.items() if v is not None},
+                    },
+                )
+                sse_sent = True
+            except Exception:  # noqa: BLE001
+                logger.warning("one_location.sos.safe_stop_sse_failed")
+            push_queued = False
+            try:
+                push_queued = self._send_metadata_notification(
+                    user_id=recipient_uid,
+                    notification_type="location_sos_safe_stopped",
+                    title="Save My Soul ended",
+                    body=f"{owner_label} ended their Save My Soul alert.",
+                    notification_tag=event_tag,
+                    request_url=_one_location_url(section="shared"),
+                    data=event_data,
+                    show_alert=True,
+                )
+            except Exception:  # noqa: BLE001
+                logger.warning("one_location.sos.safe_stop_push_failed")
+            if push_queued:
+                push_queued_count += 1
+            if sse_sent or push_queued:
+                notified_count += 1
+        return notified_count, push_queued_count
 
     def start_emergency_override(
         self,
@@ -14198,62 +14446,12 @@ class OneLocationAgentService:
         recipient_ids = sorted(
             {str(r.get("recipient_user_id") or "") for r in rows if r.get("recipient_user_id")}
         )
-        owner_label = "Someone"
-        if recipient_ids:
-            try:
-                owner_label = _identity_notification_label(self._identity_row(owner_user_id))
-            except Exception:  # noqa: BLE001
-                owner_label = "Someone"
-        notified_count = 0
-        push_queued_count = 0
-        for recipient_uid in recipient_ids:
-            event_tag = f"one-location-sos-stopped:{owner_user_id}:{recipient_uid}"
-            event_data: dict[str, str | None] = {
-                "owner_user_id": owner_user_id,
-                "owner_display_label": owner_label,
-                "share_kind": "sos",
-                "status": "sos_stopped",
-                "stopped_grant_count": str(len(stopped_ids)),
-            }
-            sse_sent = False
-            try:
-                from api.consent_listener import publish_user_state_event_threadsafe
-
-                publish_user_state_event_threadsafe(
-                    recipient_uid,
-                    {
-                        "type": "location_sos_safe_stopped",
-                        "user_id": recipient_uid,
-                        "title": "Save My Soul ended",
-                        "body": f"{owner_label} ended their Save My Soul alert.",
-                        "request_url": _one_location_url(section="shared"),
-                        "deep_link": "/one/location",
-                        "notification_tag": event_tag,
-                        "notification_category": "ONE_LOCATION",
-                        **{k: v for k, v in event_data.items() if v is not None},
-                    },
-                )
-                sse_sent = True
-            except Exception:  # noqa: BLE001
-                logger.warning("one_location.sos.safe_stop_sse_failed")
-            push_queued = False
-            try:
-                push_queued = self._send_metadata_notification(
-                    user_id=recipient_uid,
-                    notification_type="location_sos_safe_stopped",
-                    title="Save My Soul ended",
-                    body=f"{owner_label} ended their Save My Soul alert.",
-                    notification_tag=event_tag,
-                    request_url=_one_location_url(section="shared"),
-                    data=event_data,
-                    show_alert=True,
-                )
-            except Exception:  # noqa: BLE001
-                logger.warning("one_location.sos.safe_stop_push_failed")
-            if push_queued:
-                push_queued_count += 1
-            if sse_sent or push_queued:
-                notified_count += 1
+        notified_recipient_names = self._resolve_recipient_display_names(recipient_ids)
+        notified_count, push_queued_count = self._notify_sos_safe_stopped(
+            owner_user_id=owner_user_id,
+            recipient_ids=recipient_ids,
+            stopped_count=len(stopped_ids),
+        )
         try:
             self._insert_event(
                 owner_user_id=owner_user_id,
@@ -14273,6 +14471,7 @@ class OneLocationAgentService:
             "revokedCount": len(stopped_ids),
             "revokedGrantIds": stopped_ids,
             "notifiedRecipients": notified_count,
+            "notifiedRecipientNames": notified_recipient_names,
             "pushQueuedRecipients": push_queued_count,
         }
 
@@ -14361,7 +14560,9 @@ class OneLocationAgentService:
             """
             SELECT
               g.id,
+              g.status,
               g.created_at,
+              g.expires_at,
               g.task_label,
               g.metadata,
               COALESCE(
@@ -14384,8 +14585,10 @@ class OneLocationAgentService:
             """,
             {"owner_user_id": owner_user_id, "cutoff": cutoff, "limit": bounded_limit},
         )
+        now = _utcnow()
         by_place: dict[str, int] = {}
         entries: list[dict[str, Any]] = []
+        active_private_check_ins: list[dict[str, Any]] = []
         for row in rows:
             raw_meta = _loads_json(row.get("metadata"))
             meta = raw_meta if isinstance(raw_meta, dict) else {}
@@ -14393,14 +14596,43 @@ class OneLocationAgentService:
                 str(row.get("task_label") or meta.get("place_label") or "Check-in").strip()
                 or "Check-in"
             )
+            recipient_label = str(row.get("recipient_label") or "Connection")
+            row_status = str(row.get("status") or "")
+            expires_raw = row.get("expires_at")
+            is_live_private = False
+            remaining_private_minutes: int | None = None
+            if row_status == "active":
+                if expires_raw is None:
+                    is_live_private = True
+                else:
+                    try:
+                        exp_dt = _parse_datetime(expires_raw, field_name="expiresAt")
+                        secs = int((exp_dt - now).total_seconds())
+                        if secs > 0:
+                            is_live_private = True
+                            remaining_private_minutes = max(1, (secs + 59) // 60)
+                    except Exception:  # noqa: BLE001
+                        is_live_private = False
             by_place[place] = by_place.get(place, 0) + 1
-            entries.append(
-                {
-                    "place": place,
-                    "recipientLabel": str(row.get("recipient_label") or "Connection"),
-                    "createdAt": _iso(row.get("created_at")),
-                }
-            )
+            entry_payload: dict[str, Any] = {
+                "place": place,
+                "recipientLabel": recipient_label,
+                "createdAt": _iso(row.get("created_at")),
+                "kind": "private",
+            }
+            if is_live_private:
+                entry_payload["status"] = "active"
+                active_private_check_ins.append(
+                    {
+                        "place": place[:120],
+                        "recipientLabel": recipient_label,
+                        "checkedInAt": _iso(row.get("created_at")),
+                        "expiresAt": _iso(expires_raw),
+                        "remainingMinutes": remaining_private_minutes,
+                        "kind": "private",
+                    }
+                )
+            entries.append(entry_payload)
         active_check_in: dict[str, Any] | None = None
         try:
             from hushh_mcp.services.one_location_nearby_presence_service import (
@@ -14449,10 +14681,36 @@ class OneLocationAgentService:
                     )
         except Exception:  # noqa: BLE001 - nearby check-in lookup is additive and fault-isolated
             logger.debug("location.checkin_history.nearby_lookup_skipped", exc_info=False)
+        if active_check_in is None and active_private_check_ins:
+            latest_private = active_private_check_ins[0]
+            private_recipients = list(
+                dict.fromkeys(
+                    item["recipientLabel"]
+                    for item in active_private_check_ins
+                    if item.get("recipientLabel")
+                )
+            )
+            base_place = str(latest_private["place"] or "Check-in").strip() or "Check-in"
+            if private_recipients:
+                shown = ", ".join(private_recipients[:5])
+                extra = len(private_recipients) - 5
+                suffix = f" +{extra} more" if extra > 0 else ""
+                place_summary = f"{base_place} (shared with {shown}{suffix})"[:120]
+            else:
+                place_summary = base_place[:120]
+            active_check_in = {
+                "active": True,
+                "place": place_summary,
+                "checkedInAt": latest_private["checkedInAt"],
+                "expiresAt": latest_private["expiresAt"],
+                "remainingMinutes": latest_private["remainingMinutes"],
+                "kind": "private",
+            }
         return {
             "days": bounded_days,
             "isCheckedIn": active_check_in is not None,
             "activeCheckIn": active_check_in,
+            "activePrivateCheckIns": active_private_check_ins[:25],
             "totalCount": len(entries),
             "byPlace": by_place,
             "entries": entries[:25],
@@ -14564,15 +14822,18 @@ class OneLocationAgentService:
                         )
                 except Exception:  # noqa: BLE001
                     remaining_label = "active"
-            links.append(
-                {
-                    "inviteId": str(invite.get("id") or ""),
-                    "status": "active",
-                    "remainingMinutes": remaining_minutes,
-                    "remainingLabel": remaining_label,
-                    "expiresAt": str(expires_raw or "") or None,
-                }
-            )
+            link_entry: dict[str, Any] = {
+                "inviteId": str(invite.get("id") or ""),
+                "status": "active",
+                "remainingMinutes": remaining_minutes,
+                "remainingLabel": remaining_label,
+                "expiresAt": str(expires_raw or "") or None,
+            }
+            if invite.get("linkLabel"):
+                link_entry["linkLabel"] = str(invite.get("linkLabel"))
+            if invite.get("intendedAudience"):
+                link_entry["intendedAudience"] = str(invite.get("intendedAudience"))
+            links.append(link_entry)
         return {"activeCount": len(links), "links": links}
 
     def list_incoming_shares_summary(

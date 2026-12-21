@@ -19,11 +19,23 @@ class ChatLocationBlocked extends Error {
   }
 }
 
-export function chatLocationPermissionIssue(error: unknown) {
+export type ChatLocationPermissionIssue = LocationBlockReason | "denied" | "unavailable" | "timeout" | null;
+
+export function chatLocationPermissionIssue(error: unknown): ChatLocationPermissionIssue {
   if (error instanceof ChatLocationBlocked) return error.reason;
-  return isLocationPermissionDeniedError(error) ? ("denied" as const) : null;
+  if (isLocationPermissionDeniedError(error)) return "denied";
+  if (error && typeof error === "object") {
+    const code = (error as { code?: unknown }).code;
+    if (code === 2 || code === "POSITION_UNAVAILABLE") return "unavailable";
+    if (code === 3 || code === "TIMEOUT") return "timeout";
+  }
+  const msg = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  if (/timed?\s*out|timeout/i.test(msg)) return "timeout";
+  if (/position\s+unavailable|location\s+(?:is\s+)?unavailable|couldn[’']t\s+lock|gps\s+signal/i.test(msg)) {
+    return "unavailable";
+  }
+  return null;
 }
-export type ChatLocationPermissionIssue = ReturnType<typeof chatLocationPermissionIssue>;
 
 export function detectBlockedChatLocationPermission(
   permission: HushhLocationPermissionState | null | undefined,
@@ -41,6 +53,12 @@ export function formatChatLocationPermissionBlock(
   if (!issue) return "";
   if (issue === "restricted" || issue === "unsupported") {
     return LOCATION_BLOCK_MESSAGE[issue];
+  }
+  if (issue === "timeout") {
+    return "Your device took too long to get a GPS or Wi-Fi fix. Make sure Location Services are on, move near a window or turn on Wi-Fi, then try again.";
+  }
+  if (issue === "unavailable") {
+    return "Your device could not determine its position right now. Check that OS Location Services and Wi-Fi are enabled, then try again.";
   }
   const guide = resolveLocationRecoveryGuide({
     userAgent: typeof navigator !== "undefined" ? navigator.userAgent : "",
@@ -184,7 +202,7 @@ export async function captureChatLocation() {
   if (blocked) throw new ChatLocationBlocked(blocked);
   if (permission?.state === "denied") OneLocationService.invalidateCapturedPosition();
   // The bus prompts if the host allows it and only accepts a measured fix.
-  const read = () => OneLocationService.captureCurrentPosition({ fresh: true, requireMeasurement: true });
+  const read = () => OneLocationService.captureCurrentPosition({ fresh: true, requireMeasurement: true, fastNetworkFallback: true });
   try {
     return { point: await read(), reducedAccuracy: permission?.precise === false };
   } catch (error) {
@@ -215,12 +233,25 @@ export function LocationChatPermissionRecovery({
     nativePlatform: Capacitor.getPlatform(),
   });
   const servicesOff = issue === "services-off";
+  const signalIssue = issue === "unavailable" || issue === "timeout";
+  const title = servicesOff
+    ? "Location Services are off"
+    : issue === "timeout"
+      ? "Location signal timed out"
+      : issue === "unavailable"
+        ? "Location signal unavailable"
+        : guide.title;
   const steps = servicesOff
     ? ["Turn on Location Services for your device."]
-    : guide.steps.filter((step) => !step.startsWith("Come back here") && !step.startsWith("Reload this page"));
+    : signalIssue
+      ? [
+          "Check that Location Services are turned on in your device/OS settings.",
+          "Enable Wi-Fi or move near a window for a clearer GPS fix.",
+        ]
+      : guide.steps.filter((step) => !step.startsWith("Come back here") && !step.startsWith("Reload this page"));
   return (
     <div className="space-y-2 rounded-xl border border-border/70 bg-muted/50 p-3 text-sm" role="status">
-      <p className="font-medium">{servicesOff ? "Location Services are off" : guide.title}</p>
+      <p className="font-medium">{title}</p>
       <ol className="list-decimal space-y-1 pl-5">
         {steps.map((step) => <li key={step}>{step}</li>)}
         <li>{autoResume ? "Return to this chat — your pending request will resume automatically." : "Return to this chat and try again."}</li>

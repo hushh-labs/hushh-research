@@ -78,8 +78,7 @@ for (const width of [360, 393, 744, 760, 768, 812, 1280]) {
     test(`Follow-ups cards fit their words, with no overflow or gaps, at ${width}px (${theme})`, async ({ page }, info) => {
       await open(page, width, "board", "", theme);
       await expect(page.getByRole("article").first()).toBeVisible();
-      // The longest action label there is ("Review draft"), so the check holds for every card state.
-      await page.locator("article footer button:first-child").evaluateAll((buttons) => buttons.forEach((button) => { button.textContent = "Review draft"; }));
+      // Measure the actual action labels, including View conversation.
       const cards = await page.getByRole("article").evaluateAll((elements) =>
         elements.map((element) => {
           const box = element.getBoundingClientRect();
@@ -93,8 +92,9 @@ for (const width of [360, 393, 744, 760, 768, 812, 1280]) {
           const reach = Math.max(...Array.from(element.querySelectorAll("*")).map((node) => (node as HTMLElement).getBoundingClientRect().right));
           return {
             width: Math.round(box.width),
-            radius: style.borderTopLeftRadius,
-            lifted: style.boxShadow !== "none",
+            radius: getComputedStyle(element.closest("section")!).borderTopLeftRadius,
+            titleSize: getComputedStyle(element.querySelector("h4")!).fontSize,
+            minTarget: Math.min(...Array.from(element.querySelectorAll("button"),node=>node.getBoundingClientRect().height)),
             overflowRight: Math.round(reach - (box.right - pad.right)),
             titleLines: Math.round(title.height / 22),
             reasonLines: Math.round(reason.height / 19),
@@ -115,7 +115,8 @@ for (const width of [360, 393, 744, 760, 768, 812, 1280]) {
       expect(cards.length).toBeGreaterThan(1);
       for (const card of cards) {
         expect(card.radius).toBe("20px");
-        expect(card.lifted).toBe(true);
+        expect(card.titleSize).toBe("14px");
+        expect(card.minTarget).toBeGreaterThanOrEqual(44);
         expect(card.overflowRight).toBeLessThanOrEqual(1);
         expect(card.titleLines).toBeLessThanOrEqual(2);
         expect(card.reasonLines).toBeLessThanOrEqual(2);

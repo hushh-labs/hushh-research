@@ -8,7 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const service = vi.hoisted(() => ({
@@ -196,6 +196,31 @@ describe("PlaceRatings", () => {
       expect(screen.getByText(RATINGS_UNAVAILABLE_MESSAGE)).toBeInTheDocument(),
     );
     expect(screen.queryByTestId("place-ratings")).toBeNull();
+  });
+
+  it("requires explicit confirmation before deleting a place rating", async () => {
+    service.deletePlaceRating.mockResolvedValue(undefined);
+    render(<PlaceRatings />);
+    const trash = await screen.findByRole("button", {
+      name: "Remove your rating for Third Wave Coffee",
+    });
+    fireEvent.click(trash);
+    expect(service.deletePlaceRating).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(service.deletePlaceRating).not.toHaveBeenCalled();
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Remove your rating for Third Wave Coffee",
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    await waitFor(() =>
+      expect(service.deletePlaceRating).toHaveBeenCalledWith({
+        vaultOwnerToken: "owner-token",
+        placeId: "ChIJcafe",
+      }),
+    );
   });
 
   it("keeps the Location header contract", () => {

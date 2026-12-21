@@ -31,6 +31,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from hushh_mcp.services import pod_fold_checkpoint
 from hushh_mcp.services.pod_commit_log import (
     PodLogConflict,
     PodLogCursor,
@@ -49,6 +50,7 @@ MAX_PROJECTED_GOALS = 32
 MAX_PROJECTED_TASKS = 64
 MAX_TASK_LINKS_PER_GOAL = 32
 MAX_GOALS_GROUNDING_CHARS = 4_000
+_CHECKPOINT_MAX_BYTES = 2 * 1024 * 1024
 
 _ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -261,7 +263,7 @@ class _Checkpoint:
 
 @lru_cache(maxsize=8)
 def _checkpoint(binding: str) -> _Checkpoint:
-    # Only ciphertext survives a request. A cold process rebuilds from the v1 log.
+    # Only ciphertext survives a request. A cold process starts from the sealed slot.
     return _Checkpoint()
 
 
@@ -274,11 +276,16 @@ def _restore(log, sealed: bytes | None, binding: str):
         or value["binding"] != binding
         or not isinstance(value["cursor"], dict)
         or set(value["cursor"]) != {"seq", "key", "sha"}
-        or not isinstance(value["latest"], dict)
     ):
         raise PodLogTampered("Invalid Goals checkpoint")
     cursor = PodLogCursor(**value["cursor"])
-    for kind, row in value["latest"].items():
+    return cursor, _checked_latest(value["latest"], cursor)
+
+
+def _checked_latest(latest: Any, cursor: PodLogCursor) -> dict[str, Any]:
+    if not isinstance(latest, dict):
+        raise PodLogTampered("Invalid Goals checkpoint")
+    for kind, row in latest.items():
         if (
             kind not in (POD_GOALS_PROJECTION_KIND, POD_CONFIG_RECORD_KIND)
             or not isinstance(row, dict)
@@ -288,7 +295,7 @@ def _restore(log, sealed: bytes | None, binding: str):
             or not 0 < row["seq"] <= cursor.seq
         ):
             raise PodLogTampered("Invalid Goals checkpoint record")
-    return cursor, value["latest"]
+    return latest
 
 
 async def read_goals_snapshot(log: Any, *, hushh_id: str, owner_user_id: str) -> GoalsSnapshot:
@@ -325,6 +332,18 @@ async def read_goals_snapshot(log: Any, *, hushh_id: str, owner_user_id: str) ->
             await authority.require_held()
         await log.require_open()
         anchor, latest = _restore(log, cache.sealed, binding)
+        cold = cache.sealed is None
+        slot = pod_fold_checkpoint.FoldCheckpoint(
+            log,
+            key=pod_fold_checkpoint.GOALS_KEY,
+            owner=owner_user_id,
+            hushh_id=hushh_id,
+            max_bytes=_CHECKPOINT_MAX_BYTES,
+            decode=_checked_latest,
+        )
+        if cold:
+            anchor, saved_latest = await slot.start()
+            latest = saved_latest or {}
         tail = {}
 
         def visit(row):
@@ -363,14 +382,16 @@ async def read_goals_snapshot(log: Any, *, hushh_id: str, owner_user_id: str) ->
         if saved and plan is None:
             raise PodLogTampered("Invalid stored Goals plan")
         config = config_from_records(latest.values(), hushh_id=hushh_id)
+        if cold:
+            await slot.save_if_due(cursor, lambda: latest)
         if authority is not None:
             await authority.require_held()
         await log.require_open(force=True)
         if active_session_authority() is not authority:
             raise PodLogFenced("Goals authority changed")
-        if cursor is not None and cursor != anchor and location is not None:
+        if cursor is not None and (cold or cursor != anchor) and location is not None:
             sealed = log._seal({"binding": binding, "cursor": asdict(cursor), "latest": latest})
-            if len(sealed) <= 2 * 1024 * 1024:
+            if len(sealed) <= _CHECKPOINT_MAX_BYTES:
                 cache.sealed = sealed
         snapshot = GoalsSnapshot(
             plan,

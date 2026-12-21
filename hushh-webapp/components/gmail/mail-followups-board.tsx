@@ -1,10 +1,13 @@
 "use client";
 
+import { PersonAvatar } from "@/components/app-ui/person-avatar";
+import { MailHero } from "./mail-hero";
+import hero from "./mail-hero.module.css";
 import { useState } from "react";
 
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import { SwipeKeepRemoveRow } from "@/components/app-ui/swipe-keep-remove-row";
-import { ChevronRight, MoreVertical, Plus } from "@/components/icons";
+import { Check, ChevronRight, MoreVertical, Plus, X } from "@/components/icons";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 import {
   mailboxTasks,
@@ -84,7 +87,13 @@ export function MailFollowupsBoard({
   onEvidence,
   onAction,
   onDraft,
+  onMarkDone,
+  onMove,
+  onSnooze,
+  onDismiss,
   onRemoveDone,
+  overviewAttentionCount = 0,
+  onOpenOverview,
   sends,
 }: {
   tasks: readonly TodoItem[];
@@ -95,17 +104,34 @@ export function MailFollowupsBoard({
   onEvidence: (item: MailFollowup, explain?: boolean) => void;
   onAction: (task: TodoItem) => void;
   onDraft?: (task: TodoItem) => void;
+  /** Marks an open follow-up as done immediately, moving it into Done. */
+  onMove?: (task: TodoItem, column: "To Do" | "In Progress") => void;
+  onSnooze?: (task: TodoItem) => void;
+  onMarkDone?: (task: TodoItem) => void | Promise<void>;
+  /** Dismisses an open follow-up from the board. */
+  onDismiss?: (task: TodoItem) => void | Promise<void>;
   /**
    * Takes a finished conversation out of Done. Given, the Done list can be swiped like the Feed: remove
    * takes the row out, keep leaves it exactly as it was.
    */
   onRemoveDone?: (task: TodoItem) => void | Promise<void>;
+  /** Open attention items currently waiting in Overview, shown only when Follow-ups has 0 tracked items. */
+  overviewAttentionCount?: number;
+  /** Opens the Overview tab to review or track open attention items. */
+  onOpenOverview?: () => void;
 }) {
   const cards = mailboxTasks(tasks, mailboxes, sends);
   // The two lists the column buttons open: every conversation in a column, or all of them; and the
   // open conversations a follow-up can still be planned for.
   const [list, setList] = useState<Column | "all" | null>(null);
+  const [menu,setMenu]=useState<string|null>(null);
   const [planning, setPlanning] = useState(false);
+  const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
+  const [dragOver, setDragOver] = useState<Column | null>(null);
+  function move(task: TodoItem, target: Column) {
+    if (target === "Done") void onMarkDone?.(task);
+    else onMove?.(task, target);
+  }
   const conversations = new Set(
     cards.map(({ item }) => JSON.stringify([item.connection, item.thread])),
   ).size;
@@ -113,6 +139,7 @@ export function MailFollowupsBoard({
     cards.filter((card) => card.column === column).length;
   const listed = list ? cards.filter((card) => list === "all" || card.column === list) : [];
   const plannable = cards.filter((card) => card.column !== "Done");
+  const people = Array.from(new Set(cards.map(card=>card.item.participant)));
   const rowText = (card: Card) => (
     <>
       <span className={styles.listTitle}>{card.task.title}</span>
@@ -148,21 +175,34 @@ export function MailFollowupsBoard({
   );
   return (
     <section className={styles.board} aria-label="Follow-ups">
+      <MailHero variant="followups">
+        <div className={hero.metrics}>
+          <button type="button" onClick={()=>setList("To Do")}><span>My actions <strong>({count("To Do")})</strong></span><ChevronRight aria-hidden="true" className="size-4"/></button>
+          <button type="button" onClick={()=>setList("In Progress")}><span>Waiting for replies <strong>({count("In Progress")})</strong></span><ChevronRight aria-hidden="true" className="size-4"/></button>
+        </div>
+      </MailHero>
+      {plannable.length>0 && <div className={styles.highlights}>
+        {plannable.slice(0,3).map(({item,task,column})=><button key={task.id} type="button" aria-label={`Open ${task.title}`} onClick={()=>onEvidence(item)}>
+          <span aria-hidden="true" className={styles.miniIcon}><ChevronRight className="size-4"/></span>
+          <span><strong>{item.document || item.next?.title || task.title}</strong><small>{item.arrived?"Ready to review":column==="In Progress"?"Awaiting reply":"Needs your input"}</small></span>
+        </button>)}
+      </div>}
       <header className={styles.head}>
         <div>
           <div className={styles.title}>
-            <h2>Follow-ups</h2>
+            <h2 className="sr-only">Follow-ups</h2>
             <button
               type="button"
               className={styles.countButton}
               aria-label={`View all ${conversations} tracked ${conversations === 1 ? "conversation" : "conversations"}`}
               onClick={() => setList("all")}
             >
-              {conversations} {conversations === 1 ? "conversation" : "conversations"}
-              <ChevronRight aria-hidden="true" className="size-4" />
+              All conversations <ChevronRight aria-hidden="true" className="size-4" />
+              <span className="sr-only">{conversations} {conversations === 1 ? "conversation" : "conversations"}</span>
+              <span className={styles.people}>{people.slice(0,3).map(name=><PersonAvatar decorative key={name} name={name}/>)}{people.length>3 && <span>+{people.length-3}</span>}</span>
             </button>
           </div>
-          <p>
+          <p className="sr-only">
             {count("To Do")} need you · {count("In Progress")} waiting
           </p>
         </div>
@@ -170,9 +210,64 @@ export function MailFollowupsBoard({
           Track a conversation
         </button>
       </header>
+      {conversations === 0 && overviewAttentionCount > 0 ? (
+        <div className={styles.overviewEmpty} data-testid="followups-overview-bridge" role="status">
+          <p>
+            No tracked conversations yet. {overviewAttentionCount}{" "}
+            {overviewAttentionCount === 1 ? "email needs" : "emails need"} your attention in Overview.
+          </p>
+          <div className={styles.overviewEmptyActions}>
+            {onOpenOverview ? (
+              <button type="button" className={styles.action} onClick={onOpenOverview}>
+                Review in Overview
+              </button>
+            ) : null}
+            <button type="button" className={styles.quiet} onClick={onTrack}>
+              Track now
+            </button>
+          </div>
+        </div>
+      ) : null}
       <div className={styles.columns}>
-        {columns.map((column) => (
-          <section key={column} aria-label={column} className={styles[columnClass[column]]}>
+        {columns.map((column) => {
+          const isDropZone = column === "Done" ? Boolean(onMarkDone) : Boolean(onMove);
+          return (
+          <section
+            key={column}
+            aria-label={column}
+            className={styles[columnClass[column]]}
+            data-drop-target={isDropZone && dragOver === column ? "true" : undefined}
+            onDragOver={
+              isDropZone
+                ? (event) => {
+                    event.preventDefault();
+                    setDragOver(column);
+                  }
+                : undefined
+            }
+            onDragLeave={
+              isDropZone
+                ? (event) => {
+                    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                      setDragOver(null);
+                    }
+                  }
+                : undefined
+            }
+            onDrop={
+              isDropZone
+                ? (event) => {
+                    event.preventDefault();
+                    setDragOver(null);
+                    const id = draggingTaskId;
+                    setDraggingTaskId(null);
+                    if (!id) return;
+                    const dropped = cards.find((card) => card.task.id === id && card.column !== column);
+                    if (dropped) move(dropped.task, column);
+                  }
+                : undefined
+            }
+          >
             <header className={styles.columnHeader}>
               <h3 className={styles.columnHead}>
                 {column} <span className={styles.count}>{count(column)}</span>
@@ -199,14 +294,41 @@ export function MailFollowupsBoard({
                 .map(({ task, item, send }) => {
                   const action = nextAction(task, item, send);
                   const when = meta(task, item, send);
+                  const canDrag = Boolean(onMove) || (column !== "Done" && Boolean(onMarkDone));
                   return (
-                    <article key={task.id} className={styles.card}>
+                    <article
+                      key={task.id}
+                      className={styles.card}
+                      draggable={canDrag || undefined}
+                      data-dragging={draggingTaskId === task.id ? "true" : undefined}
+                      onDragStart={
+                        canDrag
+                          ? (event) => {
+                              event.dataTransfer?.setData("application/x-mail-followup", "move");
+                              if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+                              setDraggingTaskId(task.id);
+                            }
+                          : undefined
+                      }
+                      onDragEnd={
+                        canDrag
+                          ? () => {
+                              setDraggingTaskId(null);
+                              setDragOver(null);
+                            }
+                          : undefined
+                      }
+                    >
+                      {(onMove || (column !== "Done" && (onMarkDone || onDismiss))) && <button className={styles.more} type="button" aria-label={`Actions for ${task.title}`} aria-expanded={menu===task.id} onClick={()=>setMenu(menu===task.id?null:task.id)}><MoreVertical className="size-4" aria-hidden="true"/></button>}
                       <small className={styles.eyebrow}>
                         {column === "In Progress" ? `Waiting on ${item.participant}` : item.participant}
                       </small>
-                      <h4 className={styles.cardTitle}>{task.title}</h4>
+                      <h4 className={styles.cardTitle}>{item.next?.title ?? task.title}</h4>
                       <p className={styles.reason}>{reasonOf(task, item)}</p>
-                      {when && <small className={styles.meta}>{when}</small>}
+                      {(when || item.due_date || column!=="Done") && <div className={styles.meta}>
+                        {when || item.due_date}
+                        {column!=="Done" && <button type="button" onClick={()=>onAction(task)}>Plan follow-up</button>}
+                      </div>}
                       <footer className={styles.actions}>
                         <button
                           type="button"
@@ -214,12 +336,12 @@ export function MailFollowupsBoard({
                           onClick={() =>
                             action.kind === "draft" && onDraft
                               ? onDraft(task)
-                              : action.kind === "evidence"
+                              : action.kind === "evidence" || action.label === "Follow up"
                                 ? onEvidence(item)
                                 : onAction(task)
                           }
                         >
-                          {action.label}
+                          {action.label==="Follow up" ? "View conversation" : column==="Done" && item.sent ? "View sent email" : action.label}
                         </button>
                         <button
                           type="button"
@@ -229,13 +351,58 @@ export function MailFollowupsBoard({
                           Why this?
                         </button>
                       </footer>
+                      {menu===task.id && <>
+                      {onMove && (
+                        <div className={styles.secondaryActions}>
+                          <select data-followup-move="" className="min-h-11 max-w-full text-xs"
+                            aria-label={`Move ${task.title}`} value=""
+                            onChange={event => {
+                              const target = columns.find(value => value === event.target.value);
+                              if (target) move(task, target);
+                            }}>
+                            <option value="" disabled>Move to…</option>
+                            {columns.filter(value => value !== column && (value !== "Done" || onMarkDone))
+                              .map(value => <option key={value}>{value}</option>)}
+                          </select>
+                          {onSnooze && column !== "Done" && (
+                            <button data-followup-snooze="" type="button" className="min-h-11 text-xs"
+                              onClick={() => onSnooze(task)}>Snooze 1h</button>
+                          )}
+                        </div>
+                      )}
+                      {column !== "Done" && (onMarkDone || onDismiss) ? (
+                        <div className={styles.secondaryActions}>
+                          {onMarkDone ? (
+                            <button
+                              type="button"
+                              className={styles.doneAction}
+                              onClick={() => { setMenu(null); void onMarkDone(task); }}
+                            >
+                              <Check aria-hidden="true" className="size-3.5" />
+                              Mark done
+                            </button>
+                          ) : null}
+                          {onDismiss ? (
+                            <button
+                              type="button"
+                              className={styles.dismissAction}
+                              onClick={() => void onDismiss(task)}
+                            >
+                              <X aria-hidden="true" className="size-3.5" />
+                              Dismiss
+                            </button>
+                          ) : null}
+                        </div>
+                      ) : null}
+                      </>}
                     </article>
                   );
                 })}
               {!count(column) && <p className={styles.empty}>{emptyCopy[column]}</p>}
             </div>
           </section>
-        ))}
+          );
+        })}
       </div>
       <AdaptiveDetailSurface
         open={list !== null}

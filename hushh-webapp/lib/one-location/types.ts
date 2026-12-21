@@ -301,6 +301,8 @@ export type OneLocationPublicInvite = {
   id: string;
   ownerUserId: string;
   ownerLabel?: string | null;
+  linkLabel?: string | null;
+  intendedAudience?: string | null;
   ownerDisplayName?: string | null;
   ownerMaskedPhone?: string | null;
   locationAvailable?: boolean;
@@ -847,6 +849,9 @@ export type RevokeAllGrantsResponse = {
   revokedCount: number;
   revokedGrantIds: string[];
   revokedLinkIds: string[];
+  revokedRecipientNames?: string[];
+  revokedSosRecipientNames?: string[];
+  checkedOutPlace?: string | null;
 };
 
 export type EmergencyOverrideResponse = {
@@ -861,6 +866,7 @@ export type EmergencyStopResponse = {
   revokedCount: number;
   revokedGrantIds: string[];
   notifiedRecipients: number;
+  notifiedRecipientNames?: string[];
 };
 
 export type EmergencyTestResponse = {

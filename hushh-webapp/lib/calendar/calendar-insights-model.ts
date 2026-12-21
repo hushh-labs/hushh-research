@@ -10,6 +10,14 @@ const MINUTE = 60_000;
 const DAYTIME_START = "09:00";
 const DAYTIME_END = "17:00";
 
+export type InsightAttachment = {
+  kind: "notes" | "recording" | "transcript" | "shared";
+  title: string;
+  mime_type?: string | null;
+  file_url?: string | null;
+  file_id?: string | null;
+};
+
 export type InsightEvent = CalendarEventSummary & {
   id: string;
   account_id: string;
@@ -23,6 +31,7 @@ export type InsightEvent = CalendarEventSummary & {
   change?: { start_at: string; end_at: string; agent: boolean; changed_at: string };
   cancel_reason?: string | null;
   outcome?: string | null;
+  attachments?: InsightAttachment[];
 };
 
 const cancelled = (event: InsightEvent) => event.status === "cancelled";

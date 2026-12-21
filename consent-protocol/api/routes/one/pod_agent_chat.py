@@ -45,7 +45,12 @@ from hushh_mcp.one_adk.connector_continuation import (
     STATE_CONNECTOR_CONTINUATION,
     admit_connector_continuation,
 )
-from hushh_mcp.one_adk.conversation_identity import REQUEST_MAIN_CHAT, main_chat_role, recent_chats
+from hushh_mcp.one_adk.conversation_identity import (
+    REQUEST_MAIN_CHAT,
+    chat_counts,
+    main_chat_role,
+    recent_chats,
+)
 from hushh_mcp.one_adk.conversation_search import (
     ConversationSearchRequest,
     InvalidSearchCursor,
@@ -84,6 +89,10 @@ from hushh_mcp.one_adk.native_portfolio_context import (
     resolve_native_portfolio,
 )
 from hushh_mcp.one_adk.nws_turn_context import STATE_NWS_REPORT, admit_nws_report
+from hushh_mcp.one_adk.pending_email_draft import (
+    STATE_PENDING_EMAIL_DRAFT,
+    admit_pending_email_draft,
+)
 from hushh_mcp.one_adk.plaid_connector_tools import (
     STATE_PLAID_AUTHORITATIVE_CONNECTED,
     STATE_PLAID_CLIENT_READY,
@@ -260,6 +269,8 @@ async def capabilities(owner: PodChatContext = Depends(context)):
             "nativeA2uiVersion": 1,
             "nativeA2uiCatalogId": ONE_A2UI_CATALOG_ID,
             "nativeFinanceVisualVersion": 2,
+            # This agent accepts `receiptContext` turns and POST agent-chat/receipt-context.
+            "nativeReceiptReadVersion": 1,
             "nativeLocationChatReview": location_enabled,
             "nativeLocationChatConversation": location_enabled,
         }
@@ -287,6 +298,9 @@ async def capabilities(owner: PodChatContext = Depends(context)):
         "podCommandCheckpointVersion": 1,
         # This pod accepts `singleMemory` turns and PUT /api/one/pod/memory/document.
         "singleMemoryVersion": 1,
+        # This pod accepts `pendingEmailDraft` in forwardedProps so open mail
+        # draft cards can be revised across native and AG-UI follow-up turns.
+        "pendingEmailDraftVersion": 1,
         # Legacy top-level capability pins stay within the range admitted by
         # already-shipped Production App Store / TestFlight binaries (v1) so pod
         # upgrades never break existing clients. Newer additive versions live in
@@ -309,7 +323,7 @@ def trusted_state(input: RunAgentInput, owner: PodChatContext) -> tuple[dict, Po
     if any(message.role == "system" for message in input.messages):
         raise HTTPException(400, detail={"code": "AGENT_SYSTEM_MESSAGE_REFUSED"})
     forwarded = input.forwarded_props if isinstance(input.forwarded_props, dict) else {}
-    hub_only = ("driveSearchSelection", "pendingEmailDraft", "gmailInformationRequestWorkflowId")
+    hub_only = ("driveSearchSelection", "gmailInformationRequestWorkflowId")
     if input.context or any(forwarded.get(key) for key in hub_only):
         raise HTTPException(409, detail={"code": "POD_CHAT_AUTHORITY_UNAVAILABLE"})
     try:
@@ -462,6 +476,7 @@ def _trusted_turn_state(
         STATE_CHAT_ATTACHMENTS: validate_turn_attachments(forwarded.get("chatAttachments")),
         STATE_CONNECTOR_CONTINUATION: admit_connector_continuation(forwarded),
         REQUEST_MAIN_CHAT: forwarded.get("mainChat") is True,
+        STATE_PENDING_EMAIL_DRAFT: admit_pending_email_draft(forwarded),
     }
     return state, options
 
@@ -586,8 +601,15 @@ async def _native_chat(input: NativePodChatRequest, owner: PodChatContext) -> Ev
             prefetched_mirror=plaid_mirror,
             fast_unconnected=is_plaid_fast_unconnected(state),
         )
+    receipts = None
+    if input.receipt_context and not finance_only:
+        from hushh_mcp.one_adk.native_receipt_context import NativeReceiptContext
+
+        receipts = NativeReceiptContext(
+            owner.owner, input.thread_id, input.run_id, _portfolio_binding(owner)
+        )
     turn = AdmittedNativePodTurn(
-        input.thread_id, input.run_id, state, input.message, decision, portfolio, plaid
+        input.thread_id, input.run_id, state, input.message, decision, portfolio, plaid, receipts
     )
     return _stream_response(owner.stream_native(options, turn), transport=NATIVE_CHAT_TRANSPORT)
 
@@ -679,6 +701,47 @@ async def finish_native_plaid_read(
         raise HTTPException(400, detail={"code": "POD_CHAT_PLAID_RESULT_INVALID"}) from None
     if not accepted:
         raise HTTPException(409, detail={"code": "POD_CHAT_PLAID_REQUEST_EXPIRED"})
+    return Response(status_code=204)
+
+
+@router.post("/receipt-context", status_code=204)
+async def finish_native_receipt_read(
+    request: Request, owner: PodChatContext = Depends(context)
+) -> Response:
+    from json import loads
+
+    from hushh_mcp.one_adk.native_receipt_context import resolve_native_receipt
+
+    await owner.require_access()
+    raw = bytearray()
+    try:
+        async with asyncio.timeout(15):
+            async for chunk in request.stream():
+                # The closed result is at most 64 KiB; the rest is the three identifiers.
+                if len(raw) + len(chunk) > 66_560:
+                    raise HTTPException(413, detail={"code": "POD_CHAT_RECEIPT_RESULT_TOO_LARGE"})
+                raw.extend(chunk)
+    except TimeoutError:
+        raise HTTPException(408, detail={"code": "POD_CHAT_RECEIPT_REQUEST_EXPIRED"}) from None
+    try:
+        body = loads(raw)
+        if not isinstance(body, dict) or set(body) != {"threadId", "runId", "requestId", "result"}:
+            raise ValueError
+        if any(not isinstance(body[key], str) for key in ("threadId", "runId", "requestId")):
+            raise ValueError
+        await owner.require_access()
+        accepted = resolve_native_receipt(
+            owner=owner.owner,
+            thread=body["threadId"],
+            run=body["runId"],
+            request_id=body["requestId"],
+            binding=_portfolio_binding(owner),
+            result=body["result"],
+        )
+    except (ValueError, RecursionError):
+        raise HTTPException(400, detail={"code": "POD_CHAT_RECEIPT_RESULT_INVALID"}) from None
+    if not accepted:
+        raise HTTPException(409, detail={"code": "POD_CHAT_RECEIPT_REQUEST_EXPIRED"})
     return Response(status_code=204)
 
 
@@ -813,6 +876,7 @@ async def conversations(
     conflict = sum(main_chat_role(item) is True for item in response.sessions) > 1
     return {
         "user_id": owner.owner,
+        **chat_counts(response),
         "conversations": [
             {
                 "id": session.id,
@@ -887,6 +951,22 @@ async def history(
             _safe_agent_history_metadata(event, submitted, providers),
         ),
     )
+    from hushh_mcp.services.pod_chat_message_delete import (
+        deleted_message_ids_for_conversation,
+    )
+
+    deleted_ids = await deleted_message_ids_for_conversation(
+        getattr(owner, "log", None), owner_id=owner.owner, conversation_id=conversation_id
+    )
+    if deleted_ids and isinstance(result.get("messages"), list):
+        result["messages"] = [
+            item
+            for item in result["messages"]
+            if not (
+                isinstance(item, dict)
+                and str(item.get("id") or item.get("message_id") or "") in deleted_ids
+            )
+        ]
     # A completion can commit while this read holds an older snapshot. Keep it
     # pending for one more read rather than offering a duplicate turn.
     result["turn"] = {
@@ -1043,6 +1123,53 @@ async def delete(conversation_id: str, owner: PodChatContext = Depends(context))
     if not deleted:
         raise HTTPException(404, detail="Conversation not found.")
     return {"conversation_id": conversation_id, "deleted": True}
+
+
+@router.delete("/conversations/{conversation_id}/messages/{message_id}")
+async def delete_message(
+    conversation_id: str,
+    message_id: str,
+    owner: PodChatContext = Depends(owner_context),
+):
+    """Record an encrypted per-message tombstone for one owner conversation."""
+    from hushh_mcp.services.pod_chat_message_delete import tombstone_chat_message
+    from hushh_mcp.services.pod_upgrade_admission import ADMISSION, pod_incarnation
+
+    exists = False
+    projection = getattr(owner, "projection", None)
+    if projection is not None:
+        _, entries = await projection.snapshot()
+        row = entries.get((ONE_APP_NAME, conversation_id))
+        exists = bool(row) and not row.get("deleted")
+    elif getattr(owner, "sessions", None) is not None:
+        session = await owner.sessions.get_session(
+            app_name=ONE_APP_NAME, user_id=owner.owner, session_id=conversation_id
+        )
+        exists = session is not None
+    if not exists:
+        raise HTTPException(404, detail="Conversation not found.")
+
+    permit = await ADMISSION.acquire_turn(incarnation=pod_incarnation())
+    try:
+        await owner.require_access()
+        try:
+            receipt = await tombstone_chat_message(
+                owner.log,
+                owner_id=owner.owner,
+                conversation_id=conversation_id,
+                message_id=message_id,
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                400, detail={"code": "POD_CHAT_MESSAGE_ID_INVALID", "message": str(exc)}
+            ) from None
+    finally:
+        await permit.release()
+    return {
+        "conversation_id": receipt["conversation_id"],
+        "message_id": receipt["message_id"],
+        "deleted": True,
+    }
 
 
 def _turn_running(owner: PodChatContext, conversation_id: str) -> bool:

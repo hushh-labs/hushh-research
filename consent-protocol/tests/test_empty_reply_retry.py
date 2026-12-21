@@ -120,3 +120,23 @@ async def test_an_empty_step_after_a_tool_ran_is_not_asked_again() -> None:
     assert CALLS == ["a"]
     assert model_calls == 2
     assert any(event.error_code == "MODEL_RETURNED_NO_CONTENT" for event in events)
+
+
+@pytest.mark.asyncio
+async def test_the_new_answer_still_passes_the_agents_own_checks() -> None:
+    from types import SimpleNamespace
+
+    from hushh_mcp.one_adk.empty_reply_retry import EmptyReplyRetryPlugin
+
+    plugin = EmptyReplyRetryPlugin()
+    context = SimpleNamespace(invocation_id="turn", state={})
+
+    async def answered(_context, _request):
+        return _text("Here you go.")
+
+    plugin._ask_again = answered  # type: ignore[method-assign]
+    await plugin.before_model_callback(callback_context=context, llm_request=SimpleNamespace())
+    step = _empty()
+    # Returning a response would make ADK skip every agent after-model callback.
+    assert await plugin.after_model_callback(callback_context=context, llm_response=step) is None
+    assert step.content.parts[0].text == "Here you go."

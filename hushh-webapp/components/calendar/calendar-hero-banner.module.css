@@ -1,116 +1,33 @@
-/* The Calendar hero banner. One surface for Schedule, Invitations and Insights: soft sage-mint, 24px corners, the
-   illustration top-left and the tab's control top-right. Type is 16 / 14 / 12 only, from the app's own tokens.
-
-   The banner re-points the Schedule's ink variables for everything inside it, so the day strip, the month trigger and
-   any other child read as forest ink on mint without each one knowing it sits in a banner. */
 .banner {
-  --hb-surface: #d6ecd8;
-  --hb-glow-a: #c1e5c8;
-  --hb-glow-b: #bce0c4;
-  --hb-ink: #153528;
-  --hb-muted: #2e5544;
-  --hb-link: #0a58ca;
-  --hb-link-hover: #0044a8;
-  --s-ink: var(--hb-ink);
-  --s-muted: var(--hb-muted);
-  --s-wash: rgb(255 255 255 / .5);
-  position: relative;
-  isolation: isolate;
   display: grid;
-  gap: 0;
-  min-width: 0;
-  overflow: hidden;
-  padding: 8px 16px 14px 12px;
-  border: 1px solid transparent;
-  border-radius: 24px;
-  background-color: var(--hb-surface);
-  color: var(--hb-ink);
-  font-family: var(--font-app-body), Inter, system-ui, sans-serif;
-}
-:global(.dark) .banner {
-  --hb-surface: #162920;
-  --hb-glow-a: #1d3a2b;
-  --hb-glow-b: #1a3326;
-  --hb-ink: #e4f5ea;
-  --hb-muted: #a9cdb9;
-  --hb-link: #8ec5ff;
-  --hb-link-hover: #b4d6ff;
-  --s-wash: rgb(255 255 255 / .08);
-  border-color: #243e32;
-}
-/* Layered mint glow behind the illustration. Decoration only: it takes no pointer and no layout. */
-.banner::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background:
-    radial-gradient(circle at 16% 24%, var(--hb-glow-a) 0, transparent 46%),
-    radial-gradient(circle at 34% 56%, var(--hb-glow-b) 0, transparent 30%);
-}
-
-.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; min-height: 92px; }
-.art { display: block; flex: 0 1 168px; width: 168px; min-width: 112px; height: 92px; margin-left: -4px; }
-.trailing { display: flex; align-items: center; justify-content: flex-end; min-width: 0; color: var(--hb-link); }
-
-/* The month on the Schedule banner is a 16px title; Booking and This week are 14px links, set by their own controls. */
-.trailing h2 {
-  --foundation-title2-size: var(--one-type-title-size); --foundation-title2-line: 1.35; --foundation-title2-weight: 700; --foundation-title2-tracking: 0;
-  --foundation-title3-size: var(--one-type-title-size); --foundation-title3-line: 1.35; --foundation-title3-weight: 700; --foundation-title3-tracking: 0;
-  --foundation-headline-size: var(--one-type-title-size); --foundation-headline-line: 1.35; --foundation-headline-weight: 700; --foundation-headline-tracking: 0;
-  margin: 0;
-  color: var(--hb-ink);
-  font-size: var(--one-type-title-size);
-  line-height: 1.35;
-  font-weight: 700;
-}
-.banner [data-calendar-date-trigger] { color: var(--hb-ink); }
-.banner [data-calendar-date-trigger] svg { color: var(--hb-ink); }
-
-.link {
-  display: inline-flex;
+  grid-template-columns: clamp(80px, 22%, 180px) minmax(0, 1fr) auto;
   align-items: center;
-  gap: 4px;
-  min-height: 44px;
-  padding: 0 4px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--hb-link);
-  font: inherit;
-  font-size: var(--one-type-label-size);
-  line-height: 1.4;
-  font-weight: 600;
-  cursor: pointer;
+  min-height: 120px;
+  padding-right: 24px;
+  overflow: hidden;
+  border-radius: 18px;
+  background: radial-gradient(ellipse 121px 82px at 4% 100%, #82d2ca45 99%, transparent),
+    radial-gradient(ellipse 75px 72px at 113px 15%, #a3e1ce44 99%, transparent), #d2e8d6;
+  color: #17382b;
+  --banner-link: #0755a8;
 }
-.link:hover { color: var(--hb-link-hover); }
-.link:active { opacity: .8; }
-.link:focus-visible { outline: 2px solid var(--hb-link); outline-offset: 2px; }
-.link:disabled { opacity: .6; cursor: default; }
-.link svg { flex: none; }
-
-.summary { display: grid; gap: 2px; min-width: 0; padding: 4px 4px 0 8px; }
-.headline {
-  --foundation-title2-size: var(--one-type-title-size); --foundation-title2-line: 1.35; --foundation-title2-weight: 700; --foundation-title2-tracking: 0;
-  --foundation-title3-size: var(--one-type-title-size); --foundation-title3-line: 1.35; --foundation-title3-weight: 700; --foundation-title3-tracking: 0;
-  --foundation-headline-size: var(--one-type-title-size); --foundation-headline-line: 1.35; --foundation-headline-weight: 700; --foundation-headline-tracking: 0;
-  margin: 0;
-  color: var(--hb-ink);
-  font-size: var(--one-type-title-size);
-  line-height: 1.35;
-  font-weight: 700;
-  letter-spacing: 0;
-  overflow-wrap: anywhere;
+.art { width: 100%; height: auto; }
+.summary { text-align: start; padding: 12px 6px 12px 0; overflow-wrap: anywhere; }
+.summary h2, .summary p { margin: 0; font: 600 14px/21px var(--font-app-body), sans-serif; color: inherit; letter-spacing: normal; }
+.summary p { margin-top: 2px; font-size: 12px; line-height: 18px; font-weight: 400; opacity: .84; }
+.trailing { --s-ink: var(--banner-link); color: var(--banner-link); }
+.trailing h2 { margin: 0; }
+.trailing button, .trailing .link {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 44px;
+  gap: 4px; border: 0; padding: 0; background: transparent; color: var(--banner-link);
+  font: 500 14px/21px var(--font-app-body), sans-serif; cursor: pointer;
 }
-.detail { margin: 0; color: var(--hb-muted); font-size: var(--one-type-caption-size); line-height: 1.4; font-weight: 500; overflow-wrap: anywhere; }
-
-/* A figure still being read: the same width as a digit pair, a soft bar, no motion for people who asked for none. */
-.pending { display: inline-block; width: 1.4ch; height: .75em; margin-inline: 1px; border-radius: 4px; background: currentColor; opacity: .16; vertical-align: -1px; animation: figurePulse 1.4s ease-in-out infinite; }
-@keyframes figurePulse { 50% { opacity: .3; } }
-@media (prefers-reduced-motion: reduce) { .pending { animation: none; } }
-
+.trailing button svg { color: currentColor; }
+.pending { display: inline-block; width: 1.4em; border-radius: 4px; background: currentColor; opacity: .14; }
+:global(.dark) .banner { background: #193b32; color: #ebfaf4; --banner-link: #a4d5ff; }
+@media (max-width: 540px) {
+  .banner { padding-right: 12px; min-height: 108px; }
+}
 @media (max-width: 360px) {
-  .art { flex-basis: 140px; width: 140px; min-width: 96px; height: 77px; }
-  .top { min-height: 77px; }
+  .banner { grid-template-columns: 60px minmax(0,1fr) auto; padding-right: 8px; }
 }

@@ -5,13 +5,13 @@
  * Applied as a class on both the page and every sheet, never composed, so no build step can drop it.
  */
 .palette {
-  --ins-canvas: #f6f8fb;
+  --ins-canvas: #f0f4f9;
   --ins-card: #ffffff;
   --ins-ink: #0f172a;
   --ins-muted: #64748b;
   --ins-group: #475569;
   --ins-line: #e6eaf0;
-  --ins-blue: #0071e3;
+  --ins-blue: var(--app-accent);
   --ins-blue-hover: #0062c4;
   --ins-on-blue: #ffffff;
   --ins-soft: #f1f5f9;
@@ -30,7 +30,7 @@
   --ins-action-ink: #9a5500;
   --ins-rose-bg: #feecee;
   --ins-rose-ink: #c81e3a;
-  --ins-recording-icon: #0071e3;
+  --ins-recording-icon: var(--app-accent);
   --ins-notes-icon: #7c3aed;
   --ins-search: rgb(232 236 242 / .8);
   --ins-library-notes: #fff7dc;
@@ -46,7 +46,7 @@
 }
 
 :global(.dark) .palette {
-  --ins-canvas: var(--background);
+  --ins-canvas: var(--app-grouped-background);
   --ins-card: var(--card);
   --ins-ink: var(--foreground);
   --ins-muted: var(--muted-foreground);

@@ -370,7 +370,7 @@ describe("Location Chat 10x Intelligence, Checkout & Dual-Mode Regression Suite"
     // In conversational mode, publishes text cleanly once via onConversationText with ZERO duplicate card below.
     await waitFor(() =>
       expect(transcript).toHaveBeenCalledWith(
-        "You’re not actively sharing your location or any public links right now.",
+        "You’re not actively sharing your location, any Save My Soul alerts, check-ins, or public links right now.",
       ),
     );
     expect(screen.queryByRole("button", { name: "Stop all shares" })).toBeNull();
@@ -395,7 +395,7 @@ describe("Location Chat 10x Intelligence, Checkout & Dual-Mode Regression Suite"
       />,
     );
     expect(
-      await screen.findByText(/You’re not actively sharing your location or any public links right now/i),
+      await screen.findByText(/You’re not actively sharing your location, any Save My Soul alerts, check-ins, or public links right now/i),
     ).toBeVisible();
     expect(screen.queryByRole("button", { name: "Stop all shares" })).toBeNull();
   });
@@ -623,8 +623,8 @@ describe("Location Chat 10x Intelligence, Checkout & Dual-Mode Regression Suite"
     expect(peekLocationChatDirectory("owner-lock-test")).toBeNull();
   });
 
-  it("excludes Trusted and foreign SMS circles while keeping ordinary Member circles and own SMS circle shareable", () => {
-    expect(isShareableLocationCircle({ isSystem: false, role: "owner", systemKind: "trusted" })).toBe(false);
+  it("allows owner Trusted and own SMS circles while excluding foreign Trusted and foreign SMS circles", () => {
+    expect(isShareableLocationCircle({ isSystem: false, role: "owner", systemKind: "trusted" })).toBe(true);
     expect(isShareableLocationCircle({ isSystem: false, role: "member", systemKind: "trusted" })).toBe(false);
     expect(isShareableLocationCircle({ isSystem: true, role: "member", systemKind: "sms" })).toBe(false);
     expect(isShareableLocationCircle({ isSystem: true, role: "owner", systemKind: "sms" })).toBe(true);

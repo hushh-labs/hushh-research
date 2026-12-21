@@ -23,9 +23,9 @@ export function receiptSyncStatus({ snapshot, refreshing, restoring, progress, e
       : "Ready to check for receipts.");
 }
 
-export function ReceiptSyncToolbar({ snapshot, refreshing, error, disabled, onRefresh, onRestore, progress = null, migration = false, active = true, restoring = false, compact = false, detailsOpen: controlledDetailsOpen, onDetailsOpenChange }: {
+export function ReceiptSyncToolbar({ snapshot, refreshing, error, disabled, onRefresh, onRestore, progress = null, migration = false, active = true, restoring = false, compact = false, quiet = false, detailsOpen: controlledDetailsOpen, onDetailsOpenChange }: {
   snapshot: ReceiptSnapshot | null; refreshing: boolean; error: string | null; disabled: boolean; onRefresh?: () => void; onRestore?: () => void;
-  progress?: ReceiptProgress | null; migration?: boolean; active?: boolean; restoring?: boolean; compact?: boolean; detailsOpen?: boolean; onDetailsOpenChange?: (open: boolean) => void;
+  progress?: ReceiptProgress | null; migration?: boolean; active?: boolean; restoring?: boolean; compact?: boolean; quiet?: boolean; detailsOpen?: boolean; onDetailsOpenChange?: (open: boolean) => void;
 }) {
   const pathname = usePathname();
   const [localDetailsOpen, setLocalDetailsOpen] = useState(false);
@@ -38,6 +38,14 @@ export function ReceiptSyncToolbar({ snapshot, refreshing, error, disabled, onRe
   useEffect(() => { if (!active) setDetailsOpen(false); }, [active, setDetailsOpen]);
   const status = receiptSyncStatus({ snapshot, refreshing, restoring, progress, error, disabled });
   const retry = onRestore ?? onRefresh;
+  // Keep a live status for assistive technology without shifting the receipt list on every poll.
+  if (quiet && !detailsOpen && !error && !retry && !migration && !disabled) {
+    return (
+      <div role="status" className="sr-only" aria-busy={refreshing || restoring} data-testid="receipt-sync-toolbar">
+        {status}
+      </div>
+    );
+  }
   return <Dialog modal open={active && detailsOpen} onOpenChange={open => { openingSettings.current = false; setDetailsOpen(open); }}>
   <div className={compact ? "flex min-h-11 items-center justify-between gap-3" : "flex min-h-20 items-center justify-between gap-3"} data-no-auto-fade="true" data-testid="receipt-sync-toolbar" aria-busy={refreshing || restoring}>
     <div className="min-w-0 flex-1" role="status" aria-live="polite">

@@ -586,4 +586,78 @@ describe("OneDashboardPage", () => {
     expect(linkPrefetchValues.length).toBeGreaterThanOrEqual(10);
     expect(linkPrefetchValues.every((value) => value === false)).toBe(true);
   });
+
+  it("shows 0 actions for connected Mail (in-progress OAuth) and reflects live mailAttentionCount under gmail", () => {
+    const { rerender } = render(
+      <OneDashboardPage
+        userId="connected-mail-owner"
+        capabilityStatusById={buildStatusMap({
+          gmail: { state: "in-progress" },
+        })}
+      />,
+    );
+    const mailTile = screen.getByTestId("one-agent-tile-gmail");
+    expect(mailTile).toHaveTextContent("0");
+    expect(mailTile).toHaveTextContent("actions");
+    expect(mailTile).not.toHaveTextContent("1 action");
+
+    rerender(
+      <OneDashboardPage
+        userId="connected-mail-owner"
+        capabilityStatusById={buildStatusMap({
+          gmail: { state: "in-progress" },
+        })}
+        mailAttentionCount={4}
+      />,
+    );
+    expect(screen.getByTestId("one-agent-tile-gmail")).toHaveTextContent("4");
+    expect(screen.getByTestId("one-agent-tile-gmail")).toHaveTextContent("actions");
+  });
+
+  it("shows action counts for Goals like other subagents instead of static Goals and tasks copy", () => {
+    const { rerender } = render(
+      <OneDashboardPage
+        userId="goals-roster-owner"
+        capabilityStatusById={buildStatusMap({
+          goals: { state: "not-started" },
+        })}
+      />,
+    );
+
+    const goalsTile = screen.getByTestId("one-agent-tile-goals");
+    expect(goalsTile).toHaveTextContent("0");
+    expect(goalsTile).toHaveTextContent("actions");
+    expect(goalsTile).not.toHaveTextContent("Goals and tasks");
+    expect(goalsTile).not.toHaveTextContent("1 action");
+
+    rerender(
+      <OneDashboardPage
+        userId="goals-roster-owner"
+        capabilityStatusById={buildStatusMap({
+          goals: { state: "not-started" },
+        })}
+        goalsActionCount={1}
+      />,
+    );
+    expect(screen.getByTestId("one-agent-tile-goals")).toHaveTextContent("1");
+    expect(screen.getByTestId("one-agent-tile-goals")).toHaveTextContent("action");
+
+    rerender(
+      <OneDashboardPage
+        userId="goals-roster-owner"
+        capabilityStatusById={buildStatusMap({
+          goals: { state: "not-started" },
+        })}
+        goalsActionCount={3}
+      />,
+    );
+    expect(screen.getByTestId("one-agent-tile-goals")).toHaveTextContent("3");
+    expect(screen.getByTestId("one-agent-tile-goals")).toHaveTextContent("actions");
+
+    fireEvent.click(screen.getByTestId("one-agents-view-list"));
+    const goalsRow = screen.getByTestId("one-agent-list-row-goals");
+    expect(goalsRow).toHaveTextContent("3");
+    expect(goalsRow).toHaveTextContent("actions");
+    expect(goalsRow).not.toHaveTextContent("Goals and tasks");
+  });
 });

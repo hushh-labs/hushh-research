@@ -31,6 +31,10 @@ import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vau
 import { dispatchFeedStateChanged } from "@/lib/feed/feed-events";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import {
+  trackRouteReadinessCompleted,
+  trackRouteRefreshCompleted,
+} from "@/lib/observability/client";
+import {
   FormEvent,
   type ReactNode,
   useCallback,
@@ -1080,6 +1084,10 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   useLayoutEffect(() => {
     const input = composerRef.current;
     if (!input) return;
+    if (!draft) {
+      input.style.height = "";
+      return;
+    }
     input.style.height = "auto"; input.style.height = `${input.scrollHeight}px`;
   }, [draft, thread.canSend]);
 
@@ -1133,6 +1141,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       inboxPageLease.current = null;
       setLoadingInboxPage(false);
       const preserveSnapshot = Boolean(options?.preserveItems && successfulInboxOwner.current === userId);
+      const startedAt = performance.now();
       if (!preserveSnapshot) setLoadingInbox(true);
       if (!options?.preserveItems) setInboxError(null);
       try {
@@ -1152,8 +1161,50 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         }));
         if (!preserveSnapshot) setInboxPageError(null);
         setInboxError(null);
+        const durationMs = Math.max(0, performance.now() - startedAt);
+        if (preserveSnapshot) {
+          trackRouteRefreshCompleted({
+            routeId: "one_messages",
+            result: "success",
+            resourceClass: "realtime_stream",
+            refreshTrigger: "manual",
+            durationMs,
+          });
+        } else {
+          trackRouteReadinessCompleted({
+            routeId: "one_messages",
+            result: "success",
+            renderPath: "cold_loader",
+            cacheTier: "network",
+            resourceClass: "realtime_stream",
+            durationMs,
+            blockingLoaderShown: true,
+            staleRendered: false,
+          });
+        }
       } catch {
         if (generation !== inboxLoadGeneration.current) return;
+        const durationMs = Math.max(0, performance.now() - startedAt);
+        if (preserveSnapshot) {
+          trackRouteRefreshCompleted({
+            routeId: "one_messages",
+            result: "error",
+            resourceClass: "realtime_stream",
+            refreshTrigger: "manual",
+            durationMs,
+          });
+        } else {
+          trackRouteReadinessCompleted({
+            routeId: "one_messages",
+            result: "error",
+            renderPath: "cold_loader",
+            cacheTier: "network",
+            resourceClass: "realtime_stream",
+            durationMs,
+            blockingLoaderShown: true,
+            staleRendered: false,
+          });
+        }
         if (!preserveSnapshot) {
           successfulInboxOwner.current = null;
           setInbox({ ownerId: userId, items: [], nextCursor: null });
@@ -1796,6 +1847,51 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     id: person.userId, name: person.displayName || "Connection", email: person.email,
   })));
 
+  const prefetchedConversations = useRef(new Set<string>());
+  useEffect(() => {
+    prefetchedConversations.current.clear();
+  }, [userId]);
+
+  const prefetchConversation = useCallback((conversation: DirectMessageConversation) => {
+    if (!user || !userId || !ownerId || ownerRef.current !== userId) return;
+    if (activeConversationId === conversation.id || requestedConversationId === conversation.id) return;
+    const selectionKey = `conversation:${conversation.id}`;
+    if (DirectMessagesResourceService.readThread(ownerId, selectionKey)) return;
+    if (prefetchedConversations.current.has(conversation.id)) return;
+    const ownerSnapshot = snapshotValidatedAuthSessionOwner();
+    if (!ownerSnapshot || ownerSnapshot.userId !== userId) return;
+    const epoch = snapshotVaultSessionEpoch();
+    const session = DirectMessagesResourceService.beginRequest(ownerId);
+    prefetchedConversations.current.add(conversation.id);
+    void (async () => {
+      try {
+        const idToken = await user.getIdToken();
+        if (!isValidatedAuthSessionOwnerCurrent(ownerSnapshot) || !isVaultSessionEpochCurrent(epoch)) return;
+        const history = await DirectMessagesService.getConversationMessages({
+          idToken,
+          conversationId: conversation.id,
+          limit: 60,
+        });
+        if (!isValidatedAuthSessionOwnerCurrent(ownerSnapshot) || !isVaultSessionEpochCurrent(epoch)) return;
+        DirectMessagesResourceService.writeThread(
+          ownerId,
+          session,
+          selectionKey,
+          {
+            ...threadFromConversation(conversation),
+            canSend: false,
+            nextBefore: history.nextBefore ?? null,
+          },
+          history.items,
+        );
+      } catch {
+        // Warm prefetch is best-effort; ignore transient failures.
+      } finally {
+        prefetchedConversations.current.delete(conversation.id);
+      }
+    })();
+  }, [user, userId, ownerId, activeConversationId, requestedConversationId]);
+
   const openConversation = (conversation: DirectMessageConversation) => {
     // Reopening the active route can be a router no-op. Refresh its exact
     // selection instead, preserving the last transcript until history settles.
@@ -1836,7 +1932,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     router.replace(ROUTES.ONE_MESSAGES, { scroll: false });
   };
 
-  const chooseLane = (nextLane: "people" | "circles") => {
+  const chooseLane = useCallback((nextLane: "people" | "circles") => {
     if (nextLane === lane) return;
     onClearSelection?.();
     if (nextLane === "circles") replaceMessageHistory(null);
@@ -1844,7 +1940,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       ? { lane: "people", token: null }
       : { lane: "circles", circleId: null });
     setLane(nextLane);
-  };
+  }, [lane, onClearSelection, userId]);
 
   useBackLayer(ROUTES.ONE_MESSAGES, lane === "people" && hasRouteSelection && messageSearchOpen ? 2 : 0, () => {
     setMessageSearchOpen(false);
@@ -2510,33 +2606,11 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     `${userId}:${chatDeleteSession.current.epoch}:${chatDeleteRequest.conversation.id}`,
   ));
 
-  if (!user && !authLoading) {
-    return (
-      <AppPageShell width="agent" fitContent nativeTest={nativeTest}>
-        <section className={styles.unauthenticated} data-one-type-scale="16-14-12">
-          <MessageCircle className="h-7 w-7" aria-hidden="true" />
-          <h1>Messages</h1>
-          <p>Sign in to see conversations with your connections.</p>
-          <Button asChild variant="blue-gradient" effect="fill">
-            <Link href="/login">Sign in</Link>
-          </Button>
-        </section>
-      </AppPageShell>
-    );
-  }
-
-  const openNewChat = () => {
-    setNewChatQuery("");
-    setNewChatPage(1);
-    setNewChatPeople([]);
-    setNewChatHasMore(false);
-    setNewChatOpen(true);
-  };
   const hasPeopleCount = isCurrentInbox && successfulInboxOwner.current === userId;
   const peopleBadge = hasPeopleCount ? nextInboxCursor ? `${inboxItems.length}+` : inboxItems.length : "—";
   const peopleCountLabel = !hasPeopleCount ? "People count unavailable" : nextInboxCursor
     ? `People ${inboxItems.length} loaded, more available` : `People ${inboxItems.length}`;
-  const laneSwitcher = (
+  const laneSwitcher = useMemo(() => (
     <div className={styles.inboxLaneSwitcher}>
       <SegmentedTabs
         variant="compact"
@@ -2559,7 +2633,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         ]}
       />
     </div>
-  );
+  ), [lane, chooseLane, peopleCountLabel, peopleBadge, circleCount]);
   const normalizedThemeMode: "light" | "system" | "dark" =
     theme === "light" || theme === "dark" ? theme : "system";
   const nextThemeMode: "light" | "system" | "dark" =
@@ -2568,7 +2642,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       : normalizedThemeMode === "system"
         ? "dark"
         : "light";
-  const themeToggle = (
+  const themeToggle = useMemo(() => (
     <button
       type="button"
       className={styles.refreshButton}
@@ -2583,8 +2657,36 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         <DesktopIcon className="h-5 w-5" aria-hidden="true" />
       )}
     </button>
+  ), [normalizedThemeMode, nextThemeMode, setTheme]);
+  const profileDisplayName = user?.displayName;
+  const hasSignedInUser = Boolean(user);
+  const profileAction = useMemo(
+    () => hasSignedInUser ? <OpenProfileAction avatarUrl={profileAvatarUrl} displayName={profileDisplayName} /> : null,
+    [hasSignedInUser, profileAvatarUrl, profileDisplayName],
   );
-  const profileAction = user ? <OpenProfileAction avatarUrl={profileAvatarUrl} displayName={user.displayName} /> : null;
+
+  if (!user && !authLoading) {
+    return (
+      <AppPageShell width="agent" fitContent nativeTest={nativeTest}>
+        <section className={styles.unauthenticated} data-one-type-scale="16-14-12">
+          <MessageCircle className="h-7 w-7" aria-hidden="true" />
+          <h1>Messages</h1>
+          <p>Sign in to see conversations with your connections.</p>
+          <Button asChild variant="blue-gradient" effect="fill">
+            <Link href="/login">Sign in</Link>
+          </Button>
+        </section>
+      </AppPageShell>
+    );
+  }
+
+  const openNewChat = () => {
+    setNewChatQuery("");
+    setNewChatPage(1);
+    setNewChatPeople([]);
+    setNewChatHasMore(false);
+    setNewChatOpen(true);
+  };
 
   return (
     <AppPageShell width="expanded" fitContent={false} nativeTest={nativeTest} className={styles.shell}>
@@ -2651,7 +2753,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           {lane === "people" ? <div ref={filterBar} role="group" aria-label="Filter People chats" className="flex flex-wrap items-center justify-center gap-1 px-3">
             {(["all", "unread", "favorites"] as const).map(value => <button key={value} type="button"
               aria-pressed={inboxFilter === value}
-              className={cn("min-h-11 rounded-full px-3 text-xs active:bg-muted/70 focus-visible:outline-2 focus-visible:outline-offset-2", inboxFilter === value ? "bg-muted font-medium text-foreground" : "text-muted-foreground")}
+              className={cn("min-h-11 min-w-11 rounded-full px-3.5 text-xs active:bg-muted/70 focus-visible:outline-2 focus-visible:outline-offset-2", inboxFilter === value ? "bg-muted font-medium text-foreground" : "text-muted-foreground")}
               onClick={() => setFilterChoice({ ownerId: userId, value })}>
               {value === "all" ? "All" : value === "unread" ? "Unread" : "Favorites"}
             </button>)}
@@ -2729,6 +2831,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   archived={Boolean(conversation.archivedAt)}
                   disabled={pendingChatDeletes.current.has(`${userId}:${chatDeleteSession.current.epoch}:${conversation.id}`)}
                   onOpen={() => openConversation(conversation)}
+                  onPrefetch={() => prefetchConversation(conversation)}
                   actions={user && userId ? <MessageMuteMenuItem key={`${userId}:${conversation.id}`}
                     ownerId={userId} conversationId={conversation.id} getIdToken={() => user.getIdToken()}
                     initialMuted={Boolean(conversation.muted)}
@@ -2946,7 +3049,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     >
                       <Search className="h-5 w-5" aria-hidden="true" />
                     </button>
-                    {profileAction}
+                    {profileAction ? <span className={styles.threadProfileAction}>{profileAction}</span> : null}
                   </div>
                 </div>
               </header>

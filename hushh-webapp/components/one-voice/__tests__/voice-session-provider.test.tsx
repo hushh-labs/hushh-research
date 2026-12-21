@@ -27,6 +27,7 @@ import type { VoiceSessionController } from "@/lib/one-voice/session-types";
 import type { MailDraftChange } from "@/lib/one-voice/protocol";
 
 import { pendingActionFrame, readyFrame } from "../../../__tests__/one-voice/fixtures/scripted-server";
+import { VoiceUnavailableError } from "@/lib/one-voice/ticket";
 
 const harness = vi.hoisted(() => ({
   vault: { isVaultUnlocked: true, vaultOwnerToken: "vault-owner-token" },
@@ -1715,5 +1716,54 @@ describe("VoiceSessionProvider typed name edit", () => {
     );
     await act(async () => controller!.start());
     expect(FakeClient.instances[3]!.options.auth()?.locationChatReview).toBeUndefined();
+  });
+
+  it("maps genuine microphone 401 unauthorized errors to auth and never shows a voice error on typed fallback", async () => {
+    const view = mount();
+    const unauthorized = new VoiceUnavailableError("unauthorized", {
+      status: 401,
+      message: "Pod voice session unavailable (401).",
+    });
+    const failingDeps: VoiceSessionDeps = {
+      ...view.deps,
+      createClient: (options) => {
+        const client = new FakeClient(options);
+        client.connect = async () => {
+          throw unauthorized;
+        };
+        return client;
+      },
+    };
+    view.rerender(
+      <VoiceSessionProvider enabled deps={failingDeps}>
+        <Probe />
+      </VoiceSessionProvider>,
+    );
+
+    // Microphone voice 401 maps to `auth` with clear session-expired copy.
+    await act(async () => {
+      await controller!.start({ source: "agent_bar" });
+    });
+    expect(useVoiceSessionStore.getState().state.error).toMatchObject({
+      code: "auth",
+      recoverable: true,
+    });
+    expect(useVoiceSessionStore.getState().state.error?.message).toMatch(/session expired/i);
+
+    // Reset, then typed Ask One 401 rejects cleanly without leaving a voice error card.
+    act(() => {
+      useVoiceSessionStore.getState().dispatch({ type: "reset" });
+    });
+    let typedError: unknown = null;
+    await act(async () => {
+      try {
+        await controller!.start({ source: "typed" });
+      } catch (err) {
+        typedError = err;
+      }
+    });
+    expect(typedError).toBeInstanceOf(Error);
+    expect((typedError as Error).message).toBe("typed_voice_unavailable");
+    expect(useVoiceSessionStore.getState().state.error).toBeNull();
   });
 });

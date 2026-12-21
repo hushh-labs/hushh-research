@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError,
 
 from api.routes.one.pod_owner_door import admit_owner_local, owner_local_door
 from api.utils.private_no_store import PrivateNoStoreRoute
+from hushh_mcp.services.pod_connector_credentials import read_login
 from hushh_mcp.services.pod_session_authority import SCOPE_PKM_READ
 
 router = APIRouter(prefix="/api/one/pod", tags=["personal-agent"], route_class=PrivateNoStoreRoute)
@@ -118,7 +119,7 @@ async def run_calendar_events(window: CalendarWindow, **door: Any) -> dict:
     if service is None:
         raise _refuse(503, "OWNER_GOOGLE_READ_UNAVAILABLE")
     try:
-        held = service.connections.require_current()
+        held = await read_login(service.connections.require_current)
         binding = await service.connections.read_grant_binding(user_id=owner, service="calendar")
         if not binding:
             raise _refuse(409, "CALENDAR_PERMISSION_REQUIRED")
@@ -154,7 +155,7 @@ async def run_calendar_events(window: CalendarWindow, **door: Any) -> dict:
             != binding
         ):
             raise _refuse(409, "GOOGLE_CONNECTION_CHANGED")
-        service.connections.require_current()
+        await read_login(service.connections.require_current)
         return {
             "events": list(events.values()),
             "time_zone": page.get("time_zone"),
@@ -178,7 +179,9 @@ async def run_mail_todos(**door: Any) -> dict:
 
     port = PodLocalEmailReadPort(owner, owner_session=True)
     try:
-        reader = port.metadata_reader(gmail=port, user_id=owner, require_access=current)
+        reader = await read_login(
+            port.metadata_reader, gmail=port, user_id=owner, require_access=current
+        )
         page = await reader.read("list_needs_reply", {"limit": 25, "mailbox": "inbox"})
         rows = page["untrusted_external_content"]
         identities = reader.offered_message_ids()

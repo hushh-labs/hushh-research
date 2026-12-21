@@ -5,12 +5,13 @@ import { calendarTimeZone } from "@/lib/calendar/calendar-time-zone";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { bookingInstant } from "@/lib/calendar/calendar-booking-time";
 import { calendarDate } from "@/components/calendar/calendar-schedule-presentation";
+import type { FollowupTask } from "@/lib/calendar/use-schedule-tasks";
 import { clearScheduleBriefAnswers } from "@/components/calendar/use-schedule-brief";
 import { CacheService } from "@/lib/services/cache-service";
 import { invalidateScheduleSnapshots } from "@/lib/calendar/calendar-schedule-resource";
 
 const mocks = vi.hoisted(() => ({
-  readActivity: vi.fn(), readRange: vi.fn(), readLibrary: vi.fn(), readBrief: vi.fn(), readWorkspace: vi.fn(), fileStates: { notes: "unavailable", recording: "unavailable" } as { notes: string; recording: string },
+  readMeetingMail: vi.fn(), readActivity: vi.fn(), readRange: vi.fn(), readLibrary: vi.fn(), readBrief: vi.fn(), readWorkspace: vi.fn(), fileStates: { notes: "unavailable", recording: "unavailable" } as { notes: string; recording: string },
   taskActions: { recordFocusBlock: vi.fn(), trackFollowup: vi.fn(), completeFollowup: vi.fn() },
   boardDay: vi.fn(), reviewBoardBooking: vi.fn(), executeProposal: vi.fn(), reviewWorkspaceConflict: vi.fn(), confirmWorkspaceConflict: vi.fn(),
   reviewWorkspaceAttendance: vi.fn(), confirmWorkspaceAttendance: vi.fn(),
@@ -42,6 +43,7 @@ vi.mock("@/lib/services/google-calendar-service", async importOriginal => ({
   },
 }));
 vi.mock("@/lib/one/connector-custody", () => ({ sessionUsesPrivateConnectorCustody: async () => false, knownConnectorCustody: () => mocks.privateOwner, ownerUsesPrivateConnectorCustody: async () => false, hasPrivateConnectorCustody: () => false, rememberPrivateConnectorCustody: vi.fn() }));
+vi.mock("@/lib/calendar/calendar-meeting-mail", () => ({ readMeetingMail: mocks.readMeetingMail }));
 vi.mock("@/lib/calendar/calendar-schedule-reads", async importOriginal => ({ ...await importOriginal<typeof import("@/lib/calendar/calendar-schedule-reads")>(), readScheduleRange: mocks.readRange, readScheduleBrief: mocks.readBrief, readMeetingWorkspace: mocks.readWorkspace }));
 vi.mock("@/components/calendar/calendar-meeting-files", async importOriginal => ({ ...await importOriginal<typeof import("@/components/calendar/calendar-meeting-files")>(), readLibrary: mocks.readLibrary, CalendarMeetingFiles: ({ onFiles }: { onFiles?: (files: { notes: string; recording: string; done: boolean }) => void }) => { useEffect(() => { onFiles?.({ ...mocks.fileStates, done: true }); }, [onFiles]); return <div data-testid="meeting-files" />; } }));
 vi.mock("@/lib/perf/use-periodic-task", () => ({ usePeriodicTask: vi.fn(), useCoarseClock: () => Date.now() }));
@@ -85,7 +87,7 @@ const status = {
   accounts: board.accounts.map(account => ({ account_id: account.account_id, google_email: account.google_email, google_email_verified: account.account_id === "default", status: "connected" as const, connected: true, access_level: "manage" as const, calendar_list_access: true })),
 } satisfies GoogleCalendarStatus;
 
-function page(currentStatus: GoogleCalendarStatus = status, calendarPeople = new Map(), tasks: { tasks?: { id: string; title: string; dueDate: string; dueTime?: string | null }[]; followups?: never[]; settled?: boolean } = {}) {
+function page(currentStatus: GoogleCalendarStatus = status, calendarPeople = new Map(), tasks: { tasks?: { id: string; title: string; dueDate: string; dueTime?: string | null }[]; followups?: FollowupTask[]; settled?: boolean } = {}) {
   return <CalendarAccountBoard userId="owner" status={currentStatus} calendarPeople={calendarPeople} busy={false} token="owner-token"
     scheduleTasks={{ tasks: tasks.tasks ?? [], followups: tasks.followups ?? [], refresh: vi.fn(), settled: tasks.settled }} taskActions={mocks.taskActions}
     getIdToken={async () => "firebase-token"} onAddAccount={vi.fn()} onReconnectAccount={vi.fn()}
@@ -99,14 +101,18 @@ const openMeeting = async (title: RegExp | string) => {
   fireEvent.click(card);
   return card;
 };
-/** Free time is a card on the Schedule itself; the Book buttons are its openings. */
+/** Free time is collapsed by default under "Find free time" (Screenshot 7); click to expand it. */
 const showFreeTime = async () => {
-  await screen.findByRole("heading", { level: 2, name: "October 2026" });
+  await screen.findByRole("heading", { level: 2, name: "Oct 2026" });
+  const existing = screen.queryByRole("region", { name: "Free time" });
+  if (!existing) {
+    fireEvent.click(await screen.findByRole("button", { name: /Find free time/ }));
+  }
   return within(await screen.findByRole("region", { name: "Free time" }));
 };
 /** Move the Schedule to a day through the Choose date dialog opened from the month. */
 const chooseDate = async (day: string) => {
-  fireEvent.click(within(await screen.findByRole("heading", { level: 2, name: "October 2026" })).getByRole("button"));
+  fireEvent.click(within(await screen.findByRole("heading", { level: 2, name: "Oct 2026" })).getByRole("button"));
   const dialog = await screen.findByRole("dialog", { name: "Choose date" });
   fireEvent.click(dialog.querySelector(`[data-date="${day}"]`)!);
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Choose date" })).toBeNull());
@@ -144,6 +150,7 @@ describe("three-account Calendar board", () => {
     vi.clearAllMocks();
     mocks.nativeEnabled = false;
     mocks.privateOwner = false;
+    mocks.readMeetingMail.mockResolvedValue([]);
     mocks.openBrowser.mockResolvedValue(undefined);
     mocks.boardDay.mockImplementation(async ({ date, timeZone }: { date: string; timeZone: string }) => ({ ...board, date, time_zone: timeZone }));
     mocks.readRange.mockImplementation(async ({ startDate, endDate, timeZone }: { startDate: string; endDate: string; timeZone: string }) => ({ start_date: startDate, end_date: endDate, time_zone: timeZone, complete: true, checked_at: board.checked_at,
@@ -208,7 +215,7 @@ describe("three-account Calendar board", () => {
       accounts: Array.from({ length: count }, (_, index) => status.accounts[index] ?? { account_id: `extra${index}`, google_email: `extra${index}@example.com`, google_email_verified: false, status: "connected" as const, connected: true, access_level: "manage" as const, calendar_list_access: true }),
     });
     const view = render(page(withAccounts(1)));
-    await screen.findByRole("heading", { name: "October 2026" });
+    await screen.findByRole("heading", { name: "Oct 2026" });
     await openAccounts();
     expect(screen.getByRole("menuitemradio", { name: /default@example\.com/ })).toHaveAttribute("aria-checked", "true");
     expect(screen.getByRole("menuitem", { name: "Add account" })).toBeInTheDocument();
@@ -238,7 +245,7 @@ describe("three-account Calendar board", () => {
 
   it("lists the accounts under \"Show schedule for\" and manages them in \"Your calendars\"", async () => {
     render(page());
-    await screen.findByRole("heading", { name: "October 2026" });
+    await screen.findByRole("heading", { name: "Oct 2026" });
     openMenu(/Show schedule for/);
     expect(await screen.findByText("Show schedule for", { selector: "[role=\"menu\"] *" })).toBeInTheDocument();
     expect(screen.getByRole("menuitemradio", { name: /All calendars/ })).toHaveTextContent("3 accounts");
@@ -255,7 +262,7 @@ describe("three-account Calendar board", () => {
   it("lists every connected account in \"Your calendars\" with its label, and offers Add account until three are connected", async () => {
     const two = { ...status, accounts: status.accounts.slice(0, 2) };
     const view = render(page(two));
-    await screen.findByRole("heading", { name: "October 2026" });
+    await screen.findByRole("heading", { name: "Oct 2026" });
     openMenu(/Show schedule for/);
     fireEvent.click(await screen.findByRole("menuitem", { name: "Manage calendars" }));
     let dialog = await screen.findByRole("dialog", { name: "Your calendars" });
@@ -285,7 +292,7 @@ describe("three-account Calendar board", () => {
     it("reads Insights for the selected private account", async () => {
       render(page());
       fireEvent.click(screen.getByRole("tab", { name: "Insights" }));
-      await screen.findByRole("heading", { name: "After meetings" });
+      await screen.findByRole("heading", { name: "Past meetings" });
       openMenu(/Show schedule for All calendars/);
       fireEvent.click(await screen.findByRole("menuitemradio", { name: /second@example\.com/ }));
       await waitFor(() => expect(mocks.readActivity).toHaveBeenCalledWith(expect.objectContaining({ accountId: "second" })));
@@ -304,7 +311,7 @@ describe("three-account Calendar board", () => {
 
   it("keeps one account selection when moving across Calendar tabs", async () => {
     render(page());
-    await screen.findByRole("heading", { name: "October 2026" });
+    await screen.findByRole("heading", { name: "Oct 2026" });
     fireEvent.click(screen.getByRole("tab", { name: "Insights" }));
     openMenu(/Show schedule for All calendars/);
     expect(screen.getByRole("menuitemradio", { name: /All calendars/ })).toBeVisible();
@@ -313,6 +320,35 @@ describe("three-account Calendar board", () => {
     expect(screen.getByRole("button", { name: "Show schedule for second@example.com" })).toBeVisible();
     fireEvent.click(screen.getByRole("tab", { name: "Schedule" }));
     expect(screen.getByRole("button", { name: "Show schedule for second@example.com" })).toBeVisible();
+  });
+
+  it("uses shared openings even when the Schedule is filtered to a single account", async () => {
+    const at = (time: string) => bookingInstant(date, time, calendarTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone));
+    const shared = { start_at: at("18:00"), end_at: at("18:15") };
+    mocks.boardDay.mockImplementation(async ({ timeZone }) => ({
+      ...board, time_zone: timeZone, shared_free_windows: [shared],
+      accounts: board.accounts.map(account => ({ ...account, free_windows: [{ start_at: at("17:00"), end_at: at("18:15") }] })),
+    }));
+    render(page());
+    await screen.findByText("Planning review");
+    openMenu(/Show schedule for All calendars/);
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: /second@example/ }));
+    expect(firstSlot(await showFreeTime())).toHaveAttribute("data-opening", String(Date.parse(shared.start_at)));
+  });
+
+  it("follows local midnight and collapses free time even after returning to a previous day", async () => {
+    const zone = calendarTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    vi.setSystemTime(new Date(bookingInstant(date, "23:59", zone)));
+    const view = render(page());
+    await showFreeTime();
+    vi.setSystemTime(new Date(bookingInstant("2026-10-22", "00:01", zone)));
+    view.rerender(page());
+    await waitFor(() => expect(mocks.boardDay).toHaveBeenCalledWith(expect.objectContaining({ date: "2026-10-22" })));
+    expect((await screen.findByRole("button", { name: "Find free time" }))).toHaveAttribute("aria-expanded", "false");
+    expect((await showFreeTime()).queryByText("Choose today or a later date.")).toBeNull();
+    await chooseDate(date);
+    expect(await screen.findByRole("button", { name: "Find free time" })).toHaveAttribute("aria-expanded", "false");
+    expect((await showFreeTime()).getByText("Choose today or a later date.")).toBeVisible();
   });
 
   it("shows all three accounts, shared free time, and resolves a cross-account overlap inline", async () => {
@@ -401,20 +437,20 @@ describe("three-account Calendar board", () => {
 
   it("renders one curated Insights view while switching among three accounts", async () => {
     render(page());
-    await screen.findByRole("heading", { name: "October 2026" });
+    await screen.findByRole("heading", { name: "Oct 2026" });
     fireEvent.click(screen.getByRole("tab", { name: "Insights" }));
     const insights = screen.getByRole("region", { name: "Calendar insights" });
     expect(within(insights).queryByRole("button", { name: /^Calendar account:/ })).toBeNull();
     // The hero banner names what is pending; the page's own sections follow it, each once.
     expect(within(insights).getAllByRole("heading", { level: 2 }).map(heading => heading.textContent)).toEqual([
-      expect.stringMatching(/pending actions?$|all caught up$/), "After meetings", "Follow-ups", "Past meetings",
+      expect.stringMatching(/tasks? for you$/), "Past meetings",
     ]);
     expect(within(insights).getByRole("button", { name: "This week" })).toHaveAttribute("aria-haspopup", "dialog");
     for (const account of status.accounts) {
       openMenu(/Show schedule for/);
       fireEvent.click(await screen.findByRole("menuitemradio", { name: new RegExp(account.google_email) }));
       expect(await screen.findByRole("button", { name: `Show schedule for ${account.google_email}` })).toBeVisible();
-      expect(within(insights).getAllByRole("heading", { name: "After meetings" })).toHaveLength(1);
+      expect(within(insights).getAllByRole("heading", { name: "Past meetings" })).toHaveLength(1);
       await waitFor(() => expect(screen.queryByRole("menuitemradio")).toBeNull());
     }
   });
@@ -431,7 +467,7 @@ describe("three-account Calendar board", () => {
     expect(screen.getByTestId("calendar-account-chip")).toHaveTextContent("third@example.com");
     view.rerender(page({ ...status, accounts: status.accounts.filter(account => account.account_id !== "third") }));
     await screen.findByRole("button", { name: "Show schedule for All calendars" });
-    expect(screen.getByRole("heading", { name: "After meetings" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Past meetings" })).toBeVisible();
   });
 
   it("uses each account's current Hussh profile across pickers and booking, including empty accounts", async () => {
@@ -448,7 +484,7 @@ describe("three-account Calendar board", () => {
       ["second@example.com", { userId: "stale-connection", displayName: null, photoUrl: ownerPhoto }],
       ["guest@example.com", { userId: "guest", displayName: "Known Guest", photoUrl: null }],
     ])));
-    await screen.findByRole("heading", { name: "October 2026" });
+    await screen.findByRole("heading", { name: "Oct 2026" });
     fireEvent.click(screen.getByRole("tab", { name: "Insights" }));
     openMenu(/Show schedule for All calendars/);
     fireEvent.click(await screen.findByRole("menuitemradio", { name: /third@example.com/ }));
@@ -458,9 +494,9 @@ describe("three-account Calendar board", () => {
     // The hero banner holds Booking (once) beside the illustration and names what needs a reply; links open in a dialog from that control.
     const hero = document.querySelector<HTMLElement>('[data-calendar-hero-banner="invitations"]')!;
     expect(hero.closest('[role="tabpanel"]')).toHaveAttribute("id", "top-shell-calendar-panel-invitations");
-    expect(within(hero).getByRole("heading", { level: 2 })).toHaveTextContent(/need your reply$|All invitations handled$/);
-    expect(within(hero).getByRole("button", { name: "Booking" })).toHaveAttribute("aria-haspopup", "dialog");
-    expect(screen.getAllByRole("button", { name: "Booking" })).toHaveLength(1);
+    expect(within(hero).getByRole("heading", { level: 2 })).toHaveTextContent(/invitations?$/);
+    expect(within(hero).getByRole("button", { name: "Set times" })).toHaveAttribute("aria-haspopup", "dialog");
+    expect(screen.getAllByRole("button", { name: "Set times" })).toHaveLength(1);
     expect(screen.queryByText(/Time requests/)).toBeNull();
     // Invitations has no picker of its own: the account chip beside the profile is the one selector.
     const invitations = screen.getAllByRole("region", { name: "Invitations" })[0]!;
@@ -490,7 +526,7 @@ describe("three-account Calendar board", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Insights" }));
     // The one-time return is spent: Insights now shows its own page, not the library again.
     expect(screen.queryByTestId("insights-account")).toBeNull();
-    expect(screen.getByRole("heading", { name: "After meetings" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Past meetings" })).toBeVisible();
   });
 
   it("books an account's free time into that account without asking for an account", async () => {
@@ -756,10 +792,15 @@ describe("three-account Calendar board", () => {
     expect(await screen.findByRole("button", { name: "Show schedule for All calendars" })).toBeInTheDocument();
   });
 
-  it("keeps the Schedule focused on meetings and free time", async () => {
+  it("keeps the Schedule focused on meetings and collapsed Find free time", async () => {
     render(page());
     await screen.findByText("Planning review");
-    // The month opens the date dialog, the day strip scrolls, and Free time is a card: no view menu, stepper, Today pill, time zone or focus shortcut.
+    // Find free time is collapsed by default (Screenshot 7) and expands cleanly on click.
+    expect(screen.queryByRole("region", { name: "Free time" })).toBeNull();
+    const toggle = screen.getByRole("button", { name: /Find free time/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("region", { name: "Free time" })).toBeInTheDocument();
     expect(screen.queryByRole("combobox", { name: "Calendar view" })).toBeNull();
     for (const gone of ["Previous day", "Next day", "Go to today", "Protect 2h focus"]) expect(screen.queryByRole("button", { name: gone })).toBeNull();
@@ -772,21 +813,22 @@ describe("three-account Calendar board", () => {
   });
 
   // First frame vs settled frame: while the day loads, the placeholder is the
-  // timeline card itself (same frame, same height), and the "N meetings" line
-  // under the heading already holds its line, so nothing moves on arrival.
-  it("loads the day inside the timeline card and keeps the meetings line in place", async () => {
+  // timeline card itself, and the Schedule hero banner shows the live meeting count + earliest time.
+  it("loads the day inside the timeline card and shows summary in the Schedule hero banner", async () => {
     let finish: (value: CalendarBoardDay) => void = () => {};
     mocks.boardDay.mockImplementation(() => new Promise<CalendarBoardDay>(resolve => { finish = resolve; }));
     render(page());
     const loading = await screen.findByRole("status", { name: "Checking all connected calendars" });
     expect(loading.querySelector("[data-calendar-timeline-skeleton]")).not.toBeNull();
     expect(loading.querySelector("ul li")).toBeNull();
-    const head = document.querySelector("[data-calendar-agenda-summary]");
-    expect(head).not.toBeNull();
-    expect(head?.textContent?.length).toBeGreaterThan(0);
+    // Plain subtitle under "Today's schedule" is removed; summary lives inside the hero banner.
+    expect(document.querySelector("[data-calendar-agenda-summary]")).toBeNull();
+    const banner = document.querySelector('[data-calendar-hero-banner="schedule"]');
+    expect(banner?.querySelector("[data-calendar-summary]")).not.toBeNull();
     await act(async () => { finish({ ...board, time_zone: calendarTimeZone() }); });
     await screen.findByText("Planning review");
-    expect(document.querySelector("[data-calendar-agenda-summary]")?.textContent).toMatch(/meeting/);
+    expect(banner?.textContent).toMatch(/meeting/);
+    expect(banner?.textContent).toMatch(/First at /);
     expect(document.querySelector("[data-calendar-timeline-skeleton]")).toBeNull();
     expect(document.querySelector("[data-calendar-timeline]")).not.toBeNull();
   });
@@ -795,10 +837,10 @@ describe("three-account Calendar board", () => {
     mocks.boardDay.mockResolvedValue({ ...board, accounts: [{ ...board.accounts[0], checked_at: board.checked_at, events: [{ ...meetingA, conference_url: "https://meet.google.com/abc-defg-hij" }] }] });
     render(page());
     await openMeeting("Planning review");
-    const join = await screen.findByRole("link", { name: "Join Google Meet" });
+    const join = await screen.findByRole("link", { name: "Join with Google Meet" });
     expect(join).toHaveAttribute("href", "https://accounts.google.com/AccountChooser?Email=default%40example.com&continue=https%3A%2F%2Fmeet.google.com%2Fabc-defg-hij%3Fauthuser%3Ddefault%2540example.com");
     expect(join.closest("button")).toBeNull();
-    expect(join).toHaveTextContent("Join Google Meet");
+    expect(join).toHaveTextContent("Join with Google Meet");
     expect(screen.queryByText(/Awaiting your response/i)).toBeNull();
   });
 
@@ -902,7 +944,7 @@ describe("three-account Calendar board", () => {
     mocks.boardDay.mockResolvedValue({ ...board, accounts: [{ ...board.accounts[0], events: [{ ...meetingA, conference_url: "https://meet.google.com/abc-defg-hij" }] }] });
     const view = render(page({ ...status, accounts: status.accounts.slice(0, 1) }));
     fireEvent.click(await screen.findByRole("button", { name: /^Planning review/ }));
-    expect(within(screen.getByRole("dialog")).getByRole("link", { name: "Join Google Meet" })).toBeInTheDocument();
+    expect(within(screen.getByRole("dialog")).getByRole("link", { name: "Join with Google Meet" })).toBeInTheDocument();
     vi.setSystemTime(new Date("2026-10-21T11:00:00Z"));
     view.rerender(page({ ...status, accounts: status.accounts.slice(0, 1) }));
     expect(within(screen.getByRole("dialog")).getByText("Ended")).toBeInTheDocument();
@@ -921,18 +963,13 @@ describe("three-account Calendar board", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^Planning review/ }));
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByRole("heading", { name: "Planning review" })).toBeInTheDocument();
-    // The account is named once, in the inspector's account pill; a calendar that is only the account adds no second row.
-    expect(within(dialog).getAllByText(/default@example\.com/)).toHaveLength(1);
-    // The compact inspector: the time under the title and one Attendees row with the invited people by name, never by address.
-    expect(within(dialog).getByText("Attendees (1)")).toBeInTheDocument();
-    expect(within(dialog).getByText("Default")).toBeInTheDocument();
-    // No fold of extra details, no row labels, no organizer address and no footer sentence.
-    for (const gone of ["Meeting details", "When", "Where", "With", "Calendar", "Meeting workspace"]) expect(within(dialog).queryByText(gone, { ignore: "[data-slot='dialog-description']" })).toBeNull();
-    expect(within(dialog).queryByText(/organizer-one|This event stays on its calendar/)).toBeNull();
-    const join = within(dialog).getByRole("link", { name: "Join Google Meet" });
+    expect(within(dialog).getAllByText(/default@example\.com/).length).toBeGreaterThanOrEqual(1);
+    expect(within(dialog).getByText(/guests?/)).toBeInTheDocument();
+    expect(within(dialog).getByText("Reminder")).toBeInTheDocument();
+    expect(within(dialog).getByText("Your meeting brief is ready.")).toBeInTheDocument();
+    const join = within(dialog).getByRole("link", { name: "Join with Google Meet" });
     expect(join).toHaveAttribute("href", "https://accounts.google.com/AccountChooser?Email=default%40example.com&continue=https%3A%2F%2Fmeet.google.com%2Fabc-defg-hij%3Fauthuser%3Ddefault%2540example.com");
     expect(dialog.querySelector("[data-calendar-inspector]")).toContainElement(join);
-    expect(within(dialog).queryByRole("link", { name: "Open in Google Calendar" })).toBeNull();
     expect(within(dialog).getByRole("button", { name: "Accept" })).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Decline", exact: true })).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Decline & offer another time" })).toBeInTheDocument();
@@ -976,7 +1013,7 @@ describe("three-account Calendar board", () => {
       // The day already has an overlap, so there is something to ask about before the tasks arrive.
       mocks.readBrief.mockResolvedValue({ model_ran: true, items: [] });
       const view = render(page(status, new Map(), { tasks: [], settled: false }));
-      await screen.findByRole("heading", { name: "October 2026" });
+      await screen.findByRole("heading", { name: "Oct 2026" });
       await new Promise(resolve => setTimeout(resolve, 900));
       expect(mocks.readBrief).not.toHaveBeenCalled();
       view.rerender(page(status, new Map(), { tasks: [{ id: "task-1", title: "Invite customers", dueDate: date }], settled: true }));
@@ -1064,7 +1101,35 @@ describe("three-account Calendar board", () => {
       expect(mocks.taskActions.recordFocusBlock).not.toHaveBeenCalled();
     });
 
-    it("opens a recurring or a finished meeting in the same compact inspector, with no meeting workspace, Notes or Recording", async () => {
+    it("marks only the selected account's matching series follow-up done", async () => {
+      const recurring = { ...meetingA, recurring_event_id: "growth-sync" };
+      mocks.boardDay.mockImplementation(async ({ timeZone }) => ({
+        ...board, time_zone: timeZone, conflicts: [], accounts: [{ ...board.accounts[0], events: [recurring] }],
+      }));
+      const task = (id: string, title: string): FollowupTask => {
+        const series = [id, "primary", "growth-sync"].join("\u001f");
+        return { id, title, series, done: false, item: {
+          id, title, type: "automatic", status: "pending", sourceAgent: "calendar", sourceId: null,
+          date, time: null, notes: null, link: null, createdAt: board.checked_at, updatedAt: board.checked_at,
+          completedAt: null, deletedAt: null,
+          meetingFollowup: { series, date, occurrenceRef: id, quote: title, ownerQuote: "You", dueWording: null,
+            artifactRef: "notes", revision: null, passageId: "passage", start: 0, end: title.length },
+        } };
+      };
+      const mine = task("default", "Share next steps");
+      render(page({ ...status, accounts: status.accounts.slice(0, 1) }, new Map(), {
+        followups: [mine, task("second", "Other account task")],
+      }));
+      fireEvent.click(await screen.findByRole("button", { name: /^Planning review/ }));
+      const section = within(await screen.findByLabelText("Still open follow-ups"));
+      expect(section.queryByText("Other account task")).toBeNull();
+      fireEvent.click(section.getByRole("button", { name: "Mark done" }));
+      expect(mocks.taskActions.completeFollowup).toHaveBeenCalledExactlyOnceWith({
+        id: mine.id, title: mine.title, followup: mine.item.meetingFollowup,
+      });
+    });
+
+    it("reads Mail and verified notes only after the brief is opened in the compact inspector", async () => {
       const recurring = { ...meetingA, recurring_event_id: "growth-sync", can_manage: true };
       mocks.boardDay.mockImplementation(async ({ date: day, timeZone }: { date: string; timeZone: string }) => ({ ...board, date: day, time_zone: timeZone, conflicts: [], accounts: [{ ...board.accounts[0], events: [recurring] }] }));
       mocks.fileStates.notes = "available";
@@ -1081,7 +1146,18 @@ describe("three-account Calendar board", () => {
         expect(screen.queryByText("Calendar could not complete this request.")).toBeNull();
         expect(mocks.readWorkspace).not.toHaveBeenCalled();
       }
-      // The compact inspector itself is what opened: the meeting's name and its close control, nothing more.
+      expect(mocks.readMeetingMail).not.toHaveBeenCalled();
+      mocks.readMeetingMail.mockResolvedValue([{ subject: "Planning changes", sender: "Organizer" }]);
+      mocks.readWorkspace.mockResolvedValue({ original: { text: "Bring the updated schedule." } });
+      fireEvent.click(within(inspector).getByRole("button", { name: "View brief" }));
+      expect(await within(inspector).findByText(/Planning changes/)).toBeInTheDocument();
+      expect(mocks.readMeetingMail).toHaveBeenCalledWith(expect.objectContaining({
+        accountEmail: "default@example.com", title: "Planning review", organizer: "organizer-one@example.com",
+      }));
+      expect(await within(inspector).findByText(/Bring the updated schedule/)).toBeInTheDocument();
+      expect(mocks.readWorkspace).toHaveBeenCalledWith(expect.objectContaining({
+        current: expect.objectContaining({ accountId: "default", occurrenceId: row.occurrence_id, expectedGrant: row.grant_id }),
+      }));
       expect(within(inspector).getByRole("heading", { name: "Planning review" })).toBeInTheDocument();
     });
   });
@@ -1106,87 +1182,60 @@ describe("three-account Calendar board", () => {
         manageable();
         render(page());
         fireEvent.click(await screen.findByRole("button", { name: /^Planning review/ }));
-        await screen.findByRole("region", { name: "Meeting inspector" });
+        await screen.findByRole("dialog");
+        fireEvent.click(screen.getByRole("button", { name: "Close meeting details" }));
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
         fireEvent.click(screen.getByRole("tab", { name: "Invitations" }));
-        expect(screen.queryByRole("region", { name: "Meeting inspector" })).toBeNull();
         expect(screen.queryByRole("dialog")).toBeNull();
         fireEvent.click(screen.getByRole("tab", { name: "Schedule" }));
-        // Back on Schedule nothing is selected: the day opens full width with no inspector.
         await screen.findByRole("button", { name: /^Planning review/ });
-        expect(screen.queryByRole("region", { name: "Meeting inspector" })).toBeNull();
+        expect(screen.queryByRole("dialog")).toBeNull();
         fireEvent.click(screen.getByRole("tab", { name: "Insights" }));
         expect(screen.queryByRole("dialog")).toBeNull();
       } finally { restore(); }
     });
 
-    it("puts Cancel on the left and Move on the right of the inspector actions", async () => {
-      const restore = wide();
-      try {
-        manageable();
-        render(page());
-        fireEvent.click(await screen.findByRole("button", { name: /^Planning review/ }));
-        const inspector = await screen.findByRole("region", { name: "Meeting inspector" });
-        const labels = within(inspector).getAllByRole("button").map(button => button.getAttribute("aria-label")).filter(label => /^(Move|Cancel) Planning review$/.test(label || ""));
-        expect(labels).toEqual(["Cancel Planning review", "Move Planning review"]);
-      } finally { restore(); }
-    });
-
-    it("opens a meeting beside the timeline, moves Free time into the side column and folds back on close", async () => {
+    it("opens a centered Meeting Detail Dialog (Screenshots 4 & 5) without right-side split view", async () => {
       const restore = wide();
       try {
         manageable();
         const view = render(page());
         const block = await screen.findByRole("button", { name: /^Planning review/ });
-        const layout = view.container.querySelector("[data-calendar-schedule] [data-split], [data-calendar-schedule][data-split]");
-        // Full width first: the day's Free time sits under the timeline and no inspector is open.
+        // Timeline stays full width (zero split view) and Find free time is collapsed by default.
         expect(view.container.querySelector('[data-split="true"]')).toBeNull();
-        expect(screen.queryByRole("region", { name: "Meeting inspector" })).toBeNull();
-        expect(screen.getAllByRole("region", { name: "Free time" })).toHaveLength(1);
-        expect(layout).toBeNull();
+        expect(screen.queryByRole("region", { name: "Free time" })).toBeNull();
         fireEvent.click(block);
-        const inspector = await screen.findByRole("region", { name: "Meeting inspector" });
-        expect(view.container.querySelector('[data-split="true"]')).not.toBeNull();
-        expect(within(inspector).getByRole("heading", { name: "Planning review" })).toBeInTheDocument();
-        // The bottom card is gone; the side card now offers Move here and Book for the open window.
-        const free = screen.getAllByRole("region", { name: "Free time" });
-        expect(free).toHaveLength(1);
-        expect(free[0]).toHaveAttribute("data-contextual");
-        expect(within(free[0]!).getByRole("button", { name: /^Move here, / })).toBeEnabled();
-        expect(within(free[0]!).getByRole("button", { name: /^Book / })).toBeEnabled();
-        // Picking the same meeting again, like the close button, folds back to the full-width timeline.
-        fireEvent.click(block);
-        await waitFor(() => expect(screen.queryByRole("region", { name: "Meeting inspector" })).toBeNull());
+        const dialog = await screen.findByRole("dialog");
         expect(view.container.querySelector('[data-split="true"]')).toBeNull();
-        expect(screen.getAllByRole("region", { name: "Free time" })[0]).not.toHaveAttribute("data-contextual");
+        expect(within(dialog).getByRole("heading", { name: "Planning review" })).toBeInTheDocument();
+        expect(within(dialog).getByRole("button", { name: "Edit Planning review" })).toBeInTheDocument();
+        expect(within(dialog).getByRole("button", { name: "Cancel Planning review" })).toBeInTheDocument();
+        expect(within(dialog).getByRole("button", { name: "Move Planning review" })).toBeInTheDocument();
+        expect(within(dialog).getByRole("button", { name: "Prep brief" })).toBeInTheDocument();
+        expect(within(dialog).getByRole("button", { name: "View brief" })).toBeInTheDocument();
+        fireEvent.click(within(dialog).getByRole("button", { name: "Close meeting details" }));
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
       } finally { restore(); }
     });
 
-    it("keeps Move here and Book on the same row as the window they act on, with no focus shortcut", async () => {
+    it("expands Find free time cleanly on click with All calendars checked and Book buttons", async () => {
       const restore = wide();
       try {
         manageable();
         render(page());
-        fireEvent.click(await screen.findByRole("button", { name: /^Planning review/ }));
-        const card = await screen.findByRole("region", { name: "Free time" });
-        const move = within(card).getByRole("button", { name: /^Move here, / });
-        const book = within(card).getByRole("button", { name: /^Book / });
-        // One list row per window; its time and both actions are siblings in it, so the buttons cannot drop under the time.
-        expect(move.closest("li")).toBe(book.closest("li"));
-        expect(move.parentElement).toBe(book.parentElement);
-        expect(within(card).getByText("All calendars free")).toBeInTheDocument();
-        expect(within(card).queryByRole("button", { name: /Protect/ })).toBeNull();
-        // The inspector is the compact one: the call, the people by name, Move and Cancel, and none of the old footer.
-        const inspector = screen.getByRole("region", { name: "Meeting inspector" });
-        expect(within(inspector).getByText("Attendees (1)")).toBeInTheDocument();
-        expect(within(inspector).getByRole("button", { name: /^Move/ })).toBeInTheDocument();
-        expect(within(inspector).queryByText(/Meeting details|This event stays on its calendar/)).toBeNull();
+        await screen.findByRole("button", { name: /^Planning review/ });
+        expect(screen.queryByRole("region", { name: "Free time" })).toBeNull();
+        const card = await showFreeTime();
+        expect(card.getByText("All calendars checked")).toBeInTheDocument();
+        expect(card.getByRole("button", { name: /^Book / })).toBeEnabled();
+        expect(card.queryByRole("button", { name: /Protect/ })).toBeNull();
       } finally { restore(); }
     });
 
     it("opens the month as a centred Choose date dialog: Cancel keeps the day, a day or Today chooses it", async () => {
       render(page());
       await screen.findByText("Planning review");
-      const month = () => within(screen.getByRole("heading", { level: 2, name: "October 2026" })).getByRole("button");
+      const month = () => within(screen.getByRole("heading", { level: 2, name: "Oct 2026" })).getByRole("button");
       // The Day menu, the stepper, the Today pill and the time zone are gone; the month itself is the one control.
       expect(month()).toHaveAttribute("aria-haspopup", "dialog");
       fireEvent.click(month());
@@ -1208,9 +1257,6 @@ describe("three-account Calendar board", () => {
     });
 
     it("scrolls the days sideways over several weeks and the timeline inside its own fixed frame", async () => {
-      // jsdom has no element scrolling: record the one smooth scroll the timeline makes toward the next meeting.
-      const scrollTo = vi.fn();
-      Object.defineProperty(HTMLElement.prototype, "scrollTo", { configurable: true, value: scrollTo });
       const view = render(page());
       await screen.findByText("Planning review");
       const strip = view.container.querySelector("[data-calendar-day-strip]")!;
@@ -1221,12 +1267,11 @@ describe("three-account Calendar board", () => {
       const scroller = view.container.querySelector("[data-calendar-timeline] [data-calendar-timeline-scroll]")!;
       expect(scroller).toHaveAttribute("aria-label", "Day timeline");
       expect(scroller).toHaveAttribute("tabindex", "0");
-      // It opens on the next meeting, not at the top of the day, once per day.
-      const timelineScrolls = () => scrollTo.mock.calls.filter((_call, index) => (scrollTo.mock.contexts[index] as HTMLElement).hasAttribute("data-calendar-timeline-scroll"));
-      await waitFor(() => expect(timelineScrolls()).toContainEqual([{ top: expect.any(Number), behavior: expect.stringMatching(/^(smooth|auto)$/) }]));
-      // Once for the empty day and once when its meetings arrive; a later tick of the clock does not move it again.
-      expect(timelineScrolls().length).toBeLessThanOrEqual(2);
-      delete (HTMLElement.prototype as { scrollTo?: unknown }).scrollTo;
+      // Initial positioning is immediate. The owner's scroll position survives a re-render.
+      expect(scroller.scrollTop).toBeGreaterThan(0);
+      scroller.scrollTop = 73;
+      view.rerender(page());
+      expect(scroller.scrollTop).toBe(73);
     });
 
     it("lays every account row on one left axis: an icon, the text, then the tick or count", async () => {
@@ -1256,14 +1301,19 @@ describe("three-account Calendar board", () => {
       expect(lastOf(rows[3]!)).toMatch(/count/);
     });
 
-    it("moves the meeting into a free window by reviewing it first, on the meeting's own account, and writes nothing until confirmed", async () => {
+    it("moves the meeting through the centered dialog by reviewing it first, on the meeting's own account, and writes nothing until confirmed", async () => {
       const restore = wide();
       try {
         manageable();
         render(page());
         fireEvent.click(await screen.findByRole("button", { name: /^Planning review/ }));
-        const free = within(await screen.findByRole("region", { name: "Free time" }));
-        fireEvent.click(free.getByRole("button", { name: /^Move here, / }));
+        const detail = await screen.findByRole("dialog");
+        fireEvent.click(within(detail).getByRole("button", { name: "Move Planning review" }));
+        const form = within(detail).getByRole("form", { name: "Move meeting" });
+        const start = within(form).getByLabelText(/^Start/) as HTMLInputElement;
+        fireEvent.change(start, { target: { value: local("2026-10-21T12:00:00.000Z") } });
+        await waitFor(() => expect(within(form).getByRole("button", { name: "Move meeting" })).toBeEnabled());
+        fireEvent.click(within(form).getByRole("button", { name: "Move meeting" }));
         const dialog = await screen.findByRole("dialog", { name: "Move meeting" });
         await waitFor(() => expect(mocks.reviewBoardBooking).toHaveBeenCalledWith(expect.objectContaining({
           accountId: "default", startAt: "2026-10-21T12:00:00.000Z", endAt: "2026-10-21T13:00:00.000Z",

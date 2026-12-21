@@ -327,10 +327,19 @@ async def broker_pod_google_access_token(
         svc = get_google_connection_service()
         try:
             st = await svc.status(user_id=owner_id, service="calendar", account_id=acct)
+        except HTTPException:
+            raise
         except GoogleConnectionError as exc:
             raise HTTPException(
                 status_code=exc.status_code,
                 detail={"code": exc.reason_code or "GOOGLE_CONNECTION_ERROR"},
+            ) from None
+        except Exception as exc:  # noqa: BLE001 - never leak secrets/PII or uncaught 500
+            logger.warning(
+                "google.pod_access_token.calendar_status_failed error=%s", type(exc).__name__
+            )
+            raise HTTPException(
+                status_code=503, detail={"code": "GOOGLE_POD_TOKEN_UNAVAILABLE"}
             ) from None
         if not st.get("connected"):
             raw_status = str(st.get("status") or "disconnected")
@@ -365,7 +374,11 @@ async def broker_pod_google_access_token(
             return base
         try:
             if payload.level == "read_calendar_list":
-                token = await svc.calendar_list_access_token(user_id=owner_id)
+                token = await svc.calendar_list_access_token(
+                    user_id=owner_id,
+                    account_id=acct,
+                    force_refresh=payload.force_refresh,
+                )
             else:
                 token = await svc.access_token(
                     user_id=owner_id,
@@ -374,10 +387,21 @@ async def broker_pod_google_access_token(
                     account_id=acct,
                     force_refresh=payload.force_refresh,
                 )
+        except HTTPException:
+            raise
         except GoogleConnectionError as exc:
             raise HTTPException(
                 status_code=exc.status_code,
                 detail={"code": exc.reason_code or "GOOGLE_CONNECTION_ERROR"},
+            ) from None
+        except Exception as exc:  # noqa: BLE001 - never leak secrets/PII or uncaught 500
+            logger.warning(
+                "google.pod_access_token.calendar_token_failed level=%s error=%s",
+                payload.level,
+                type(exc).__name__,
+            )
+            raise HTTPException(
+                status_code=503, detail={"code": "GOOGLE_POD_TOKEN_UNAVAILABLE"}
             ) from None
         return {**base, "accessToken": token, "expiresInS": 900}
 

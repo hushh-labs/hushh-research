@@ -67,6 +67,7 @@ from hushh_mcp.agents.calendar.tools import (
     calendar_insights,
     calendar_invitations,
     calendar_summary,
+    confirm_prepared_calendar_proposal,
     open_calendar_invitation,
     propose_calendar_cancellation,
     propose_calendar_event,
@@ -103,6 +104,7 @@ from hushh_mcp.one_adk.action_tools import (
     get_location_circle_members,
     get_location_setup_status,
     get_location_sharing_history,
+    get_my_location_live_summary,
     journey_for_specialist_request,
     list_active_grants,
     list_app_actions,
@@ -268,6 +270,7 @@ from hushh_mcp.one_adk.workspace_mcp_tools import (
 from hushh_mcp.one_adk.workspace_mcp_tools import (
     STATE_DRIVE_SEARCH_SELECTION as STATE_DRIVE_SEARCH_SELECTION,
 )
+from hushh_mcp.one_adk.workspace_toolsets import settle_pod_workspace_providers
 from hushh_mcp.operons.voice.live_plugins import (
     LiveConsentBoundaryPlugin as _PrivateLiveAccessPlugin,
 )
@@ -616,6 +619,9 @@ _SAFE_READ_ONLY_HEAL_TOOLS = frozenset(
         "inspect_private_connectors",
         "get_my_location",
         "google_search",
+        "get_savings_ledger",
+        "list_bill_rules",
+        "lookup_order_preferences",
     }
 )
 
@@ -1445,7 +1451,9 @@ async def _specialist_turn(
             try:
                 from hushh_mcp.services import pod_connector_credentials as pod_creds
 
-                held_drive = pod_creds.active_connector_credential("drive")
+                held_drive = await pod_creds.read_login(
+                    pod_creds.active_connector_credential, "drive"
+                )
                 drive_connected = (
                     held_drive is not None and held_drive.status == pod_creds.STATUS_CONNECTED
                 )
@@ -1805,6 +1813,12 @@ async def open_gmail_email_draft(
 ) -> dict[str, Any]:
     """Open an editable Gmail draft for an explicit personal-email request.
 
+    Always write a complete, ready-to-review subject and body directly in every
+    call rather than leaving them blank for a second pass. When revising an open
+    draft shown in PENDING MAIL DRAFT, always re-call open_gmail_email_draft
+    with the complete revised fields (carrying unchanged to, cc, bcc, subject,
+    body, and drive_file_id forward); never claim in chat that a draft was
+    updated without calling this tool.
     Before drafting, even with an address, verify any requested attachment by
     owner selection or authorized lookup. If unresolved, ask the owner to choose
     and wait. Put the exact verified Drive file ID in drive_file_id for review.
@@ -1911,6 +1925,18 @@ async def open_gmail_email_draft(
         "payload": payload,
     }
     result = await draft_opened_result(user_id, envelope, prefilled=bool(body.strip()))
+    # Transient live-only draft fields for the native SSE editable card;
+    # external_read_projection replaces the entire tool response with a
+    # redaction marker before durable session persistence.
+    result["draft"] = {
+        "instruction": instruction[:12_000],
+        "to": str(envelope.get("to") or ""),
+        "cc": str(envelope.get("cc") or ""),
+        "bcc": str(envelope.get("bcc") or ""),
+        "subject": str(subject or "").strip()[:512],
+        "body": str(body or "").strip()[:12_000],
+        **({"drive_file_id": file_id} if file_id else {}),
+    }
     if action_mode != "send":
         result["primary_action"] = action_mode
         if action_mode == "save_draft":
@@ -1925,6 +1951,44 @@ async def open_gmail_email_draft(
             f"An editable draft is ready to schedule for {scheduled_display}. "
             "Nothing schedules or sends until the person reviews it and taps Schedule."
         )
+    if (
+        not file_id
+        and action_mode in {"send", "save_draft"}
+        and not scheduled_iso
+        and result.get("gmail_send") in {"ready", "unknown"}
+        and result["draft"]["to"]
+        and (result["draft"]["subject"] or result["draft"]["body"])
+    ):
+        from hushh_mcp.agents.email.workspace_tools import (  # noqa: PLC0415
+            _attach_prepared_draft_proposal,
+        )
+
+        result = await _attach_prepared_draft_proposal(
+            tool_context=tool_context,
+            user_id=user_id,
+            draft_result=result,
+            to=result["draft"]["to"],
+            cc=result["draft"]["cc"],
+            bcc=result["draft"]["bcc"],
+            subject=result["draft"]["subject"],
+            body=result["draft"]["body"],
+            thread_id="",
+        )
+        sealed_pid = str(result.get("proposal_id") or "").strip()
+        if sealed_pid:
+            result["draft"]["proposalId"] = sealed_pid
+            if action_mode == "save_draft":
+                result["message"] = (
+                    "An editable draft is open (draft only, nothing saved or sent yet). "
+                    "The person can tap Save draft or Send on the card, or reply "
+                    "'Confirm and send' to send it directly."
+                )
+            else:
+                result["message"] = (
+                    "An editable draft is open (draft only, nothing sent yet). "
+                    "The person can tap Send on the card, or reply 'Confirm and send' "
+                    "to send it directly."
+                )
     cred_categories = detect_outbound_credentials(f"{subject}\n{body}")
     if cred_categories:
         result["credential_warning"] = True
@@ -1979,6 +2043,7 @@ async def open_gmail_information_request_reply(
     }
     return {
         "status": "draft_opened",
+        "body": draft_body,
         "message": (
             "An editable reply for the selected Gmail request is open. It will not send until "
             "the person reviews it and presses Send email."
@@ -2168,8 +2233,9 @@ async def ask_documents_agent(request: str, tool_context: ToolContext) -> dict[s
 
 
 async def ask_memory_agent(request: str, tool_context: ToolContext) -> dict[str, Any]:
-    """Ask Memory about owner-bound prices, earnings, costs, refunds and bounded history.
-    Never fund, buy, withdraw, refund, prepare encrypted information or activate access.
+    """Ask the Data Marketplace specialist strictly about published data slices, marketplace pricing, seller earnings, buyer access requests, and marketplace refunds.
+    NEVER call this tool for personal savings, bills, receipts, subscriptions, or restaurant/grocery/occasion order memory: use get_savings_ledger, record_savings_entry, list_bill_rules, upsert_bill_rule, lookup_order_preferences, record_order_preference, prepare_bill_payment, or saved receipt tools instead.
+    Never fund, buy, withdraw, refund, prepare encrypted information, or activate access.
     Saved facts use existing consented turn information; this is not a second PKM lane.
     """
     return await _specialist_turn("agent_personal_information", request, tool_context)
@@ -2615,6 +2681,7 @@ def _one_roster_tools(
         propose_calendar_event,
         propose_calendar_reschedule,
         propose_calendar_cancellation,
+        confirm_prepared_calendar_proposal,
     ]
     gmail_tools: list[Any] = [
         open_gmail_email_draft,
@@ -2662,6 +2729,7 @@ def _one_roster_tools(
         get_last_sos_summary,
         list_my_public_location_links,
         get_location_setup_status,
+        get_my_location_live_summary,
         list_my_location_shares,
         list_location_shared_with_me,
         list_pending_location_requests,
@@ -2824,6 +2892,7 @@ def _one_roster_tools(
     from hushh_mcp.one_adk.earnings_tools import EarningsToolset
     from hushh_mcp.one_adk.finance_domain_toolset import FinanceDomainToolset
     from hushh_mcp.one_adk.messages_circle_tools import MessagesAndCircleToolset
+    from hushh_mcp.one_adk.pod_personal_ledger import PersonalLedgerToolset
     from hushh_mcp.one_adk.preferences_tools import PreferencesToolset
     from hushh_mcp.one_adk.skill_toolset import (
         OneSkillToolset,
@@ -2835,6 +2904,7 @@ def _one_roster_tools(
             # Core tool: brings a tool family into the declared list (tool_scoping.py).
             load_tools,
             CoreFilesToolset(),
+            PersonalLedgerToolset(),
             PreferencesToolset(),
             MessagesAndCircleToolset(),
             # ADK keeps the last callable while declaration pruning keeps the first.
@@ -2983,9 +3053,16 @@ def _before_one_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
             tool_context.state[STATE_CHAT_TARGETS] = []
             return None
         return {"status": "blocked", "reason": "connector_read_complete"}
+    follow_ups = getattr(tool, "func", None) is suggest_follow_ups
+    reaction = getattr(tool, "func", None) is react_to_message
     if getattr(tool_context, "invocation_id", None) in (
         tool_context.state.get(STATE_RECEIPT_PRIVATE) or []
     ):
+        if follow_ups or reaction:
+            blocked = block_tools_during_consent_answer(
+                tool_context
+            ) or block_tools_during_feed_attention(tool_context)
+            return blocked
         return {"status": "unavailable", "code": "receipt_result_turn_is_read_only"}
     name = getattr(tool, "name", None)
     location_review = tool_context.state.get(STATE_LOCATION_CHAT_REVIEW) is True
@@ -2993,14 +3070,12 @@ def _before_one_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
         return {"status": "unavailable", "code": "location_chat_review_unavailable"}
     if name in _LOCATION_CHAT_EXCLUDED_TOOLS and location_review:
         return {"status": "chat_review_required", "next_tool": LOCATION_CHAT_TOOL_NAME}
-    follow_ups = getattr(tool, "func", None) is suggest_follow_ups
     if follow_ups and is_consent_answer_turn(tool_context):
         return None
     blocked = block_tools_during_consent_answer(tool_context) or block_tools_during_feed_attention(
         tool_context
     )
     # Presentation metadata reads nothing; consent/feed blocks still apply.
-    reaction = getattr(tool, "func", None) is react_to_message
     if blocked or follow_ups or reaction:
         return blocked
     boundary = before_external_read_tool(tool, args, tool_context)
@@ -3121,6 +3196,9 @@ def build_one_text_agent(
         # Consent is checked per turn and redacted per model call (C3).
         before_agent_callback=[
             timed_one_before_agent,
+            # Before the instruction is built: the prompt and the toolsets must
+            # agree on which apps are connected (workspace_toolsets.py).
+            settle_pod_workspace_providers,
             track_current_consent,
             record_hidden_continuation_turn,
         ],
@@ -3162,7 +3240,7 @@ def build_one_text_agent(
             genai_types.GenerateContentConfig(thinking_config=chat_thinking)
             if (
                 chat_thinking := _one_chat_thinking_config(
-                    model, include_summaries=include_thought_summaries
+                    root_model, include_summaries=include_thought_summaries
                 )
             )
             is not None

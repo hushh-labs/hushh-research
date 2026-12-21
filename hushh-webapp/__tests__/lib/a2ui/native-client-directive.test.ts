@@ -125,4 +125,70 @@ describe("Native Pod Chat client_directive stream projection", () => {
     expect(feedDismissEvent?.actionId).toBe("feed.dismiss_item");
     expect(feedDismissEvent?.requiresConfirmation).toBe(true);
   });
+
+  it("extracts interactive mail draft functionResponse frames and ignores refusals", () => {
+    const chunk = [
+      'event: start\ndata: {"sessionId":"conv-mail"}\n\n',
+      `data: ${JSON.stringify({
+        id: "evt-1",
+        author: "one",
+        partial: false,
+        content: {
+          parts: [
+            {
+              functionResponse: {
+                id: "call-compose",
+                name: "open_gmail_email_draft",
+                response: {
+                  status: "draft_opened",
+                  envelope: { to: "pat@example.com", cc: "", bcc: "" },
+                  draft: {
+                    instruction: "Email Pat",
+                    to: "pat@example.com",
+                    cc: "",
+                    bcc: "",
+                    subject: "Hello",
+                    body: "Hi Pat!",
+                  },
+                },
+              },
+            },
+            {
+              functionResponse: {
+                id: "call-refused",
+                name: "open_gmail_email_draft",
+                response: { status: "recipient_choice_needed" },
+              },
+            },
+            {
+              functionResponse: {
+                id: "call-reply",
+                name: "open_gmail_reply_draft",
+                response: {
+                  status: "draft_opened",
+                  source_mail_ref: "rs1.nX4-qL9_c2VhbGVkLXJlcGx5LXNvdXJjZQ",
+                  to: "ravi@example.com",
+                  subject: "Re: Catchup",
+                  body: "Works for me!",
+                },
+              },
+            },
+          ],
+        },
+      })}\n\n`,
+      'event: done\ndata: {}\n\n',
+    ].join("");
+
+    const result = consumeNativeAdkFrames(createNativeAdkTurnOutput(), chunk);
+    expect(result.output.status).toBe("complete");
+    expect(result.output.emailDraftEvents).toHaveLength(2);
+    expect(result.output.emailDraftEvents?.[0]).toMatchObject({
+      callId: "call-compose",
+      toolName: "open_gmail_email_draft",
+    });
+    expect(result.output.emailDraftEvents?.[1]).toMatchObject({
+      callId: "call-reply",
+      toolName: "open_gmail_reply_draft",
+    });
+  });
 });

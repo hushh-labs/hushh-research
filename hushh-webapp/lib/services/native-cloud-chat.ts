@@ -5,12 +5,17 @@ import { isGmailTodoReview } from "@/lib/agent/gmail-todo-directive-runtime";
 import { browserTaskProgress } from "@/lib/computer-use/chat-progress";
 import { parsePortfolioContextRequest, readPortfolioContext } from "@/lib/finance/portfolio-chat-context";
 import { executePlaidConnectorClientTool, normalizePlaidToolRequest } from "@/lib/finance/plaid-vault/plaid-chat-client-tools";
+import { parseReceiptAnalysisRequest, type ReceiptAnalysisRequest, type ReceiptFunction } from "@/lib/mail/receipt-analysis";
+import { unavailableReceiptAnalysis } from "@/lib/mail/receipt-availability";
 import { parseSSEBlocks } from "@/lib/streaming/sse-parser";
 import { parseAgentToolResultExperience } from "@/lib/agent/agui-structured-experiences";
+import { combineAbortSignals } from "@/lib/utils/abort-signal";
 import { ApiService } from "./api-service";
 import { boundedAgentEvents } from "./agent-event-boundary";
 import { createAgentStreamLiveness } from "./agent-chat-liveness";
+import { receiptCallRunner } from "./agent-chat-receipt-calls";
 import {
+  buildNativeAdkEmailDraftToolEvent,
   buildNativeAdkToolEvent,
   parseNativeClientDirectiveToToolEvent,
   parseSafeAdkTrace,
@@ -38,7 +43,7 @@ export async function admitsNativeCloudChat(
   locationChatConversation = false,
   visualMode?: typeof DEV_FINANCE_VISUAL_MODE,
   onWaking?: () => void,
-  onCapabilities?: (capabilities: { singleMemory: boolean }) => void,
+  onCapabilities?: (capabilities: { singleMemory: boolean; pendingEmailDraft: boolean; receiptReads: boolean }) => void,
 ): Promise<boolean> {
   const active = () => !signal?.aborted && isCurrent();
   const response = await sendWhileAgentWakes(
@@ -59,14 +64,27 @@ export async function admitsNativeCloudChat(
   const payload = await response.json().catch(() => null) as {
     nativeAdkChatVersion?: unknown; nativeFinanceVisualVersion?: unknown;
     nativeLocationChatReview?: unknown; nativeLocationChatConversation?: unknown;
-    singleMemoryVersion?: unknown;
+    singleMemoryVersion?: unknown; pendingEmailDraftVersion?: unknown; nativeReceiptReadVersion?: unknown;
   } | null;
-  onCapabilities?.({ singleMemory: payload?.singleMemoryVersion === 1 });
+  onCapabilities?.({
+    singleMemory: payload?.singleMemoryVersion === 1,
+    pendingEmailDraft: payload?.pendingEmailDraftVersion === 1,
+    receiptReads: payload?.nativeReceiptReadVersion === 1,
+  });
   const version = visualMode === DEV_FINANCE_VISUAL_MODE
     ? payload?.nativeFinanceVisualVersion : payload?.nativeAdkChatVersion;
   return isCurrent() && version === (visualMode === DEV_FINANCE_VISUAL_MODE ? 2 : 1) &&
     (!locationChatReview || payload?.nativeLocationChatReview === true) &&
     (!locationChatConversation || payload?.nativeLocationChatConversation === true);
+}
+
+/** The agent already checked this request. One this device can't read still gets an honest answer. */
+async function readReceipts(run: ReturnType<typeof receiptCallRunner>, tool: ReceiptFunction, value: unknown) {
+  try {
+    return await run(tool, parseReceiptAnalysisRequest(tool, value));
+  } catch {
+    return unavailableReceiptAnalysis(tool, value as ReceiptAnalysisRequest);
+  }
 }
 
 export async function streamNativeCloudChat(input: {
@@ -79,10 +97,14 @@ export async function streamNativeCloudChat(input: {
   locationChatReview?: boolean;
   portfolio?: { userId: string; vaultKey: string; vaultOwnerToken: string; runId: string };
   plaid?: { userId: string; vaultKey: string; vaultOwnerToken: string; runId: string };
+  receipts?: { userId: string; vaultKey: string; vaultOwnerToken: string; runId: string };
 }) {
   const { request, conversationId, ownerId, isCurrent, handlers } = input;
   const watchdog = new AbortController();
-  const signal = request.signal ? AbortSignal.any([request.signal, watchdog.signal]) : watchdog.signal;
+  const { signal, cleanup: cleanupCombinedSignal } = combineAbortSignals([
+    request.signal,
+    watchdog.signal,
+  ]);
   const active = () => isCurrent() && !signal.aborted;
   let admittedPod: string | undefined;
   const liveness = createAgentStreamLiveness(
@@ -105,12 +127,19 @@ export async function streamNativeCloudChat(input: {
   const browserReceipts = new Set<string>();
   const deliveredDirectives = new Set<string>();
   const deliveredStructuredResponses = new Set<string>();
-  let lastLocationProposalId: string | undefined;
+  const deliveredEmailDraftEvents = new Set<string>();
+  const deliveredLocationProposalIds = new Set<string>();
   let lastFollowUpsKey = "";
   let fileScheduleDelivered = false;
   let podScheduleDelivered = false;
   let sentPortfolioResult = false;
   const sentPlaidRequests = new Set<string>();
+  const sentReceiptRequests = new Set<string>();
+  const runReceiptRead = input.receipts && receiptCallRunner(
+    { userId: input.receipts.userId, vaultKey: input.receipts.vaultKey,
+      vaultOwnerToken: input.receipts.vaultOwnerToken, isCurrent: active },
+    state => handlers.onReceiptSetupNeeded?.(state),
+  );
   let retryIndex = 0;
   // Per attempt: whether this attempt's run began, and whether it started any
   // tool or client action (each is announced before it executes).
@@ -243,14 +272,16 @@ export async function streamNativeCloudChat(input: {
       const {
         portfolioContext,
         plaidContext,
+        receiptContexts,
         goalPlanProposal,
         fileScheduleProposal,
         podScheduleProposal,
         structuredToolResponses,
+        emailDraftEvents,
         followUps,
         ...visible
       } = output;
-      if (portfolioContext || plaidContext) attemptActed = true;
+      if (portfolioContext || plaidContext || receiptContexts) attemptActed = true;
       if (portfolioContext && input.portfolio && !sentPortfolioResult) {
         sentPortfolioResult = true;
         handlers.onReceiptPrivate?.("portfolio");
@@ -307,14 +338,37 @@ export async function streamNativeCloudChat(input: {
           })
           .catch(() => undefined);
       }
+      for (const read of receiptContexts ?? []) {
+        if (!input.receipts || !runReceiptRead || sentReceiptRequests.has(read.requestId)) continue;
+        sentReceiptRequests.add(read.requestId);
+        handlers.onReceiptPrivate?.();
+        const { runId } = input.receipts;
+        void readReceipts(runReceiptRead, read.tool, read.request)
+          .then(async result => {
+            if (!active() || !admittedPod) return;
+            const reply = await ApiService.ownerPodRequest("agent-chat/receipt-context", {
+              method: "POST", headers: request.headers, signal, cache: "no-store",
+              body: JSON.stringify({ threadId: conversationId, runId, requestId: read.requestId, result }),
+            }, false, undefined, admittedPod, active);
+            await reply.body?.cancel().catch(() => undefined);
+          })
+          .catch(() => undefined); // The agent's read has its own time limit.
+      }
       handlers.onStreamHealth?.({ kind: "activity" });
       if (output.serverMessageId && output.serverMessageId !== lastMessageId) {
         lastMessageId = output.serverMessageId;
         handlers.onServerMessageId?.(lastMessageId);
       }
-      if (output.locationChatProposal && output.locationChatProposal.id !== lastLocationProposalId) {
-        lastLocationProposalId = output.locationChatProposal.id;
-        handlers.onLocationProposal?.(output.locationChatProposal);
+      const pendingProposals = output.locationChatProposals?.length
+        ? output.locationChatProposals
+        : output.locationChatProposal
+          ? [output.locationChatProposal]
+          : [];
+      for (const proposal of pendingProposals) {
+        if (!deliveredLocationProposalIds.has(proposal.id)) {
+          deliveredLocationProposalIds.add(proposal.id);
+          handlers.onLocationProposal?.(proposal);
+        }
       }
       if (goalPlanProposal && (output.status === "complete" || output.status === "awaiting_review")) {
         handlers.onGoalPlanProposal?.(goalPlanProposal);
@@ -337,6 +391,17 @@ export async function streamNativeCloudChat(input: {
           );
           if (experience) {
             handlers.onStructuredExperience?.(experience, item.id);
+          }
+        }
+      }
+      if (emailDraftEvents?.length) {
+        for (const item of emailDraftEvents) {
+          if (deliveredEmailDraftEvents.has(item.id)) continue;
+          deliveredEmailDraftEvents.add(item.id);
+          attemptActed = true;
+          const toolEvent = buildNativeAdkEmailDraftToolEvent(item, conversationId);
+          if (toolEvent) {
+            handlers.onToolResult?.(toolEvent);
           }
         }
       }
@@ -378,6 +443,21 @@ export async function streamNativeCloudChat(input: {
         }
         return;
       }
+      if (
+        sessionId === conversationId &&
+        directive.kind === "action" &&
+        (directive.payload.type === "calendar.execute_proposal" ||
+          directive.payload.type === "calendar.connect" ||
+          directive.payload.type === "calendar.invitations")
+      ) {
+        handlers.onSpecialistDirective?.({
+          delegateAgentId: "agent_calendar",
+          directive: { kind: "action", payload: directive.payload },
+          message: String(directive.payload.summary ?? "Review your Calendar change"),
+          stateChanged: true,
+        });
+        return;
+      }
       if (sessionId === conversationId && (directive.payload.type === "calendar.booking_requests" || (directive.payload.type === "calendar.review_booking" && typeof directive.payload.reviewId === "string"))) {
         handlers.onSpecialistDirective?.({delegateAgentId: "agent_calendar", directive: {kind: "action", payload: directive.payload}, message: "Review your Calendar settings", stateChanged: false});
         return;
@@ -412,5 +492,6 @@ export async function streamNativeCloudChat(input: {
     throw error;
   } finally {
     liveness.stop();
+    cleanupCombinedSignal();
   }
 }

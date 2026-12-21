@@ -85,6 +85,8 @@ export type GoogleConnectorTransitionReview = {
 };
 export type GoogleConnectorConnectOptions = {
   mailAccount?: MailAccountIntent;
+  /** Bypass existing-grant reuse when upgrading a legacy hub-bridged grant onto Private Pod custody. */
+  upgradeCustody?: boolean;
   openAuthSession?: OpenAuthSession;
   platform?: string;
   includeOtherContacts?: boolean;
@@ -305,7 +307,7 @@ export async function connectGoogleConnector(
   if (!capability) return { ok: false, code: 'PRIVATE_AGENT_UNLOCK_REQUIRED' };
   if (!current()) return { ok: false, code: changedCode() };
   const requestedScopes = connectorScopes(connector, deps.includeOtherContacts, deps.includeCalendarList);
-  const popupKey = JSON.stringify([owner, vaultEpoch, connector, requestedScopes, deps.mailAccount ?? null, webOrigin]);
+  const popupKey = JSON.stringify([owner, vaultEpoch, connector, requestedScopes, deps.mailAccount ?? null, Boolean(deps.upgradeCustody), webOrigin]);
   const blocked = blockedGooglePopup;
   clearBlockedGooglePopup();
   // The prepared authorization stays with the same owner session. The new
@@ -319,7 +321,7 @@ export async function connectGoogleConnector(
     if (browserSupported || (connector === "gmail" && !deps.mailAccount)) {
       const status = await ready.json().catch(() => null);
       if (!current()) return { ok: false, code: changedCode() };
-      if (connector === "gmail" && !deps.mailAccount && status?.connectorId === "gmail" && status.status === "connected" &&
+      if (connector === "gmail" && !deps.mailAccount && !deps.upgradeCustody && status?.connectorId === "gmail" && status.status === "connected" &&
           status.capabilities?.manage === true && status.capabilities?.read === true) {
         return { ok: true, status: "connected" };
       }

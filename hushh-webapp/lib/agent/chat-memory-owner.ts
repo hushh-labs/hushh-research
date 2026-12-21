@@ -34,6 +34,19 @@ type OwnerRuntime = {
 };
 let active: OwnerRuntime | null = null;
 
+/**
+ * Read-Your-Own-Writes (RYOW) barrier for the active unlocked owner runtime.
+ * Awaits any pending or in-flight memory.md consolidation up to `maxWaitMs`,
+ * failing open so a slow background rewrite can never stall a chat turn forever.
+ */
+export async function awaitOwnerChatMemorySettled(
+  userId: string,
+  maxWaitMs = 12_000,
+): Promise<void> {
+  if (!userId || active?.userId !== userId) return;
+  await active.runtime.awaitSettled(maxWaitMs).catch(() => undefined);
+}
+
 /** One unlocked owner writer survives Chat → Memory navigation and token rotation. Lock retires it. */
 export function ownerChatMemory(input: {
   userId: string;

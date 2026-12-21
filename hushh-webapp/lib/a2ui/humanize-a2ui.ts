@@ -203,9 +203,29 @@ export function humanizeA2uiCopy(raw: string | null | undefined): string | null 
     .replace(/\bAdd MCP server\b/gi, "Add connection")
     .replace(/\bMCP server\b/gi, "connection")
     .replace(/\bHTTPS MCP tools\b/gi, "connected tools")
-    .replace(/\bMCP tools\b/gi, "connected tools");
+    .replace(/\bMCP tools\b/gi, "connected tools")
+    .replace(/\bYahoo\s+Chart(?:\s*\([^)]*\))?|\byfinance\b/gi, "Market Data");
 
   return text;
+}
+
+/**
+ * Ensures non-US market quotes (e.g. Indian NSE `.NS` / BSE `.BO`, LSE `.L`,
+ * HKEX `.HK`, TSE `.T`) display their native currency symbol instead of a
+ * hardcoded `$` USD prefix on live market quote cards and tables.
+ */
+export function formatMarketQuoteCurrencyValue(symbolHint: string, rawValue: string): string {
+  const sym = symbolHint.trim().toUpperCase();
+  const trimmed = rawValue.trim();
+  if (!sym || !trimmed.startsWith("$")) return rawValue;
+  if (!/^\$[\d,]+(?:\.\d+)?$/.test(trimmed)) return rawValue;
+  const amount = trimmed.slice(1);
+  if (sym.endsWith(".NS") || sym.endsWith(".BO")) return `₹${amount}`;
+  if (sym.endsWith(".L")) return `£${amount}`;
+  if (sym.endsWith(".HK")) return `HK$${amount}`;
+  if (sym.endsWith(".T")) return `¥${amount}`;
+  if (/\.(?:PA|DE|AS|MI|MC)$/.test(sym)) return `€${amount}`;
+  return rawValue;
 }
 
 export function humanizeA2uiKeyLabel(label: string): string {

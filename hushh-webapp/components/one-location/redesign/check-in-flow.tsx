@@ -189,8 +189,7 @@ export function CheckInFlow({
     () =>
       vm.circles.filter(
         (circle) =>
-          circle.systemKind !== "trusted" &&
-          !isForeignSmsSystemCircle(circle),
+          circle.systemKind !== "trusted" && !isForeignSmsSystemCircle(circle),
       ),
     [vm.circles],
   );
@@ -409,7 +408,7 @@ export function CheckInFlow({
         commandSignal: commandContext?.signal,
         commandOwner: commandContext ? vm.userId ?? undefined : undefined,
         confirmedAt: confirmationTime,
-        sourceCircleId: retained ? retained.sourceCircleId : circleSelection?.circle.id ?? null,
+        sourceCircleId: retained ? retained.sourceCircleId : circleSelection?.circle.systemKind === "trusted" ? null : circleSelection?.circle.id ?? null,
         recipientSnapshots: contacts.filter((recipient) => recipientIds.includes(recipient.userId)),
       });
       if (result.succeededRecipientIds.length > 0) {
@@ -470,7 +469,7 @@ export function CheckInFlow({
       reviewedAt:reviewTime || (sameDraft ? previous.reviewedAt : new Date().toISOString()),
       recipientIds:continuation ? previous?.recipientIds || selectedIds : [...selectedIds],
       recipientKeys:Object.fromEntries(currentContacts.filter((person)=>selectedIds.includes(person.userId)).map((person)=>[person.userId,person.keyId ?? null])),
-      duration, sourceCircleId:currentCircle?.circle.id ?? null,
+      duration, sourceCircleId: currentCircle?.circle.systemKind === "trusted" ? null : currentCircle?.circle.id ?? null,
     };
     if (continuation && previous) retained.recipientKeys = previous.recipientKeys;
     if (!readPrivateCheckInDraft(retained,vm.userId)) return review("Refresh and review your location before sending another check-in.");

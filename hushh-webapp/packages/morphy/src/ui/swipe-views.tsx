@@ -410,6 +410,8 @@ function resolveSelectedIndex(api: EmblaCarouselType, optionsLength: number): nu
 interface SwipeViewsProps {
   /** Prevent gestures while the workspace cannot accept a selection. */
   disabled?: boolean;
+  /** Place retained panes immediately on a tab press. Swipe physics are unchanged. */
+  instantSelection?: boolean;
   /** Let a new press reach controls inside a touch-paged form. */
   preserveControlActivationAfterSwipe?: boolean;
   children: React.ReactNode;
@@ -451,6 +453,7 @@ interface SwipeViewsProps {
 
 export function SwipeViews({
   disabled = false,
+  instantSelection = false,
   preserveControlActivationAfterSwipe = false,
   children,
   options,
@@ -851,7 +854,7 @@ export function SwipeViews({
       // select and later settle are presentation receipts, not another intent.
       programmaticSelectionRef.current = true;
       selectionValueRef.current = optionsRef.current[index]?.value ?? activeValueRef.current;
-      if (prefersReducedMotion()) {
+      if (instantSelection || prefersReducedMotion()) {
         if (viaRoute) return;
         isAnimatingRef.current = false;
         scrollToIndexSafely(api, index, true);
@@ -866,7 +869,7 @@ export function SwipeViews({
         .useFriction(TAB_SELECTION_FRICTION);
       syncTabIndicator(true);
     },
-    [releaseHeightFloor, syncTabIndicator, tabSetId],
+    [instantSelection, releaseHeightFloor, syncTabIndicator, tabSetId],
   );
 
   // The route is the selection authority. Page swipes report their new value

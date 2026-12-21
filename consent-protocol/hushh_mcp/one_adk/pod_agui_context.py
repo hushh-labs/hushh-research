@@ -316,6 +316,8 @@ class PodChatContext:
         task.add_done_callback(_FIRST_REPLY_TASKS.discard)
 
     async def _prepare_first_reply(self) -> None:
+        from hushh_mcp.services.pod_action_proposals import PodActionProposalStore
+        from hushh_mcp.services.pod_agent_chat_store import PodAgentChatStore
         from hushh_mcp.services.pod_pkm_resolver import resolve_pod_pkm_store
 
         started = time.monotonic()
@@ -323,6 +325,18 @@ class PodChatContext:
             # One after the other: each may hold a full history read.
             await self._core_files.list_overrides(self.owner)
             await resolve_pod_pkm_store(self.owner)
+            # Without a starting point the first Send reads the whole history and
+            # can pass its deadline on a large account.
+            await PodActionProposalStore(
+                log_resolver=lambda: self.log, hushh_id=self.hushh_id
+            ).prepare()
+            await PodAgentChatStore(
+                owner_user_id=self.owner,
+                hushh_id=self.hushh_id,
+                log=self.log,
+                require_access=self.require_access,
+                agent_id="agent_one",
+            ).prepare()
         except Exception as exc:  # noqa: BLE001 - the first message reads for itself
             _FIRST_REPLY_PREPARED.discard(self.log)
             logger.warning("pod_chat.first_reply_prepare_failed kind=%s", type(exc).__name__)
@@ -339,6 +353,12 @@ class PodChatContext:
 
         return PodCommitLogCoreFilesStore(self.log, self.require_access)
 
+    @cached_property
+    def _personal_ledger(self):
+        from hushh_mcp.one_adk.pod_personal_ledger import PodCommitLogPersonalLedgerStore
+
+        return PodCommitLogPersonalLedgerStore(self.log, self.require_access)
+
     @contextmanager
     def runtime_scope(self):
         from hushh_mcp.adk_bridge.dispatch import bind_specialist_runtime
@@ -349,6 +369,7 @@ class PodChatContext:
             PodChatSessionAccess,
             pod_chat_session_scope,
         )
+        from hushh_mcp.one_adk.pod_personal_ledger import pod_personal_ledger_scope
         from hushh_mcp.one_adk.tasks_feed_tools import (
             OwnerFeedPodFeedPort,
             PodCommitLogTasksStore,
@@ -375,6 +396,7 @@ class PodChatContext:
                 feed_port=OwnerFeedPodFeedPort(),
             ),
             pod_core_files_scope(self._core_files),
+            pod_personal_ledger_scope(self._personal_ledger),
             files_access(self._files_access, manage=self._files_manage),
             self._browser_scope(),
             self._terminal_scope(),
@@ -509,6 +531,8 @@ class PodChatContext:
                         FunctionTool(turn.plaid_read.sync_plaid_connector),
                     ]
                 )
+            if turn.receipt_read is not None:
+                head.tools.extend(turn.receipt_read.tools())
             app = build_native_visual_chat_app(
                 head,
                 app_name=ONE_APP_NAME,

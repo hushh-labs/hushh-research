@@ -30,6 +30,13 @@ def main_chat_role(session: Any, main_id: str = "") -> bool | None:
     return role
 
 
+def chat_counts(listed: Any) -> dict[str, int]:
+    """All conversations, and all except Main. Two Main claims hide neither."""
+    total = getattr(listed, "total_count", len(listed.sessions))
+    mains = sum(main_chat_role(item) is True for item in listed.sessions)
+    return {"total_count": total, "focused_count": total - (mains == 1)}
+
+
 def recent_chats(sessions: list[Any], limit: int, main_id: str = "") -> list[Any]:
     """Reserve a place for Main even when newer secondary chats fill the window."""
     ordered = sorted(sessions, key=lambda item: item.last_update_time, reverse=True)

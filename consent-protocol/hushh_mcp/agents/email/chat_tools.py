@@ -462,7 +462,7 @@ async def _additional_gmail_accounts(user_id: str) -> list[dict[str, Any]]:
         primary_cred_id = ""
         if isinstance(primary_svc, PodGmailConnection):
             try:
-                held_primary = primary_svc._credential()
+                held_primary = await pod_store.read_login(primary_svc._credential)
                 primary_cred_id = str(getattr(held_primary, "credential_id", "") or "")
             except Exception:  # noqa: BLE001
                 primary_cred_id = ""
@@ -492,7 +492,7 @@ async def _additional_gmail_accounts(user_id: str) -> list[dict[str, Any]]:
                         "_pod_credential": cred,
                     }
                 )
-            for item in _brokered_gmail_accounts():
+            for item in await pod_store.read_login(_brokered_gmail_accounts):
                 acct_id = str(item.get("accountId") or item.get("account_id") or "").strip()
                 if not acct_id or acct_id == "default" or acct_id in seen_ids:
                     continue
@@ -1132,10 +1132,13 @@ async def gmail_search_mail(
                         extra_reauth_email = acct_email
         if primary_error_code and not any_extra_succeeded:
             chosen = _preferred_failure_code([primary_error_code, *extra_error_codes])
-            chosen_email = (
-                primary_email_hint or extra_reauth_email if chosen == "reconnect_required" else None
+            # Name the mailbox that lost access, not a main one with another fault.
+            lost_email = primary_email_hint if primary_error_code == chosen else extra_reauth_email
+            return _error_payload(
+                chosen,
+                tool_context,
+                account_email=lost_email if chosen == "reconnect_required" else None,
             )
-            return _error_payload(chosen, tool_context, account_email=chosen_email)
         if not include_primary and not any_extra_succeeded:
             chosen = _preferred_failure_code(extra_error_codes)
             return _error_payload(
@@ -1783,10 +1786,13 @@ async def gmail_scan_receipts(
                         extra_reauth_email = acct_email
         if primary_error_code and not any_extra_succeeded:
             chosen = _preferred_failure_code([primary_error_code, *extra_error_codes])
-            chosen_email = (
-                primary_email_hint or extra_reauth_email if chosen == "reconnect_required" else None
+            # Name the mailbox that lost access, not a main one with another fault.
+            lost_email = primary_email_hint if primary_error_code == chosen else extra_reauth_email
+            return _error_payload(
+                chosen,
+                tool_context,
+                account_email=lost_email if chosen == "reconnect_required" else None,
             )
-            return _error_payload(chosen, tool_context, account_email=chosen_email)
         if not include_primary and not any_extra_succeeded:
             chosen = _preferred_failure_code(extra_error_codes)
             return _error_payload(
@@ -2960,10 +2966,13 @@ async def gmail_list_needs_reply(
 
         if primary_error_code and not any_extra_succeeded:
             chosen = _preferred_failure_code([primary_error_code, *extra_error_codes])
-            chosen_email = (
-                primary_email_hint or extra_reauth_email if chosen == "reconnect_required" else None
+            # Name the mailbox that lost access, not a main one with another fault.
+            lost_email = primary_email_hint if primary_error_code == chosen else extra_reauth_email
+            return _error_payload(
+                chosen,
+                tool_context,
+                account_email=lost_email if chosen == "reconnect_required" else None,
             )
-            return _error_payload(chosen, tool_context, account_email=chosen_email)
         if len(merged_entries) > bounded_limit or (primary_succeeded and any_extra_succeeded):
             merged_entries.sort(
                 key=lambda entry: str(entry[0].get("received_at") or ""), reverse=True
@@ -3179,6 +3188,7 @@ async def open_gmail_reply_draft(
         "to": source.recipient_email,
         "recipient_display": source.recipient_display,
         "subject": source.subject,
+        "body": draft_body,
         "prefilled": True,
         "message": (
             f"An editable {mode_label} to {source.recipient_display} "
@@ -3329,6 +3339,10 @@ async def open_gmail_forward_draft(
     return {
         "status": "draft_opened",
         "envelope": {"to": recipient, "cc": envelope["cc"], "subject": fwd_subject},
+        "draft": {
+            "instruction": f"Forward: {fwd_subject}",
+            **envelope,
+        },
         "attachments_omitted": list(attachments),
         "message": (
             f"An editable forwarded draft to {recipient} ({fwd_subject}) is open. "

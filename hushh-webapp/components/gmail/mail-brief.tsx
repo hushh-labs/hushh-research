@@ -45,6 +45,11 @@ import connectType from "@hushh/morphy/ui/connect-type-scale.module.css";
 import styles from "./mail-brief.module.css";
 import mailStyles from "./mail-workspace.module.css";
 import { MailCardAvatars } from "./mail-card-avatars";
+import { MailOverviewBanner, type OverviewBannerProps } from "./mail-overview-banner";
+import { MailQuickActions } from "./mail-quick-actions";
+import { MailReviewDialog } from "./mail-review-dialog";
+import { MailDraftGuidance } from "./mail-draft-guidance";
+import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
 import { MailAttentionRail } from "./mail-attention-rail";
 import { MailCardMenu, type CardActions } from "./mail-card-menu";
 import { MailReminders, type ReminderActions } from "./mail-reminders";
@@ -52,7 +57,7 @@ import { MailOriginTag } from "./mail-origin-tag";
 import type { WhyTarget } from "./mail-brief-why";
 
 /** What a draft button asks for. `key` ties the button to its busy and failure state. */
-export type DraftRequest = { key: string; sourceId: string; draft: string | null };
+export type DraftRequest = { instructions?: string; key: string; sourceId: string; draft: string | null };
 
 /** How many attention cards the Overview shows before "Show all N". */
 export const OVERVIEW_ATTENTION_LIMIT = 4;
@@ -60,7 +65,7 @@ export const OVERVIEW_ATTENTION_LIMIT = 4;
 /** How many Recent updates are drawn at once. Each "Show more" adds one more page, so a long week stays light to scroll. */
 export const UPDATES_PAGE_SIZE = 10;
 
-const DRAFT_LABEL = { draft_reply: "Draft reply", draft_followup: "Review follow-up" } as const;
+const DRAFT_LABEL = { draft_reply: "Draft reply", draft_followup: "Draft follow-up" } as const;
 
 /** The proof behind some obligations, each message and quote once. A settled one adds what settled it. */
 function obligationEvidence(obligations: Obligation[]): BriefEvidence[] {
@@ -110,6 +115,7 @@ export function AttentionCard({
   failure,
   onWhy,
   onDraft,
+  onGuide,
   onDraftIntent,
   onOpenIntent,
   onMore,
@@ -123,6 +129,7 @@ export function AttentionCard({
   failure: string | null;
   onWhy: (target: WhyTarget) => void;
   onDraft: (request: DraftRequest) => void;
+  onGuide?: (trigger: HTMLButtonElement) => void;
   /** The owner is reaching for the draft button (hover, focus, the start of a tap). Only a hint. */
   onDraftIntent?: (request: DraftRequest) => void;
   /** The owner is reaching for the card's email. Only a hint, so it can be read ahead. */
@@ -198,9 +205,11 @@ export function AttentionCard({
       disabled={busy}
       aria-busy={busy}
       aria-describedby={!detailOpen ? mailboxDescription : undefined}
-      onClick={() => {
+      onClick={event => {
+        const trigger = detailOpen ? detailTrigger.current : event.currentTarget;
         if (detailOpen) setDetailOpen(false);
-        onDraft(draft);
+        if (onGuide && trigger) onGuide(trigger);
+        else onDraft(draft);
       }}
       {...draftIntent(onDraftIntent, draft)}
       data-testid="attention-action"
@@ -556,6 +565,9 @@ function ReceiptUpdateRow({
 
 export type MailBriefSectionsProps = {
   inlineSuggestions?: boolean;
+  banner?: OverviewBannerProps;
+  verifiedMailbox?: FollowupMailbox;
+  onCompose?: () => void;
   brief: BriefPart<MailBrief>;
   receiptUpdates: ReceiptPriceUpdate[];
   mailboxAddress?: string | null;
@@ -616,6 +628,16 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
   // The same ask or notice that came more than once is one row that says how many times.
   const attention = props.attention ?? foldAttentionRepeats(brief.data?.attention ?? []);
   const updates = props.updates ?? foldUpdateRepeats(brief.data?.updates ?? []);
+  const [reviewing,setReviewing]=useState(false);
+  const [guidance, setGuidance] = useState<{ id: string; source: string; trigger: HTMLButtonElement } | null>(null);
+  const guided = guidance && attention.find(card =>
+    card.id === guidance.id && card.action.sourceId === guidance.source
+  );
+  const select=(item:AttentionItem,instructions?:string)=>{
+    setReviewing(false);
+    setGuidance(null);
+    props.onDraft({key:item.id,sourceId:item.action.sourceId,draft:item.action.draft,...(instructions ? {instructions}: {})});
+  };
   const [expanded, setExpanded] = useState(false);
   const [updatesShown, setUpdatesShown] = useState(UPDATES_PAGE_SIZE);
   const [menuCard, setMenuCard] = useState<AttentionItem | null>(null);
@@ -627,6 +649,18 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
 
   return (
     <div className={styles.brief} data-testid="mail-brief">
+      <MailOverviewBanner {...props.banner} brief={brief.data} failed={!!briefFailure} needsInput={new Set(attention.map(item=>item.action.sourceId)).size} review={()=>setReviewing(true)} />
+      <MailQuickActions mailbox={props.verifiedMailbox} accountEmail={props.mailboxAddress} onCompose={props.onCompose}/>
+      {reviewing && <MailReviewDialog guidance={!!props.verifiedMailbox} items={attention} address={props.mailboxAddress} onClose={()=>setReviewing(false)} onSelect={select}/>}
+      {guided && guidance && (
+        <MailDraftGuidance
+          item={guided}
+          address={guided.origin?.address ?? props.mailboxAddress}
+          returnFocus={guidance.trigger}
+          onClose={() => setGuidance(null)}
+          onSelect={select}
+        />
+      )}
       <section className={styles.section} aria-labelledby="brief-attention-title">
         <div className={styles.head}>
           <h2 id="brief-attention-title" className={styles.h2}>
@@ -673,7 +707,10 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
                 failure={props.draftFailure?.key === item.id ? props.draftFailure.message : null}
                 onWhy={props.onWhy}
                 onDraft={props.onDraft}
-                onDraftIntent={props.onDraftIntent}
+                onGuide={props.verifiedMailbox ? trigger => setGuidance({
+                  id: item.id, source: item.action.sourceId, trigger,
+                }) : undefined}
+                onDraftIntent={props.verifiedMailbox ? undefined : props.onDraftIntent}
                 onOpenIntent={props.onOpenIntent}
                 {...(props.cardActions ? { onMore: setMenuCard } : {})}
               />
@@ -682,7 +719,7 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
         ) : null}
         {/* A conversation One could not settle is looked at again on its own. The owner is never shown a
             failure for it: only what was verified is drawn, and an empty section never claims "nothing". */}
-        {brief.data && !brief.data.scanInProgress && !brief.data.incomplete?.includes("attention") && !attention.length ? (
+        {brief.data && !briefFailure && !brief.data.coverage.mayBePartial && !brief.data.scanInProgress && !brief.data.incomplete?.includes("attention") && !attention.length ? (
           <SectionState {...state}>
             {brief.data.coverage.messages === 0 ? "No recent mail to check yet." : "No action found."}
           </SectionState>
@@ -724,7 +761,7 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
                   failure={props.draftFailure?.key === item.id ? props.draftFailure.message : null}
                   onWhy={props.onWhy}
                   onDraft={props.onDraft}
-                  onDraftIntent={props.onDraftIntent}
+                  onDraftIntent={props.verifiedMailbox ? undefined : props.onDraftIntent}
                   {...(props.updateActions ? { onRemove: props.updateActions.remove } : {})}
                 />
               ))}

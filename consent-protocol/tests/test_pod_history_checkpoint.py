@@ -12,6 +12,7 @@ import asyncio
 import json
 import sqlite3
 import tempfile
+import time
 from contextlib import closing
 from types import SimpleNamespace
 from typing import Optional
@@ -23,8 +24,12 @@ from hushh_mcp.one_adk import core_files_tools, tasks_feed_tools
 from hushh_mcp.one_adk.core_files_tools import PodCommitLogCoreFilesStore
 from hushh_mcp.one_adk.tasks_feed_tools import PodCommitLogTasksStore
 from hushh_mcp.services import (
+    pod_action_proposals,
     pod_agent_chat_store,
     pod_fold_checkpoint,
+    pod_gmail_doorbell,
+    pod_goals_projection,
+    pod_mail_private_state,
     pod_message_feedback,
     pod_pkm_store,
     pod_scheduled_journal,
@@ -98,8 +103,10 @@ class BulkCountingStore(CountingStore):
 
 
 @pytest.fixture(autouse=True)
-def _fresh_process():
+def _fresh_process(monkeypatch):
+    monkeypatch.setenv("HUSSH_ID", HUSHH_ID)
     pod_message_feedback._FEEDBACK_PROJECTIONS.clear()
+    pod_goals_projection._checkpoint.cache_clear()
     yield
     pod_message_feedback._FEEDBACK_PROJECTIONS.clear()
 
@@ -418,7 +425,7 @@ def _opened_chat(log: PodCommitLog, require_access=None):
     from hushh_mcp.one_adk.pod_agui_context import PodChatContext
 
     chat = object.__new__(PodChatContext)
-    chat.log, chat.owner = log, OWNER
+    chat.log, chat.owner, chat.hushh_id = log, OWNER, HUSHH_ID
     chat.require_access = require_access or AsyncMock()
     return chat
 
@@ -452,7 +459,9 @@ async def test_opening_the_app_reads_history_before_the_first_message(tmp_path, 
     finally:
         request_secret.reset(token)
     await _prepared()
-    assert store.record_reads == 40
+    # Saved details, then the starting points for Send and the specialists: one
+    # read each, one at a time so two whole-history reads never sit in memory together.
+    assert store.record_reads == 120
     assert seen == ["absent"]  # one run, and nothing from the request came with it
 
     store.reset()
@@ -461,9 +470,13 @@ async def test_opening_the_app_reads_history_before_the_first_message(tmp_path, 
 
 
 async def test_a_message_sent_during_the_first_read_joins_it(tmp_path, monkeypatch):
-    from hushh_mcp.services import pod_pkm_resolver
+    from hushh_mcp.services import pod_agent_chat_store, pod_pkm_resolver
 
     monkeypatch.setattr(pod_pkm_resolver, "resolve_pod_pkm_store", AsyncMock())
+    # Only the core files read is under test. The Send and specialist starting points
+    # are read after it and may or may not reuse its records, depending on timing.
+    monkeypatch.setattr(pod_action_proposals.PodActionProposalStore, "prepare", AsyncMock())
+    monkeypatch.setattr(pod_agent_chat_store.PodAgentChatStore, "prepare", AsyncMock())
     store = CountingStore(str(tmp_path), delay=0.001)
     await _core_file_history(store)
     log = _open(store)
@@ -487,7 +500,7 @@ async def test_a_refused_preparation_reads_nothing_and_can_run_again(tmp_path, m
 
     _opened_chat(log).prepare_first_reply()
     await _prepared()
-    assert store.record_reads == 40
+    assert store.record_reads == 120  # saved details, then the Send and specialist starting points
 
 
 @pytest.mark.parametrize(
@@ -729,9 +742,64 @@ async def test_specialist_chat_limit_counts_only_specialist_messages(tmp_path, m
     turn = await chat.prepare_turn(user_id=OWNER, message="one")
     await chat.prepare_turn(user_id=OWNER, message="two", conversation_id=turn.conversation_id)
     await chat.prepare_turn(user_id=OWNER, message="three", conversation_id=turn.conversation_id)
+    # Past the limit the oldest message is dropped from context; nothing is refused.
     for handle in (log, _open(store)):
-        with pytest.raises(pod_agent_chat_store.PodAgentChatStoreError, match="limit exceeded"):
-            await _chat(handle).prepare_turn(user_id=OWNER, message="four")
+        recent = await _chat(handle).get_recent_messages(turn.conversation_id, user_id=OWNER)
+        assert [m.content for m in recent] == ["two", "three"]
+
+
+async def test_a_specialist_answers_without_waiting_for_a_long_history(
+    tmp_path, monkeypatch, caplog
+):
+    """QA 11466: a first Memory question read the whole history for 261 s."""
+    monkeypatch.setattr(pod_agent_chat_store, "_CONTEXT_READ_SECONDS", 0.05)
+    store = CountingStore(str(tmp_path))
+    writer = _open(store)
+    first = await _chat(writer).prepare_turn(user_id=OWNER, message="private question")
+    await _unrelated(writer, records=40)
+    await store.delete(pod_fold_checkpoint.SPECIALIST_CHAT_KEY)
+
+    store.delay = 0.02  # a full read takes about 0.8 s
+    chat = _chat(_open(store))
+    started = time.monotonic()
+    turn = await chat.prepare_turn(
+        user_id=OWNER, message="second", conversation_id=first.conversation_id
+    )
+    reply = await chat.add_message(
+        conversation_id=turn.conversation_id,
+        user_id=OWNER,
+        role="assistant",
+        content="reply",
+        status="complete",
+    )
+    assert time.monotonic() - started < 0.6
+    assert turn.history == []  # it answers without earlier context
+    assert "context_skipped" in caplog.text and "private" not in caplog.text
+
+    # Both messages were saved, and a later read has the whole chat again.
+    store.delay = 0.0
+    recent = await _chat(_open(store)).get_recent_messages(first.conversation_id, user_id=OWNER)
+    assert [m.id for m in recent] == [first.user_message_id, turn.user_message_id, reply.id]
+
+
+async def test_opening_the_app_saves_a_starting_point_for_specialists(tmp_path, monkeypatch):
+    from hushh_mcp.services import pod_pkm_resolver
+
+    monkeypatch.setattr(pod_pkm_resolver, "resolve_pod_pkm_store", AsyncMock())
+    store = CountingStore(str(tmp_path))
+    writer = _open(store)
+    first = await _chat(writer).prepare_turn(user_id=OWNER, message="question")
+    await _unrelated(writer, records=40)
+    await store.delete(pod_fold_checkpoint.SPECIALIST_CHAT_KEY)
+
+    _opened_chat(_open(store)).prepare_first_reply()
+    await _prepared()
+    store.reset()
+    turn = await _chat(_open(store)).prepare_turn(
+        user_id=OWNER, message="second", conversation_id=first.conversation_id
+    )
+    assert [m.content for m in turn.history] == ["question"]
+    assert store.record_reads <= 3
 
 
 async def test_matching_records_stay_bounded(tmp_path, monkeypatch):
@@ -764,6 +832,43 @@ async def _slot_history(store: CountingStore, key: str):
         await _unrelated(log)
         await store.delete(key)
         read, expected = _schedule_state, ["renewal"]
+    elif key == pod_fold_checkpoint.GOALS_KEY:
+        log = _open(store)
+        await _save_goal(log, "Run a race")
+        await _unrelated(log)
+        await store.delete(key)
+        read, expected = _goal_state, ["Run a race"]
+    elif key == pod_fold_checkpoint.MAIL_STATE_KEY:
+        log = _open(store)
+        await _save_mail(log, 0)
+        await _unrelated(log)
+        await store.delete(key)
+        read, expected = _mail_state, {"revision": 1, "sealed": {"ciphertext": "c0"}}
+    elif key == pod_fold_checkpoint.GMAIL_WATCH_KEY:
+        log = _open(store)
+        await _save_watch(log, 7)
+        await _unrelated(log)
+        read, expected = _watch_state, "7"
+    elif key == pod_fold_checkpoint.ACTION_PROPOSALS_KEY:
+        log = _open(store)
+        assert await _claim(store, await _cancel_proposal(store, "first"))
+        await _unrelated(log)
+        await store.delete(key)
+
+        async def read(opened):
+            return await pod_action_proposals.PodActionProposalStore(
+                log_resolver=lambda: opened, clock=lambda: 1_000.0
+            ).calendar_cancellations(owner_id=OWNER, account_id="a1", account_subject="subject-1")
+
+        expected = [
+            {
+                "id": "e1",
+                "calendar_id": "primary",
+                "status": "cancelled",
+                "cancel_reason": "first",
+                "executed": False,
+            }
+        ]
     else:
         log = _open(store)
         await _chat(log).prepare_turn(
@@ -800,11 +905,231 @@ async def _pkm(log: PodCommitLog, domain: str, *, owner: str = OWNER) -> None:
     )
 
 
+async def _save_goal(log: PodCommitLog, title: str) -> None:
+    await pod_goals_projection.save_goals_snapshot(
+        log,
+        hushh_id=HUSHH_ID,
+        owner_user_id=OWNER,
+        payload={"goals": [{"id": "g1", "title": title}], "tasks": []},
+    )
+
+
+async def _goal_state(log: PodCommitLog) -> list[str]:
+    """The goals a new process reads: no in-memory summary survives a restart."""
+    pod_goals_projection._checkpoint.cache_clear()
+    state = await pod_goals_projection.read_goals_snapshot(
+        log, hushh_id=HUSHH_ID, owner_user_id=OWNER
+    )
+    return [goal.title for goal in state.plan.goals] if state.plan else []
+
+
+MAIL_SCOPE = [OWNER, "account-1", "credential-1", "tracking"]
+
+
+async def _save_mail(log: PodCommitLog, revision: int) -> None:
+    await pod_mail_private_state.save_mail_state(
+        log, MAIL_SCOPE, revision, {"ciphertext": f"c{revision}"}, AsyncMock()
+    )
+
+
+async def _mail_state(log: PodCommitLog):
+    return (await pod_mail_private_state.latest_mail_state(log, MAIL_SCOPE))[0]
+
+
+async def test_a_restart_reads_goals_from_only_the_newer_records(tmp_path):
+    from hushh_mcp.services.pod_config import POD_CONFIG_RECORD_KIND
+
+    # UAT, 2026-12-20: the goals screen took 198 s after a fresh start (6,317 records).
+    store = CountingStore(str(tmp_path))
+    log = _open(store)
+    await _save_goal(log, "Run a race")
+    await _unrelated(log)
+    await store.delete(pod_fold_checkpoint.GOALS_KEY)
+    store.reset()
+    assert await _goal_state(_open(store)) == ["Run a race"]
+    assert store.record_reads > 50  # no checkpoint yet: one full verified read
+
+    store.reset()
+    assert await _goal_state(_open(store)) == ["Run a race"]
+    assert store.record_reads == 0
+    assert b"Run a race" not in await store.get(pod_fold_checkpoint.GOALS_KEY)
+
+    # A newer edit and a newer lockdown both win over the saved summary.
+    await _save_goal(_open(store), "Learn to swim")
+    await log.append(
+        POD_CONFIG_RECORD_KIND,
+        {"hushh_id": HUSHH_ID, "config": {"session_only_lockdown": True}},
+    )
+    store.reset()
+    assert await _goal_state(_open(store)) == ["Learn to swim"]
+    assert store.record_reads <= 3
+    pod_goals_projection._checkpoint.cache_clear()
+    assert await pod_goals_projection.read_pod_goals_projection(
+        _open(store), hushh_id=HUSHH_ID, owner_user_id=OWNER, background=True
+    ) == (None, 0)
+
+
+async def test_a_restart_reads_mail_state_from_only_the_newer_records(tmp_path):
+    store = CountingStore(str(tmp_path))
+    log = _open(store)
+    await _save_mail(log, 0)
+    await _unrelated(log)
+    await store.delete(pod_fold_checkpoint.MAIL_STATE_KEY)
+    store.reset()
+    assert (await _mail_state(_open(store)))["revision"] == 1
+    assert store.record_reads > 50  # no checkpoint yet: one full verified read
+
+    store.reset()
+    assert (await _mail_state(_open(store)))["revision"] == 1
+    assert store.record_reads == 0
+
+    await _save_mail(_open(store), 1)
+    with pytest.raises(PodLogConflict):  # a stale device still cannot overwrite
+        await _save_mail(_open(store), 1)
+    store.reset()
+    assert await _mail_state(_open(store)) == {"revision": 2, "sealed": {"ciphertext": "c1"}}
+    assert store.record_reads <= 2
+
+
+async def _save_watch(log: PodCommitLog, history: int, account_id: str = "") -> None:
+    await log.append(
+        pod_gmail_doorbell.WATCH_KIND,
+        {
+            "hushh_id": HUSHH_ID,
+            "historyId": str(history),
+            **({"accountId": account_id} if account_id else {}),
+        },
+    )
+
+
+async def _watch_state(log: PodCommitLog, doorbell=None) -> str:
+    doorbell = doorbell or pod_gmail_doorbell.PodGmailDoorbell(log_resolver=lambda: log)
+    point = await doorbell.stored_point()
+    return point["historyId"] if point else ""
+
+
+async def test_each_gmail_hint_reads_only_the_newer_records(tmp_path):
+    # UAT, 2026-12-20: the receipt hint took 328 s (median of 5). One long-lived
+    # doorbell opens a new log on every call, so its own cursor never helped.
+    store = CountingStore(str(tmp_path))
+    log = _open(store)
+    await _save_watch(log, 7)
+    await _save_watch(log, 8, "second-mailbox")
+    await _unrelated(log)
+    doorbell = pod_gmail_doorbell.PodGmailDoorbell(log_resolver=lambda: _open(store))
+    store.reset()
+    assert (await doorbell.stored_point())["historyId"] == "7"
+    assert store.record_reads > 50  # no checkpoint yet: one full verified read
+
+    store.reset()
+    assert (await doorbell.stored_point())["historyId"] == "7"
+    assert (await doorbell.stored_point(account_id="second-mailbox"))["historyId"] == "8"
+    assert store.record_reads == 0
+
+    await _save_watch(log, 9)  # a newer mark wins, and the other mailbox stays
+    store.reset()
+    assert (await doorbell.stored_point())["historyId"] == "9"
+    assert (await doorbell.stored_point(account_id="second-mailbox"))["historyId"] == "8"
+    assert store.record_reads <= 4
+
+
+def _proposals(store: CountingStore, now: float = 1_000.0):
+    return pod_action_proposals.PodActionProposalStore(
+        log_resolver=lambda: _open(store), clock=lambda: now
+    )
+
+
+async def _cancel_proposal(store: CountingStore, reason: str) -> str:
+    plan = {
+        "account_id": "a1",
+        "calendar_id": "primary",
+        "event_id": "e1",
+        "connection_binding": ["x", "y", "z", "subject-1"],
+        "cancel_reason": reason,
+    }
+    issued = await _proposals(store).issue(
+        kind="calendar", owner_id=OWNER, payload={"action": "cancel", "plan": plan}
+    )
+    return issued["proposal_id"]
+
+
+async def _claim(store: CountingStore, proposal_id: str, now: float = 1_000.0):
+    return await _proposals(store, now).claim(
+        proposal_id=proposal_id, owner_id=OWNER, kind="calendar"
+    )
+
+
+async def _cancel_reasons(store: CountingStore) -> list[str]:
+    found = await _proposals(store).calendar_cancellations(
+        owner_id=OWNER, account_id="a1", account_subject="subject-1"
+    )
+    return [item["cancel_reason"] for item in found]
+
+
+async def test_a_confirmation_reads_only_the_newer_records_and_still_runs_once(tmp_path):
+    # UAT, 2026-12-20: six confirmations took 401 s (median), close to the 600 s expiry.
+    store = CountingStore(str(tmp_path))
+    first = await _cancel_proposal(store, "first")
+    assert await _claim(store, first)
+    await _unrelated(_open(store))
+    await store.delete(pod_fold_checkpoint.ACTION_PROPOSALS_KEY)
+    store.reset()
+    assert await _cancel_reasons(store) == ["first"]
+    assert store.record_reads > 50  # no checkpoint yet: one full verified read
+
+    second = await _cancel_proposal(store, "second")
+    store.reset()
+    assert await _claim(store, second)
+    assert store.record_reads <= 4
+    # A saved summary never lets a claimed, settled or expired change run again.
+    assert await _claim(store, second) is None
+    assert await _claim(store, first) is None
+    late = await _cancel_proposal(store, "late")
+    assert await _claim(store, late, now=1_000.0 + 601) is None
+
+
+async def test_opening_the_app_saves_a_starting_point_for_the_first_send(tmp_path, monkeypatch):
+    # Dev, 2026-12-20: the first Send on a 1,090 record account spent 23 s reading
+    # the whole history, because no starting point had been saved yet.
+    from hushh_mcp.services import pod_pkm_resolver
+
+    monkeypatch.setattr(pod_pkm_resolver, "resolve_pod_pkm_store", AsyncMock())
+    store = CountingStore(str(tmp_path))
+    assert await _claim(store, await _cancel_proposal(store, "first"))
+    await _unrelated(_open(store))
+    await store.delete(pod_fold_checkpoint.ACTION_PROPOSALS_KEY)
+    second = await _cancel_proposal(store, "second")
+
+    _opened_chat(_open(store)).prepare_first_reply()
+    await _prepared()
+    store.reset()
+    assert await _claim(store, second)
+    assert store.record_reads <= 4
+
+
+async def test_the_newest_cancellation_still_wins_from_the_checkpoint(tmp_path, monkeypatch):
+    # Ids that sort opposite to their age: sealing sorts object keys, order must survive.
+    ids = iter(["z" * 32, "a" * 32])
+    monkeypatch.setattr(pod_action_proposals.secrets, "token_urlsafe", lambda _n: next(ids))
+    store = CountingStore(str(tmp_path))
+    for reason in ("older", "newer"):
+        assert await _claim(store, await _cancel_proposal(store, reason))
+    await store.delete(pod_fold_checkpoint.ACTION_PROPOSALS_KEY)
+    assert await _cancel_reasons(store) == ["newer"]
+    store.reset()
+    assert await _cancel_reasons(store) == ["newer"]
+    assert store.record_reads == 0
+
+
 SLOTS = [
     pod_fold_checkpoint.TASKS_KEY,
     pod_fold_checkpoint.SPECIALIST_CHAT_KEY,
     pod_fold_checkpoint.PKM_KEY,
     pod_fold_checkpoint.SCHEDULES_KEY,
+    pod_fold_checkpoint.GOALS_KEY,
+    pod_fold_checkpoint.MAIL_STATE_KEY,
+    pod_fold_checkpoint.GMAIL_WATCH_KEY,
+    pod_fold_checkpoint.ACTION_PROPOSALS_KEY,
 ]
 
 
@@ -988,7 +1313,15 @@ async def test_unusable_reader_checkpoint_falls_back_to_the_log(tmp_path, monkey
     if damage == "corrupt":
         await store.put_if_generation(key, good[:-1] + bytes([good[-1] ^ 1]), generation)
     elif damage == "oversized":
-        for module in (tasks_feed_tools, pod_agent_chat_store, pod_pkm_store):
+        for module in (
+            tasks_feed_tools,
+            pod_agent_chat_store,
+            pod_pkm_store,
+            pod_goals_projection,
+            pod_mail_private_state,
+            pod_gmail_doorbell,
+            pod_action_proposals,
+        ):
             monkeypatch.setattr(module, "_CHECKPOINT_MAX_BYTES", 16)
         monkeypatch.setattr(pod_scheduled_journal, "MAX_CHECKPOINT_BYTES", 16)
     else:

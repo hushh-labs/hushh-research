@@ -298,3 +298,49 @@ def test_stock_tool_declarations_separate_public_research_from_confirmed_analysi
         "stock preview in typed Chat"
         in FunctionTool(tools.get_cached_stock_verdict)._get_declaration().description
     )
+
+
+@pytest.mark.asyncio
+async def test_inside_an_agent_the_verdict_asks_the_hub_and_never_the_database(
+    monkeypatch,
+) -> None:
+    """Dev, 2026-12-20: 16 'Database credentials not set' tracebacks on agents."""
+    from hushh_mcp.services import pod_hub_client
+
+    def _no_database():
+        raise AssertionError("an agent has no database; the screening read must go to the hub")
+
+    asked: list[str] = []
+
+    def _hub_view(self, symbol: str) -> dict:
+        asked.append(symbol)
+        return {"quality_verdict": "investable", "tier": "ACE", "is_investable": True}
+
+    monkeypatch.setattr(tools, "pod_mode", lambda: True)
+    monkeypatch.setattr(tools, "get_renaissance_service", _no_database)
+    monkeypatch.setattr(pod_hub_client.PodHubClient, "market_screening", _hub_view)
+    monkeypatch.setattr(tools, "fetch_market_data", AsyncMock(return_value=_quote("NVDA", 138.25)))
+
+    verdict = await tools.get_cached_stock_verdict("nvda")
+
+    assert asked == ["NVDA"]
+    assert verdict["status"] == "ok"
+    assert verdict["screening"]["tier"] == "ACE"
+
+
+@pytest.mark.asyncio
+async def test_inside_an_agent_a_hub_outage_leaves_the_quote(monkeypatch) -> None:
+    from hushh_mcp.services import pod_hub_client
+
+    def _down(self, symbol: str) -> dict:
+        raise pod_hub_client.PodHubUnavailable("hub unreachable")
+
+    monkeypatch.setattr(tools, "pod_mode", lambda: True)
+    monkeypatch.setattr(pod_hub_client.PodHubClient, "market_screening", _down)
+    monkeypatch.setattr(tools, "fetch_market_data", AsyncMock(return_value=_quote("NVDA", 138.25)))
+
+    verdict = await tools.get_cached_stock_verdict("NVDA")
+
+    assert verdict["status"] == "ok"
+    assert verdict["screening"] is None
+    assert verdict["quote"]["price"] == 138.25

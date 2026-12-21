@@ -112,6 +112,9 @@ describe("Calendar Add account popup", () => {
     await waitFor(() => expect((mocks.popup as unknown as {
       location: { replace: ReturnType<typeof vi.fn> };
     }).location.replace).toHaveBeenCalled());
+    const [request] = mocks.startConnect.mock.calls[0];
+    expect(request).not.toHaveProperty("includeMailAccess");
+    expect(request).not.toHaveProperty("includeMeetingFiles");
     expect(JSON.parse(mocks.popupAttempt)).toMatchObject({ calendarAdditional: true });
   }
 
@@ -145,7 +148,7 @@ describe("Calendar Add account popup", () => {
     expect(screen.queryByTestId("calendar-add-account-permissions")).toBeNull();
     expect(screen.queryByRole("button", { name: "Continue to Google" })).toBeNull();
     expect(mocks.startConnect).toHaveBeenCalledWith(expect.objectContaining({
-      additional: true, accessLevel: "manage", includeMeetingFiles: true, includeMailAccess: true,
+      additional: true, accessLevel: "manage",
     }));
   });
 

@@ -23,6 +23,7 @@ import base64
 import binascii
 import logging
 import re
+import time
 from typing import Any, Awaitable, Callable, Literal, Optional, Protocol
 
 from fastapi import APIRouter, Header, HTTPException, Request
@@ -38,6 +39,7 @@ from pydantic import (
 
 from api.routes.one.pod_owner_door import admit_owner_local, owner_local_door
 from hushh_mcp.services.mail_attachment_staging import MAX_MESSAGE_FILES
+from hushh_mcp.services.pod_connector_credentials import read_login
 from hushh_mcp.services.pod_session_authority import SCOPE_POD_ACT
 
 logger = logging.getLogger(__name__)
@@ -63,12 +65,23 @@ class GmailReplySelection(GmailMessageSelection):
     hand_over: bool = False
 
 
+class MailSender(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    owner: str = Field(min_length=1, max_length=256)
+    account: str = Field(pattern=r"^[a-f0-9]{32}$")
+    connection: str = Field(pattern=r"^[a-f0-9-]{36}$")
+    address: str = Field(min_length=3, max_length=320)
+
+
 class GmailProposalRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     action: Literal["save_draft", "send_email", "trash"]
     draft: dict[str, Any]
     reply: GmailReplySelection | None = None
+    mailbox: MailSender | None = None
+    source_mail_ref: str | None = Field(default=None, pattern=r"^rs1\.[A-Za-z0-9_-]{16,2044}$")
     message: GmailMessageSelection | None = None
 
 
@@ -92,6 +105,7 @@ class ActionConfirmation(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     review_contract: StrictInt | None = Field(default=None, ge=1, le=1)
+    review_hash: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     account_id: str | None = Field(default=None, min_length=1, max_length=128)
 
 
@@ -101,7 +115,9 @@ class CalendarCreateProposal(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     action: Literal["create", "reschedule", "cancel"] | None = None
-    account_id: str = Field(default="default", pattern=r"^(default|[a-f0-9]{32})$")
+    account_id: str = Field(
+        default="default", pattern=r"^(default|[a-f0-9]{32}|[A-Za-z0-9_-]{24})$"
+    )
     title: str | None = Field(default=None, min_length=1, max_length=512)
     start_at: str | None = Field(default=None, min_length=20, max_length=40)
     end_at: str | None = Field(default=None, min_length=20, max_length=40)
@@ -161,7 +177,7 @@ async def _calendar_terms(payload: CalendarCreateProposal, calendar: Any, owner:
     if action == "create":
         terms["send_updates"] = bool(payload.attendees)
     else:
-        held = calendar.connections.require_current()
+        held = await read_login(calendar.connections.require_current)
         snapshot = await CalendarScheduleService(calendar=calendar).today(
             user_id=owner,
             date=payload.event_date,
@@ -225,7 +241,7 @@ class CalendarOutcomeWrite(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     action: Literal["outcome"]
-    account_id: str = Field(pattern=r"^(default|[a-f0-9]{32})$")
+    account_id: str = Field(pattern=r"^(default|[a-f0-9]{32}|[A-Za-z0-9_-]{24})$")
     event_ref: str = Field(pattern=r"^[a-f0-9]{64}$")
     date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
     time_zone: str = Field(min_length=1, max_length=128)
@@ -255,7 +271,7 @@ async def _write_calendar_outcome(payload: CalendarOutcomeWrite, **door: Any) ->
     if calendar is None:
         raise _refused(503, "OWNER_GOOGLE_READ_UNAVAILABLE")
     try:
-        subject = calendar.connections.require_current().account_subject
+        subject = (await read_login(calendar.connections.require_current)).account_subject
         result: dict[str, str] = await save_meeting_outcome(
             CalendarInsightsService(
                 CalendarScheduleService(calendar=calendar), account_id=payload.account_id
@@ -327,6 +343,31 @@ async def run_gmail_proposal(
     owner = str((await require_access())["user_id"])
     service: _GmailProposalPort = mailbox if mailbox is not None else PodGmailMailboxActions(owner)
     try:
+        if payload.mailbox or payload.source_mail_ref:
+            if (
+                mailbox is not None
+                or payload.action not in {"save_draft", "send_email"}
+                or payload.message
+            ):
+                raise _refused(422, "GMAIL_DELIVERY_INVALID")
+            await _require_reply_runtime()
+            if payload.reply and (
+                payload.source_mail_ref
+                or not payload.mailbox
+                or (payload.reply.account, payload.reply.connection)
+                != (payload.mailbox.account, payload.mailbox.connection)
+            ):
+                raise _refused(422, "GMAIL_DELIVERY_INVALID")
+            if not payload.reply:
+                email_proposal: dict[str, Any] = await PodGmailMailboxActions(owner).propose_email(
+                    user_id=owner,
+                    action=payload.action,
+                    draft_payload=payload.draft,
+                    require_access=require_access,
+                    mailbox=payload.mailbox.model_dump() if payload.mailbox else None,
+                    source_mail_ref=payload.source_mail_ref,
+                )
+                return email_proposal
         if payload.action == "trash":
             if (
                 mailbox is not None
@@ -383,6 +424,7 @@ async def run_gmail_proposal(
                 cc=extras["cc"],
                 bcc=extras["bcc"],
                 attachments=files,
+                mailbox=payload.mailbox.model_dump() if payload.mailbox else None,
                 require_access=require_reply_access,
             )
             return proposal
@@ -508,7 +550,7 @@ async def _calendar_insights_terms(
 
     if payload.event_date is None:
         raise _refused(422, "CALENDAR_PROPOSAL_INVALID")
-    subject = calendar.connections.require_current().account_subject
+    subject = (await read_login(calendar.connections.require_current)).account_subject
     service = CalendarInsightsService(
         CalendarScheduleService(calendar=calendar), account_id=payload.account_id
     )
@@ -583,7 +625,7 @@ async def run_calendar_proposal(
             from hushh_mcp.services.pod_connector_credentials import ensure_loaded
 
             await ensure_loaded()
-            calendar.connections.require_current()
+            await read_login(calendar.connections.require_current)
         binding = (
             await calendar.connections.read_grant_binding(user_id=owner, service="calendar")
             if payload.insights_action
@@ -684,6 +726,8 @@ async def _run(
     client_review_contract: int | None = None,
     require_access: Callable[[], Awaitable[None]] | None = None,
     account_id: str | None = None,
+    received_at: float | None = None,
+    review_hash: str | None = None,
 ) -> Any:
     if kind == "calendar":
         from hushh_mcp.services.pod_google_connections import pod_calendar_service
@@ -712,6 +756,8 @@ async def _run(
             user_id=owner,
             proposal_id=proposal_id,
             require_access=require_access,
+            received_at=received_at,
+            review_hash=review_hash,
         )
     from hushh_mcp.services.pod_drive import execute_drive_review
 
@@ -767,6 +813,8 @@ async def run_action_confirm(
     ports: Optional[dict[str, Any]] = None,
     client_review_contract: int | None = None,
     account_id: str | None = None,
+    received_at: float | None = None,
+    review_hash: str | None = None,
 ) -> dict:
     """Admit the owner's own session, then claim and run the one prepared change."""
     from hushh_mcp.services.pod_action_proposals import kind_of
@@ -809,6 +857,8 @@ async def run_action_confirm(
             client_review_contract,
             require_access,
             account_id,
+            received_at,
+            review_hash,
         )
     except HTTPException:
         raise
@@ -888,11 +938,38 @@ async def run_email_send_status(
             else reader.email_send_status
         )
         result = await read(proposal_id=proposal_id, owner_id=owner)
+        if (
+            store is None
+            and result
+            and result.get("state") == "outcome_unknown"
+            and result.get("review_hash")
+            and proposal_id.startswith("gmod_")
+        ):
+            from hushh_mcp.services.pod_mail_delivery import sent_copy
+
+            async def current() -> None:
+                active = await admit_owner_local(
+                    consent_token, verifier=verifier, session=session, scope=SCOPE_POD_ACT
+                )
+                if active.get("user_id") != owner:
+                    raise _refused(403, "OWNER_MISMATCH")
+
+            ledger = pod_action_proposals()
+            pending = await ledger.unresolved_mail(proposal_id=proposal_id, owner_id=owner)
+            if pending:
+                try:
+                    receipt = await sent_copy(owner, pending, current)
+                except Exception:
+                    receipt = None
+                await current()
+                if receipt:
+                    await ledger.settle(proposal_id=proposal_id, status="executed", receipt=receipt)
+                    result = await ledger.email_send_status(proposal_id=proposal_id, owner_id=owner)
     except Exception as exc:
         raise _explain(exc) from None
     if result is None:
         raise _refused(404, "ACTION_UNKNOWN")
-    return result
+    return dict(result)
 
 
 @router.get("/actions/{proposal_id}/status")
@@ -916,6 +993,7 @@ async def pod_action_confirm_route(
     x_consent_token: Optional[str] = Header(default=None, alias="X-Consent-Token"),
     authorization: Optional[str] = Header(default=None),
 ) -> dict:
+    received_at = time.monotonic()  # the owner's app is waiting from here
     from hushh_mcp.services.pod_owner_cloud import personal_sandbox_workspace_runtime
 
     if (
@@ -942,6 +1020,8 @@ async def pod_action_confirm_route(
         proposal_id,
         client_review_contract=payload.review_contract,
         account_id=payload.account_id,
+        received_at=received_at,
+        review_hash=payload.review_hash,
         **door,
     )
 

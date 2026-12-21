@@ -389,6 +389,68 @@ async def test_snapshot_mutations_cannot_silently_rebase_after_a_competing_commi
 # --- the GCS client's conditional write ----------------------------------------------
 
 
+class _HeadCountingStore(LocalObjectStore):
+    head_reads = 0
+
+    async def get_with_generation(self, key: str):
+        if key == PodCommitLog.HEAD:
+            self.head_reads += 1
+        return await super().get_with_generation(key)
+
+
+async def _folded(tmp_path: Path) -> tuple[_HeadCountingStore, PodCommitLog, int]:
+    """A remote-like log (it has a read lease) whose caller has just folded it."""
+    store = _HeadCountingStore(str(tmp_path / "store"))
+    log = PodCommitLog(store, KEY, owner_id="synthetic-owner", open_lease_seconds=2.0)
+    await log.append("seed", {"n": 1})
+    cursor = await log.fold_since(None, lambda _record: None)
+    assert cursor is not None
+    store.head_reads = 0
+    return store, log, cursor.seq
+
+
+async def test_a_save_computed_from_a_fold_reads_the_head_once(tmp_path: Path):
+    store, log, seq = await _folded(tmp_path)
+    await log.append("save", {"n": 2}, expected_seq=seq)
+    assert store.head_reads == 0  # the fold already read it
+    # Used once, and only by a caller that names the snapshot it computed from.
+    with pytest.raises(PodLogConflict):
+        await log.append("save", {"n": 3}, expected_seq=seq)
+    assert store.head_reads == 1
+    assert [record["payload"]["n"] for record in await log.replay()] == [1, 2]
+
+
+async def test_a_competing_commit_still_refuses_a_save_on_the_seen_head(tmp_path: Path):
+    store, log, seq = await _folded(tmp_path)
+    await PodCommitLog(store, KEY, owner_id="synthetic-owner").append("other", {"n": 9})
+    with pytest.raises(PodLogConflict):
+        await log.append("save", {"n": 2}, expected_seq=seq)
+    assert [record["payload"]["n"] for record in await log.replay()] == [1, 9]
+
+
+async def test_an_erasure_fence_still_refuses_a_save_on_the_seen_head(tmp_path: Path):
+    store, log, seq = await _folded(tmp_path)
+    await PodCommitLog(store, KEY, owner_id="synthetic-owner").fence_for_erasure(
+        owner_id="synthetic-owner", attempt_id="synthetic-attempt"
+    )
+    with pytest.raises(PodLogFenced):
+        await log.append("save", {"n": 2}, expected_seq=seq)
+
+
+async def test_an_old_seen_head_is_read_again_before_anything_is_uploaded(
+    tmp_path: Path, monkeypatch
+):
+    store, log, seq = await _folded(tmp_path)
+    await PodCommitLog(store, KEY, owner_id="synthetic-owner").fence_for_erasure(
+        owner_id="synthetic-owner", attempt_id="synthetic-attempt"
+    )
+    monkeypatch.setattr(pod_commit_log, "_SEEN_HEAD_SECONDS", 0.0)
+    objects = sorted((tmp_path / "store" / "records").iterdir())
+    with pytest.raises(PodLogFenced):
+        await log.append("save", {"n": 2}, expected_seq=seq)
+    assert sorted((tmp_path / "store" / "records").iterdir()) == objects
+
+
 class _FakeResponse:
     def __init__(
         self,

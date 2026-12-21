@@ -12,7 +12,7 @@ import { MailFollowupsBoard } from "@/components/gmail/mail-followups-board";
 import { checkMailFollowup, confirmArrivedMailFollowup } from "@/components/gmail/mail-followups-session-watch";
 import type { MailFollowup } from "@/lib/mail/mail-followup-model";
 
-const todos = vi.hoisted(() => ({ load: vi.fn(), updateMail: vi.fn() }));
+const todos = vi.hoisted(() => ({ load: vi.fn(), updateMail: vi.fn(), applyMailReply: vi.fn() }));
 vi.mock("@/lib/services/todo-list-pkm-service", () => ({ TODO_LIST_PKM_DOMAIN: "one_todos", TodoListPkmService: todos }));
 vi.mock("@/lib/services/private-google-connections", () => ({
   PRIVATE_MAIL_GRANTS_CHANGED: "grants",
@@ -164,4 +164,16 @@ describe("how the owner sees it", () => {
     expect(screen.getByText(/One could not read it, so check it is the right one/)).toBeVisible();
     expect(screen.getByRole("button", { name: "Open Signed-Lease-Copy.pdf" })).toBeVisible();
   });
+});
+
+it("checks the current mailbox and writes a completed reply and its new asks together", async () => {
+  const source = sid("reply");
+  const ask = { ...item, source, key: "d".repeat(64), waiting_on: "owner" as const };
+  const client = { check: vi.fn(async () => ({ source, filename: null, asks: [ask] })) };
+  todos.applyMailReply.mockResolvedValue({ success: true });
+  expect(await checkMailFollowup(session, task, box, scheduler, new AbortController().signal, client as never)).toBe(true);
+  expect(todos.applyMailReply).toHaveBeenCalledWith(session, task, expect.objectContaining({
+    received: expect.objectContaining({ source }), asks: [ask],
+  }), expect.any(Function), expect.any(Function));
+  expect(todos.updateMail).not.toHaveBeenCalled();
 });

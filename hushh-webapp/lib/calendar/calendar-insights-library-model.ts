@@ -17,6 +17,7 @@ export type FileKind = "notes" | "recording";
 
 /** A next step the owner's notes assigned to them, as kept in their private To-do store. */
 export type MeetingAction = {
+  mail?: { accountId: string; requestId: string; waiting: boolean };
   id: string; title: string; done: boolean; series: string; occurrenceRef: string;
   /** The day of the meeting the step came from. */
   meetingDate: string; due: string | null; completedAt: string | null;
@@ -36,10 +37,13 @@ export function meetingActions(followups: readonly FollowupSource[]): MeetingAct
   }] : []);
 }
 
-export type PastRow = {
+type PastSource = {
   key: string; event: InsightEvent; day: string; series: string | null;
   files: FileKind[]; actions: MeetingAction[]; openActions: number; cancelled: boolean;
 };
+
+/** Keep account-specific copies separate so each file opens with the grant that found it. */
+export type PastRow = PastSource & { copies?: PastSource[] };
 
 /** The key under which a meeting's files are remembered: its account, calendar and event. */
 export function fileKey(event: Pick<InsightEvent, "account_id" | "calendar_id" | "id">): string {
@@ -56,31 +60,36 @@ function actionsFor(event: InsightEvent, day: string, series: string | null, act
 
 /**
  * Meetings that already happened or were cancelled, newest first, once each. A meeting carried by
- * two connected calendars shows once, with the first copy's account.
+ * two connected calendars shows once, with the account that can open its files.
  */
 export function buildPastRows(events: readonly InsightEvent[], options: {
-  now: number; zone: string; files?: ReadonlyMap<string, readonly FileKind[]>; actions?: readonly MeetingAction[];
+  now: number; zone: string; privateOwner?: boolean; files?: ReadonlyMap<string, readonly FileKind[]>; actions?: readonly MeetingAction[];
 }): PastRow[] {
   const { now, zone } = options;
-  const seen = new Set<string>();
-  const rows: PastRow[] = [];
+  const selected = new Map<string, PastSource[]>();
   for (const event of events) {
     if (!isArchiveMeeting(event, now, zone)) continue;
     const day = archiveDay(event, zone);
     if (!day) continue;
     const start = event.start?.dateTime ?? event.start?.date ?? "";
     const identity = event.ical_uid ? JSON.stringify([event.ical_uid, event.original_start_time ?? event.start]) : insightKey(event) + start;
-    if (seen.has(identity)) continue;
-    seen.add(identity);
+    const files = [...(options.files?.get(fileKey(options.privateOwner ? { ...event, calendar_id: "" } : event)) ?? [])];
+    const sources = selected.get(identity) ?? [];
+    const key = insightKey(event);
+    if (sources.some(source => source.key === key)) continue;
     const series = seriesKey(event);
     const own = actionsFor(event, day, series, options.actions ?? []);
-    rows.push({
-      key: insightKey(event), event, day, series,
-      files: [...(options.files?.get(fileKey(event)) ?? [])], actions: own,
+    sources.push({
+      key, event, day, series,
+      files, actions: own,
       openActions: own.filter(action => !action.done).length, cancelled: event.status === "cancelled",
     });
+    selected.set(identity, sources);
   }
-  return rows.sort((a, b) => b.day.localeCompare(a.day) || (eventInterval(b.event)?.start ?? 0) - (eventInterval(a.event)?.start ?? 0));
+  return [...selected.values()].map(sources => {
+    const [primary, ...copies] = sources.sort((a, b) => b.files.length - a.files.length);
+    return { ...primary!, copies };
+  }).sort((a, b) => b.day.localeCompare(a.day) || (eventInterval(b.event)?.start ?? 0) - (eventInterval(a.event)?.start ?? 0));
 }
 
 export function filterRows(rows: readonly PastRow[], query: string, zone: string): PastRow[] {
@@ -142,7 +151,8 @@ const countsFor = (kind: FileKind) => (row: PastRow) => !row.cancelled && (row.f
 
 /** The meetings that have this kind of file or saved note. */
 export function rowsWith(rows: readonly PastRow[], kind: FileKind): PastRow[] {
-  return rows.filter(countsFor(kind));
+  const qualifies = countsFor(kind);
+  return rows.flatMap(row => qualifies(row) ? row : row.copies?.find(qualifies) ?? []);
 }
 
 /**

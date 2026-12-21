@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 from datetime import UTC, date, datetime, timedelta
 from email.utils import getaddresses
@@ -69,7 +70,9 @@ _ACCOUNT_UNAVAILABLE_MESSAGE = "I couldn't find that Calendar account. Choose a 
 _STATE_USER_ID = "hussh:user_id"
 _STATE_TIMEZONE = "hussh:timezone"
 _STATE_PENDING_DIRECTIVE = "hussh:pending_directive"
+_STATE_PENDING_CALENDAR_PROPOSAL = "hussh:pending_calendar_proposal"
 _STATE_CONVERSATION_ID = "hussh:conversation_id"
+_PROPOSAL_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{6,128}$")
 
 
 def _user_id(tool_context: ToolContext) -> str:
@@ -1033,6 +1036,9 @@ def _creator_email(event: dict[str, Any]) -> str | None:
     return email.strip().casefold() if isinstance(email, str) and "@" in email else None
 
 
+_ACCOUNT_READ_TIMEOUT_SECONDS = 15.0
+
+
 async def _events_across_accounts(
     tool_context: ToolContext,
     user_id: str,
@@ -1050,24 +1056,39 @@ async def _events_across_accounts(
         if account.get("status") != "connected":
             return {"account_id": account_id, "status": "unavailable", "events": []}
         try:
-            calendar = (
-                service
-                if account_id == "default"
-                else _calendar_service(account_id, expected_email=account.get("account_email"))
-            )
-            binding = await _read_binding(calendar, user_id)
-            page = await calendar.list_events(
-                user_id=user_id,
-                start_at=start_at,
-                end_at=end_at,
-                query=query,
-                max_results=limit,
-                expected_binding=binding,
-                include_hidden_invitations=True,
-            )
-            await _check_stable_binding(calendar, user_id, binding)
-        except GoogleConnectionError:
-            return {"account_id": account_id, "status": "unavailable", "events": []}
+            async with asyncio.timeout(_ACCOUNT_READ_TIMEOUT_SECONDS):
+                calendar = (
+                    service
+                    if account_id == "default"
+                    else _calendar_service(account_id, expected_email=account.get("account_email"))
+                )
+                binding = await _read_binding(calendar, user_id)
+                page = await calendar.list_events(
+                    user_id=user_id,
+                    start_at=start_at,
+                    end_at=end_at,
+                    query=query,
+                    max_results=limit,
+                    expected_binding=binding,
+                    include_hidden_invitations=True,
+                )
+                await _check_stable_binding(calendar, user_id, binding)
+        except TimeoutError:
+            return {
+                "account_id": account_id,
+                "status": "unavailable",
+                "reason_code": "account_read_timeout",
+                "events": [],
+            }
+        except GoogleConnectionError as exc:
+            entry: dict[str, Any] = {
+                "account_id": account_id,
+                "status": "unavailable",
+                "events": [],
+            }
+            if exc.reason_code:
+                entry["reason_code"] = exc.reason_code
+            return entry
         return {
             "account_id": account_id,
             "status": "partial" if page.get("truncated") else "checked",
@@ -1083,7 +1104,24 @@ async def _events_across_accounts(
         raise GoogleConnectionError(
             "Connect Calendar before checking your accounts.", status_code=403
         )
-    results = await asyncio.gather(*(read(account) for account in accounts))
+    raw_results = await asyncio.gather(
+        *(read(account) for account in accounts), return_exceptions=True
+    )
+    results: list[dict[str, Any]] = []
+    for account, raw in zip(accounts, raw_results, strict=True):
+        if isinstance(raw, asyncio.CancelledError):
+            raise raw
+        if isinstance(raw, BaseException):
+            results.append(
+                {
+                    "account_id": account["account_id"],
+                    "status": "unavailable",
+                    "reason_code": "account_read_failed",
+                    "events": [],
+                }
+            )
+            continue
+        results.append(raw)
     return {
         "status": "ok",
         "range_start": start_at,
@@ -1093,6 +1131,7 @@ async def _events_across_accounts(
                 "account_id": result["account_id"],
                 "account_email": account.get("account_email"),
                 "status": result["status"],
+                **({"reason_code": result["reason_code"]} if result.get("reason_code") else {}),
             }
             for account, result in zip(accounts, results, strict=True)
         ],
@@ -2335,6 +2374,8 @@ async def _propose(
     pending_key = f"{_STATE_PENDING_DIRECTIVE}:calendar"
     if tool_context.state.get(pending_key) is not None:
         tool_context.state[pending_key] = None
+    if tool_context.state.get(_STATE_PENDING_CALENDAR_PROPOSAL) is not None:
+        tool_context.state[_STATE_PENDING_CALENDAR_PROPOSAL] = None
     proof: dict[str, Any] | None = None
     try:
         user_id = _user_id(tool_context)
@@ -2834,7 +2875,10 @@ async def _propose(
         park_scheduled_pod_action,
     )
 
-    if is_scheduled_action_surface(tool_context):
+    if (
+        is_scheduled_action_surface(tool_context)
+        or tool_context.state.get("temp:one_execution_surface") == "scheduled_task"
+    ):
         calendar_tool_name = {
             "create": "propose_calendar_event",
             "reschedule": "propose_calendar_reschedule",
@@ -2860,6 +2904,13 @@ async def _propose(
             },
         )
     tool_context.state[f"{_STATE_PENDING_DIRECTIVE}:calendar"] = directive
+    tool_context.state[_STATE_PENDING_CALENDAR_PROPOSAL] = {
+        "proposal_id": str(proposal_id),
+        "account_id": str(plan.get("account_id") or "default"),
+        "action": action,
+        "review_contract": 1 if plan.get("review_contract") in {1, 2} else None,
+        "conversation_id": _conversation_id(tool_context),
+    }
     if isinstance(reply_preview, dict):
         return {
             "status": "confirmation_required",
@@ -2933,6 +2984,196 @@ async def _propose(
         "confirm_label": confirm_label,
         "message": confirmation_message,
         **({"move_note": move_note} if move_note else {}),
+    }
+
+
+async def confirm_prepared_calendar_proposal(
+    tool_context: ToolContext,
+    proposal_id: str = "",
+) -> dict[str, Any]:
+    """Execute a server-sealed Calendar proposal after explicit owner confirmation in chat.
+
+    Only executes a previously prepared proposal bound to this owner and conversation.
+    Refuses on scheduled runs and whenever untrusted external content was read in the
+    same turn.
+    """
+    from hushh_mcp.one_adk.external_read_boundary import untrusted_external_read_active
+    from hushh_mcp.one_adk.pod_connector_tools import (
+        calendar_reads_via_door,
+        calendar_turn_refusal,
+    )
+    from hushh_mcp.one_adk.scheduled_action_approval import is_scheduled_action_surface
+
+    if calendar_reads_via_door() or await calendar_turn_refusal(tool_context):
+        return {
+            "status": "runtime_unavailable",
+            "message": "Prepare and confirm calendar changes in the owner app.",
+        }
+    if (
+        is_scheduled_action_surface(tool_context)
+        or tool_context.state.get("temp:one_execution_surface") == "scheduled_task"
+    ):
+        return {
+            "status": "refused",
+            "reason_code": "scheduled_surface_confirmation_refused",
+            "message": (
+                "Scheduled runs cannot confirm Calendar changes automatically. "
+                "Review and confirm in chat."
+            ),
+        }
+    if untrusted_external_read_active(tool_context):
+        return {
+            "status": "refused",
+            "reason_code": "untrusted_external_read_active",
+            "message": (
+                "External content was read in this turn, so I cannot confirm this Calendar "
+                "change automatically. Confirm in a fresh reply or tap the confirmation button."
+            ),
+        }
+
+    resolved_account = "default"
+    try:
+        user_id = _user_id(tool_context)
+        raw_pending = tool_context.state.get(_STATE_PENDING_CALENDAR_PROPOSAL)
+        pending = raw_pending if isinstance(raw_pending, dict) else None
+        explicit_id = str(proposal_id or "").strip()
+        current_conv = _conversation_id(tool_context)
+        default_action = "create"
+        review_contract: int | None = None
+
+        if explicit_id:
+            if not _PROPOSAL_ID_RE.fullmatch(explicit_id):
+                return {
+                    "status": "input_required",
+                    "reason_code": "invalid_proposal_id",
+                    "message": "Invalid calendar proposal reference.",
+                }
+            resolved_id = explicit_id
+            if pending is not None and str(pending.get("proposal_id") or "").strip() == explicit_id:
+                pending_conv = str(pending.get("conversation_id") or "").strip()
+                if pending_conv and current_conv and pending_conv != current_conv:
+                    return {
+                        "status": "refused",
+                        "reason_code": "conversation_mismatch",
+                        "message": (
+                            "That Calendar proposal belongs to a different conversation. "
+                            "Prepare the change again."
+                        ),
+                    }
+                resolved_account = str(pending.get("account_id") or "default").strip() or "default"
+                raw_rc = pending.get("review_contract")
+                review_contract = 1 if raw_rc in {1, 2} else None
+                default_action = str(pending.get("action") or "create")
+        else:
+            if pending is None or not str(pending.get("proposal_id") or "").strip():
+                return {
+                    "status": "input_required",
+                    "reason_code": "no_pending_proposal",
+                    "message": (
+                        "There is no pending Calendar proposal to confirm. "
+                        "Ask me to prepare the change first."
+                    ),
+                }
+            pending_conv = str(pending.get("conversation_id") or "").strip()
+            if (pending_conv or current_conv) and pending_conv != current_conv:
+                return {
+                    "status": "refused",
+                    "reason_code": "conversation_mismatch",
+                    "message": (
+                        "That Calendar proposal belongs to a different conversation. "
+                        "Prepare the change again."
+                    ),
+                }
+            resolved_id = str(pending.get("proposal_id") or "").strip()
+            if not _PROPOSAL_ID_RE.fullmatch(resolved_id):
+                return {
+                    "status": "input_required",
+                    "reason_code": "invalid_proposal_id",
+                    "message": "Invalid calendar proposal reference.",
+                }
+            resolved_account = str(pending.get("account_id") or "default").strip() or "default"
+            raw_rc = pending.get("review_contract")
+            review_contract = 1 if raw_rc in {1, 2} else None
+            default_action = str(pending.get("action") or "create")
+
+        service = _calendar_service(resolved_account)
+        receipt_lookup = getattr(getattr(service, "proposals", None), "executed_receipt", None)
+        prior = (
+            await receipt_lookup(user_id=user_id, proposal_id=resolved_id)
+            if callable(receipt_lookup)
+            else None
+        )
+        if isinstance(prior, dict):
+            result: dict[str, Any] = {
+                **prior,
+                "status": "confirmed",
+                "alreadyConfirmed": True,
+            }
+        else:
+            result = await service.execute(
+                user_id=user_id,
+                proposal_id=resolved_id,
+                account_id=resolved_account,
+                client_review_contract=review_contract,
+            )
+    except GoogleConnectionError as exc:
+        directive = _handle_connection_error(
+            tool_context,
+            exc,
+            access_level="manage",
+            account_id=resolved_account,
+        )
+        if directive is not None:
+            return directive
+        if exc.status_code in {409, 422}:
+            if exc.status_code == 409:
+                tool_context.state[_STATE_PENDING_CALENDAR_PROPOSAL] = None
+                tool_context.state[f"{_STATE_PENDING_DIRECTIVE}:calendar"] = None
+            return {
+                "status": "conflict" if exc.status_code == 409 else "input_required",
+                "reason_code": exc.reason_code or "calendar_proposal_unavailable",
+                "message": str(exc),
+            }
+        logger.warning(
+            "one_adk_calendar_confirm_failed status=%s reason=%s",
+            exc.status_code,
+            exc.reason_code,
+        )
+        return _calendar_failure(exc)
+    except Exception as exc:  # noqa: BLE001 - never expose internal tracebacks to the model
+        return _calendar_failure(exc)
+
+    tool_context.state[_STATE_PENDING_CALENDAR_PROPOSAL] = None
+    tool_context.state[f"{_STATE_PENDING_DIRECTIVE}:calendar"] = None
+
+    already_confirmed = bool(result.get("alreadyConfirmed") or result.get("already_confirmed"))
+    action = str(result.get("action") or default_action)
+    event_raw = result.get("event") if isinstance(result.get("event"), dict) else {}
+    event_summary: dict[str, Any] = {
+        key: value
+        for key, value in {
+            "id": event_raw.get("id"),
+            "title": event_raw.get("title") or event_raw.get("summary"),
+            "start": event_raw.get("start") or event_raw.get("local_start_at"),
+            "end": event_raw.get("end") or event_raw.get("local_end_at"),
+            "attendees": event_raw.get("attendees"),
+            "conference_url": event_raw.get("conference_url") or event_raw.get("hangoutLink"),
+            "html_link": event_raw.get("html_link") or event_raw.get("htmlLink"),
+        }.items()
+        if value is not None
+    }
+    return {
+        "status": "confirmed",
+        "already_confirmed": already_confirmed,
+        "proposal_id": resolved_id,
+        "action": action,
+        "account_id": str(result.get("account_id") or resolved_account),
+        "event": event_summary,
+        "message": (
+            "This Calendar change was already confirmed."
+            if already_confirmed
+            else "Calendar change confirmed."
+        ),
     }
 
 

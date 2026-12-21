@@ -112,12 +112,12 @@ function mount(over: Partial<MailBriefSectionsProps> = {}, brief: MailBrief = br
 }
 
 describe("the order of the Overview", () => {
-  it("is Needs your attention, then Reminders, then Recent updates", () => {
+  it("opens with the verified input count before attention, reminders and recent updates", () => {
     mount({}, briefOf({ reminders: [suggestion("rem_a", "2026-12-20")] }));
     const headings = within(screen.getByTestId("mail-brief"))
       .getAllByRole("heading", { level: 2 })
       .map((heading) => heading.textContent);
-    expect(headings).toEqual(["Needs your attention", "Reminders", "Recent updates"]);
+    expect(headings).toEqual(["1 email needs your input", "Needs your attention", "Reminders", "Recent updates"]);
   });
 
   it("has no Reminders section where the screen offers none, and no menu on the cards", () => {

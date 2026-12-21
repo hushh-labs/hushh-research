@@ -6,13 +6,13 @@ import type { InsightEvent } from "@/lib/calendar/calendar-insights-model";
 import type { FollowupTask } from "@/lib/calendar/use-schedule-tasks";
 
 const mocks = vi.hoisted(() => ({
-  read: vi.fn(), change: vi.fn(), save: vi.fn(), library: vi.fn(), mail: vi.fn(), open: vi.fn(), wide: false,
+  list: vi.fn(), read: vi.fn(), change: vi.fn(), save: vi.fn(), library: vi.fn(), mail: vi.fn(), open: vi.fn(), wide: false,
 }));
 vi.mock("@/lib/calendar/use-calendar-split", () => ({ useCalendarSplit: () => mocks.wide, CALENDAR_SPLIT_MIN_WIDTH: 768 }));
 vi.mock("@/lib/services/calendar-insights-activity-service", () => ({
   readCalendarActivity: mocks.read, changeCalendarActivity: mocks.change, saveCalendarOutcome: mocks.save,
 }));
-vi.mock("@/lib/services/calendar-followups-service", () => ({ CalendarFollowupsService: { status: mocks.mail } }));
+vi.mock("@/lib/services/calendar-followups-service", () => ({ CalendarFollowupsService: { status: mocks.mail, list: mocks.list } }));
 vi.mock("@/components/calendar/calendar-meeting-files", async importOriginal => ({
   ...await importOriginal<typeof import("@/components/calendar/calendar-meeting-files")>(),
   readLibrary: mocks.library,
@@ -80,11 +80,11 @@ describe("Calendar Insights page", () => {
     workspace();
     expect(await screen.findByText("Weekly review")).toBeVisible();
     // The banner headline comes first; the page's own sections follow unchanged.
-    expect(screen.getAllByRole("heading", { level: 2 }).map(heading => heading.textContent)).toEqual([expect.stringMatching(/pending actions?$|all caught up$/), "After meetings", "Follow-ups", "Past meetings"]);
+    expect(screen.getAllByRole("heading", { level: 2 }).map(heading => heading.textContent)).toEqual(["0 tasks for you", "Past meetings"]);
     expect(screen.getByRole("button", { name: "This week" })).toHaveAttribute("aria-haspopup", "dialog");
     expect(screen.getByRole("button", { name: /^Notes,/ })).toBeVisible();
     expect(screen.getByRole("button", { name: /^Recordings,/ })).toBeVisible();
-    expect(screen.getByRole("button", { name: /^This week, 0 missed/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: /^0 missed/ })).toBeVisible();
     expect(screen.getByRole("searchbox", { name: "Search meetings" })).toBeVisible();
     const fromOne = screen.getByRole("region", { name: "From One" });
     const brandMark = fromOne.querySelector("[data-hushh-mark] img");
@@ -166,6 +166,15 @@ describe("Calendar Insights page", () => {
     expect(cards()).toHaveLength(8);
   });
 
+  it("does not retry healthy Calendar pages or warn when only optional receipts failed", async () => {
+    mocks.read.mockResolvedValue({ complete: true, memory_complete: false, next_offset: null, events: [] });
+    workspace();
+    expect(await screen.findByText("No past meetings in this window.")).toBeVisible();
+    expect(screen.queryByText(/could only be checked in part/)).toBeNull();
+    const pages = mocks.read.mock.calls.map(([input]) => [input.accountId, input.mode].join(":"));
+    expect(pages.length).toBe(new Set(pages).size);
+  });
+
   it("reads again once, quietly, when a first read comes back partial, and only warns if it stays partial", async () => {
     const calls: Record<string, number> = {};
     mocks.read.mockImplementation(async ({ accountId, mode }) => {
@@ -185,7 +194,7 @@ describe("Calendar Insights page", () => {
     workspace({ followups: [followup()], taskActions: { completeFollowup, trackFollowup: vi.fn(), recordFocusBlock: vi.fn() } });
     expect(await screen.findByText("Send Manish the final test results")).toBeVisible();
     expect(screen.getByText(/Weekly review · Due today/)).toBeVisible();
-    expect(screen.getByRole("button", { name: "Follow-ups, 1 open" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "My actions, 1 open" })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Mark done" }));
     await waitFor(() => expect(completeFollowup).toHaveBeenCalledWith(expect.objectContaining({ id: "task-1", title: "Send Manish the final test results" })));
   });
@@ -210,8 +219,8 @@ describe("Calendar Insights page", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Notes, 1 meeting" }));
     const notes = await screen.findByRole("dialog", { name: "Notes" });
     expect(within(notes).getByRole("searchbox", { name: "Search notes" })).toBeVisible();
-    expect(within(notes).getByRole("button", { name: /Choose date/ })).toBeVisible();
-    fireEvent.click(within(notes).getByText("Planning"));
+    expect(within(notes).getByRole("button", { name: "All dates" })).toBeVisible();
+    fireEvent.click(within(notes).getByRole("button", { name: /Planning · 2 Oct 2026/ }));
     const detail = await screen.findByRole("dialog", { name: "Planning" });
     expect(within(detail).getByText("Approve the workspace")).toBeVisible();
     fireEvent.click(within(detail).getByRole("button", { name: "Edit outcome" }));
@@ -223,7 +232,7 @@ describe("Calendar Insights page", () => {
 
   it("opens This week with what Calendar can confirm and what was closed", async () => {
     workspace({ followups: [{ ...followup(true), item: { date: today, completedAt: "2026-10-14T07:00:00Z", meetingFollowup: { series: "s", occurrenceRef: "", date: "2026-10-13" } } } as unknown as FollowupTask] });
-    fireEvent.click(await screen.findByRole("button", { name: /^This week, / }));
+    fireEvent.click(await screen.findByRole("button", { name: /^\d+ missed/ }));
     const dialog = await screen.findByRole("dialog", { name: "This week" });
     expect(within(dialog).getByText(/Recovery never removes a miss\./)).toBeVisible();
     expect(within(dialog).getByRole("heading", { name: "Scheduling time" })).toBeVisible();
@@ -242,23 +251,76 @@ describe("Calendar Insights page", () => {
     expect(screen.getByRole("button", { name: /^Weekly review.*/ })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Recordings, 1 meeting" }));
     const dialog = await screen.findByRole("dialog", { name: "Recordings" });
-    expect(within(dialog).getByRole("heading", { name: "Pinned series" })).toBeVisible();
+    expect(within(dialog).getByRole("searchbox", { name: "Search recordings" })).toBeVisible();
+    expect(within(dialog).getByRole("button", { name: "Connect Drive for second@example.com" })).toBeVisible();
+    fireEvent.click(within(dialog).getByRole("button", { name: /Weekly review · 13 Oct 2026/ }));
+    expect(await screen.findByTestId("meeting-files-recording")).toBeVisible();
+    expect(screen.queryByLabelText("Recording playback")).toBeNull();
   });
 
-  it("drafts mail in One when Mail is already connected, and in the owner's own mail app otherwise", async () => {
+  it("uses the selected Mail account for the request and honors the existing responsibility field", async () => {
+    const onOpenMailRequest = vi.fn();
+    mocks.mail.mockResolvedValue({ mail_connected: true, monitoring_enabled: true });
+    mocks.list.mockResolvedValue({ conversations: [{ id: "thread", subject: "Partner review", preview_requests: [
+      { id: "one", state: "pending", title: "Send the draft", responsibility: "owner" },
+      { id: "two", state: "pending", title: "Read the draft", responsibility: "other" },
+    ] }] });
+    workspace({ scope: "second", followupsAvailable: true, onOpenMailRequest, followups: [followup()] });
+    expect(await screen.findByText("Send the draft")).toBeVisible();
+    expect(mocks.mail.mock.calls.map(call => call[1])).toEqual(["second"]);
+    expect(screen.queryByRole("button", { name: "Mark done" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Waiting on others (1)" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "View request" }));
+    expect(onOpenMailRequest).toHaveBeenCalledWith("second", "two");
+  });
+
+  it("offers Drive only on demand and never counts unverified attachment labels", async () => {
+    mocks.read.mockResolvedValue({ complete: true, next_offset: null, events: [
+      { ...review, attachments: [{ kind: "recording" }, { kind: "notes" }] },
+    ] });
+    workspace({ scope: "default" });
+    await screen.findByText("Weekly review");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: "Notes, No meetings yet" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Recordings, No meetings yet" }));
+    expect(await screen.findByRole("link", { name: "Connect Drive" })).toBeVisible();
+    expect(mocks.library.mock.calls.map(call => call[1])).toEqual(["default"]);
+  });
+
+  it("indexes a duplicate's own calendar and event pair", async () => {
+    mocks.library.mockResolvedValue({ meeting_file_access: "ready", meetings: [{
+      id: "duplicate", calendar_id: "other", sources: [{ calendar_id: "primary", event_id: "review" }],
+      artifact_kinds: ["recording"],
+    }] });
+    workspace({ scope: "default" });
+    expect(await screen.findByRole("button", { name: "Recordings, 1 meeting" })).toBeVisible();
+  });
+
+  it("drafts mail in One when Mail is already connected, and shows the Connect Mail/Drive popup cleanly otherwise", async () => {
     const onChat = vi.fn();
     mocks.mail.mockResolvedValue({ mail_connected: true, monitoring_enabled: true, scan_state: "complete" });
     const view = workspace({ followups: [followup()], followupsAvailable: true, onChat });
     fireEvent.click(await screen.findByRole("button", { name: "View request" }));
     await waitFor(() => expect(mocks.mail).toHaveBeenCalled());
-    fireEvent.click(await within(await screen.findByRole("dialog")).findByRole("button", { name: "Draft mail" }));
+    const meetingDialog = await screen.findByRole("dialog");
+    // Screenshot 5 linked files + footer controls are present on Past Meeting Detail.
+    expect(within(meetingDialog).getByRole("button", { name: "Transcript" })).toBeVisible();
+    expect(within(meetingDialog).getByRole("button", { name: "Notes doc" })).toBeVisible();
+    expect(within(meetingDialog).getByRole("button", { name: "Shared files" })).toBeVisible();
+    expect(within(meetingDialog).getByRole("button", { name: "Pin" })).toBeVisible();
+    fireEvent.click(await within(meetingDialog).findByRole("button", { name: "Draft mail" }));
     await waitFor(() => expect(onChat).toHaveBeenCalledWith(expect.stringContaining("Send Manish the final test results")));
+    // Clicking Transcript when Drive is not connected opens the Connect your Drive connector popup.
+    fireEvent.click(within(meetingDialog).getByRole("button", { name: "Transcript" }));
+    const drivePopup = await screen.findByRole("dialog", { name: "Connect your Drive connector" });
+    expect(within(drivePopup).getByRole("link", { name: "Connect Drive" })).toHaveAttribute("href", "/one/connected-systems");
     view.unmount();
 
     mocks.mail.mockResolvedValue({ mail_connected: false, monitoring_enabled: false, scan_state: "off" });
     workspace({ followups: [followup()], followupsAvailable: true, onChat });
     fireEvent.click(await screen.findByRole("button", { name: "View request" }));
     fireEvent.click(await within(await screen.findByRole("dialog")).findByRole("button", { name: "Draft mail" }));
-    await waitFor(() => expect(mocks.open).toHaveBeenCalledWith(expect.stringMatching(/^mailto:/), "_self"));
+    const mailPopup = await screen.findByRole("dialog", { name: "Connect your Mail connector" });
+    expect(within(mailPopup).getByRole("link", { name: "Connect Mail" })).toHaveAttribute("href", "/one/connected-systems");
   });
 });

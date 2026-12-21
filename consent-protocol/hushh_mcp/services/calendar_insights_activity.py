@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
@@ -17,8 +18,55 @@ from hushh_mcp.services.calendar_insights_memory import (
 )
 from hushh_mcp.services.calendar_insights_service import CalendarInsightsService
 from hushh_mcp.services.calendar_schedule_service import day_window
+from hushh_mcp.services.google_connection_contract import GoogleConnectionError
+
+logger = logging.getLogger(__name__)
+_MEMORY_READ_ATTEMPTS = 2
+_MEMORY_RETRY_DELAY_S = 0.15
 
 Mode = Literal["activity", "archive"]
+
+
+def _classify_attachment_kind(item: dict[str, Any]) -> str:
+    mime = str(item.get("mime_type") or item.get("mimeType") or "").lower()
+    title = str(item.get("title") or "").lower()
+    if "transcript" in title:
+        return "transcript"
+    if mime.startswith("video/") or "recording" in title:
+        return "recording"
+    if (
+        mime in {"application/vnd.google-apps.document", "text/plain", "text/markdown"}
+        or "notes by gemini" in title
+        or "meeting notes" in title
+        or "notes" in title
+    ):
+        return "notes"
+    return "shared"
+
+
+def _event_attachments(event: dict[str, Any], *, private: bool) -> list[dict[str, Any]]:
+    raw = event.get("artifact_refs") or event.get("attachments") or []
+    result: list[dict[str, Any]] = []
+    for item in raw[:20]:
+        if not isinstance(item, dict):
+            continue
+        title = str(item.get("title") or "").strip()[:200]
+        mime = str(item.get("mime_type") or item.get("mimeType") or "").strip()[:120]
+        file_url = str(item.get("file_url") or item.get("fileUrl") or "").strip()[:500]
+        file_id = str(item.get("file_id") or item.get("fileId") or "").strip()[:200]
+        if not (title or file_url or file_id):
+            continue
+        entry: dict[str, Any] = {
+            "kind": _classify_attachment_kind(item),
+            "title": title or "Shared file",
+            "mime_type": mime or None,
+        }
+        if file_url.startswith("https://"):
+            entry["file_url"] = file_url
+        if not private and file_id:
+            entry["file_id"] = file_id
+        result.append(entry)
+    return result
 
 
 def activity_event(
@@ -43,6 +91,10 @@ def activity_event(
         if uid and instant
         else None
     )
+    attachments = _event_attachments(event, private=private)
+    description = str(event.get("description") or "").strip()
+    conference_url = str(event.get("conference_url") or "").strip()
+    location = str(event.get("location") or "").strip()
     return {
         "id": event_id,
         "calendar_id": calendar_id,
@@ -64,7 +116,15 @@ def activity_event(
         "attendee_count": sum(
             1 for person in attendees if isinstance(person, dict) and not person.get("resource")
         ),
-        "has_agenda": bool(str(event.get("description") or "").strip()),
+        "has_agenda": bool(description),
+        **({"description": description[:1200]} if description else {}),
+        **({"location": location[:300]} if location else {}),
+        **(
+            {"conference_url": conference_url[:500]}
+            if conference_url.startswith("https://")
+            else {}
+        ),
+        **({"attachments": attachments} if attachments else {}),
         "attendees": [
             {key: person.get(key) for key in ("email", "display_name", "self", "response_status")}
             for person in attendees[:100]
@@ -107,11 +167,54 @@ async def read_activity(
     binding = await service.schedule._read_binding(owner)
 
     async def read_memory() -> tuple[CalendarInsightsMemory | None, list[dict[str, Any]], bool]:
-        try:
-            memory = await insights_memory(service.calendar, owner, service.account_id, binding)
-            return memory, await memory.read(), True
-        except Exception:  # Calendar access and archive storage can fail independently.
-            return None, [], False
+        current_binding = binding
+        for attempt in range(_MEMORY_READ_ATTEMPTS):
+            try:
+                memory = await insights_memory(
+                    service.calendar, owner, service.account_id, current_binding
+                )
+                return memory, await memory.read(), True
+            except GoogleConnectionError as exc:
+                # A private pod without optional commit-log persistence configured has no
+                # stored change receipts; that is not a degraded Google Calendar read.
+                if exc.status_code == 503 and "storage is unavailable" in str(exc):
+                    return None, [], True
+                if attempt + 1 < _MEMORY_READ_ATTEMPTS:
+                    logger.warning(
+                        "calendar.insights.memory_read_retry account=%s status=%s attempt=%d",
+                        service.account_id,
+                        exc.status_code,
+                        attempt + 1,
+                    )
+                    await asyncio.sleep(_MEMORY_RETRY_DELAY_S)
+                    try:
+                        current_binding = await service.schedule._read_binding(owner)
+                    except Exception:  # noqa: BLE001
+                        pass
+                    continue
+                logger.warning(
+                    "calendar.insights.memory_read_failed account=%s status=%s",
+                    service.account_id,
+                    exc.status_code,
+                )
+                return None, [], False
+            except Exception as exc:  # Calendar access and archive storage can fail independently.
+                if attempt + 1 < _MEMORY_READ_ATTEMPTS:
+                    logger.warning(
+                        "calendar.insights.memory_read_retry account=%s err=%s attempt=%d",
+                        service.account_id,
+                        type(exc).__name__,
+                        attempt + 1,
+                    )
+                    await asyncio.sleep(_MEMORY_RETRY_DELAY_S)
+                    continue
+                logger.warning(
+                    "calendar.insights.memory_read_failed account=%s err=%s",
+                    service.account_id,
+                    type(exc).__name__,
+                )
+                return None, [], False
+        return None, [], False
 
     if mode == "archive":
         saved: dict[str, Any] = {"records": [], "memory_complete": True, "outcomes": {}}
@@ -130,7 +233,10 @@ async def read_activity(
             try:
                 return await _cancellation_receipts(service, memory), True
             except Exception:
-                return [], False
+                # Google history was read independently. Keep the receipt gap visible
+                # to cache consumers without reporting a failed Calendar grant.
+                saved["memory_complete"] = False
+                return [], True
 
         def archive_row(event: dict[str, Any]) -> dict[str, Any]:
             return {

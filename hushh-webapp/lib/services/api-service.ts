@@ -14,6 +14,7 @@ import { MarketInsightsEmptyError, MarketNewsSnapshotChangedError } from "@/lib/
 export { MarketInsightsEmptyError, MarketNewsSnapshotChangedError, isMarketInsightsEmptyError } from "@/lib/services/market-errors";
 import { readKaiCompanyFacts } from "@/lib/services/finance-company-facts-read";
 import { readKaiStockHistory } from "@/lib/services/finance-stock-history-read";
+import { combineAbortSignals } from "@/lib/utils/abort-signal";
 import { Capacitor, CapacitorHttp } from "@capacitor/core";
 import {
   HushhVault,
@@ -466,19 +467,34 @@ function isLongDriveSharingPath(path: string): boolean {
   return LONG_DRIVE_SHARING_PATH.test(path.split("?", 1)[0] ?? "");
 }
 
+const LIVE_GMAIL_RECEIPT_POD_PATH =
+  /^(?:\/u\/[^/]+)?\/api\/one\/pod\/connectors\/gmail\/accounts\/[^/]+\/receipts\/(?:scan|detail|resolve)$/;
+
+const RECEIPT_NOTICE_POD_PATH =
+  /^(?:\/u\/[^/]+)?\/api\/one\/pod\/connectors\/gmail\/accounts\/[^/]+\/receipts\/notice(?:-source)?$/;
+
+function normalizeFetchPathname(path: string): string {
+  return /^https?:\/\//i.test(path)
+    ? new URL(path).pathname
+    : path.split("?", 1)[0] ?? "";
+}
+
 function isLiveGmailReceiptPath(path: string): boolean {
-  const pathname = path.split("?", 1)[0] ?? "";
+  const pathname = normalizeFetchPathname(path);
   return (
     pathname === "/api/kai/gmail/receipts/scan" ||
-    pathname === "/api/kai/gmail/receipts/detail"
+    pathname === "/api/kai/gmail/receipts/detail" ||
+    pathname === "/api/kai/gmail/receipts/resolve" ||
+    LIVE_GMAIL_RECEIPT_POD_PATH.test(pathname)
   );
 }
 
 function isReceiptNoticePath(path: string): boolean {
-  const pathname = path.split("?", 1)[0] ?? "";
+  const pathname = normalizeFetchPathname(path);
   return (
     pathname === "/api/kai/gmail/receipts/notice" ||
-    pathname === "/api/kai/gmail/receipts/notice/source"
+    pathname === "/api/kai/gmail/receipts/notice/source" ||
+    RECEIPT_NOTICE_POD_PATH.test(pathname)
   );
 }
 
@@ -502,7 +518,7 @@ export function webFetchTimeoutMsForPath(path: string): number {
     : path.split("?", 1)[0] ?? "";
   // Memory inference has a 90-second backend budget; allow its response to arrive.
   if (isMemoryRewritePath(path)) return 100_000;
-  if (/^(?:\/u\/[^/]+)?\/api\/one\/pod\/(?:status|session\/(?:challenge|admit|renew))$/.test(pathname)) {
+  if (/^(?:\/u\/[^/]+)?\/api\/one\/pod\/(?:status|session\/(?:challenge|admit|renew)|agent-chat(?:\/capabilities)?)$/.test(pathname)) {
     return OWNER_POD_WAKE_FETCH_TIMEOUT_MS;
   }
   if (pathname === "/api/one/agent-chat/proposals") return LOCATION_COMMAND_PROPOSAL_FETCH_TIMEOUT_MS;
@@ -968,6 +984,8 @@ async function apiFetch(
       // Synchronous Drive work can take longer on web and native.
       const readTimeoutMs = requestTimeoutMs ?? (isLongDriveSharingPath(path) || path.split("?", 1)[0] === "/api/one/world-model/source-reviews"
           ? 180_000
+          : /^(?:\/u\/[^/]+)?\/api\/one\/pod\/(?:status|session\/(?:challenge|admit|renew)|agent-chat(?:\/capabilities)?)$/.test(path.split("?", 1)[0] ?? "")
+            ? OWNER_POD_WAKE_FETCH_TIMEOUT_MS
           : path.split("?", 1)[0] === "/api/one/agent-chat/proposals"
             ? LOCATION_COMMAND_PROPOSAL_FETCH_TIMEOUT_MS
           : isReceiptNoticePath(path)
@@ -5113,10 +5131,15 @@ export class ApiService {
     // Admission and activation run concurrently. A failed admission releases
     // only this turn's share of the wake, even if the catalog is still waiting.
     const wake = puppy && new AbortController();
+    const puppyActivationSignal = wake
+      ? combineAbortSignals([signal, wake.signal])
+      : null;
     if (stream) globalThis.performance?.mark?.("puppy.turn.admission-started");
-    const activation = puppy && wake && ApiService.activatePuppyWhenIdle(
-      puppy.deviceId, puppy.vaultOwnerToken, signal ? AbortSignal.any([signal, wake.signal]) : wake.signal, hushhId,
-    ).then(() => {
+    const activation = puppy && wake && puppyActivationSignal && ApiService.activatePuppyWhenIdle(
+      puppy.deviceId, puppy.vaultOwnerToken, puppyActivationSignal.signal, hushhId,
+    ).finally(() => {
+      puppyActivationSignal.cleanup();
+    }).then(() => {
       if (stream && !wake.signal.aborted && !signal?.aborted)
         globalThis.performance?.mark?.("puppy.turn.relay-ready");
       return null;

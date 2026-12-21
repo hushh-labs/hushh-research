@@ -246,6 +246,7 @@ describe("SavedLocationsSection", () => {
     expect(checkedIn.queryByRole("button", { name: "Add place" })).toBeNull();
     fireEvent.click(checkedIn.getByRole("button", { name: /Coffee shop/ }));
     fireEvent.click(checkedIn.getByRole("button", { name: "Remove" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
     await waitFor(() => expect(mocks.removeSavedLocation).toHaveBeenCalledWith(
       expect.objectContaining({ id: "checked-in" }),
     ));
@@ -823,6 +824,7 @@ describe("SavedLocationsSection", () => {
     // them, and the address had no room left to be read.
     fireEvent.click(screen.getByRole("button", { name: /Home/ }));
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
 
     await waitFor(() =>
       expect(mocks.removeSavedLocation).toHaveBeenCalledWith({

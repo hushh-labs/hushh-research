@@ -1,4 +1,4 @@
-/* Follow-ups board. Connect's calm type scale: 22 title, 16 card title, 14 body, 12 meta. */
+/* Mail uses the shared agent column at every breakpoint. */
 .board {
   container-type: inline-size;
   color: var(--foreground);
@@ -43,10 +43,12 @@
   background: var(--app-accent);
   color: var(--app-accent-fg, #fff);
   font: inherit;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
   cursor: pointer;
-  transition: opacity 120ms ease;
+  transition-property: opacity;
+  transition-duration: var(--morphy-spring-default-duration);
+  transition-timing-function: var(--morphy-spring-default-ease);
 }
 .primary:active {
   opacity: 0.8;
@@ -70,6 +72,7 @@
 :global(.dark) .progress { --status-ink: #ffcc85; --status-fill: rgb(255 159 10 / 0.2); }
 :global(.dark) .done { --status-ink: #7fdba5; --status-fill: rgb(48 209 88 / 0.18); }
 .columnHeader {
+  flex-wrap:wrap;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -102,15 +105,17 @@
 .columnIcon {
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   padding: 0;
   border: 1px solid var(--app-card-border-standard);
   border-radius: 999px;
   background: var(--app-card-surface-default-solid);
   color: var(--app-accent);
   cursor: pointer;
-  transition: background-color 120ms ease, opacity 120ms ease;
+  transition-property: background-color, opacity;
+  transition-duration: var(--morphy-spring-default-duration);
+  transition-timing-function: var(--morphy-spring-default-ease);
 }
 .columnIcon:hover { background: var(--app-accent-tint); }
 .columnIcon:active { opacity: 0.7; }
@@ -157,7 +162,7 @@
    the same gap between cards in every column. Nothing is shared between them. */
 .stack {
   display: grid;
-  gap: 12px;
+  gap: 0;
   min-width: 0;
 }
 .card {
@@ -166,14 +171,29 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   min-width: 0;
-  padding: 14px 16px 10px;
-  border: 1px solid var(--app-card-border-standard);
-  border-radius: 20px;
-  background: var(--app-card-surface-default-solid);
-  box-shadow: 0 1px 2px rgb(16 24 40 / 0.05), 0 12px 24px -20px rgb(16 24 40 / 0.22);
+  position:relative;
+  padding: 16px 0;
+  border-top: 1px solid var(--app-card-border-standard);
   overflow-wrap: anywhere;
+  transition-property: opacity, border-color;
+  transition-duration: var(--morphy-spring-default-duration);
+  transition-timing-function: var(--morphy-spring-default-ease);
+}
+.card[draggable="true"] {
+  cursor: grab;
+}
+.card[data-dragging="true"] {
+  opacity: 0.55;
+  cursor: grabbing;
+}
+.columns > [data-drop-target="true"] {
+  border-radius: 20px;
+  outline: 2px dashed var(--status-ink);
+  outline-offset: 4px;
+  background: var(--status-fill);
 }
 .eyebrow {
+  margin-inline-end:44px;
   overflow: hidden;
   color: var(--app-secondary-label);
   font-size: 12px;
@@ -184,13 +204,15 @@
 /* A title and a reason take at most two lines each and only the lines they use: nothing is reserved, so a
    card has no empty gap and never grows past its words. Longer text ends in an ellipsis. */
 .cardTitle {
+  --foundation-headline-size:14px;
+  --foundation-headline-line:20px;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   min-width: 0;
   margin: 0;
   overflow: hidden;
-  font-size: 17px;
+  font-size: 14px;
   line-height: 22px;
   font-weight: 600;
   letter-spacing: -0.01em;
@@ -203,8 +225,8 @@
   margin: 2px 0 0;
   overflow: hidden;
   color: var(--app-secondary-label);
-  font-size: 14px;
-  line-height: 19px;
+  font-size: 12px;
+  line-height: 18px;
 }
 .meta {
   margin-top: 2px;
@@ -256,9 +278,87 @@
 }
 .action:focus-visible,
 .quiet:focus-visible,
-.primary:focus-visible {
+.primary:focus-visible,
+.doneAction:focus-visible,
+.dismissAction:focus-visible {
   outline: 2px solid var(--app-accent);
   outline-offset: 2px;
+}
+.secondaryActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 2px;
+  padding-top: 2px;
+}
+.doneAction,
+.dismissAction {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 36px;
+  padding-inline: 8px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition-property: background-color, opacity;
+  transition-duration: var(--morphy-spring-default-duration);
+  transition-timing-function: var(--morphy-spring-default-ease);
+}
+.doneAction {
+  color: #136039;
+  font-weight: 500;
+}
+:global(.dark) .doneAction {
+  color: #7fdba5;
+}
+.doneAction:hover {
+  background: rgb(19 96 57 / 0.1);
+}
+:global(.dark) .doneAction:hover {
+  background: rgb(127 219 165 / 0.14);
+}
+.dismissAction {
+  color: var(--app-secondary-label);
+}
+.dismissAction:hover {
+  color: var(--foreground);
+  background: var(--app-neutral-fill);
+}
+.doneAction:active,
+.dismissAction:active {
+  opacity: 0.6;
+}
+.overviewEmpty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--app-card-border-standard);
+  border-radius: 18px;
+  background: var(--app-card-surface-default-solid);
+}
+.overviewEmpty p {
+  margin: 0;
+  color: var(--app-secondary-label);
+  font-size: 14px;
+  line-height: 20px;
+}
+.overviewEmptyActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 .empty {
   margin: 0;
@@ -266,4 +366,33 @@
   color: var(--app-secondary-label);
   font-size: var(--one-type-caption-size);
   line-height: 18px;
+}
+
+.columns > section {
+  min-width: 0;
+  background: var(--app-card-surface-default-solid);
+  border-radius: 20px;
+  padding: 12px 14px 0;
+}
+.board button, .board select { min-height:44px; cursor:pointer; }
+.board button:active { opacity:.72; }
+.board .countButton { background:var(--app-card-surface-default-solid);border-radius:18px;padding:4px 12px;color:var(--app-accent);font-size:14px; font-weight:600; flex-wrap:wrap; }
+.people { display:flex; align-items:center; padding-inline-start:12px; }
+.people > span { width:32px; height:32px; display:grid; place-items:center; background:var(--app-accent-tint);border:2px solid var(--app-card-surface-default-solid); border-radius:50%; margin-inline-start:-6px; font-size:12px; }
+.highlights {display:flex; flex-wrap:wrap; gap:10px; margin:16px 0 12px}
+.highlights button {background:var(--app-card-surface-default-solid);border-radius:18px;padding:8px 14px;display:flex;align-items:center;gap:10px;min-width:0;max-width:100%;text-align:start}
+.highlights button > span:last-child {min-width:0}
+.highlights strong {display:block;font-size:14px;max-width:24ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.highlights small {font-size:12px;color:var(--app-secondary-label)}
+.miniIcon {padding:8px;border-radius:50%;background:var(--app-accent-tint);color:var(--app-accent)}
+.more {position:absolute;inset:2px 0px auto auto;width:44px;display:grid;place-items:center;color:var(--app-secondary-label);transform:rotate(90deg)}
+.meta {display:flex;align-items:center;gap:0 6px;flex-wrap:wrap}
+.meta button,.board [data-followup-move],.board [data-followup-snooze] {color:var(--app-accent);font-size:12px}
+.card .actions {margin-top:2px}
+.card .action,.card .quiet,.card .secondaryActions button {font-size:12px;padding-inline:7px}
+.columnHead {--foundation-title3-size:14px;--foundation-title3-line:20px;font-size:14px;gap:4px}
+.columnActions {gap:4px}
+@container (max-width: 490px) {
+ .highlights { flex-wrap:nowrap;overflow:auto;scrollbar-width:none }
+ .highlights button { flex:0 0 auto;max-width:80% }
 }

@@ -82,6 +82,7 @@ from api.routes.one.pod_gmail_push import router as pod_gmail_push_router
 from api.routes.one.pod_goals_plan import router as pod_goals_plan_router
 from api.routes.one.pod_information_exchange import router as pod_information_exchange_router
 from api.routes.one.pod_live_direct import router as pod_live_direct_router
+from api.routes.one.pod_mail_compose import router as pod_mail_compose_router
 from api.routes.one.pod_mail_followups import router as pod_mail_followups_router
 from api.routes.one.pod_maintenance import router as pod_maintenance_router  # noqa: E402
 from api.routes.one.pod_maintenance import (
@@ -194,6 +195,7 @@ _POD_ROUTERS = (
     pod_calendar_booking_router,
     pod_calendar_schedule_router,
     pod_calendar_sync_router,
+    pod_mail_compose_router,
     pod_mail_followups_router,
     pod_actions_router,
     pod_gmail_push_router,
@@ -656,6 +658,10 @@ async def _pod_startup() -> None:
 
     await warm_private_pod_turn_path()
     _start_heartbeat_loop()
+    from hushh_mcp.services.pod_loop_stall import LoopStallRecorder
+
+    app.state.loop_stall_recorder = LoopStallRecorder()
+    app.state.loop_stall_recorder.start()
     # Bounded restart continuation; no polling worker or model inference. The
     # direct push and authenticated maintenance tick own subsequent wakes.
     app.state.gmail_restart_consumer = asyncio.create_task(_continue_gmail_notifications())
@@ -692,6 +698,10 @@ async def _stop_files_queue() -> None:
     from hushh_mcp.market_data.http_pool import close_pooled_http_clients
     from hushh_mcp.one_adk.pod_chat_transport import drain_pod_chat_turns
     from hushh_mcp.services.calendar_read_runtime import close_calendar_http_clients
+
+    recorder = getattr(app.state, "loop_stall_recorder", None)
+    if recorder is not None:
+        recorder.stop()
 
     # Usually already done by the watcher; bounded and idempotent either way.
     await drain_pod_chat_turns()

@@ -32,7 +32,7 @@ from hushh_mcp.services.email_delegated_read import make_mail_read_offer
 from hushh_mcp.services.gmail_delivery_service import GmailDeliveryError
 from hushh_mcp.services.gmail_mailbox_actions import GmailMailboxActions
 from hushh_mcp.services.gmail_message_text import attachment_filenames, message_text
-from hushh_mcp.services.gmail_metadata_reader import GmailMetadataReader
+from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError, GmailMetadataReader
 from hushh_mcp.services.gmail_semantic_ranker import (
     clean_snippet,
     fuse_query_candidates,
@@ -1568,7 +1568,9 @@ async def test_workspace_labels_drafts_settings_confirmation_gates_and_camel_bar
 
     # 3. CaMeL security boundary + negative control:
     # Even on the continuation step after an untrusted Mail read taints the turn,
-    # ALL workspace write tools (labels, drafts, settings) stay strictly BLOCKED!
+    # labels/settings writes AND destructive/send draft actions stay strictly BLOCKED!
+    # Only reversible unsent draft creation/updates (gmail_manage_drafts create/update)
+    # are admitted as reviewable drafts (never send_prepared, delete, or cancel_scheduled).
     tainted_ctx = SimpleNamespace(
         invocation_id="inv-tainted",
         state={
@@ -1586,15 +1588,24 @@ async def test_workspace_labels_drafts_settings_confirmation_gates_and_camel_bar
             ),
         },
     )
-    for blocked_fn in (
-        workspace_tools.gmail_manage_labels,
-        workspace_tools.gmail_manage_drafts,
-        workspace_tools.gmail_manage_settings,
+    for blocked_fn, blocked_args in (
+        (workspace_tools.gmail_manage_labels, {"action": "create"}),
+        (workspace_tools.gmail_manage_settings, {"action": "create"}),
+        (workspace_tools.gmail_manage_drafts, {"action": "delete"}),
+        (workspace_tools.gmail_manage_drafts, {"action": "send_prepared"}),
+        (workspace_tools.gmail_manage_drafts, {"action": "cancel_scheduled"}),
     ):
-        blocked = before_external_read_tool(
-            FunctionTool(blocked_fn), {"action": "create"}, tainted_ctx
-        )
+        blocked = before_external_read_tool(FunctionTool(blocked_fn), blocked_args, tainted_ctx)
         assert blocked is not None and blocked["status"] == "blocked"
+    # Reversible unsent draft prep IS admitted on continuation
+    assert (
+        before_external_read_tool(
+            FunctionTool(workspace_tools.gmail_manage_drafts),
+            {"action": "create"},
+            tainted_ctx,
+        )
+        is None
+    )
     # Positive control: open_gmail_forward_draft only opens an owner-editable draft card, so it IS admitted
     admitted = before_external_read_tool(
         FunctionTool(chat_tools.open_gmail_forward_draft),
@@ -2444,3 +2455,81 @@ async def test_gmail_multi_account_partial_auth_reads_healthy_mailbox_and_flags_
     ]
     assert work_email in status_res["account_auth_note"]
     assert personal_email in status_res["account_auth_note"]
+
+
+@pytest.mark.parametrize("tool", ["search", "receipts", "needs_reply"])
+@pytest.mark.parametrize(
+    ("primary_error", "secondary_error", "named"),
+    [
+        (RuntimeError("tls"), GmailMetadataError("reconnect_required"), "personal@gmail.com"),
+        (GmailMetadataError("reconnect_required"), RuntimeError("tls"), "work@hussh.si"),
+    ],
+)
+async def test_only_the_mailbox_that_lost_access_is_named_for_reconnect(
+    monkeypatch: pytest.MonkeyPatch,
+    tool: str,
+    primary_error: Exception,
+    secondary_error: Exception,
+    named: str,
+) -> None:
+    work_email, personal_email = "work@hussh.si", "personal@gmail.com"
+    primary = _FakeGmailService(account="sub-work", email=work_email)
+    secondary = _FakeGmailService(account="sub-personal", email=personal_email)
+    monkeypatch.setattr(chat_tools, "get_gmail_receipts_service", lambda: primary)
+    monkeypatch.setattr(
+        chat_tools,
+        "_additional_gmail_accounts",
+        AsyncMock(
+            return_value=[
+                {
+                    "account_id": "acct-personal",
+                    "google_email": personal_email,
+                    "connected": True,
+                    "gmail_read_enabled": True,
+                    "scope_csv": "https://www.googleapis.com/auth/gmail.readonly",
+                }
+            ]
+        ),
+    )
+    monkeypatch.setattr(chat_tools, "_make_additional_gmail_service", lambda _uid, _acct: secondary)
+
+    class _FailingReader:
+        account = None
+
+        def __init__(self, *, gmail: Any, **kwargs: Any) -> None:
+            del kwargs
+            self._error = primary_error if gmail is primary else secondary_error
+
+        def offered_message_ids(self) -> tuple[str, ...]:
+            return ()
+
+        def offered_thread_ids(self) -> tuple[str, ...]:
+            return ()
+
+        async def read(self, operation: str, arguments: dict[str, Any]) -> dict[str, Any]:
+            del operation, arguments
+            raise self._error
+
+        async def search_hybrid(self, **kwargs: Any) -> dict[str, Any]:
+            del kwargs
+            raise self._error
+
+        async def scan_messages_multipage(self, **kwargs: Any) -> dict[str, Any]:
+            del kwargs
+            raise self._error
+
+    monkeypatch.setattr(chat_tools, "GmailMetadataReader", _FailingReader)
+    ctx = _make_ctx(_owner_state(f"conv-reconnect-{tool}"))
+    if tool == "search":
+        result = await chat_tools.gmail_search_mail(
+            intent="latest flight", tool_context=ctx, queries=["flight"]
+        )
+    elif tool == "receipts":
+        result = await chat_tools.gmail_scan_receipts(ctx)
+    else:
+        result = await chat_tools.gmail_list_needs_reply(ctx, limit=5)
+
+    other = personal_email if named == work_email else work_email
+    assert result["status"] == "reconnect_required"
+    assert result["account_email"] == named
+    assert named in result["message"] and other not in result["message"]
