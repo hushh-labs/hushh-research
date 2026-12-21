@@ -1200,7 +1200,7 @@ export function JoinCircleFlow({
         >
           {codeGroups.map((group, index) => (
             <Fragment key={index}>
-              {index > 0 ? <span aria-hidden="true" className="text-[18px] text-[color:var(--app-secondary-label)]">-</span> : null}
+              {index > 0 ? <span aria-hidden="true" className="inline-flex items-center justify-center text-[18px] text-[color:var(--app-secondary-label)] before:content-['-']" /> : null}
               <input
                 ref={(node) => {
                   codeInputRefs.current[index] = node;
@@ -1240,8 +1240,8 @@ export function JoinCircleFlow({
                 aria-invalid={error ? true : undefined}
                 placeholder={["ABCD", "EFGH", "KMNP"][index]}
                 className={cn(
-                  "h-14 w-full min-w-0 rounded-[12px] border border-[#D1D1D6] bg-white px-1.5 text-center font-mono text-[18px] font-semibold uppercase tracking-[0.1em] text-[#1C1C1E] outline-none transition focus:border-[color:var(--app-accent)] focus:ring-2 focus:ring-[color:var(--app-accent-ring)]",
-                  error && "border-[#FF3B30] focus:border-[#FF3B30] focus:ring-[#FF3B30]/20",
+                  "h-14 w-full min-w-0 rounded-[12px] border border-[#D1D1D6] bg-white px-1.5 text-center font-mono text-[18px] font-semibold uppercase tracking-[0.1em] text-[#1C1C1E] outline-none transition focus:border-[color:var(--app-accent)] focus:ring-2 focus:ring-[color:var(--app-accent-ring)] dark:border-[color:var(--app-separator)] dark:bg-[color:var(--app-card-surface-default-solid)] dark:text-[color:var(--app-primary-label)] dark:placeholder:text-[color:var(--app-tertiary-label)]",
+                  error && "border-[#FF3B30] focus:border-[#FF3B30] focus:ring-[#FF3B30]/20 dark:border-[color:var(--app-destructive)] dark:focus:border-[color:var(--app-destructive)] dark:focus:ring-[color:var(--app-destructive)]/20",
                 )}
                 onKeyDown={(event) => {
                   if (event.key === "Backspace" && !group && index > 0) {
@@ -1318,7 +1318,7 @@ export function JoinCircleFlow({
               size="standard"
               disabled={busy}
               onClick={() => setDiscardPreviewConfirmOpen(true)}
-              className={cn("h-[52px] min-h-[52px] bg-[#F0F0F0] text-[#0088FF] hover:bg-[#E5E5EA]", LOCATION_ACTION_SHAPE)}
+              className={cn("h-[52px] min-h-[52px] bg-[#F0F0F0] text-[#0088FF] hover:bg-[#E5E5EA] dark:bg-[color:var(--app-secondary-fill)] dark:text-[color:var(--app-accent-bright)] dark:hover:bg-[color:var(--app-tertiary-fill)]", LOCATION_ACTION_SHAPE)}
             >
               Use Another Code
             </Button>
@@ -1361,7 +1361,7 @@ export function JoinCircleFlow({
           disabled={busy || pasting}
           isLoading={pasting}
           onClick={() => void pasteFromClipboard()}
-          className={cn("h-[52px] min-h-[52px] w-full bg-[#F0F0F0] text-[#0088FF] shadow-none hover:bg-[#E5E5EA]", LOCATION_ACTION_SHAPE)}
+          className={cn("h-[52px] min-h-[52px] w-full bg-[#F0F0F0] text-[#0088FF] shadow-none hover:bg-[#E5E5EA] dark:bg-[color:var(--app-secondary-fill)] dark:text-[color:var(--app-accent-bright)] dark:hover:bg-[color:var(--app-tertiary-fill)]", LOCATION_ACTION_SHAPE)}
         >
           Paste from clipboard
         </Button>

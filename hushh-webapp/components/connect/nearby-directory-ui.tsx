@@ -134,12 +134,13 @@ export function NearbyDirectorySearch({
   return (
     <div className="relative">
       <SearchIcon
-        className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground/80"
+        className="pointer-events-none absolute left-3.5 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-[color:var(--app-secondary-label)]"
         aria-hidden
       />
       <Input
         value={value}
-        onChange={(event) => onChange(event.target.value)}
+        maxLength={160}
+        onChange={(event) => onChange(event.target.value.slice(0, 160))}
         placeholder={placeholder}
         aria-label={placeholder}
         autoComplete="off"
