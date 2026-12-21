@@ -46,13 +46,15 @@ def _screen_envelope_sha256(fields: dict[str, str]) -> str:
                 "body": fields["body"],
             }
         )
-        return envelope_sha256(
-            to=draft.to,
-            cc=draft.cc,
-            bcc=draft.bcc,
-            subject=draft.subject,
-            body=draft.body,
-            thread_id="",
+        return str(
+            envelope_sha256(
+                to=draft.to,
+                cc=draft.cc,
+                bcc=draft.bcc,
+                subject=draft.subject,
+                body=draft.body,
+                thread_id="",
+            )
         )
     except Exception:  # noqa: BLE001
         return ""
