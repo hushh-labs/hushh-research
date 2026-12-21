@@ -17,6 +17,10 @@ import { KaiFinancialResourceService, type KaiFinancialResource } from "@/lib/fi
 import { normalizeMarketSymbol } from "@/lib/finance/market-symbol";
 import { formatSavedPortfolioMoney } from "@/lib/finance/market-value-format";
 import { activePortfolioChatView, rememberPortfolioCard } from "@/lib/finance/portfolio-chat-context";
+import {
+  repricePortfolioWithLiveQuotes,
+  usePortfolioLiveQuotes,
+} from "@/lib/finance/use-portfolio-live-quotes";
 import { Button } from "@hushh/morphy/ui/button";
 import { subscribeToPkmDomainChanges } from "@/lib/pkm/pkm-domain-change-events";
 import { cn } from "@/lib/utils";
@@ -332,40 +336,60 @@ function OpenPortfolioSnapshot({ section, conversationId, userId, vaultKey, vaul
       // A card can render when the device cannot capture a safe reference.
     });
   }, [conversationId, data, section]);
+  const portfolioLiveQuotes = usePortfolioLiveQuotes(
+    data?.activePortfolio?.holdings,
+    Boolean(data?.activePortfolio?.holdings?.length),
+  );
+  const liveData = useMemo<KaiFinancialResource | null | undefined>(() => {
+    if (!data || !data.activePortfolio) return data;
+    const repriced = repricePortfolioWithLiveQuotes(data.activePortfolio, portfolioLiveQuotes);
+    if (!repriced.hasLivePricing) return data;
+    return {
+      ...data,
+      activePortfolio: repriced.portfolio,
+    };
+  }, [data, portfolioLiveQuotes]);
   const dashboardModel = useMemo(
-    () => (section === "performance" && healthOpen && data?.activePortfolio
-      ? mapPortfolioToDashboardViewModel(data.activePortfolio)
+    () => (section === "performance" && healthOpen && liveData?.activePortfolio
+      ? mapPortfolioToDashboardViewModel(liveData.activePortfolio)
       : undefined),
-    [data, healthOpen, section],
+    [liveData, healthOpen, section],
   );
   const financeSource = useMemo<FinanceSource | undefined>(
-    () => (data?.activePortfolio
+    () => (liveData?.activePortfolio
       ? {
-          kind: data.activeSource,
-          snapshotId: data.activeSource === "statement" ? data.activeStatementSnapshotId : null,
+          kind: liveData.activeSource,
+          snapshotId: liveData.activeSource === "statement" ? liveData.activeStatementSnapshotId : null,
         }
       : undefined),
-    [data],
+    [liveData],
   );
 
-  if (data === undefined) return <p role="status">Loading portfolio…</p>;
-  if (!data) return <p role="status">Portfolio information is unavailable.</p>;
+  if (liveData === undefined) return <p role="status">Loading portfolio…</p>;
+  if (!liveData) return <p role="status">Portfolio information is unavailable.</p>;
   if (section === "sources") {
-    if (data.activeSource === "plaid") return <PortfolioSourceDetails source={{ kind: "plaid" }} />;
-    const statement = data.statementSnapshots.find(item => item.id === data.activeStatementSnapshotId);
+    if (liveData.activeSource === "plaid") return <PortfolioSourceDetails source={{ kind: "plaid" }} />;
+    const statement = liveData.statementSnapshots.find(item => item.id === liveData.activeStatementSnapshotId);
     return (
       <PortfolioSourceDetails source={statement ? {
         kind: "statement", fileName: statement.fileName ?? null, importedAt: statement.importedAt ?? null,
       } : null} />
     );
   }
-  const view = activePortfolioChatView(data);
+  const view = activePortfolioChatView(liveData);
   if (!view) return <p>No portfolio is available yet.</p>;
   const { as_of: asOf, currency, performance, allocation, gain } = view;
-  const source = data.activeSource === "plaid" ? "Linked accounts" : "Statement";
+  const source = liveData.activeSource === "plaid" ? "Linked accounts" : "Statement";
+  const hasLivePricing = Boolean(
+    liveData.activePortfolio?.holdings?.some((holding) => holding.price_basis === "live"),
+  );
   const asOfLabel = asOf ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" })
     .format(new Date(asOf)) : null;
-  const period = asOfLabel ? `${view.date_kind === "last_synced" ? "Last synced" : "Statement date"} ${asOfLabel}` : "Saved portfolio";
+  const period = hasLivePricing
+    ? "Live market prices"
+    : asOfLabel
+      ? `${view.date_kind === "last_synced" ? "Last synced" : "Statement date"} ${asOfLabel}`
+      : "Saved portfolio";
   const formatValue = (value: number) => currency ? formatSavedPortfolioMoney(value, currency) : "Unavailable";
 
   const quickActions =

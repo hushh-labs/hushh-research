@@ -550,6 +550,12 @@ async def search_verified_advisors(
                 continue
         score = 0
         factors: list[str] = []
+        raw_crd = str(adv.get("crd") or "").strip()
+        raw_firm = str(adv.get("firm") or adv.get("firmName") or "").strip()
+        if raw_crd and any(ch.isdigit() for ch in raw_crd):
+            score += 20
+        elif not raw_firm:
+            score -= 50
         if adv.get("connected"):
             score += 6
             factors.append("Existing One connection")

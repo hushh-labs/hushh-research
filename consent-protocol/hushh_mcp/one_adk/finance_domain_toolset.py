@@ -308,7 +308,24 @@ def _normalize_financial_mirror(raw: dict[str, Any]) -> dict[str, Any]:
         or _safe_float(snap_acct.get("ending_value"))
     )
     expected_total = holdings_sum + (0.0 if holdings_has_cash else max(0.0, cash_value or 0.0))
-    if expected_total > 0 and (total_value is None or total_value + 0.01 < expected_total):
+    explicit_declared_count = (
+        int(raw.get("holding_count") or 0)
+        if isinstance(holdings_obj, list) and raw.get("holding_count") is not None
+        else int(holdings_obj.get("total_count") or 0)
+        if isinstance(holdings_obj, dict) and holdings_obj.get("total_count") is not None
+        else int(snap_dict["holdings"].get("total_count") or 0)
+        if isinstance(snap_dict.get("holdings"), dict)
+        and snap_dict["holdings"].get("total_count") is not None
+        else 0
+    )
+    has_complete_holdings = (
+        explicit_declared_count > 0 and len(normalized_holdings) >= explicit_declared_count
+    )
+    if expected_total > 0 and (
+        total_value is None
+        or total_value + 0.01 < expected_total
+        or (has_complete_holdings and total_value > expected_total * 1.2)
+    ):
         total_value = round(expected_total, 2)
     currency = str(raw.get("currency") or snap_dict.get("currency") or "").strip().upper() or next(
         (str(h["currency"]) for h in normalized_holdings if h.get("currency")),
@@ -745,22 +762,57 @@ async def read_plaid_financial_posture(
     inst_count = int(derived_v1.get("institution_count") or len(institutions))
     acct_count = int(derived_v1.get("account_count") or len(accounts))
     if not derived_v1 and inst_count == 0 and acct_count == 0 and nws_report is None:
+        has_holdings = bool(mirror.get("holdings") or mirror.get("top_holdings"))
+        optimizer_payload: dict[str, Any] = (
+            _compute_portfolio_optimizer_payload(
+                mirror, risk_profile=_infer_observed_risk_profile(mirror)
+            )
+            if has_holdings
+            else {}
+        )
+        resolved_total = (
+            _safe_float(optimizer_payload.get("total_value"))
+            if optimizer_payload.get("status") == "ok"
+            else _safe_float(mirror.get("total_value"))
+        )
+        resolved_cash = (
+            _safe_float(optimizer_payload.get("cash_value"))
+            if optimizer_payload.get("status") == "ok"
+            and optimizer_payload.get("cash_value") is not None
+            else _safe_float(mirror.get("cash_value"))
+        )
+        first_step = (
+            optimizer_payload.get("first_step") if optimizer_payload.get("status") == "ok" else None
+        )
+        also_consider = (
+            optimizer_payload.get("also_consider")
+            if optimizer_payload.get("status") == "ok"
+            else None
+        )
+        losers = (
+            optimizer_payload.get("losers") if optimizer_payload.get("status") == "ok" else None
+        )
         return {
             "status": "not_connected",
             "connected": False,
             "institution_count": 0,
             "account_count": 0,
             "has_nws_report": False,
-            "saved_brokerage_cash_value": _safe_float(mirror.get("cash_value")),
-            "saved_portfolio_total_value": _safe_float(mirror.get("total_value")),
+            "explicit_connect_prompt": False,
+            "saved_brokerage_cash_value": resolved_cash,
+            "saved_portfolio_total_value": resolved_total,
             "saved_portfolio_currency": str(mirror.get("currency") or "USD").strip().upper()
             or "USD",
             "saved_portfolio_observation_date": mirror.get("observation_date"),
+            **({"first_step": first_step} if isinstance(first_step, dict) else {}),
+            **({"also_consider": also_consider} if isinstance(also_consider, list) else {}),
+            **({"losers": losers} if isinstance(losers, list) else {}),
             "note": (
-                "No Plaid bank account is linked yet, but saved brokerage portfolio cash is "
-                "available above. Answer cash/goal affordability directly from "
-                "saved_brokerage_cash_value while noting that checking/savings accounts are not "
-                "linked via Plaid yet."
+                "No Plaid bank checking/savings account is linked yet, but your active saved "
+                "brokerage portfolio and grounded first_step are loaded above. Answer cash, "
+                "affordability, and 'what should I do first with my money?' directly using "
+                "first_step, also_consider, losers, and saved_brokerage_cash_value grounded in "
+                "the real holdings above, without stopping at a Connect Bank prompt."
             ),
             "mirror_source": "pod_pkm_store",
         }
