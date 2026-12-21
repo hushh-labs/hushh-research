@@ -262,7 +262,7 @@ export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
     let earlyCoarseRead: Promise<WebFix> | null = null;
     let speculativeNetworkRead = false;
     const readFreshNetwork = () =>
-      readOnce(false, 0, LAST_RESORT_RESERVE_MS, options?.fastNetworkFallback ? 8_000 : undefined);
+      readOnce(false, 0, LAST_RESORT_RESERVE_MS, options?.fastNetworkFallback ? 5_000 : undefined);
     const sampleBest = (enableHighAccuracy: boolean, budgetMs: number) =>
       new Promise<WebFix>((resolve, reject) => {
         let best: WebFix | null = null;
