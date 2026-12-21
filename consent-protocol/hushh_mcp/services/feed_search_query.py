@@ -14,7 +14,18 @@ def _person_clause(filtered: bool) -> str:
     )
 
 
-def search_sql(cte: str, *, person_filtered: bool = False) -> str:
+_SUPPORTED_LABEL_COLLATIONS = frozenset({"pg_c_utf8"})
+
+
+def search_sql(
+    cte: str,
+    *,
+    person_filtered: bool = False,
+    label_collation: str | None = None,
+) -> str:
+    if label_collation is not None and label_collation not in _SUPPORTED_LABEL_COLLATIONS:
+        raise ValueError("Unsupported Feed search collation")
+    collate_clause = f' COLLATE "{label_collation}"' if label_collation else ""
     person_clause = _person_clause(person_filtered)
     anchor = "WHERE f.user_id = :user_id"
     if anchor not in cte:
@@ -42,7 +53,7 @@ def search_sql(cte: str, *, person_filtered: bool = False) -> str:
         # Closed source/schema fragments only; values remain in execute_raw parameters.
         + f""", search_labels AS (
       SELECT m.*, {scope_sql("m")} AS scope_id,
-        ARRAY(SELECT btrim(regexp_replace(lower(normalize(COALESCE(label,''),NFKC) COLLATE "pg_c_utf8"),'[^[:alnum:]]+',' ','g'))
+        ARRAY(SELECT btrim(regexp_replace(lower(normalize(COALESCE(label,''),NFKC){collate_clause}),'[^[:alnum:]]+',' ','g'))
           FROM unnest(ARRAY[{",".join(fields)}] || ({terms_sql("m")})) label) AS labels
       FROM classified m JOIN grouped current ON current.thread_key=m.thread_key
       WHERE m.dismissed_at IS NULL AND (current.last_dismissed_id IS NULL OR m.id>current.last_dismissed_id)

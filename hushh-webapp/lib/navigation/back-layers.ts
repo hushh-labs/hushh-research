@@ -14,6 +14,9 @@ function matching(pathname: string, query: { get(name: string): string | null } 
   const logicalPath = normalizeStaticExportPathname(pathname);
   return layers.filter(layer => layer.pathname === logicalPath && Object.entries(layer.query ?? {}).every(([key, value]) => query?.get(key) === value));
 }
+export function hasBackLayer(pathname: string, query?: { get(name: string): string | null } | null): boolean {
+  return matching(pathname, query).length > 0;
+}
 export function useBackLayerAvailable(pathname: string, query?: { get(name: string): string | null }): boolean {
   useSyncExternalStore(subscribe, () => revision, () => 0);
   return matching(pathname, query).length > 0;
