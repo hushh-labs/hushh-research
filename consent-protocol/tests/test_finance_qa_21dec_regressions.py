@@ -572,3 +572,81 @@ async def test_r25_finance_and_chat_rank_same_top_advisor_on_high_equity_portfol
     assert chat_out["advisors"][0]["name"] == "Marcus Sterling, CFP"
     assert finance_ranked[0]["name"] == chat_out["advisors"][0]["name"]
     assert "trim" not in chat_out["advisors"][0]["call_script"].lower()
+
+
+@pytest.mark.asyncio
+async def test_n7_meta_buy_parity_and_r26_sell_badge(monkeypatch: pytest.MonkeyPatch) -> None:
+    """N7: Chat keeps BUY for META on +3%+ green days and honors recent Finance committee verdicts; R26 uses Sell badge."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.one_adk import finance_domain_toolset as fdt
+    from hushh_mcp.one_adk import finance_market_tools as fmt
+    from hushh_mcp.one_adk import native_chat_output as nco
+    from hushh_mcp.one_adk.live_portfolio_valuation import record_recent_committee_verdict
+    from hushh_mcp.one_adk.state_keys import STATE_USER_ID
+
+    prelim = fmt._build_preliminary_decision(
+        "META",
+        {
+            "price": 712.46,
+            "change_percent": 3.85,
+            "week_52_high": 740.0,
+            "pe_ratio": 27.1,
+            "analyst_target_price": 820.0,
+        },
+        {
+            "is_investable": True,
+            "is_avoid": False,
+            "tier": "ACE",
+            "recommendation_bias": "BUY",
+        },
+    )
+    assert prelim["stance"] == "BUY"
+    assert "Buy META" in prelim["action_headline"]
+    assert "staged" not in prelim["action_headline"].lower()
+
+    record_recent_committee_verdict(
+        owner_id="owner-n7",
+        ticker="META",
+        decision="BUY",
+        summary="Strong earnings and free cash flow support buying META.",
+    )
+    monkeypatch.setattr(
+        fdt,
+        "get_cached_stock_verdict",
+        AsyncMock(
+            return_value={
+                "status": "ok",
+                "ticker": "META",
+                "preliminary_decision": {
+                    "stance": "HOLD",
+                    "action_headline": "Hold META.",
+                    "basis": "preliminary_public_research",
+                },
+            }
+        ),
+    )
+    ctx = SimpleNamespace(user_id="owner-n7", state={STATE_USER_ID: "owner-n7"})
+    verdict = await fdt.get_stock_verdict("META", tool_context=ctx)
+    assert verdict["preliminary_decision"]["stance"] == "BUY"
+    assert verdict["preliminary_decision"]["basis"] == "recent_finance_analysis"
+
+    surfaces = nco._finance_tool_a2ui_surfaces(
+        "get_cached_stock_verdict",
+        {
+            "status": "ok",
+            "ticker": "TSLA",
+            "screening": {
+                "tier": "CORE",
+                "recommendation_bias": "REDUCE",
+                "quality_verdict": "Sell",
+            },
+            "quote": {"price": 393.33, "change_percent": 1.2},
+            "preliminary_decision": {"stance": "REDUCE", "action_headline": "Sell TSLA."},
+        },
+        "ok",
+    )
+    serialized = json.dumps(surfaces)
+    assert '"Sell"' in serialized
+    assert '"Reduce"' not in serialized
