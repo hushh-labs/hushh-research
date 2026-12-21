@@ -169,7 +169,7 @@ export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
     // result it already had within a few hundred milliseconds.
     const REFINE_AFTER_FIRST_FIX_MS = 1_200;
     const EARLY_NETWORK_READ_DELAY_MS = 1_000;
-    const EARLY_NETWORK_ACCURACY_M = 100;
+    const EARLY_NETWORK_ACCURACY_M = 250;
 
     const toFix = (position: GeolocationPosition): WebFix => ({
       latitude: position.coords.latitude,
@@ -204,9 +204,12 @@ export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
       enableHighAccuracy: boolean,
       maximumAge = 0,
       reserveMs = 0,
+      maxBudgetMs?: number,
     ) =>
       new Promise<WebFix>((resolve, reject) => {
-        const budgetMs = Math.min(timeoutMs, remainingMs() - reserveMs);
+        const rawBudget = Math.min(timeoutMs, remainingMs() - reserveMs);
+        const budgetMs =
+          typeof maxBudgetMs === "number" ? Math.min(rawBudget, maxBudgetMs) : rawBudget;
         if (budgetMs <= 0) {
           reject(timeoutError());
           return;
@@ -242,7 +245,8 @@ export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
     // elapses.
     let earlyCoarseRead: Promise<WebFix> | null = null;
     let speculativeNetworkRead = false;
-    const readFreshNetwork = () => readOnce(false, 0, LAST_RESORT_RESERVE_MS);
+    const readFreshNetwork = () =>
+      readOnce(false, 0, LAST_RESORT_RESERVE_MS, options?.fastNetworkFallback ? 5_000 : undefined);
     const sampleBest = (enableHighAccuracy: boolean, budgetMs: number) =>
       new Promise<WebFix>((resolve, reject) => {
         let best: WebFix | null = null;

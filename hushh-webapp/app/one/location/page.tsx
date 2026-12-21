@@ -569,9 +569,9 @@ function shareVoiceDurationSpokenLabel(value: string): string {
  */
 const ONE_LOCATION_SHARE_CONCURRENCY = 4;
 
-const SMS_MEASURED_FIX_MAX_AGE_MS = 30_000;
+const SMS_MEASURED_FIX_MAX_AGE_MS = 60_000;
 // Leave time for the two-second hold and the permission check at confirmation.
-const SMS_HOLD_FIX_MAX_AGE_MS = 25_000;
+const SMS_HOLD_FIX_MAX_AGE_MS = 55_000;
 
 // Recipients poll faster than the owner's publish heartbeat so the shared dot
 // stays fresh; the LiveMap marker interpolates between these reads.

@@ -2992,7 +2992,7 @@ export function CircleDetailFlow({
 
           {canViewInviteCode ? (
             <SettingsGroup
-              title="Invite"
+              title={`Invite to ${circle.name}`}
               separatorInset
               shellClassName="!rounded-[18px]"
               testId="one-location-circle-invite-card"
@@ -3042,7 +3042,7 @@ export function CircleDetailFlow({
                   <SheetTitle>Invite code</SheetTitle>
                   {!inviteCode && !inviteCodeNeedsOwnerRotation ? (
                     <SheetDescription>
-                      Create a code to invite someone to this Circle.
+                      Create a code to invite someone to {circle.name}.
                     </SheetDescription>
                   ) : null}
                 </SheetHeader>
