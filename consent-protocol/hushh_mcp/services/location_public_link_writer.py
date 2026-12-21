@@ -38,9 +38,9 @@ def public_link_terms(action: str, binding: dict[str, Any]) -> dict[str, Any]:
             raise ActionDirectiveAuthorityError("Choose the live link to revoke.")
         return {"activeInvite": active}
     duration = binding.get("durationHours")
-    if type(duration) not in {int, float} or duration not in {0.25, 0.5, 1}:
+    if type(duration) not in {int, float} or duration not in {0.25, 0.5, 1, 2}:
         raise ActionDirectiveAuthorityError(
-            "Choose a supported public-link duration, up to one hour."
+            "Choose a supported public-link duration, up to two hours."
         )
     return {"activeInvite": active, "durationHours": duration}
 

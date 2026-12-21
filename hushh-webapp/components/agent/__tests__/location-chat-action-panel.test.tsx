@@ -859,9 +859,9 @@ test("stopAll and pause_updates execute inline E2E actions and parse new proposa
   expect(OneLocationService.revokeAllOwnerGrants).not.toHaveBeenCalled();
   fireEvent.click(await screen.findByRole("button", { name: "Stop all shares" }));
   await waitFor(() => expect(OneLocationService.revokeAllOwnerGrants).toHaveBeenCalledWith({
-    vaultOwnerToken: "token", includeSos: false, includePublicLinks: true,
+    vaultOwnerToken: "token", includeSos: true, includePublicLinks: true, includeNearbyCheckIn: true,
   }));
-  expect(await screen.findByText(/Stopped 2 live shares/)).toBeTruthy();
+  expect(await screen.findByText(/Stopped 2 active shares/)).toBeTruthy();
   expect(screen.getByText("Sharing stopped")).toBeTruthy();
   expect(screen.queryByText("Stop all location sharing")).toBeNull();
   // Safety negative control: emergency_share (SMS / Save My Soul) must NOT auto-execute on mount.
@@ -1115,7 +1115,7 @@ test("parses and executes next-44 E2E flows: SOS stop/test, referral, bulk publi
   expect(OneLocationService.stopEmergencySos).not.toHaveBeenCalled();
   fireEvent.click(await screen.findByRole("button", { name: "Stop SMS alert" }));
   await waitFor(() => expect(OneLocationService.stopEmergencySos).toHaveBeenCalledWith("token"));
-  expect(await screen.findByText(/Trusted contacts notified you are safe/)).toBeTruthy();
+  expect(await screen.findByText(/Your SMS contacts notified you are safe/)).toBeTruthy();
 
   // LOC-059: Dry-run SMS alert test requires explicit tap and sends no location
   render(<LocationChatActionPanel proposal={{ id: "sos-test-1", action: "sos_test" }} ownerId="owner" token="token" allowReview onUnlock={() => {}} />);

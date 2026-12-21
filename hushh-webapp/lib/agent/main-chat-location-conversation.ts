@@ -305,7 +305,13 @@ const DURATION_NUMBER_WORDS: Readonly<Record<string, number>> = {
 };
 
 export function locationDurationReply(text: string) {
-  const cleaned = normalize(text).replace(/[.!]+$/, "").replace(/^for /, "");
+  const cleaned = normalize(text)
+    .replace(/[.!?]+$/g, "")
+    .replace(/^(?:no,?\s+|actually,?\s+|wait,?\s+|instead,?\s+)/, "")
+    .replace(/^(?:make\s+(?:it|the\s+link|this)\s+|change\s+(?:it\s+)?to\s+|set\s+(?:it\s+)?to\s+|update\s+(?:it\s+)?to\s+|extend\s+(?:it\s+)?to\s+|keep\s+it\s+(?:for\s+)?|use\s+)/, "")
+    .replace(/^for\s+/, "")
+    .replace(/\s+(?:please|instead|thanks|thank you)$/, "")
+    .trim();
   if (["half an hour", "a half hour", "half hour"].includes(cleaned)) return 0.5;
   if (["an hour and a half", "one and a half hours", "1.5 hours", "1.5 hrs"].includes(cleaned)) return 1.5;
   if (["a couple hours", "a couple of hours", "couple hours", "couple of hours"].includes(cleaned)) return 2;

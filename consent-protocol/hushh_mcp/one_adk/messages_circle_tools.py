@@ -460,21 +460,45 @@ async def list_circle_members(
 
     def _format_circle(circle: dict[str, Any]) -> dict[str, Any]:
         members = [m for m in (circle.get("members") or []) if isinstance(m, dict)]
-        member_names = [str(m.get("displayName") or "Circle member") for m in members]
-        other_member_names = [
-            str(m.get("displayName") or "Circle member")
-            for m in members
-            if not bool(m.get("isSelf"))
-        ]
+        name_counts: dict[str, int] = {}
+        for m in members:
+            key = str(m.get("displayName") or "Circle member").strip().casefold()
+            name_counts[key] = name_counts.get(key, 0) + 1
+        seen_non_self: dict[str, int] = {}
+        member_names: list[str] = []
+        member_labels: list[str] = []
+        other_member_names: list[str] = []
+        for m in members:
+            raw_name = str(m.get("displayName") or "Circle member").strip() or "Circle member"
+            key = raw_name.casefold()
+            member_names.append(raw_name)
+            if bool(m.get("isSelf")):
+                member_labels.append(f"{raw_name} (You)")
+            else:
+                if name_counts.get(key, 0) > 1:
+                    seen_non_self[key] = seen_non_self.get(key, 0) + 1
+                    labeled = (
+                        f"{raw_name} (Account {seen_non_self[key]})"
+                        if seen_non_self[key] > 1
+                        else raw_name
+                    )
+                else:
+                    labeled = raw_name
+                member_labels.append(labeled)
+                other_member_names.append(labeled)
+        total_count = max(int(circle.get("memberCount") or 0), len(members))
         return {
             "circle_id": circle.get("circleId"),
             "circle_name": circle.get("name"),
             "kind": circle.get("kind"),
             "role": circle.get("role"),
-            "member_count": max(int(circle.get("memberCount") or 0), len(members)),
+            "member_count": total_count,
+            "total_member_count": total_count,
+            "other_member_count": len(other_member_names),
             "has_other_members": len(other_member_names) > 0,
             "shareable_for_location": len(other_member_names) > 0,
             "member_names": member_names,
+            "member_labels": member_labels,
             "other_member_names": other_member_names,
             "members": [
                 {

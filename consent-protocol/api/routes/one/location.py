@@ -338,6 +338,8 @@ class CreatePublicInviteRequest(_CamelModel):
     # edge with a field-level error, that one holds for every other caller.
     duration_hours: float = Field(default=1, alias="durationHours", gt=0, le=2)
     location_snapshot: dict[str, Any] | None = Field(default=None, alias="locationSnapshot")
+    link_label: str | None = Field(default=None, alias="linkLabel", max_length=80)
+    intended_audience: str | None = Field(default=None, alias="intendedAudience", max_length=120)
     command_operation_id: str | None = Field(
         default=None, alias="commandOperationId", pattern=r"^[a-f0-9]{64}$"
     )
@@ -817,7 +819,8 @@ async def _sms_add_identity_ready(
 
 
 @router.get("/location/state")
-def get_location_state(token_data: dict = Depends(require_vault_owner_token)):
+def get_location_state(response: Response, token_data: dict = Depends(require_vault_owner_token)):
+    _set_private_no_store(response)
     try:
         return _service().list_state(user_id=_user_id(token_data))
     except Exception as exc:
@@ -1787,6 +1790,8 @@ def create_public_location_invite(
             owner_user_id=_user_id(token_data),
             duration_hours=payload.duration_hours,
             location_snapshot=payload.location_snapshot,
+            link_label=payload.link_label,
+            intended_audience=payload.intended_audience,
             command_operation_id=payload.command_operation_id,
             command_binding=payload.command_binding,
         )

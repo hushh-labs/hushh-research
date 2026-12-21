@@ -1944,15 +1944,18 @@ def _fresh_public_links_summary(raw_links: list[dict[str, Any]]) -> dict[str, An
                 remaining_label = (
                     f"{hrs}h {mins}m left" if mins else f"{hrs} hour{'s' if hrs != 1 else ''} left"
                 )
-        links.append(
-            {
-                "inviteId": str(row.get("inviteId") or ""),
-                "status": "active",
-                "remainingMinutes": remaining_minutes,
-                "remainingLabel": remaining_label,
-                "expiresAt": str(expires_raw) if expires_raw else None,
-            }
-        )
+        link_entry: dict[str, Any] = {
+            "inviteId": str(row.get("inviteId") or ""),
+            "status": "active",
+            "remainingMinutes": remaining_minutes,
+            "remainingLabel": remaining_label,
+            "expiresAt": str(expires_raw) if expires_raw else None,
+        }
+        if row.get("linkLabel"):
+            link_entry["linkLabel"] = str(row.get("linkLabel"))
+        if row.get("intendedAudience"):
+            link_entry["intendedAudience"] = str(row.get("intendedAudience"))
+        links.append(link_entry)
     return {"activeCount": len(links), "links": links}
 
 
@@ -2174,7 +2177,7 @@ def _fresh_active_checkin(raw_active: Any) -> dict[str, Any] | None:
                 f"{hrs}h {mins}m left" if mins else f"{hrs} hour{'s' if hrs != 1 else ''} left"
             )
     place = str(raw_active.get("place") or "Nearby venue").strip() or "Nearby venue"
-    return {
+    result: dict[str, Any] = {
         "active": True,
         "place": place,
         "checkedInAt": str(raw_active.get("checkedInAt"))
@@ -2185,6 +2188,12 @@ def _fresh_active_checkin(raw_active: Any) -> dict[str, Any] | None:
         "remainingLabel": remaining_label,
         "kind": str(raw_active.get("kind") or "nearby"),
     }
+    raw_recipients = raw_active.get("recipients")
+    if isinstance(raw_recipients, list):
+        recipients = [str(item).strip() for item in raw_recipients if str(item).strip()][:25]
+        if recipients:
+            result["recipients"] = recipients
+    return result
 
 
 async def get_location_checkin_history(
@@ -5314,27 +5323,52 @@ async def get_location_circle_members(circle: str, tool_context: ToolContext) ->
     # has no business flowing through a voice transcript even though it is
     # cryptographically "public" -- the browser needs it to render a share
     # picker, a spoken roster does not.
-    members = [
-        {
-            "displayName": str(member.get("displayName") or "Circle member"),
-            "role": str(member.get("role") or "member"),
-            "relationship": str(member.get("relationship") or "none"),
-        }
-        for member in (detail.get("members") or [])
-    ]
+    raw_members = list(detail.get("members") or [])
+    base_name_counts: dict[str, int] = {}
+    for member in raw_members:
+        base_key = str(member.get("displayName") or "Circle member").strip().casefold()
+        base_name_counts[base_key] = base_name_counts.get(base_key, 0) + 1
+    duplicate_seen: dict[str, int] = {}
+    members: list[dict[str, Any]] = []
+    member_labels: list[str] = []
+    trace_items: list[dict[str, Any]] = []
+    other_member_count = 0
+    for index, member in enumerate(raw_members):
+        base_name = str(member.get("displayName") or "Circle member").strip() or "Circle member"
+        role = str(member.get("role") or "member")
+        relationship = str(member.get("relationship") or "none")
+        is_self = bool(member.get("isSelf")) or relationship == "self"
+        if not is_self:
+            other_member_count += 1
+        base_key = base_name.casefold()
+        if is_self:
+            label = f"{base_name} (You)"
+        elif base_name_counts.get(base_key, 0) > 1:
+            duplicate_seen[base_key] = duplicate_seen.get(base_key, 0) + 1
+            label = (
+                f"{base_name} (Account {duplicate_seen[base_key]})"
+                if duplicate_seen[base_key] > 1
+                else base_name
+            )
+        else:
+            label = base_name
+        members.append(
+            {
+                "displayName": base_name,
+                "role": role,
+                "relationship": relationship,
+            }
+        )
+        member_labels.append(label)
+        trace_items.append(
+            {
+                "id": f"member-{index}",
+                "name": label,
+                "detail": "You · Owner" if is_self and role == "owner" else role.capitalize(),
+                "photoUrl": None,
+            }
+        )
     circle_name = str(detail.get("name") or "That circle")
-    # No stable id on a member row (deliberately -- see the comment above);
-    # the row's position is a fine React key for a roster that only exists
-    # for the life of this one card.
-    trace_items = [
-        {
-            "id": f"member-{index}",
-            "name": member["displayName"],
-            "detail": member["role"].capitalize(),
-            "photoUrl": None,
-        }
-        for index, member in enumerate(members)
-    ]
     _publish_list_trace(
         tool_context,
         "get_location_circle_members",
@@ -5345,6 +5379,9 @@ async def get_location_circle_members(circle: str, tool_context: ToolContext) ->
     return {
         "status": "ok",
         "circle": {"name": str(detail.get("name") or ""), "kind": str(detail.get("kind") or "")},
+        "totalMemberCount": len(members),
+        "otherMemberCount": other_member_count,
+        "memberLabels": member_labels,
         "members": members,
     }
 

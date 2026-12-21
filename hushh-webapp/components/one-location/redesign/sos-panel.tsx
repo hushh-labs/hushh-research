@@ -80,6 +80,10 @@ export type SosPanelProps = {
   onCustomMessageChange?: (value: string) => void;
   /** True when location permission is blocked so the panel warns before hold. */
   locationBlocked?: boolean;
+  /** True when account-level regular location sharing is turned off (emergency alert overrides). */
+  accountSharingOff?: boolean;
+  /** True when device location updates are paused locally. */
+  deviceLocationPaused?: boolean;
   /** Secondary fallback when location is blocked and user still wants to alert. */
   onSendWithoutLocation?: (message: string) => Promise<void> | void;
   /** Explicit recipient names confirmed on dispatch. */
@@ -123,6 +127,8 @@ export function SosPanel({
   customMessage: controlledCustomMessage,
   onCustomMessageChange,
   locationBlocked = false,
+  accountSharingOff = false,
+  deviceLocationPaused = false,
   onSendWithoutLocation,
   sentRecipientNames,
   onTrigger,
@@ -415,12 +421,20 @@ export function SosPanel({
   const quickPill =
     "ui-text-compact-button-label press-scale flex h-11 flex-1 items-center justify-center rounded-xl border transition-colors";
 
+  const locationInclusionDetail = locationBlocked
+    ? "Location is off. Turn it on to include your location, or send without it."
+    : deviceLocationPaused
+      ? "Device location updates are paused. Sending an alert will try to include your location or send without updates."
+      : accountSharingOff
+        ? "Regular sharing is off, but an emergency alert overrides it and includes your live location."
+        : "Your live location is included.";
+
   const nativeSections = active ? [
     { key: "active", rows: [{ key: "active", label: activeStatus, detail: alertedSummary }, ...(sentMessage !== null ? [{ key: "sent", label: "Sent message", detail: sentMessage || "No message" }] : []),
       { key: "stop", label: "Stop sharing", destructive: true, enabled: !stopBusy, pending: stopBusy, run: () => setStopConfirmOpen(true) }] },
     { key: "close", rows: [{ key: "close", label: "Back", run: onClose }] },
   ] : [
-    { key: "contacts", rows: [{ key: "contacts", label: formattedRecipientNames || recipientCountLabel, detail: recipientsLoading ? "Checking emergency contacts…" : noContacts ? "Add emergency contacts before sending an alert." : locationBlocked ? "Location is off. Turn it on to include your location, or send without it." : "Your live location is included." }, { key: "edit-contacts", label: "Edit emergency contacts", enabled: !busy, run: onEditContacts }] },
+    { key: "contacts", rows: [{ key: "contacts", label: formattedRecipientNames || recipientCountLabel, detail: recipientsLoading ? "Checking emergency contacts…" : noContacts ? "Add emergency contacts before sending an alert." : locationInclusionDetail }, { key: "edit-contacts", label: "Edit emergency contacts", enabled: !busy, run: onEditContacts }] },
     ...(!nativeMessageEditing ? [{ key: "message", rows: [...QUICK_MESSAGES.map(message => ({ key: message, label: message, selected: customMessage === message, enabled: !hardDisabled, run: () => { cancelHold(); setNativeSafetyRevision(value => value + 1); setCustomMessage(message); } })),
       { key: "edit-message", label: customMessage ? "Edit message" : "Add a message", detail: customMessage || "Optional", enabled: !busy, run: () => setNativeMessageEditing(true) },
     ] }, { key: "activation", rows: [{ key: `sos-trigger:${nativeSafetyRevision}`, label: "SMS", sosActivation: "hold" as const, enabled: !disabled, run: fireTrigger },
@@ -457,7 +471,7 @@ export function SosPanel({
               </RowDescription>
               {!locationBlocked ? (
                 <HelperText as="p" className="text-[color:var(--sos-label)]">
-                  Your live location is included.
+                  {locationInclusionDetail}
                 </HelperText>
               ) : null}
             </div>

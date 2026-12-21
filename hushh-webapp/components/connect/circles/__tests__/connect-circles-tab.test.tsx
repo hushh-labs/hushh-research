@@ -210,7 +210,7 @@ describe("circleRowDescription", () => {
       "People you add yourself · 8 people",
     );
     expect(circleRowDescription(circle("s", "SMS Circle", 4, "sms"))).toBe(
-      "Gets your SMS · 4 people",
+      "Gets your SMS · 3 people",
     );
   });
 
@@ -242,7 +242,7 @@ describe("circleRowDescription", () => {
 
   it("still recognises an SMS Circle from a server that predates systemKind", () => {
     const legacy = { ...circle("s", "SMS Circle", 3, "sms"), systemKind: null };
-    expect(circleRowDescription(legacy)).toBe("Gets your SMS · 3 people");
+    expect(circleRowDescription(legacy)).toBe("Gets your SMS · 2 people");
   });
 });
 

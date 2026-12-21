@@ -1271,7 +1271,7 @@ const CIRCLE_INVITE_MAX_DURATION_HOURS = 24;
  * post 24 — and the backend accepts it (`le=24`). The UI cap was the only
  * thing enforcing this, and it was not enforcing it.
  */
-const PUBLIC_INVITE_MAX_DURATION_HOURS = 1;
+const PUBLIC_INVITE_MAX_DURATION_HOURS = 2;
 
 function publicInviteDurationHours(value: string): number {
   return inviteDurationHours(value, PUBLIC_INVITE_MAX_DURATION_HOURS);
@@ -5719,10 +5719,10 @@ export function OneLocationAgentPageContent({
               }
               successCount += 1;
             } catch (error) {
+              if (createdGrant) {
+                await revokeCancelledGrant(createdGrant);
+              }
               if (!shareAttemptIsCurrent()) {
-                if (createdGrant) {
-                  await revokeCancelledGrant(createdGrant);
-                }
                 return;
               }
               recipientFailureCount += 1;
@@ -10375,7 +10375,18 @@ export function OneLocationAgentPageContent({
           toast.success("Approved. Location stays paused.");
           return true;
         }
-        await publishEnvelopeWithRetry(response.grant, requester, "manual");
+        try {
+          await publishEnvelopeWithRetry(response.grant, requester, "manual");
+        } catch (publishError) {
+          if (response.grant?.id) {
+            await OneLocationService.revokeGrant({
+              vaultOwnerToken,
+              grantId: response.grant.id,
+            }).catch(() => undefined);
+            scheduleOneLocationStateRefresh("location_access_approve_rollback");
+          }
+          throw publishError;
+        }
         trackOneLocationJourneyAction({
           action: "location_request_fulfilled",
           routeId: "one_location",
@@ -15086,6 +15097,7 @@ export function OneLocationAgentPageContent({
     mapPresenceEnabled,
     onMapPresenceChange: handleMapPresenceChange,
     locationPaused: locationControl.paused,
+    accountSharingOff: accountSettingsSnapshot.settings?.sharing_state === "off",
     locationAccuracyLimited,
     // The switch is already on and the device has not found us yet. This is the
     // honest replacement for the old disabled-and-pulsing switch: the control
