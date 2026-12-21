@@ -404,4 +404,23 @@ describe("OneAppNotificationBanner", () => {
     expect(screen.getByTestId("one-app-notification-banner")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
   });
+
+  it("enforces 12px banner typography, 44px tap targets, and ignores duplicate clicks while busy", async () => {
+    setPermission("granted");
+    const { rerender } = render(<OneAppNotificationBanner pathname="/one/files" />);
+    const retryButton = await screen.findByRole("button", { name: "Retry" });
+    expect(retryButton.className).toContain("h-11");
+    expect(screen.getByRole("button", { name: "Dismiss notification prompt" }).className).toContain("size-11");
+    expect(screen.getByText("Notifications need to reconnect.").className).toContain("text-[12px]");
+
+    fireEvent.click(retryButton);
+    expect(state.retry).toHaveBeenCalledTimes(1);
+
+    state.isRetryingPushRegistration = true;
+    rerender(<OneAppNotificationBanner pathname="/one/files" />);
+    const busyButton = screen.getByRole("button", { name: "Retrying…" });
+    expect(busyButton).toBeDisabled();
+    fireEvent.click(busyButton);
+    expect(state.retry).toHaveBeenCalledTimes(1);
+  });
 });
