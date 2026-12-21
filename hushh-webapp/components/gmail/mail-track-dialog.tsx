@@ -36,12 +36,22 @@ function conversations(rows: Rows): Rows[] {
   return [...threads.values()];
 }
 
-/** Who sent it and when: what tells two emails with one subject apart. */
-function byline(row: Row) {
-  const date = formatLocalDateTime(row.received_at, {
-    day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit",
+/** When it arrived, naming the year only when it is not this one. */
+function received(row: Row) {
+  const thisYear = row.received_at && new Date(row.received_at).getFullYear() === new Date().getFullYear();
+  return formatLocalDateTime(row.received_at, {
+    day: "numeric", month: "short", hour: "numeric", minute: "2-digit", ...(thisYear ? {} : { year: "numeric" }),
   });
-  return date ? `${row.sender} · ${date}` : row.sender;
+}
+
+/** Sender on the left, date on the right: what tells two emails with one subject apart. */
+function Byline({ row }: { row: Row }) {
+  return (
+    <span className={styles.byline}>
+      <span className={styles.sender}>{row.sender}</span>
+      <span className={styles.date}>{received(row)}</span>
+    </span>
+  );
 }
 
 /** Typing waits this long for a pause before it asks the mailbox. */
@@ -257,22 +267,29 @@ export function MailTrackDialog({
               <ul className={styles.rows}>
                 {conversations(rows).map((messages) => {
                   const subject = messages[0]?.subject || "(No subject)";
-                  const single = messages.length === 1;
+                  const [only] = messages.length === 1 ? messages : [];
                   return (
                     <li key={messages[0]?.source}>
-                      {single ? null : <p className={`${styles.subject} ${styles.thread}`}>{subject}</p>}
-                      {messages.map((row) => (
-                        <button
-                          key={row.source}
-                          type="button"
-                          className={single ? styles.row : `${styles.row} ${styles.message}`}
-                          aria-label={single ? undefined : `${subject}, ${byline(row)}`}
-                          onClick={() => pick(row)}
-                        >
-                          {single ? <span className={styles.subject}>{subject}</span> : null}
-                          <span className={styles.sender}>{byline(row)}</span>
+                      {only ? (
+                        <button type="button" className={styles.row} onClick={() => pick(only)}>
+                          <span className={styles.subject}>{subject}</span>
+                          <Byline row={only} />
                         </button>
-                      ))}
+                      ) : (
+                        <>
+                          <p className={styles.thread}>
+                            <span className={styles.subject}>{subject}</span>
+                            <span className={styles.count}>{messages.length} emails</span>
+                          </p>
+                          <div role="group" aria-label={subject} className={styles.messages}>
+                            {messages.map((row) => (
+                              <button key={row.source} type="button" className={`${styles.row} ${styles.message}`} onClick={() => pick(row)}>
+                                <Byline row={row} />
+                              </button>
+                            ))}
+                          </div>
+                        </>
+                      )}
                     </li>
                   );
                 })}
