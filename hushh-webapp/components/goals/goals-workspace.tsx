@@ -644,12 +644,12 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
               </div>
             ) : null}
           </SurfaceCard>
+          <GoalSteps key={`${selected.id}:${selected.revision}`} goal={selected} tasks={tasksById} showSummary={false} saving={saving || loadError || readbackPending}
+            onToggle={task => changeStep(task)} onRename={(task, title) => changeStep(task, title)}
+            onAdd={title => saveSteps(selected, selected.taskIds, [title])}
+            onRemoveUnavailable={id => saveSteps(selected, selected.taskIds.filter(value => value !== id))} />
           <SurfaceCard>
             <div className="grid min-w-0 gap-5 p-4 sm:gap-6 sm:p-6">
-              <GoalSteps key={`${selected.id}:${selected.revision}`} goal={selected} tasks={tasksById} showSummary={false} saving={saving || loadError || readbackPending}
-                onToggle={task => changeStep(task)} onRename={(task, title) => changeStep(task, title)}
-                onAdd={title => saveSteps(selected, selected.taskIds, [title])}
-                onRemoveUnavailable={id => saveSteps(selected, selected.taskIds.filter(value => value !== id))} />
               <Link href={tasksHref} data-one-type-role="action" className="inline-flex min-h-11 items-center text-one-action font-medium text-primary hover:underline">Open Tasks</Link>
               <GoalScheduledRuns {...goalRuns} />
               {error && !readbackPending ? <HelperText as="p" role="alert">{error}</HelperText> : null}
