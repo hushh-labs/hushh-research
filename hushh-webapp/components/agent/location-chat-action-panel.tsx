@@ -49,6 +49,7 @@ import { bootstrapCurrentUserLocationRecipientKey } from "@/lib/one-location/key
 import { liveFreshness } from "@/lib/one-location/freshness";
 import { isFixedLocationGrant } from "@/lib/one-location/notifications";
 import { readOneLocationControlState, updateOneLocationControlState } from "@/lib/one-location/location-control-state";
+import { LocationBus } from "@/lib/one-location/location-bus";
 import { GOOGLE_MAPS_RENDERER_CONSENT_VERSION } from "@/lib/one-location/map-renderer-consent";
 import { subscribeToOneLocationStateChanges } from "@/lib/one-location/one-location-state-events";
 import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
@@ -104,6 +105,42 @@ const needsTime = (action: MainLocationAction) =>
   action === "share_live" || action === "set_duration" || action === "extend" || action === "ask_extension";
 
 class LocationReviewChanged extends Error {}
+
+const previewAddressByCoordKey = new Map<string, string>();
+function previewCoordKey(lat: number, lng: number): string {
+  return `${lat.toFixed(4)},${lng.toFixed(4)}`;
+}
+
+type CancelledActiveShareSummary = {
+  grantId: string;
+  label: string;
+  expiresAt: string | null;
+  untilStopped?: boolean;
+  isReplacement?: boolean;
+};
+
+function formatCancelledActiveSharesMessage(
+  shares: readonly CancelledActiveShareSummary[],
+): string {
+  if (!shares.length) return "Cancelled.";
+  const isReplacement = shares.some((item) => item.isReplacement);
+  if (shares.length === 1) {
+    const only = shares[0]!;
+    const timing = only.untilStopped
+      ? "until you stop"
+      : only.expiresAt
+        ? `until ${formatLocationClockTime(only.expiresAt)}`
+        : "right now";
+    return isReplacement
+      ? `Cancelled the new share. Your earlier live location share with ${only.label} is still active ${timing}. Tap Stop sharing below or say “Stop sharing with ${only.label}” to end it.`
+      : `Cancelled. Your active live location share with ${only.label} is still running ${timing}. Tap Stop sharing below or say “Stop sharing with ${only.label}” to end it.`;
+  }
+  const names = shares.slice(0, 3).map((item) => item.label).join(", ");
+  const extra = shares.length > 3 ? ` and ${shares.length - 3} more` : "";
+  return isReplacement
+    ? `Cancelled the new share. Your earlier live location shares with ${names}${extra} are still active. Tap Stop all shares below or say “Stop all location sharing” to end them.`
+    : `Cancelled. Your active live location shares with ${names}${extra} are still running. Tap Stop all shares below or say “Stop all location sharing” to end them.`;
+}
 
 function errorMessage(error: unknown) {
   if (chatLocationPermissionIssue(error) === "denied") return "Location permission was denied.";
@@ -613,6 +650,8 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<PlainLocationPoint | null>(null);
   const [previewAddress, setPreviewAddress] = useState<string | null>(null);
+  const [cancelledActiveShares, setCancelledActiveShares] = useState<CancelledActiveShareSummary[]>([]);
+  const [stoppingCancelledShares, setStoppingCancelledShares] = useState(false);
   const [points, setPoints] = useState<Record<string, PlainLocationPoint>>({});
   const [failedLabels, setFailedLabels] = useState<string[]>([]);
   const [online, setOnline] = useState(true);
@@ -653,6 +692,52 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
     if (ownerId && !settled.length) {
       markLocationProposalDismissed(ownerId, proposal.id);
     }
+    const stillActive: CancelledActiveShareSummary[] = [];
+    if (!settled.length && ownerId && (isPublish(intent.action) || intent.action === "share_private" || intent.action === "share_options")) {
+      const seenGrantIds = new Set<string>();
+      const nowMs = Date.now();
+      for (const plan of plans ?? []) {
+        if (!plan.grantId || seenGrantIds.has(plan.grantId)) continue;
+        if (plan.currentExpiresAt && Date.parse(plan.currentExpiresAt) <= nowMs) continue;
+        seenGrantIds.add(plan.grantId);
+        const rawLabel = plan.personDisplayLabel || "Recipient";
+        stillActive.push({
+          grantId: plan.grantId,
+          label: stripUniqueMaskedPhone(rawLabel, [rawLabel]),
+          expiresAt: plan.currentExpiresAt ?? null,
+          untilStopped: !plan.currentExpiresAt,
+          isReplacement: true,
+        });
+      }
+      const knownGrants =
+        state?.ownerGrants ??
+        (typeof OneLocationStateResource.peek === "function"
+          ? OneLocationStateResource.peek(ownerId)?.data?.ownerGrants
+          : undefined) ??
+        [];
+      const grantLabelsPool = knownGrants.map((g) => g.recipientDisplayName || "").filter(Boolean);
+      for (const grant of knownGrants) {
+        if (
+          grant.ownerUserId !== ownerId ||
+          grant.status !== "active" ||
+          !grant.id ||
+          seenGrantIds.has(grant.id)
+        ) {
+          continue;
+        }
+        if (grant.expiresAt && Date.parse(grant.expiresAt) <= nowMs) continue;
+        seenGrantIds.add(grant.id);
+        const rawLabel = grant.recipientDisplayName || "Recipient";
+        stillActive.push({
+          grantId: grant.id,
+          label: stripUniqueMaskedPhone(rawLabel, grantLabelsPool.length ? grantLabelsPool : [rawLabel]),
+          expiresAt: grant.expiresAt ?? null,
+          untilStopped: grant.durationMode === "until_stopped" || !grant.expiresAt,
+        });
+      }
+    }
+    setCancelledActiveShares(stillActive);
+    setStoppingCancelledShares(false);
     autoResumeCommitOnGrantRef.current = false;
     setBusy(false);
     setError(undefined);
@@ -661,6 +746,47 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
     setStage(settled.length ? "settled" : "cancelled");
     setPreview(null);
     setPreviewAddress(null);
+  };
+  const stopCancelledActiveShares = () => {
+    if (!token || !ownerId || !cancelledActiveShares.length || stoppingCancelledShares) return;
+    setStoppingCancelledShares(true);
+    setError(undefined);
+    const targetsToStop = [...cancelledActiveShares];
+    void (async () => {
+      try {
+        if (targetsToStop.length === 1) {
+          await OneLocationService.revokeGrant({
+            vaultOwnerToken: token,
+            grantId: targetsToStop[0]!.grantId,
+          });
+        } else {
+          await Promise.all(
+            targetsToStop.map((item) =>
+              OneLocationService.revokeGrant({
+                vaultOwnerToken: token,
+                grantId: item.grantId,
+              }),
+            ),
+          );
+        }
+        if (!alive.current) return;
+        const stoppedLabels = targetsToStop.map((item) => item.label);
+        setCancelledActiveShares([]);
+        setStandaloneStatus(
+          stoppedLabels.length === 1
+            ? `Stopped sharing your location with ${stoppedLabels[0]}.`
+            : `Stopped sharing your location with ${stoppedLabels.join(", ")}.`,
+        );
+        setStage("settled");
+        announce();
+        refresh();
+      } catch (caught) {
+        if (!alive.current) return;
+        setError(errorMessage(caught));
+      } finally {
+        if (alive.current) setStoppingCancelledShares(false);
+      }
+    })();
   };
   const completeWorkspace = () => {
     revision.current += 1;
@@ -930,6 +1056,21 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
           // get a task-bound temporary public link instead of a dead-end lookup failure.
           setIntent({ ...draft, action: "share_public" });
           setStage("public-share");
+          markInitialized();
+          return;
+        }
+        if (
+          ["stop", "extend", "set_duration", "ask_extension", "approve", "decline"].includes(draft.action) &&
+          effectiveChoices.length > 0 &&
+          effectiveChoices.every((choice) => choice.targets.length === 0 && Boolean(choice.unavailableReason))
+        ) {
+          setStandaloneStatus(
+            effectiveChoices
+              .map((choice) => choice.unavailableReason?.trim())
+              .filter(Boolean)
+              .join(" "),
+          );
+          setStage("settled");
           markInitialized();
           return;
         }
@@ -1919,7 +2060,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
         const displayMissing = formatPersonDisplayCase(currentChoice.label);
         const singleTier2 = tier2Matches[0];
         question = choicePage.text
-          ? `Which ${displayMissing} did you mean? Reply with the number.\n${choicePage.text}`
+          ? `${currentChoice.promptQuestion ?? `Which ${displayMissing} did you mean? Reply with the number.`}\n${choicePage.text}`
           : viewCanOfferAsk
             ? `${displayMissing} isn’t sharing their location with you right now. Would you like me to ask ${displayMissing} to share their location? Reply yes to ask or no to cancel.`
             : currentChoice.unavailableReason ??
@@ -2006,7 +2147,11 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
             : "There are no active location shares, temporary links, or check-ins."
           : "There are no location requests.";
     }
-    if (stage === "cancelled" && allowReview) question = "Cancelled.";
+    if (stage === "cancelled" && allowReview) {
+      question = cancelledActiveShares.length
+        ? formatCancelledActiveSharesMessage(cancelledActiveShares)
+        : "Cancelled.";
+    }
     if (stage === "device-permission") question = permissionIssue === "denied" || permissionIssue === "services-off"
       ? formatChatLocationPermissionBlock(permissionIssue, { canAutoResume: false })
       : "Allow this device to use Location? Tap Allow location to confirm, or Cancel.";
@@ -2135,27 +2280,71 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
       previewAddress ||
       !ownerId ||
       !token ||
-      typeof OneLocationService.getRecentSosPosition !== "function" ||
       typeof OneLocationService.reverseGeocode !== "function"
     ) {
       return;
     }
-    const cachedPoint = OneLocationService.getRecentSosPosition(ownerId);
-    if (!cachedPoint) return;
     let active = true;
-    void OneLocationService.reverseGeocode({
-      vaultOwnerToken: token,
-      lat: cachedPoint.latitude,
-      lng: cachedPoint.longitude,
-    })
-      .then((geo) => {
-        if (!active || !alive.current) return;
-        const addr = geo.formattedAddress?.trim() || geo.name?.trim() || null;
-        if (addr) setPreviewAddress(addr);
+    const resolveFromPoint = (lat: number, lng: number) => {
+      const key = previewCoordKey(lat, lng);
+      const cachedAddr = previewAddressByCoordKey.get(key);
+      if (cachedAddr) {
+        setPreviewAddress(cachedAddr);
+        return true;
+      }
+      void OneLocationService.reverseGeocode({
+        vaultOwnerToken: token,
+        lat,
+        lng,
       })
-      .catch(() => undefined);
+        .then((geo) => {
+          if (!active || !alive.current) return;
+          const addr = geo.formattedAddress?.trim() || geo.name?.trim() || null;
+          if (addr) {
+            previewAddressByCoordKey.set(key, addr);
+            setPreviewAddress(addr);
+          }
+        })
+        .catch(() => undefined);
+      return true;
+    };
+    const pickDisplayPoint = (): { latitude: number; longitude: number } | null => {
+      const recent =
+        typeof OneLocationService.getRecentSosPosition === "function"
+          ? OneLocationService.getRecentSosPosition(ownerId)
+          : null;
+      if (recent) return recent;
+      const snap =
+        typeof LocationBus.getState === "function" ? LocationBus.getState().snapshot : null;
+      if (snap) {
+        const snapMs = Date.parse(snap.capturedAt);
+        if (Number.isFinite(snapMs) && Date.now() - snapMs <= 30 * 60_000) {
+          return snap;
+        }
+      }
+      return null;
+    };
+    const initialPoint = pickDisplayPoint();
+    if (initialPoint) {
+      resolveFromPoint(initialPoint.latitude, initialPoint.longitude);
+      return () => {
+        active = false;
+      };
+    }
+    const unsubscribe =
+      typeof LocationBus.subscribe === "function"
+        ? LocationBus.subscribe((busState) => {
+            if (!active || !busState.snapshot) return;
+            const snapMs = Date.parse(busState.snapshot.capturedAt);
+            if (Number.isFinite(snapMs) && Date.now() - snapMs <= 30 * 60_000) {
+              resolveFromPoint(busState.snapshot.latitude, busState.snapshot.longitude);
+              unsubscribe();
+            }
+          })
+        : () => undefined;
     return () => {
       active = false;
+      unsubscribe();
     };
   }, [intent.action, ownerId, previewAddress, stage, token]);
   useEffect(() => {
@@ -2615,6 +2804,22 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
         label={recoveryConfirmLabel} busy={busy}
         onSend={() => { void withPending(recoverConversation); }}
         onCancel={dismiss} />
+    ) : null}
+    {!paused && allowReview && stage === "cancelled" && cancelledActiveShares.length > 0 ? (
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          disabled={stoppingCancelledShares}
+          onClick={stopCancelledActiveShares}
+          className="rounded-full border border-destructive/40 bg-destructive/10 px-3 py-1.5 text-xs font-medium text-destructive hover:bg-destructive/20 disabled:opacity-50"
+        >
+          {stoppingCancelledShares
+            ? "Stopping…"
+            : cancelledActiveShares.length === 1
+              ? `Stop sharing with ${cancelledActiveShares[0]!.label}`
+              : "Stop all active shares"}
+        </button>
+      </div>
     ) : null}
     {!paused && allowReview && viewCanOfferAsk && currentChoice ? (
       <LocationChatSend host={sendHost}
@@ -3186,7 +3391,35 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
     ...intent, durationHours: durationMinutes ? durationMinutes / 60 : undefined,
     durationMode: durationMode ?? "timed",
   }, selected, version));
-  if (stage === "cancelled") return <LocationChatActionCard model={{ phase: "result", title: titles[intent.action], status: "Cancelled" }} />;
+  if (stage === "cancelled") {
+    if (cancelledActiveShares.length > 0) {
+      return (
+        <LocationChatActionCard
+          model={{
+            phase: "recovery",
+            title: titles[intent.action],
+            description: formatCancelledActiveSharesMessage(cancelledActiveShares),
+            actions: [
+              {
+                id: "stop-active",
+                label:
+                  cancelledActiveShares.length === 1
+                    ? `Stop sharing with ${cancelledActiveShares[0]!.label}`
+                    : "Stop all active shares",
+                variant: "primary",
+              },
+            ],
+            error,
+          }}
+          busy={stoppingCancelledShares}
+          onRecover={(actionId) => {
+            if (actionId === "stop-active") stopCancelledActiveShares();
+          }}
+        />
+      );
+    }
+    return <LocationChatActionCard model={{ phase: "result", title: titles[intent.action], status: "Cancelled" }} />;
+  }
   if (stage === "settled" && standaloneStatus) {
     return <LocationChatActionCard model={{ phase: "result", title: titles[intent.action], status: standaloneStatus }} />;
   }
