@@ -7,7 +7,7 @@ import os
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
-from typing import Any
+from typing import Any, TypeVar
 
 from hushh_mcp.services.pod_files.library import FilesLibrary, FilesRefused
 from hushh_mcp.services.pod_files.storage import FilesGcsStore, FilesPrefixStore
@@ -22,6 +22,8 @@ _wiki_library: WikiLibrary | None = None
 _workspace_runtime: WorkspaceCliRuntime | None = None
 _condition = asyncio.Condition()
 _mutation = asyncio.Lock()
+_building = asyncio.Lock()
+_T = TypeVar("_T")
 _active = 0
 _draining = False
 
@@ -36,6 +38,19 @@ def custody_key_reference() -> str:
     if (os.getenv("HUSSH_POD_CUSTODY_MODE") or "").strip().lower() == "hub_broker":
         return "hub_broker"
     return ""
+
+
+async def _ready(build: Callable[[], _T], built: Callable[[], object | None]) -> _T:
+    """Build once in a worker thread: resolving the owner's key can wait on the hub.
+
+    Dev, 2026-12-20: built on the event loop, the first file listing froze every
+    chat on the agent for 2.1 s while the hub answered.
+    """
+    if built() is None:
+        async with _building:
+            if built() is None:
+                return await asyncio.to_thread(build)
+    return build()
 
 
 def active_library() -> FilesLibrary:
@@ -180,7 +195,7 @@ async def workspace_operation(*, mutation: bool = False):
     permit: Any = None
     try:
         permit = await ADMISSION.acquire_turn(incarnation=pod_incarnation())
-        ws = active_workspace_runtime()
+        ws = await _ready(active_workspace_runtime, lambda: _workspace_runtime)
         await ws.checkpoints.check()
         await ws.checkpoints.store.verify_bucket(custody_key_reference())
         if mutation:
@@ -212,7 +227,7 @@ async def wiki_operation(*, mutation: bool = False):
     permit: Any = None
     try:
         permit = await ADMISSION.acquire_turn(incarnation=pod_incarnation())
-        wiki = active_wiki_library()
+        wiki = await _ready(active_wiki_library, lambda: _wiki_library)
         await wiki.check()
         await wiki.store.verify_bucket(custody_key_reference())
         if mutation:
@@ -243,7 +258,7 @@ async def operation(*, mutation: bool = False):
     permit: Any = None
     try:
         permit = await ADMISSION.acquire_turn(incarnation=pod_incarnation())
-        library = active_library()
+        library = await _ready(active_library, lambda: _library)
         await library.check()
         await library.store.verify_bucket(custody_key_reference())
         if mutation:
