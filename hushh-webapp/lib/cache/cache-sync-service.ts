@@ -421,6 +421,9 @@ export class CacheSyncService {
       // transient "import portfolio" gating despite a successful save.
     } else {
       cache.invalidate(CACHE_KEYS.DOMAIN_DATA(userId, domain));
+      if (domain === "one_todos") {
+        cache.invalidate(CACHE_KEYS.GOALS_ACTION_COUNT(userId));
+      }
     }
     cache.invalidate(`pkm_domain_resource_${userId}_available_scopes`);
     void import("@/lib/pkm/pkm-domain-resource")
@@ -493,6 +496,8 @@ export class CacheSyncService {
     if (domain === "financial") {
       cache.invalidate(CACHE_KEYS.PORTFOLIO_DATA(userId));
       this.invalidateKaiFinancialResource(userId);
+    } else if (domain === "one_todos") {
+      cache.invalidate(CACHE_KEYS.GOALS_ACTION_COUNT(userId));
     }
     bumpPkmInvalidationEpoch(userId, domain);
     if (options?.emitEvent !== false) {
@@ -563,6 +568,8 @@ export class CacheSyncService {
       cache.invalidate(CACHE_KEYS.ANALYSIS_HISTORY(userId));
       this.invalidateKaiFinancialResource(userId, { includeDevice: true });
       this.onKaiMarketContextChanged(userId);
+    } else if (domain === "one_todos") {
+      cache.invalidate(CACHE_KEYS.GOALS_ACTION_COUNT(userId));
     }
     bumpPkmInvalidationEpoch(userId, domain);
     if (options?.emitEvent !== false) {

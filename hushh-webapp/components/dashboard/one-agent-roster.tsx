@@ -33,6 +33,7 @@ import { buildOneSetupCapabilityRoute, ROUTES } from "@/lib/navigation/routes";
 import { OneSetupCompletionHintService } from "@/lib/services/one-setup-completion-hint-service";
 import { PreVaultUserStateService } from "@/lib/services/pre-vault-user-state-service";
 import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
+import { countGoalsActionsFromDomain } from "@/lib/goals/goals-action-count";
 import { usePrivateMailSession } from "@/lib/mail/private-mail-session";
 import type { OneLocationState } from "@/lib/one-location/types";
 import type { KaiHomeInsightsV2, KaiHomeMover } from "@/lib/services/api-service";
@@ -41,6 +42,7 @@ import { readCachedIdentityVerificationStatus } from "@/lib/services/identity-ve
 import type { CapabilityStatus } from "@/lib/services/capability-setup-state-service";
 import type { PersonalKnowledgeModelMetadata } from "@/lib/services/personal-knowledge-model-service";
 import type { RiaHomeResponse } from "@/lib/services/ria-service";
+import { TODO_LIST_PKM_DOMAIN } from "@/lib/services/todo-list-pkm-service";
 import { cn } from "@/lib/utils";
 
 export type OneAgentMode = {
@@ -257,6 +259,20 @@ export function resolveCachedAgentMetrics(
     };
   }
 
+  const cachedGoalsDomain = cache.peek<Record<string, unknown>>(
+    CACHE_KEYS.DOMAIN_DATA(userId, TODO_LIST_PKM_DOMAIN),
+  )?.data;
+  const cachedGoalsActions =
+    countGoalsActionsFromDomain(cachedGoalsDomain) ??
+    positiveNumber(cache.peek<number>(CACHE_KEYS.GOALS_ACTION_COUNT(userId))?.data);
+  if (cachedGoalsActions !== null) {
+    const normalized = Math.trunc(cachedGoalsActions);
+    metrics.goals = {
+      value: String(normalized),
+      label: normalized === 1 ? "action" : "actions",
+    };
+  }
+
   return metrics;
 }
 
@@ -332,14 +348,14 @@ function buildModes(
         !setupDismissed,
     );
 
-    const primaryMetric = capability.id === "goals"
-      ? { value: "", label: "Goals and tasks" }
-      : cachedMetrics[capability.id] ?? (capability.id === "identity-verification"
+    const primaryMetric =
+      cachedMetrics[capability.id] ??
+      (capability.id === "identity-verification"
         ? { value: "", label: "Verify identity" }
         : resolvePrimaryMetric({
-          capabilityId: capability.id,
-          status,
-        }));
+            capabilityId: capability.id,
+            status,
+          }));
 
     return {
       id: capability.id,
@@ -397,7 +413,7 @@ function resolvePrimaryMetric({
     };
   }
 
-  if (capabilityId === "files") {
+  if (capabilityId === "files" || capabilityId === "goals") {
     return { value: "0", label: "actions" };
   }
 
@@ -442,7 +458,8 @@ function resolveMetricTone(mode: OneAgentMode): AgentMetricTone {
     mode.id === "gmail" ||
     mode.id === "email" ||
     mode.id === "consent" ||
-    mode.id === "connected-systems"
+    mode.id === "connected-systems" ||
+    mode.id === "goals"
   ) {
     return isZero ? "muted" : "warning";
   }
@@ -714,6 +731,7 @@ export type OneAgentRosterProps = {
   userId?: string | null;
   messagesUnreadCount?: number | null;
   mailAttentionCount?: number | null;
+  goalsActionCount?: number | null;
   displayName?: string | null;
 };
 
@@ -722,6 +740,7 @@ export function useOneAgentRosterModel({
   userId,
   messagesUnreadCount = null,
   mailAttentionCount = null,
+  goalsActionCount = null,
 }: OneAgentRosterProps) {
   const cachedMetrics = useCachedAgentMetrics(userId);
   const privateMail = usePrivateMailSession();
@@ -798,9 +817,24 @@ export function useOneAgentRosterModel({
         PreVaultUserStateService.getCachedBootstrapState(userId)
           ?.setupCompleted === true),
   );
+  const liveGoalsMetric = useMemo<AgentMetric | null>(() => {
+    if (
+      typeof goalsActionCount === "number" &&
+      Number.isFinite(goalsActionCount) &&
+      goalsActionCount >= 0
+    ) {
+      const normalized = Math.trunc(goalsActionCount);
+      return {
+        value: String(normalized),
+        label: normalized === 1 ? "action" : "actions",
+      };
+    }
+    return null;
+  }, [goalsActionCount]);
   const modes = buildModes(effectiveStatusById, {
     ...cachedMetrics,
     ...(liveMailMetric ? { gmail: liveMailMetric } : {}),
+    ...(liveGoalsMetric ? { goals: liveGoalsMetric } : {}),
     messages: messagesUnreadCount === null
       ? { value: "—", label: "checking" }
       : { value: String(messagesUnreadCount), label: messagesUnreadCount === 1 ? "action" : "actions" },
