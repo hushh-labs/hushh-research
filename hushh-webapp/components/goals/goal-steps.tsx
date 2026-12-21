@@ -17,8 +17,8 @@ export function goalProgress(goal: Goal, tasks: ReadonlyMap<string, TodoItem>): 
   return `${goal.taskIds.filter(id => tasks.get(id)?.status === "done").length} of ${goal.taskIds.length} steps done`;
 }
 
-export function GoalSteps({ goal, tasks, saving, onToggle, onRename, onAdd, onRemoveUnavailable }: {
-  goal: Goal; tasks: ReadonlyMap<string, TodoItem>; saving: boolean;
+export function GoalSteps({ goal, tasks, saving, showSummary = true, onToggle, onRename, onAdd, onRemoveUnavailable }: {
+  goal: Goal; tasks: ReadonlyMap<string, TodoItem>; saving: boolean; showSummary?: boolean;
   onToggle: (task: TodoItem) => Promise<boolean>;
   onRename: (task: TodoItem, title: string) => Promise<boolean>;
   onAdd: (title: string) => Promise<boolean>;
@@ -34,8 +34,8 @@ export function GoalSteps({ goal, tasks, saving, onToggle, onRename, onAdd, onRe
     return true;
   });
   return <section aria-label="Steps" className="space-y-3">
-    <p role="status">{goalProgress(goal, tasks)}</p>
-    {goal.status === "active" && next ? <p className="text-sm"><span className="text-muted-foreground">Next step: </span>{next.title}</p> : null}
+    {showSummary ? <p role="status">{goalProgress(goal, tasks)}</p> : null}
+    {showSummary && goal.status === "active" && next ? <p className="text-sm"><span className="text-muted-foreground">Next step: </span>{next.title}</p> : null}
     <ul className="divide-y divide-border">
       {goal.taskIds.map(id => {
         const task = tasks.get(id);

@@ -8,8 +8,10 @@ import { customNativePresentationEnabled } from "@/lib/capacitor/native-presenta
 import { NativeWorkspaceRoute, type NativeWorkspaceSurfaceSection } from "@/lib/capacitor/native-workspace-surface";
 import { AppPageContentRegion, AppPageHeaderRegion, AppPageShell } from "@/components/app-ui/app-page-shell";
 import { PageHeader } from "@/components/app-ui/page-sections";
+import { Calendar } from "@/components/icons";
 import { SurfaceCard } from "@/components/app-ui/surfaces";
 import { HelperText } from "@/components/app-ui/typography";
+import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
 import type { Goal, GoalStatus } from "@/lib/goals/goal-model";
 import { goalTasksHref, readGoalLinkId } from "@/lib/goals/goal-navigation";
@@ -508,7 +510,18 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
   const tasksHref = goalTasksHref(selected?.id);
   const selectGoal = (goal: Goal) => { setError(null); setSelectedId(goal.id); };
   const changeStatusLabel = selected?.status === "active" ? "Mark complete" : "Reopen goal";
-  const title = selected ? selected.title : "Goals";
+  const selectedDoneCount = selected ? selected.taskIds.filter(id => tasksById.get(id)?.status === "done").length : 0;
+  const selectedTotalCount = selected ? selected.taskIds.length : 0;
+  const selectedProgressRatio = selected?.status === "completed"
+    ? 1
+    : selectedTotalCount > 0
+      ? selectedDoneCount / selectedTotalCount
+      : 0;
+  const selectedProgressPct = Math.round(selectedProgressRatio * 100);
+  const selectedNextStep = selected && selected.status === "active"
+    ? selected.taskIds.map(id => tasksById.get(id)).find(task => task && task.status !== "done") ?? null
+    : null;
+  const title = "Goals";
   const content = (
     <GoalsShell frame={frame} title={title}
       dataState={loadError ? "unavailable-valid" : !workspace ? "loading" : goals.length ? "loaded" : "empty-valid"}
@@ -547,53 +560,131 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
           </TaskDialogContent>
         </Dialog>
       ) : selected ? (
-        <SurfaceCard>
-          <div className="grid min-w-0 gap-5 p-4 sm:gap-6 sm:p-6">
-            <div className="grid gap-3">
-              {selected.outcome !== selected.title ? <p data-one-type-role="body" className="whitespace-pre-wrap break-words leading-relaxed">{selected.outcome}</p> : null}
-              <div data-one-type-role="caption" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-one-caption text-muted-foreground">
-                {selected.category ? <span className="min-w-0 break-words">{selected.category}</span> : null}
-                {selected.targetDate ? <time className="whitespace-nowrap" dateTime={selected.targetDate}>{targetDateLabel(selected.targetDate)}</time> : null}
+        <div className="space-y-5" data-goal-detail-ios="true">
+          <SurfaceCard className="overflow-hidden p-0">
+            <div className="space-y-4 p-5 sm:p-6">
+              <div className="flex items-start justify-between gap-3">
+                <h2 className="min-w-0 break-words text-[22px] font-semibold leading-7 tracking-[-0.02em] text-foreground">
+                  {selected.title}
+                </h2>
+                <span
+                  data-goal-status-pill={selected.status}
+                  className={cn(
+                    "inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-semibold",
+                    selected.status === "completed"
+                      ? "bg-[color:var(--app-success-tint)] text-[color:var(--app-success-deep)] dark:text-[color:var(--app-success-bright)]"
+                      : selected.status === "active"
+                        ? "bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent)]"
+                        : "bg-[color:var(--app-neutral-fill)] text-[color:var(--app-secondary-label)]",
+                  )}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "size-1.5 rounded-full",
+                      selected.status === "completed"
+                        ? "bg-[color:var(--app-success-deep)] dark:bg-[color:var(--app-success-bright)]"
+                        : selected.status === "active"
+                          ? "bg-[color:var(--app-accent)]"
+                          : "bg-muted-foreground",
+                    )}
+                  />
+                  {selected.status === "deleted" ? "Unavailable" : STATUS_LABEL[selected.status]}
+                </span>
+              </div>
+              {selected.outcome !== selected.title ? (
+                <p data-one-type-role="body" className="whitespace-pre-wrap break-words text-sm leading-relaxed text-muted-foreground">
+                  {selected.outcome}
+                </p>
+              ) : null}
+              {selected.category || selected.targetDate ? (
+                <div data-one-type-role="caption" className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-one-caption text-[color:var(--app-secondary-label)]">
+                  {selected.targetDate ? (
+                    <time className="inline-flex items-center gap-1.5 whitespace-nowrap" dateTime={selected.targetDate}>
+                      <Calendar className="size-3.5 shrink-0" aria-hidden="true" />
+                      {targetDateLabel(selected.targetDate)}
+                    </time>
+                  ) : null}
+                  {selected.category ? <span className="min-w-0 break-words">{selected.category}</span> : null}
+                </div>
+              ) : null}
+              <div className="space-y-2 pt-0.5">
+                <div className="flex items-center justify-between gap-2 text-[13px]">
+                  <p role="status" className="font-medium text-[color:var(--app-secondary-label)]">
+                    {goalProgress(selected, tasksById)}
+                  </p>
+                  <span className="font-semibold tabular-nums text-foreground">
+                    {selectedProgressPct}%
+                  </span>
+                </div>
+                <div
+                  aria-hidden="true"
+                  className="h-1.5 w-full overflow-hidden rounded-full bg-[color:var(--app-neutral-fill)]"
+                >
+                  <div
+                    className={cn(
+                      "h-full w-full origin-left rounded-full transition-transform duration-200 ease-out motion-reduce:transition-none",
+                      selected.status === "completed"
+                        ? "bg-[color:var(--app-success-deep)] dark:bg-[color:var(--app-success-bright)]"
+                        : "bg-[color:var(--app-accent)]",
+                    )}
+                    style={{ transform: `scaleX(${selectedProgressRatio})` }}
+                  />
+                </div>
               </div>
             </div>
-            <GoalSteps key={`${selected.id}:${selected.revision}`} goal={selected} tasks={tasksById} saving={saving || loadError || readbackPending}
-              onToggle={task => changeStep(task)} onRename={(task, title) => changeStep(task, title)}
-              onAdd={title => saveSteps(selected, selected.taskIds, [title])}
-              onRemoveUnavailable={id => saveSteps(selected, selected.taskIds.filter(value => value !== id))} />
-            <Link href={tasksHref} data-one-type-role="action" className="inline-flex min-h-11 items-center text-one-action font-medium text-primary hover:underline">Open Tasks</Link>
-            <GoalScheduledRuns {...goalRuns} />
-            {error && !readbackPending ? <HelperText as="p" role="alert">{error}</HelperText> : null}
-            <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-border pt-4">
-              <div className="flex flex-wrap items-center gap-2">
+            {selectedNextStep ? (
+              <div className="border-t border-border/70 bg-[color:var(--app-accent-tint)]/45 px-5 py-3 sm:px-6">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent)]">
+                  Next step
+                </p>
+                <p className="mt-0.5 break-words text-sm font-medium text-foreground">
+                  {selectedNextStep.title}
+                </p>
+              </div>
+            ) : null}
+          </SurfaceCard>
+          <SurfaceCard>
+            <div className="grid min-w-0 gap-5 p-4 sm:gap-6 sm:p-6">
+              <GoalSteps key={`${selected.id}:${selected.revision}`} goal={selected} tasks={tasksById} showSummary={false} saving={saving || loadError || readbackPending}
+                onToggle={task => changeStep(task)} onRename={(task, title) => changeStep(task, title)}
+                onAdd={title => saveSteps(selected, selected.taskIds, [title])}
+                onRemoveUnavailable={id => saveSteps(selected, selected.taskIds.filter(value => value !== id))} />
+              <Link href={tasksHref} data-one-type-role="action" className="inline-flex min-h-11 items-center text-one-action font-medium text-primary hover:underline">Open Tasks</Link>
+              <GoalScheduledRuns {...goalRuns} />
+              {error && !readbackPending ? <HelperText as="p" role="alert">{error}</HelperText> : null}
+              <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-border pt-4">
+                <div className="flex flex-wrap items-center gap-2">
+                  <ActionButton
+                    variant={selected.status === "active" ? "default" : "secondary"}
+                    size="action"
+                    disabled={saving || loadError || readbackPending}
+                    onClick={() => selected.status === "active" ? setConfirm("complete") : setStatus(selected, "active")}
+                  >
+                    {changeStatusLabel}
+                  </ActionButton>
+                  <ActionButton
+                    variant="secondary"
+                    size="action"
+                    disabled={saving || loadError || readbackPending}
+                    onClick={() => openEditor(selected)}
+                  >
+                    {editLabel}
+                  </ActionButton>
+                </div>
                 <ActionButton
-                  variant={selected.status === "active" ? "default" : "secondary"}
+                  variant="ghost"
                   size="action"
+                  className="text-destructive hover:bg-destructive/10 hover:text-destructive"
                   disabled={saving || loadError || readbackPending}
-                  onClick={() => selected.status === "active" ? setConfirm("complete") : setStatus(selected, "active")}
+                  onClick={() => setConfirm("delete")}
                 >
-                  {changeStatusLabel}
-                </ActionButton>
-                <ActionButton
-                  variant="secondary"
-                  size="action"
-                  disabled={saving || loadError || readbackPending}
-                  onClick={() => openEditor(selected)}
-                >
-                  {editLabel}
+                  Delete
                 </ActionButton>
               </div>
-              <ActionButton
-                variant="ghost"
-                size="action"
-                className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                disabled={saving || loadError || readbackPending}
-                onClick={() => setConfirm("delete")}
-              >
-                Delete
-              </ActionButton>
             </div>
-          </div>
-        </SurfaceCard>
+          </SurfaceCard>
+        </div>
       ) : selectedId && (workspace || loadError) ? (
         <SurfaceCard className="space-y-2 p-4">
           <HelperText role="status">{loadError ? "Refresh to check your goal." : "This goal is unavailable."}</HelperText>
