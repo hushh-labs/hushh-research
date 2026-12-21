@@ -531,7 +531,9 @@
     );
   background-size: 24px 24px, 36px 36px;
   overflow-y: auto;
+  overflow-anchor: none;
   overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   scroll-padding-bottom: calc(var(--kb-height, 0px) + 6rem);
   scrollbar-gutter: stable;
 }
