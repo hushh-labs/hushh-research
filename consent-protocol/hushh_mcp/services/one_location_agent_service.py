@@ -5787,8 +5787,7 @@ class OneLocationAgentService:
                     uid in active_user_ids
                     and uid not in seen_user_ids
                     and (
-                        label_from_identity_row(row, allow_email_handle=False)
-                        or exact_email_lookup
+                        label_from_identity_row(row, allow_email_handle=False) or exact_email_lookup
                     )
                     and match_rank(row) is not None
                 ):
