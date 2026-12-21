@@ -554,7 +554,7 @@ describe("paged memory (Confidential Sandbox)", () => {
     expect(memory.markdown).not.toContain("marigold");
   });
 
-  it("commits non-explicit factual turns on the 4-second default idle debounce while skipping pure acks", async () => {
+  it("commits non-explicit factual turns on the default idle debounce while skipping pure acks", async () => {
     vi.useFakeTimers();
     memory.markdown = emptyMemoryV2();
     const rewrite: Rewrite = vi.fn(async (input) => ({
@@ -606,7 +606,7 @@ describe("paged memory (Confidential Sandbox)", () => {
     await expect(awaitOwnerChatMemorySettled("other-owner", 100)).resolves.toBeUndefined();
   });
 
-  it("promotes a pending idle batch immediately inside awaitSettled before Turn N+1 reads memory", async () => {
+  it("does not prematurely flush non-mutation idle turns during awaitSettled", async () => {
     vi.useFakeTimers();
     memory.markdown = emptyMemoryV2();
     const rewrite: Rewrite = vi.fn(async (input) => ({
@@ -615,10 +615,12 @@ describe("paged memory (Confidential Sandbox)", () => {
     const { runtime } = paged(rewrite, { idleMs: 30_000 });
     await runtime.registerSnapshot({
       conversationId: "chat",
-      messages: [source("idle-ryow", "Aisle seats help on long flights")],
+      messages: [source("idle-ryow", "Earlier conversation")],
     });
     expect(rewrite).not.toHaveBeenCalled();
     expect(await runtime.awaitSettled(5_000)).toBe(true);
+    expect(rewrite).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(30_100);
     expect(rewrite).toHaveBeenCalledOnce();
     expect(memory.markdown).toContain("Prefers aisle seats");
   });
