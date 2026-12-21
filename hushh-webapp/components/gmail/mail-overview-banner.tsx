@@ -159,7 +159,7 @@ export function MailOverviewBanner({
                     </label>
                     <button
                       type="button"
-                      className="min-h-11 rounded-full bg-[var(--app-accent)] px-4 text-xs text-white disabled:opacity-50"
+                      className="min-h-11 rounded-[var(--app-radius-pill)] bg-[var(--app-accent)] px-4 text-xs text-white disabled:opacity-50"
                       disabled={!(customEpoch > 0 && customEpoch < Date.now() / 1000)}
                       onClick={() => {
                         extendHistory({ since: customEpoch });

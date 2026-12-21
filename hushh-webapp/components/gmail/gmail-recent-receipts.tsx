@@ -1166,6 +1166,7 @@ export function GmailRecentReceipts({
             <Button
               onClick={() => setDetailAttempt((attempt) => attempt + 1)}
               type="button"
+              className="!rounded-[var(--app-radius-pill)]"
             >
               Try again
             </Button>
