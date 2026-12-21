@@ -97,4 +97,24 @@ describe("Mail add account", () => {
     expect(unlock).toHaveBeenCalledOnce();
     expect(google.connect).not.toHaveBeenCalled();
   });
+
+  test("upgrading a hub-bridged mailbox omits mailAccount, passes upgradeCustody, and retries cleanly", async () => {
+    google.connect
+      .mockResolvedValueOnce({ ok: false, code: "SIGN_IN_CANCELLED" })
+      .mockResolvedValueOnce({ ok: true, status: "connected" });
+    const { hook, session } = mailbox();
+    await act(async () => { await hook.result.current.connect({ mode: "upgrade" }); });
+    expect(google.connect).toHaveBeenCalledTimes(1);
+    expect(google.connect.mock.calls[0]?.[1]).toMatchObject({ upgradeCustody: true });
+    expect(google.connect.mock.calls[0]?.[1]?.mailAccount).toBeUndefined();
+    expect(hook.result.current.refusal).toBe("Mail was not connected. You can try again any time.");
+    expect(session.refresh).not.toHaveBeenCalled();
+
+    await act(async () => { hook.result.current.retry?.(); });
+    await waitFor(() => expect(google.connect).toHaveBeenCalledTimes(2));
+    expect(google.connect.mock.calls[1]?.[1]).toMatchObject({ upgradeCustody: true });
+    expect(google.connect.mock.calls[1]?.[1]?.mailAccount).toBeUndefined();
+    await waitFor(() => expect(hook.result.current.refusal).toBeNull());
+    expect(session.refresh).toHaveBeenCalledOnce();
+  });
 });

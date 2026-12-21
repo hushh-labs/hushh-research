@@ -250,7 +250,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
   const run = async (connector: GoogleConnector, disconnect: boolean) => {
     if (!enabled || !isCurrent() || pending.current) return;
     const entry = entries.find(item => item.connector === connector);
-    if (!entry || !(disconnect ? entry.canDisconnect : entry.canConnect || entry.allowChanges)) return;
+    if (!entry || !(disconnect ? entry.canDisconnect : entry.canConnect || entry.canUpgrade || entry.allowChanges)) return;
     if (disconnect) {
       const [only] = entry.accounts;
       if (only && entry.accounts.length === 1) requestDisconnect(connector, only);
@@ -262,6 +262,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
     try {
       const outcome = await connectGoogleConnector(connector, {
         ...(connector === 'calendar' ? { includeCalendarList: true } : {}),
+        ...(entry.canUpgrade ? { upgradeCustody: true } : {}),
         vaultOwnerCapability: vaultOwnerToken,
         isCurrent: current,
       });
@@ -432,6 +433,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
         : account) : providerAccounts,
       accountsCheckedAt: check?.checkedAt,
       canConnect: enabled && checkingDetail !== connector && (statuses[connector] === 'absent' || statuses[connector] === 'needs_reauth'),
+      canUpgrade: connected && hosted && enabled && checkingDetail !== connector,
       canDisconnect: connected && !hosted && providerAccounts.length === 1 && primary?.status === 'connected',
       canAddAccount: connected && !hosted && !missingCheck && providerAccounts.length < (connector === 'calendar' ? MAX_CALENDAR_ACCOUNTS : MAX_PRIVATE_MAIL_ACCOUNTS),
       permissions: calendarAccess ? calendarPermissionRows(calendarAccess) : [],
@@ -475,7 +477,7 @@ function PrivateGoogleConnectorsView({ open, onBack, onClose, surface, showAcces
     {isProductionVisitorPostureEnabled() ? <p role="note" data-testid="connector-google-clearance-note" className="text-xs leading-5 text-muted-foreground">{GOOGLE_APPS_CLEARANCE_NOTE}</p> : null}
     {!enabled && <p role="status" className="px-1 text-xs text-muted-foreground">Sign in and unlock your vault to connect Google.</p>}
     <SettingsGroup title="Google Workspace" separatorInset>
-      {entries.map(({ connector, status, connected, allowChanges, canConnect, canDisconnect }) => {
+      {entries.map(({ connector, status, connected, allowChanges, canConnect, canUpgrade, canDisconnect }) => {
         const rowDescription = showAccessDetails ? (
           <><span>{status}</span><span className="block pt-0.5">{connectorAccessPurpose(connector)}</span></>
         ) : status;
@@ -504,6 +506,11 @@ function PrivateGoogleConnectorsView({ open, onBack, onClose, surface, showAcces
             trailing={
               <div className="flex items-center gap-2" onClick={event => event.stopPropagation()}>
                 {allowChanges && <Button variant="outline" size="row" data-connector-action="primary" disabled={!enabled || busy !== null} onClick={() => void run(connector, false)}>Allow changes</Button>}
+                {canUpgrade && !allowChanges && (
+                  <Button variant="outline" size="row" data-connector-action="primary" disabled={!enabled || busy !== null} onClick={() => void run(connector, false)}>
+                    {busy === connector ? 'Working…' : 'Reconnect'}
+                  </Button>
+                )}
                 {((!connected && canConnect) || canDisconnect) && <Button variant="outline" size="row" data-connector-action={connected ? 'destructive' : 'secondary'} disabled={!enabled || busy !== null}
                   onClick={() => void run(connector, connected)}>
                   {busy === connector ? 'Working…' : connected ? 'Disconnect' : 'Connect'}
