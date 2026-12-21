@@ -824,6 +824,9 @@ test("Mail disconnected setup and prerequisite skeleton keep their own labels", 
     body: `<!doctype html><html class="light" data-workspace="skeleton-hidden"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
   }));
   await page.goto("http://localhost/mail-hidden-skeleton");
+  const firstBanner = page.locator('[data-mail-hero="overview"]');
+  await expect(firstBanner).toBeInViewport();
+  await expect(firstBanner).toHaveText("Your mail");
   await expect(page.getByRole("heading", { level: 1, name: "Gmail" })).toHaveClass(/sr-only/);
   await expect(page.getByTestId("top-app-bar-breadcrumb-trail")).toHaveText("Mail");
 });
@@ -1124,6 +1127,8 @@ test("Mail avatar touch hold exposes identity after release without opening the 
 test("all three Mail banners are mounted before a warm switch and remain available during it", async ({ page }, info) => {
   await openOverview(page, { width: 393, height: 852, attrs: REFERENCE_ATTRS });
   await expect(page.getByTestId("attention-card").first()).toBeVisible();
+  // A normal motion preference must also place the pane immediately.
+  await page.emulateMedia({ reducedMotion: "no-preference" });
   const times: number[] = [];
   for (const [index, name] of [[1, "followups"], [2, "receipts"], [0, "overview"]] as const) {
     const tab = page.getByRole("tablist", { name: "Gmail workspace" }).getByRole("tab").nth(index);
@@ -1139,7 +1144,13 @@ test("all three Mail banners are mounted before a warm switch and remain availab
     times.push(elapsed);
     expect(elapsed).toBeLessThan(100);
     await expect(tab).toHaveAttribute("aria-selected", "true");
-    await expect(page.locator('[data-mail-hero="' + name + '"]')).toBeInViewport();
+    const inView = await page.locator('[data-mail-hero="' + name + '"]').evaluate(
+      hero => new Promise<boolean>(resolve => requestAnimationFrame(() => {
+        const { left, right } = hero.getBoundingClientRect();
+        resolve(left >= -1 && right <= window.innerWidth + 1);
+      })),
+    );
+    expect(inView).toBe(true);
     await expect(page.getByText(/Scanning your last 7 days/)).toHaveCount(0);
   }
   info.annotations.push({ type: "retained banner layout (ms)", description: times.join(", ") });

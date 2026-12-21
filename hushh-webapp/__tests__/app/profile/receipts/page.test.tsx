@@ -1826,9 +1826,12 @@ describe("ProfileReceiptsPage", () => {
 
     expect(screen.queryByTestId("mail-receipt-sync")).not.toBeInTheDocument();
     expect(screen.queryByText("Status", { exact: true })).not.toBeInTheDocument();
-    // The Overview is the brief and the mail list; a failed receipt sync takes none of it away.
+    // Failed receipt sync must not hide the brief or the mailbox shortcuts.
     expect(screen.getByRole("heading", { name: "Needs your attention" })).toBeVisible();
-    expect(screen.getByRole("region", { name: "Mail tools" })).toBeVisible();
+    const shortcuts = within(screen.getByRole("group", { name: "Mail shortcuts" }));
+    for (const name of ["Inbox", "Sent", "Drafts", "Search", "Compose"]) {
+      expect(shortcuts.getByRole("button", { name, exact: true })).toBeVisible();
+    }
     expect(screen.queryByRole("button", { name: "Write with One" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Browse mail" })).toBeNull();
     expect(screen.getByRole("button", { name: "Manage mailboxes" })).toBeVisible();
@@ -2849,8 +2852,8 @@ describe("ProfileReceiptsPage", () => {
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     await waitFor(() => expect(screen.queryByTestId("brief-message")).toBeNull());
 
-    // 3. Review follow-up prepares a reply on that very message and hands it to the reviewed card.
-    fireEvent.click(overview.getByRole("button", { name: "Review follow-up" }));
+    // 3. Draft follow-up prepares a reply on that very message and hands it to the reviewed card.
+    fireEvent.click(overview.getByRole("button", { name: "Draft follow-up" }));
     await waitFor(() => expect(mocks.navigateToAgentChat).toHaveBeenCalledOnce());
     expect(mocks.prepareMailReply).toHaveBeenCalledWith(expect.objectContaining({ sourceId: SOURCE }));
     const compose = useOneConversationSession.getState().pendingHandoff?.mailCompose;

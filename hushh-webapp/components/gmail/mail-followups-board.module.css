@@ -46,7 +46,9 @@
   font-size: 14px;
   font-weight: 600;
   cursor: pointer;
-  transition: opacity 120ms ease;
+  transition-property: opacity;
+  transition-duration: var(--morphy-spring-default-duration);
+  transition-timing-function: var(--morphy-spring-default-ease);
 }
 .primary:active {
   opacity: 0.8;
@@ -111,7 +113,9 @@
   background: var(--app-card-surface-default-solid);
   color: var(--app-accent);
   cursor: pointer;
-  transition: background-color 120ms ease, opacity 120ms ease;
+  transition-property: background-color, opacity;
+  transition-duration: var(--morphy-spring-default-duration);
+  transition-timing-function: var(--morphy-spring-default-ease);
 }
 .columnIcon:hover { background: var(--app-accent-tint); }
 .columnIcon:active { opacity: 0.7; }
@@ -171,7 +175,9 @@
   padding: 16px 0;
   border-top: 1px solid var(--app-card-border-standard);
   overflow-wrap: anywhere;
-  transition: opacity 120ms ease, border-color 120ms ease;
+  transition-property: opacity, border-color;
+  transition-duration: var(--morphy-spring-default-duration);
+  transition-timing-function: var(--morphy-spring-default-ease);
 }
 .card[draggable="true"] {
   cursor: grab;
@@ -302,7 +308,9 @@
   line-height: 18px;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 120ms ease, opacity 120ms ease;
+  transition-property: background-color, opacity;
+  transition-duration: var(--morphy-spring-default-duration);
+  transition-timing-function: var(--morphy-spring-default-ease);
 }
 .doneAction {
   color: #136039;
