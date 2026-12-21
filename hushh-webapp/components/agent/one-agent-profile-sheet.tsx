@@ -841,7 +841,7 @@ function WebOneAgentProfile({
       ariaLabelledBy={titleId}
       ariaDescribedBy={descriptionId}
       overlayClassName={SIDE_PANE_SHEET_OVERLAY_CLASSNAME}
-      className={cn(SIDE_PANE_SHEET_SURFACE_CLASSNAME, styles.sheet)}
+      className={cn(SIDE_PANE_SHEET_SURFACE_CLASSNAME, "one-agent-profile-pane", styles.sheet)}
       onEscapeKeyDown={(event) => {
         if (todoBack.current?.()) event.preventDefault();
       }}
