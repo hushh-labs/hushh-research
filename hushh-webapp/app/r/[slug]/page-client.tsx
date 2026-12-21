@@ -8,7 +8,7 @@ import { CardTitle, RowDescription } from "@/components/app-ui/typography";
 import { Button } from "@/components/ui/button";
 import presentationStyles from "@/components/wallet/wallet-connect-presentation.module.css";
 import { useAuth } from "@/hooks/use-auth";
-import { ROUTES } from "@/lib/navigation/routes";
+import { buildWelcomeRoute, ROUTES } from "@/lib/navigation/routes";
 import {
   clearPendingAttribution,
   rememberPendingAttribution,
@@ -29,7 +29,8 @@ import { ReferralService } from "@/lib/services/referral-service";
  * unattributed.
  */
 function signInHref(): string {
-  return `/login?redirect=${encodeURIComponent(ROUTES.ONE_HOME)}`;
+  // The welcome says what One is, then opens sign-in with the same redirect.
+  return buildWelcomeRoute(ROUTES.ONE_HOME);
 }
 
 export default function ReferralLandingPageClient({ slug }: { slug: string }) {
@@ -73,8 +74,8 @@ export default function ReferralLandingPageClient({ slug }: { slug: string }) {
   // Hand off only once the attribution attempt has settled, so the id is stored
   // before the sign-in flow takes the document with it.
   //
-  // A signed-out visitor goes through /login with a redirect back into the app,
-  // which is the same mechanism the Circle join landing uses. A signed-in one
+  // A signed-out visitor sees the public welcome first, then /login with a
+  // redirect back into the app. A signed-in one
   // goes straight to One: the attribution is already recorded, and binding
   // happens on the authenticated side.
   useEffect(() => {
