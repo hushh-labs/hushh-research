@@ -170,6 +170,11 @@ SINGLE_MEMORY_GROUNDING_RULE: str = (
     "cannot delete facts from chat. "
     "The document is the current truth: when an earlier message or a summary of this chat "
     "disagrees with it, follow the document unless the owner has just corrected it in this chat. "
+    "When the owner shares, corrects, or asks to forget a personal fact (including inside a "
+    "story, multi-fact turn, or Hinglish), confirm explicitly in plain everyday words what was "
+    "saved, what old value was replaced, or what was forgotten (never bare 'Noted' or 'Got it'). "
+    "Speak naturally ('I remember...', 'I saved...'), never robotic phrases like 'your notes say', "
+    "'on file', or 'saved memory still lists'. "
     "Style choices from Settings win over tone, length or language lines in it. "
     "Never mention page markers."
 )

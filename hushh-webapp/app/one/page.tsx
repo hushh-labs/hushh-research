@@ -10,6 +10,7 @@ import { useAuth } from "@/lib/firebase/auth-context";
 import { ROUTES } from "@/lib/navigation/routes";
 import { useCapabilitySetupStates } from "@/lib/onboarding/use-capability-setup-states";
 import { useDirectMessagesUnreadCount } from "@/lib/direct-messages/use-direct-messages-unread-count";
+import { useGoalsActionCount } from "@/lib/goals/use-goals-action-count";
 
 export default function OneHomePage() {
   const router = useRouter();
@@ -17,6 +18,9 @@ export default function OneHomePage() {
   const messagesUnreadCount = useDirectMessagesUnreadCount(
     loading || sessionVerificationRequired ? null : user,
     userId,
+  );
+  const goalsActionCount = useGoalsActionCount(
+    loading || sessionVerificationRequired ? null : userId,
   );
   // Dashboard opts into lightweight cached RIA and OAuth connection enrichment
   // so connected Mail/Calendar and onboarded RIA never misreport as blocked
@@ -53,6 +57,7 @@ export default function OneHomePage() {
         capabilityStatusById={byId}
         userId={userId}
         messagesUnreadCount={messagesUnreadCount}
+        goalsActionCount={goalsActionCount}
       />
     </>
   );

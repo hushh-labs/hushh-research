@@ -495,6 +495,11 @@ async def _optional_scheduled_tasks(owner_id: str) -> list[dict[str, Any]]:
         return []
 
 
+_INACTIVE_SCHEDULE_STATES = frozenset(
+    {"cancelled", "canceled", "completed", "done", "expired", "failed"}
+)
+
+
 async def list_tasks(
     tool_context: ToolContext,
     status: TaskStatusFilter = "all",
@@ -513,7 +518,15 @@ async def list_tasks(
     bounded_limit = max(1, min(int(limit or 20), 50))
     port = _active_tasks_port()
     tasks = await port.list_tasks(owner, status=status, limit=bounded_limit)
-    scheduled = await _optional_scheduled_tasks(owner) if status in {"all", "scheduled"} else []
+    scheduled = (
+        await _optional_scheduled_tasks(owner) if status in {"all", "open", "scheduled"} else []
+    )
+    if status == "open":
+        scheduled = [
+            row
+            for row in scheduled
+            if str(row.get("state") or "").strip().lower() not in _INACTIVE_SCHEDULE_STATES
+        ]
     return {
         "status": "ok",
         "filter": status,
@@ -619,6 +632,7 @@ async def complete_task(
             "actionId": "tasks.complete",
             "type": "tasks.completed",
             "taskId": clean_id,
+            "title": str(updated.get("title") or ""),
             "completed": bool(completed),
             "previousCompleted": previous_completed,
             "undoable": True,
@@ -659,7 +673,18 @@ async def propose_remove_task(
             "code": "TASK_ID_REQUIRED",
             "message": "Which task should be removed? Choose one from the task list.",
         }
-    existing = await _active_tasks_port().get_task(owner, clean_id)
+    port = _active_tasks_port()
+    existing = await port.get_task(owner, clean_id)
+    if existing is None:
+        normalized_query = clean_id.lower()
+        candidates = [
+            row
+            for row in await port.list_tasks(owner, status="all", limit=50)
+            if str(row.get("title") or "").strip().lower() == normalized_query
+        ]
+        if len(candidates) == 1:
+            existing = candidates[0]
+            clean_id = str(existing.get("task_id") or clean_id)
     if existing is None:
         return {
             "status": "not_found",
