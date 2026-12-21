@@ -78,12 +78,16 @@ _QUERY_TOOL_NAMES = {
     "propose_location_view",
     "request_incoming_choice",
     "request_confirmation",
+    "search_places",
+    "open_map",
 }
 
 # Prompt-builder tools: their result yields a clientPrompt, and they mutate nothing.
 _PROMPT_TOOL_NAMES = {
     "request_incoming_choice",
     "request_confirmation",
+    "search_places",
+    "open_map",
 }
 
 _ACTION_RESULT_TEMPLATES = {
@@ -98,6 +102,8 @@ _ACTION_RESULT_TEMPLATES = {
         "request_device_location_permission",
         "cancelled",
     ): "Location access is still off. You can turn it on anytime in your device settings.",
+    ("open_map", "completed"): "Opening your map.",
+    ("route", "completed"): "Opening your map.",
 }
 
 _UNAVAILABLE_MESSAGE = (
@@ -257,6 +263,26 @@ def _function_declarations(types: Any) -> list:
                 },
                 required=["summary"],
             ),
+        ),
+        types.FunctionDeclaration(
+            name="search_places",
+            description=(
+                "Search for places by name, category, or address (e.g., 'coffee near me', "
+                "'Blue Bottle Coffee San Francisco', 'coffee in Koramangala Bengaluru'). "
+                "Coordinate-free; returns place names and IDs."
+            ),
+            parameters=schema(
+                type=kind.OBJECT,
+                properties={
+                    "query": schema(type=kind.STRING, description="Place name or search query"),
+                },
+                required=["query"],
+            ),
+        ),
+        types.FunctionDeclaration(
+            name="open_map",
+            description="Navigate the user to the Location map screen (/one/location/map).",
+            parameters=schema(type=kind.OBJECT, properties={}, required=[]),
         ),
     ]
 
