@@ -21,6 +21,7 @@ export function DirectMessageInboxRow({
   pinned = false,
   archived = false,
   onOpen,
+  onPrefetch,
   onTogglePin,
   onToggleArchive,
   onDelete,
@@ -33,6 +34,7 @@ export function DirectMessageInboxRow({
   pinned?: boolean;
   archived?: boolean;
   onOpen: () => void;
+  onPrefetch?: () => void;
   onTogglePin?: () => void;
   onToggleArchive?: () => void;
   onDelete: () => void;
@@ -47,6 +49,8 @@ export function DirectMessageInboxRow({
       <PersonSelectionSurface type="button" className={styles.conversationRow} aria-label={label} data-active={active ? "true" : undefined}
         aria-current={active ? "true" : undefined}
         disabled={disabled}
+        onPointerEnter={() => { if (!disabled && !active) onPrefetch?.(); }}
+        onFocus={() => { if (!disabled && !active) onPrefetch?.(); }}
         onPointerDown={(event) => {
           held.current = false;
           hold.start(event, () => { held.current = true; setMenuOpen(true); });

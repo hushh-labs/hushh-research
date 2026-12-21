@@ -1800,6 +1800,51 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     id: person.userId, name: person.displayName || "Connection", email: person.email,
   })));
 
+  const prefetchedConversations = useRef(new Set<string>());
+  useEffect(() => {
+    prefetchedConversations.current.clear();
+  }, [userId]);
+
+  const prefetchConversation = useCallback((conversation: DirectMessageConversation) => {
+    if (!user || !userId || !ownerId || ownerRef.current !== userId) return;
+    if (activeConversationId === conversation.id || requestedConversationId === conversation.id) return;
+    const selectionKey = `conversation:${conversation.id}`;
+    if (DirectMessagesResourceService.readThread(ownerId, selectionKey)) return;
+    if (prefetchedConversations.current.has(conversation.id)) return;
+    const ownerSnapshot = snapshotValidatedAuthSessionOwner();
+    if (!ownerSnapshot || ownerSnapshot.userId !== userId) return;
+    const epoch = snapshotVaultSessionEpoch();
+    const session = DirectMessagesResourceService.beginRequest(ownerId);
+    prefetchedConversations.current.add(conversation.id);
+    void (async () => {
+      try {
+        const idToken = await user.getIdToken();
+        if (!isValidatedAuthSessionOwnerCurrent(ownerSnapshot) || !isVaultSessionEpochCurrent(epoch)) return;
+        const history = await DirectMessagesService.getConversationMessages({
+          idToken,
+          conversationId: conversation.id,
+          limit: 60,
+        });
+        if (!isValidatedAuthSessionOwnerCurrent(ownerSnapshot) || !isVaultSessionEpochCurrent(epoch)) return;
+        DirectMessagesResourceService.writeThread(
+          ownerId,
+          session,
+          selectionKey,
+          {
+            ...threadFromConversation(conversation),
+            canSend: false,
+            nextBefore: history.nextBefore ?? null,
+          },
+          history.items,
+        );
+      } catch {
+        // Warm prefetch is best-effort; ignore transient failures.
+      } finally {
+        prefetchedConversations.current.delete(conversation.id);
+      }
+    })();
+  }, [user, userId, ownerId, activeConversationId, requestedConversationId]);
+
   const openConversation = (conversation: DirectMessageConversation) => {
     // Reopening the active route can be a router no-op. Refresh its exact
     // selection instead, preserving the last transcript until history settles.
@@ -2733,6 +2778,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   archived={Boolean(conversation.archivedAt)}
                   disabled={pendingChatDeletes.current.has(`${userId}:${chatDeleteSession.current.epoch}:${conversation.id}`)}
                   onOpen={() => openConversation(conversation)}
+                  onPrefetch={() => prefetchConversation(conversation)}
                   actions={user && userId ? <MessageMuteMenuItem key={`${userId}:${conversation.id}`}
                     ownerId={userId} conversationId={conversation.id} getIdToken={() => user.getIdToken()}
                     initialMuted={Boolean(conversation.muted)}
