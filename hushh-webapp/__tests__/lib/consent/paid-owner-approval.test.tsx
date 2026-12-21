@@ -123,6 +123,15 @@ describe("unified single-click paid owner approval", () => {
       { id: "bundle-paid", duration: 3000 },
     );
   });
+  it("offers no link from a single Allow that is still waiting for payment", async () => {
+    mocks.commerceAccount.mockResolvedValue({ enabled: true });
+    mocks.scopeRequest.mockResolvedValue({ role: "owner", tariff: { price_cents: 1 }, duration_seconds: 86400 });
+    mocks.approveInactive.mockResolvedValue({ status: "approved_awaiting_payment" });
+    const { result } = renderHook(() => useConsentActions({ userId: "user-1" }));
+    await act(async () => result.current.handleApprove({ ...consent("paid-request"), scope: "attr.travel.plans", durationHours: 24, metadata: { scope_handle: "exact-handle" } }));
+    const [promise, options] = mocks.toastPromise.mock.calls.at(-1)!;
+    expect(options.success(await promise)).not.toHaveProperty("action");
+  });
   it("encrypts and activates a funded paid request in the same single Allow click", async () => {
     mocks.commerceAccount.mockResolvedValue({ enabled: true });
     mocks.scopeRequest
