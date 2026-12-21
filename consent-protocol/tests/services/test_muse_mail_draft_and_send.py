@@ -169,6 +169,19 @@ async def test_pod_draft_create_and_update_use_compose_token_and_thread_id(monke
                 200,
                 json={"id": "r-draft-1", "message": {"id": "m-1", "threadId": "thr-abc123"}},
             )
+        if request.method == "GET" and request.url.path.endswith("/drafts/r-draft-1"):
+            assert request.url.params["format"] == "raw"
+            return httpx.Response(
+                200,
+                json={
+                    "id": "r-draft-1",
+                    "message": {
+                        "id": "m-1",
+                        "threadId": "thr-abc123",
+                        "raw": recorded[0][2]["message"]["raw"],
+                    },
+                },
+            )
         if request.method == "PUT" and request.url.path.endswith("/drafts/r-draft-1"):
             return httpx.Response(
                 200,
@@ -204,6 +217,7 @@ async def test_pod_draft_create_and_update_use_compose_token_and_thread_id(monke
     updated = await drafts_svc.update_draft(
         user_id=OWNER,
         draft_id="r-draft-1",
+        version="m-1",
         to="alex@example.com",
         subject="Re: Q4 plan",
         body="Updated: Thursday 2 PM works.",
@@ -213,8 +227,9 @@ async def test_pod_draft_create_and_update_use_compose_token_and_thread_id(monke
     assert updated["draft_only"] is True
     assert updated["sent"] is False
     assert updated["thread_id"] == "thr-abc123"
-    assert recorded[1][0] == "PUT"
-    assert recorded[1][2]["message"]["threadId"] == "thr-abc123"
+    assert recorded[1][0] == "GET"
+    assert recorded[2][0] == "PUT"
+    assert recorded[2][2]["message"]["threadId"] == "thr-abc123"
 
     # Invalid thread_id is rejected before hitting Gmail
     with pytest.raises(GmailApiError) as caught:
@@ -226,7 +241,7 @@ async def test_pod_draft_create_and_update_use_compose_token_and_thread_id(monke
             thread_id="../bad/thread",
         )
     assert caught.value.code == "GMAIL_INVALID_ARGUMENT"
-    assert len(recorded) == 2
+    assert [row[0] for row in recorded] == ["POST", "GET", "PUT"]
 
 
 @pytest.mark.asyncio
@@ -250,6 +265,7 @@ async def test_silent_reversible_draft_prep_after_untrusted_read_and_on_schedule
                     "id": "r-brief-1",
                     "message": {
                         "id": "m-b1",
+                        "raw": requests[0][2]["message"]["raw"],
                         "threadId": "thr-99",
                         "payload": {
                             "headers": [
@@ -316,6 +332,7 @@ async def test_silent_reversible_draft_prep_after_untrusted_read_and_on_schedule
         state={
             STATE_EXECUTION_SURFACE: "scheduled_task",
             "hussh:mail_draft_offer": ["r-brief-1"],
+            "hussh:mail_draft_offer:versions": {"r-brief-1": "m-b1"},
         },
     )
     created = await workspace_tools.gmail_manage_drafts(

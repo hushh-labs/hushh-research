@@ -6,6 +6,7 @@ import { MailFollowupsScreen, type MailDraftRequest } from "./mail-followups-scr
 import { PrivateMailConnectRefusal, PrivateMailState } from "./private-mail-state";
 import { usePrivateMailboxConnect } from "./use-private-mailbox-connect";
 import { disconnectPrivateMailAccount } from "@/lib/services/private-google-connections";
+import { MailHero } from "./mail-hero";
 import { PrivateMailOverview, type PrivateDraftRequest } from "./private-mail-overview";
 import { isNetworkOnline } from "@/lib/runtime/network-status";
 import { ownerUsesPrivateConnectorCustody, rememberPrivateConnectorCustody } from '@/lib/one/connector-custody';
@@ -56,7 +57,6 @@ import { MailConnectionStatus } from "@/components/gmail/mail-kyc-connect-entry"
 import { useMailSignInMeasurement } from "@/components/gmail/use-mail-sign-in-measurement";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { NativeMailRoute, NativeMailReactOnly, type MailNativeSection } from "@/components/gmail/native-mail-workspace";
-import { MailOverview } from "@/components/gmail/mail-overview";
 import { MailBriefPanel } from "@/components/gmail/mail-brief-panel";
 import { MailWhySheet, type WhyTarget } from "@/components/gmail/mail-brief-why";
 import type { DraftRequest } from "@/components/gmail/mail-brief";
@@ -880,7 +880,7 @@ function MailPageContent({
   const isConnected = gmail.presentation.isConnected;
   const mailboxAddress = gmail.status?.google_email ?? null;
   // Back from Recurring returns to All receipts before it leaves the workspace.
-  useBackLayer(normalizeStaticExportPathname(pathname), receiptsWorkspaceActive && isConnected && receiptsView === "recurring" ? 1 : 0, () => { setReceiptsView("all"); return true; });
+  useBackLayer(normalizeStaticExportPathname(pathname), receiptsWorkspaceActive && isConnected && receiptsView !== "all" ? 1 : 0, () => { setReceiptsView("all"); return true; });
   // What needs the owner, what changed and what is confirmed done, for this one mailbox.
   const briefExpectedAccount = gmail.status?.google_sub ?? null;
   const mailBrief = useMailBrief({
@@ -2165,6 +2165,7 @@ function MailPageContent({
   // finding. The mailbox check itself (a model call) still runs only while Receipts is open.
   const withTracking = (children: ReactNode) => (
     <ReceiptTrackingProvider
+      privateMailbox={privateMailbox ?? undefined}
       userId={userId}
       vaultKey={vaultKey ?? null}
       vaultOwnerToken={vaultOwnerToken ?? null}
@@ -2201,18 +2202,19 @@ function MailPageContent({
     <div className="space-y-4">
       <div hidden={nativeHistory} className="space-y-4">
       {journeyVariant === "workspace" && !isConnected ? (privateMail ? privateMailState : mailStatusPanel) : null}
-      {!mailSession?.resolving && isConnected && hasSealedReceiptAccess ? (
+      {mailSession?.resolving ? <MailHero variant="receipts"><h2>Receipts</h2></MailHero> : isConnected && hasSealedReceiptAccess ? (
         <ReceiptsHeader
           headingId="recent-receipts-title"
           view={receiptsView}
           onViewChange={setReceiptsView}
-          trailingLabel={receiptsView === "all" ? "Activity" : "History"}
+          snapshot={currentSavedSnapshot}
+          trailingLabel="Activity"
           onTrailing={() => setActivityOpen(true)}
           dockTabsInTopBar={journeyVariant !== "workspace" || standaloneKyc}
         />
       ) : null}
       {isConnected && hasSealedReceiptAccess && receiptsView === "all" ? (
-        <ReceiptSyncToolbar compact detailsOpen={nativeReceiptDetails} onDetailsOpenChange={setNativeReceiptDetails} key={`${userId}:${snapshotVaultSessionEpoch()}`} snapshot={currentSavedSnapshot} refreshing={loadingReceipts || receiptResource.refreshing}
+        <ReceiptSyncToolbar compact quiet={journeyVariant === "workspace"} detailsOpen={nativeReceiptDetails} onDetailsOpenChange={setNativeReceiptDetails} key={`${userId}:${snapshotVaultSessionEpoch()}`} snapshot={currentSavedSnapshot} refreshing={loadingReceipts || receiptResource.refreshing}
           progress={receiptResource.progress} restoring={receiptRestorePending} migration={receiptStorageReadOnly} active={receiptsWorkspaceActive}
           error={receiptResource.error ?? receiptListError} disabled={!receiptSyncAvailable}
           onRestore={receiptRestoreFailed && receiptAccountKey ? () => void retryReceiptRestore() : undefined}
@@ -2314,6 +2316,7 @@ function MailPageContent({
 
           {hasSealedReceiptAccess && (hasVerifiedReceiptSnapshot || visibleReceipts.length > 0 || Boolean(visibleSavedRows?.length)) ? (
             <GmailRecentReceipts
+              key={JSON.stringify([userId, receiptAccountKey, privateMailbox?.credentialId, snapshotVaultSessionEpoch()])}
               openRequest={openReceiptRequest}
               reviewRequest={findingRequest}
               accountKey={
@@ -2371,7 +2374,7 @@ function MailPageContent({
     <ReceiptsActivitySheet
       open={activityOpen}
       onOpenChange={setActivityOpen}
-      mode={receiptsView === "all" ? "activity" : "history"}
+      mode="activity"
       syncLine={receiptSyncStatus({ snapshot: currentSavedSnapshot, refreshing: loadingReceipts || receiptResource.refreshing, progress: receiptResource.progress,
         restoring: receiptRestorePending, error: receiptResource.error ?? receiptListError, disabled: !receiptSyncAvailable })}
     />
@@ -2486,6 +2489,7 @@ function MailPageContent({
             <GmailInformationRequestsSection
               active
               accountKey={receiptAccountKey ?? undefined}
+              mailboxGrantRevision={gmail.status?.mailbox_grant_revision ?? undefined}
               userId={userId}
               vaultKey={vaultKey}
               vaultOwnerToken={vaultOwnerToken}
@@ -2684,24 +2688,19 @@ function MailPageContent({
               value={workspace}
               onValueChange={setWorkspace}
               panels={{
-                overview: privateMail ? (privateMailbox ? <PrivateMailOverview key={privateMailbox.credentialId} mailbox={privateMailbox}
+                overview: mailSession?.resolving ? <MailHero variant="overview"><h2>Your mail</h2></MailHero> : privateMail ? (privateMailbox ? <PrivateMailOverview key={privateMailbox.credentialId} mailbox={privateMailbox}
                     onDraft={requestPrivateDraft} onOpenFollowups={() => setWorkspace("followups")} onOpenReceipt={openReceiptFinding}
                     onReconnect={() => reconnectPrivateMailbox(privateMailbox)} onUnlock={() => setShowVaultUnlock(true)} /> : privateMailState) : (
                   <>
                     {!isConnected ? mailStatusPanel : null}
                     {isConnected ? (
                       <>
-                        <MailBriefPanel {...briefProps} />
-                        <section className={briefStyles.section} aria-label="Mail tools">
-                          <div id="mail-tools-panel">
-                            <MailOverview onCompose={handleComposeMail} />
-                          </div>
-                        </section>
+                        <MailBriefPanel {...briefProps} banner={{name:user?.displayName}} onCompose={handleComposeMail}/>
                       </>
                     ) : null}
                   </>
                 ),
-                followups: privateMail ? (privateMailbox && userId && vaultKey && vaultOwnerToken ?
+                followups: mailSession?.resolving ? <MailHero variant="followups"><h2>Follow-ups</h2></MailHero> : privateMail ? (privateMailbox && userId && vaultKey && vaultOwnerToken ?
                   <MailFollowupsScreen key={privateMailbox.credentialId} savedTasks={mailSession?.savedTasks} account={privateMailbox.accountId} connection={privateMailbox.credentialId} verifiedAddress={privateMailbox.email ?? undefined} ownerName={ownerSignatureName(user, privateMailbox.email)}
                     overviewAttentionCount={mailSession?.attentionCounts[privateMailbox.accountId] ?? 0}
                     onOpenOverview={() => setWorkspace("overview")}

@@ -121,7 +121,7 @@ export function ReceiptCategoryPicker({
               title={`All ${merchantName} (${Math.max(1, merchantReceiptCount)})`}
               data-testid="category-scope-merchant"
               className={cn(
-                "min-h-10 min-w-0 truncate rounded-full px-3 py-1.5 text-xs font-medium transition-colors [unicode-bidi:isolate]",
+                "min-h-11 min-w-0 truncate rounded-full px-3 py-1.5 text-xs font-medium transition-colors [unicode-bidi:isolate]",
                 scope === "merchant"
                   ? "bg-foreground text-background"
                   : "text-muted-foreground hover:text-foreground",
@@ -136,7 +136,7 @@ export function ReceiptCategoryPicker({
               onClick={() => setScope("receipt")}
               data-testid="category-scope-receipt"
               className={cn(
-                "min-h-10 min-w-0 truncate rounded-full px-3 py-1.5 text-xs font-medium transition-colors",
+                "min-h-11 min-w-0 truncate rounded-full px-3 py-1.5 text-xs font-medium transition-colors",
                 scope === "receipt"
                   ? "bg-foreground text-background"
                   : "text-muted-foreground hover:text-foreground",
@@ -209,7 +209,7 @@ export function ReceiptCategoryPicker({
                 maxLength={40}
                 placeholder="e.g. AI Tools, Fitness, Pets"
                 data-testid="create-category-input"
-                className="h-11 text-[16px] sm:text-sm"
+                className="h-11 text-[12px]"
               />
             </label>
             <div className="space-y-1.5">
@@ -229,7 +229,7 @@ export function ReceiptCategoryPicker({
                       onClick={() => setCustomIcon(token)}
                       data-testid={`category-icon-${token}`}
                       className={cn(
-                        "inline-flex min-h-10 w-full items-center justify-center rounded-[10px] border transition-colors",
+                        "inline-flex min-h-11 w-full items-center justify-center rounded-[10px] border transition-colors",
                         active
                           ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent-tint)]"
                           : "border-transparent bg-background/60 hover:border-border",

@@ -137,6 +137,7 @@ async def prepare_batch(
                 email,
                 expected_seq=observed_seq,
                 account_id=account_id,
+                expected_binding=binding,
                 **doorbell._watch_fields(point),
                 pending=pending,
             )
@@ -148,6 +149,7 @@ async def prepare_batch(
             email,
             expected_seq=observed_seq,
             account_id=account_id,
+            expected_binding=binding,
             **doorbell._watch_fields(point),
             pending=pending,
         )
@@ -180,6 +182,7 @@ async def prepare_batch(
             email,
             expected_seq=observed_seq,
             account_id=account_id,
+            expected_binding=binding,
             **doorbell._watch_fields(point),
             pending=pending,
         )
@@ -199,6 +202,7 @@ async def advance(
 ) -> dict[str, Any]:
     await read_login(work_queue.require_binding, binding, account_id)
     point = await doorbell.stored_point(account_id=account_id)
+    observed_seq = doorbell.history_sequence
     start = history_id((point or {}).get("historyId"))
     if start is None:
         raise GmailDoorbellUnavailable("WATCH_BASELINE_REQUIRED")
@@ -220,13 +224,23 @@ async def advance(
     if not pending or target != history_id(pending.get("target")):
         pending.update(target=str(target), binding=binding)
         await doorbell._store(
-            start, email, account_id=account_id, **doorbell._watch_fields(point), pending=pending
+            start,
+            email,
+            account_id=account_id,
+            expected_binding=binding,
+            expected_seq=observed_seq,
+            **doorbell._watch_fields(point),
+            pending=pending,
         )
     count = 0
     for _ in range(MAX_PAGES):
         point = await doorbell.stored_point(account_id=account_id)
         observed_seq = doorbell.history_sequence
-        if int(point["historyId"]) != start:
+        if (
+            not point
+            or int(point["historyId"]) != start
+            or not work_queue.matches_grant(point, binding)
+        ):
             raise GmailDoorbellUnavailable("WORK_CHANGED_RETRY")
         pending = dict(point.get("pending") or {})
         batch, work, observed_seq = await prepare_batch(
@@ -255,6 +269,7 @@ async def advance(
                 email,
                 expected_seq=observed_seq,
                 account_id=account_id,
+                expected_binding=binding,
                 **fields,
                 pending=pending,
             )
@@ -267,6 +282,7 @@ async def advance(
             email,
             expected_seq=observed_seq,
             account_id=account_id,
+            expected_binding=binding,
             **fields,
             pending=remaining,
         )

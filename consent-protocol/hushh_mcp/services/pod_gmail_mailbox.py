@@ -48,10 +48,17 @@ from hushh_mcp.services.mail_attachment_staging import (
 )
 from hushh_mcp.services.pod_action_proposals import (
     STATUS_EXPIRED,
+    STATUS_UNCERTAIN,
     PodActionProposalStore,
     pod_action_proposals,
 )
 from hushh_mcp.services.pod_gmail_local import HubTableRefused, PodGmailConnection
+from hushh_mcp.services.pod_mail_delivery import (
+    bind_review,
+    changed,
+    held_mailbox,
+    verified_mailbox,
+)
 from hushh_mcp.services.pod_mail_recipients import recipients_hold
 
 if TYPE_CHECKING:
@@ -113,6 +120,8 @@ class _SendExpired(GmailApiError):
 
 def _settlement(exc: Exception) -> str:
     """How a claimed change that raised is recorded: only an expired send surely never ran."""
+    if getattr(exc, "code", "") == "GMAIL_MAILBOX_OUTCOME_UNKNOWN":
+        return STATUS_UNCERTAIN
     return STATUS_EXPIRED if isinstance(exc, _SendExpired) else "failed"
 
 
@@ -241,6 +250,8 @@ class PodGmailMailboxActions(GmailMailboxActions):
         action: str,
         draft_payload: dict[str, Any],
         require_access: RequireAccess,
+        mailbox: dict[str, str] | None = None,
+        source_mail_ref: str | None = None,
     ) -> dict[str, Any]:
         """Keep the exact reviewed draft/send envelope in this owner's sealed log."""
         if user_id != self._owner or action not in {"save_draft", "send_email"}:
@@ -256,27 +267,83 @@ class PodGmailMailboxActions(GmailMailboxActions):
             raise _error("GMAIL_DELIVERY_UNSUPPORTED", "Review an email without attachments.", 422)
         draft = normalize_draft(draft_payload)
         await require_access()
-        bound = await credentials.read_login(self._credential)
-        await self.assert_modify_ready(user_id=user_id)
-        await credentials.read_login(self._credential, bound.credential_id)
         exact = json.loads(draft.canonical_json())
+        binding = {}
+        if source_mail_ref:
+            await credentials.ensure_loaded()
+            from hushh_mcp.services.gmail_reply_source_service import (
+                open_reply_source_ref,
+                verified_reply_source,
+            )
+
+            ref = open_reply_source_ref(source_mail_ref, owner_user_id=user_id)
+            if not mailbox:
+                matches = [
+                    held
+                    for held in await credentials.read_login(credentials.mail_account_credentials)
+                    if held.account_subject == ref.account
+                ]
+                if len(matches) != 1:
+                    raise changed()
+                account = matches[0]
+                address = account.account_email
+                if not address:
+                    _, row = await PodGmailConnection(
+                        user_id, local_grant=account
+                    )._ensure_access_token(user_id=user_id)
+                    address = row["google_email"]
+                mailbox = {
+                    "owner": user_id,
+                    "account": credentials.public_account_id(account),
+                    "connection": account.credential_id,
+                    "address": address,
+                }
+            bound, connection = await verified_mailbox(user_id, mailbox)
+            if bound.account_subject != ref.account:
+                raise changed()
+            source = await verified_reply_source(
+                gmail=connection, user_id=user_id, ref=ref, require_access=require_access
+            )
+            if (
+                draft.to != (source.recipient_email,)
+                or draft.subject != source.subject
+                or draft.cc != source.cc_list
+                or draft.bcc
+            ):
+                raise changed()
+            binding = bind_review(
+                mailbox, exact, {"source": source_mail_ref}, thread_id=source.thread_id
+            )
+            binding["source_mail_ref"] = source_mail_ref
+        elif mailbox:
+            bound, _ = await verified_mailbox(user_id, mailbox)
+            binding = bind_review(mailbox, exact)
+        else:
+            bound = await credentials.read_login(self._credential)
+            await self.assert_modify_ready(user_id=user_id)
+            await credentials.read_login(self._credential, bound.credential_id)
         issued = await self._proposals().issue(
             kind=KIND,
             owner_id=user_id,
             payload={
                 "action": action,
                 "draft": exact,
+                **binding,
                 "google_sub": bound.account_subject,
                 "credential_id": bound.credential_id,
             },
         )
         await require_access()
-        await credentials.read_login(self._credential, bound.credential_id)
+        if mailbox:
+            held_mailbox(mailbox)
+        else:
+            await credentials.read_login(self._credential, bound.credential_id)
         return {
-            "status": "confirmation_required",
+            "status": "outcome_unknown" if issued.get("unresolved") else "confirmation_required",
             "proposal_id": issued["proposal_id"],
             "action": action,
             "preview": exact,
+            **({"mailbox": mailbox, "review_hash": binding["review_hash"]} if mailbox else {}),
             "expires_at": datetime.fromtimestamp(issued["expires_at_ms"] / 1000, UTC).isoformat(),
         }
 
@@ -446,6 +513,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
         bcc: Sequence[str] = (),
         attachments: Sequence[dict[str, Any]] = (),
         require_access: RequireAccess,
+        mailbox: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         source, _, held = await self._reply_envelope(selection, require_access)
         if not credentials.connector_permissions(held)["capabilities"]["manage"]:
@@ -467,6 +535,17 @@ class PodGmailMailboxActions(GmailMailboxActions):
         # The files are named, never carried: id, name, type, size and digest. They must be held
         # here, this owner's and unchanged, or nothing is prepared.
         reviewed = [item.public() for item in self._reviewed_files(attachments)]
+        binding = {}
+        if mailbox:
+            checked, _ = await verified_mailbox(self._owner, mailbox)
+            if (
+                checked.credential_id != held.credential_id
+                or selection.account != mailbox["account"]
+            ):
+                raise changed()
+            binding = bind_review(
+                mailbox, exact, selection.model_dump(), reviewed, source.reply_context.thread_id
+            )
         issued = await self._proposals().issue(
             kind=KIND,
             owner_id=self._owner,
@@ -474,6 +553,8 @@ class PodGmailMailboxActions(GmailMailboxActions):
                 "action": "send_email",
                 "draft": exact,
                 "source": selection.model_dump(),
+                "google_sub": held.account_subject,
+                **binding,
                 "reply_fingerprint": source.fingerprint,
                 "credential_id": held.credential_id,
                 **({"attachments": reviewed} if reviewed else {}),
@@ -481,10 +562,11 @@ class PodGmailMailboxActions(GmailMailboxActions):
         )
         await require_access()
         return {
-            "status": "confirmation_required",
+            "status": "outcome_unknown" if issued.get("unresolved") else "confirmation_required",
             "proposal_id": issued["proposal_id"],
             "action": "send_email",
             "preview": {**exact, **({"attachments": reviewed} if reviewed else {})},
+            **({"mailbox": mailbox, "review_hash": binding["review_hash"]} if mailbox else {}),
             "expires_at": datetime.fromtimestamp(issued["expires_at_ms"] / 1000, UTC).isoformat(),
         }
 
@@ -493,7 +575,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
     ) -> tuple[str, PodGmailConnection, credentials.ConnectorCredential]:
         from hushh_mcp.services.pod_mail_followups import run_mail
 
-        return await run_mail(
+        target: tuple[str, PodGmailConnection, credentials.ConnectorCredential] = await run_mail(
             "trash-target",
             selection,
             owner=self._owner,
@@ -501,6 +583,8 @@ class PodGmailMailboxActions(GmailMailboxActions):
             consent_token=None,
             model_factory=None,
         )
+
+        return target
 
     async def propose_message_trash(
         self, *, selection: Any, require_access: RequireAccess
@@ -554,7 +638,8 @@ class PodGmailMailboxActions(GmailMailboxActions):
         if not refs:
             return []
         try:
-            return attachment_staging().check(owner=self._owner, refs=refs)
+            files: list[StagedAttachment] = attachment_staging().check(owner=self._owner, refs=refs)
+            return files
         except AttachmentRefused as refusal:
             raise _error(refusal.code, "Review the attachments again.", _status(refusal)) from None
 
@@ -573,6 +658,11 @@ class PodGmailMailboxActions(GmailMailboxActions):
         draft = normalize_draft(proposal["draft"])
         if (
             source.fingerprint != proposal["reply_fingerprint"]
+            or (
+                proposal.get("thread_id")
+                and proposal["thread_id"] != source.reply_context.thread_id
+            )
+            or held.account_subject != proposal.get("google_sub", held.account_subject)
             or held.credential_id != proposal["credential_id"]
             or not recipients_hold(draft, source, subject=source.subject)
         ):
@@ -603,6 +693,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
             proposal["draft"],
             asdict(source.reply_context),
             files=files,
+            **({"rfc_id": proposal["rfc_id"]} if proposal.get("rfc_id") else {}),
             send_by=send_by,
         )
         if result.get("status") == "sent" and reviewed:
@@ -636,11 +727,17 @@ class PodGmailMailboxActions(GmailMailboxActions):
         proposal_id: str,
         require_access: RequireAccess | None = None,
         received_at: float | None = None,
+        review_hash: str | None = None,
     ) -> dict[str, Any]:
         """Run one reviewed change. ``received_at`` is the monotonic time the owner's tap arrived."""
         send_by = (time.monotonic() if received_at is None else received_at) + SEND_WINDOW_S
         proposal = (
-            await self._proposals().claim(proposal_id=proposal_id, owner_id=user_id, kind=KIND)
+            await self._proposals().claim(
+                proposal_id=proposal_id,
+                owner_id=user_id,
+                kind=KIND,
+                **({"review_hash": review_hash} if review_hash else {}),
+            )
             if user_id == self._owner
             else None
         )
@@ -649,6 +746,18 @@ class PodGmailMailboxActions(GmailMailboxActions):
                 "GMAIL_MAILBOX_PROPOSAL_UNAVAILABLE",
                 "That mailbox change is no longer available. Check Gmail before preparing another change.",
             )
+
+        def receipt(result: dict) -> dict:
+            if result.get("status") != "sent" or not proposal.get("review_hash"):
+                return {}
+            return {
+                "receipt": {
+                    "review_hash": proposal["review_hash"],
+                    "message_id": result["message_id"],
+                    "source": result.get("source"),
+                }
+            }
+
         if "reply_fingerprint" in proposal or "reviewed_message" in proposal:
             is_trash = proposal["action"] == "trash" and "reviewed_message" in proposal
             try:
@@ -657,7 +766,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
                 else:
                     result = await self._send_scoped_reply(proposal, require_access, send_by)
             except httpx.TransportError:
-                await self._proposals().settle(proposal_id=proposal_id, status="failed")
+                await self._proposals().settle(proposal_id=proposal_id, status=STATUS_UNCERTAIN)
                 raise _unknown_outcome() from None
             except Exception as exc:
                 await self._proposals().settle(proposal_id=proposal_id, status=_settlement(exc))
@@ -665,18 +774,43 @@ class PodGmailMailboxActions(GmailMailboxActions):
             await self._proposals().settle(
                 proposal_id=proposal_id,
                 status="failed" if is_trash and result["status"] != "executed" else "executed",
+                **receipt(result),
             )
             return result
         message_ids = [str(item) for item in proposal.get("message_ids") or []]
         try:
-            # Old proposals without a custody binding fail closed too.
-            bound = await credentials.read_login(
-                self._credential, str(proposal.get("credential_id") or "")
-            )
-            token = await self._gmail.get_modify_access_token(
+            box = proposal.get("mailbox")
+            context = None
+            if box:
+                if require_access is None:
+                    raise changed()
+                await require_access()
+                bound, connection = await verified_mailbox(user_id, box)
+                if proposal.get("source_mail_ref"):
+                    from hushh_mcp.services.gmail_reply_source_service import (
+                        open_reply_source_ref,
+                        verified_reply_source,
+                    )
+
+                    ref = open_reply_source_ref(proposal["source_mail_ref"], owner_user_id=user_id)
+                    source = await verified_reply_source(
+                        gmail=connection, user_id=user_id, ref=ref, require_access=require_access
+                    )
+                    if source.thread_id != proposal["thread_id"]:
+                        raise changed()
+                    context = source.reply_context
+            else:
+                bound = await credentials.read_login(
+                    self._credential, str(proposal.get("credential_id") or "")
+                )
+                connection = self._gmail
+            token = await connection.get_modify_access_token(
                 user_id=user_id, expected_google_sub=str(proposal.get("google_sub") or "")
             )
-            await credentials.read_login(self._credential, bound.credential_id)
+            if box:
+                held_mailbox(box)
+            else:
+                await credentials.read_login(self._credential, bound.credential_id)
             if proposal["action"] in EMAIL_ACTIONS:
                 if "envelope_sha256" in proposal and proposal["action"] in {
                     "send_draft",
@@ -685,7 +819,9 @@ class PodGmailMailboxActions(GmailMailboxActions):
                     self._verify_envelope_digest(proposal)
                 if require_access is not None:
                     await require_access()
-                result = await self._deliver(token, proposal, send_by=send_by)
+                result = await self._deliver(
+                    token, proposal, reply_context=context, send_by=send_by
+                )
             else:
                 outcome = await self._apply(
                     token, str(proposal["action"]), message_ids, proposal.get("label_id")
@@ -697,22 +833,27 @@ class PodGmailMailboxActions(GmailMailboxActions):
                 if outcome["status"] != "executed":
                     result["total"] = len(message_ids)
             try:
-                await credentials.read_login(self._credential, bound.credential_id)
+                if box:
+                    held_mailbox(box)
+                else:
+                    await credentials.read_login(self._credential, bound.credential_id)
             except Exception:
                 raise _unknown_outcome() from None
         except httpx.TransportError:
-            await self._proposals().settle(proposal_id=proposal_id, status="failed")
+            await self._proposals().settle(proposal_id=proposal_id, status=STATUS_UNCERTAIN)
             raise _unknown_outcome() from None
         except Exception as exc:
             await self._proposals().settle(proposal_id=proposal_id, status=_settlement(exc))
             raise
         if proposal["action"] in EMAIL_ACTIONS or result["status"] == "executed":
-            await self._proposals().settle(proposal_id=proposal_id, status="executed")
+            await self._proposals().settle(
+                proposal_id=proposal_id, status="executed", **receipt(result)
+            )
         return result
 
     async def linked_calendar_token(self, *, credential_id: str, account: str) -> str:
         await credentials.read_login(self._credential, credential_id)
-        token = await self._gmail.get_modify_access_token(
+        token: str = await self._gmail.get_modify_access_token(
             user_id=self._owner, expected_google_sub=account
         )
         await credentials.read_login(self._credential, credential_id)
@@ -732,10 +873,11 @@ class PodGmailMailboxActions(GmailMailboxActions):
         *,
         files: Sequence[tuple[str, str, bytes]] = (),
         send_by: float | None = None,
+        rfc_id: str | None = None,
     ) -> dict[str, Any]:
         return await self._deliver(
             token,
-            {"action": "send_email", "draft": draft},
+            {"action": "send_email", "draft": draft, "rfc_id": rfc_id},
             reply_context=GmailReplyContext(**reply),
             files=files,
             send_by=send_by,
@@ -761,13 +903,14 @@ class PodGmailMailboxActions(GmailMailboxActions):
             path = "/drafts/send"
             payload: dict[str, Any] = {"id": draft_id}
         else:
-            raw = base64.urlsafe_b64encode(
-                _message_for(draft, reply_context=reply_context, files=files).as_bytes()
-            ).decode("ascii")
+            message = _message_for(draft, reply_context=reply_context, files=files)
+            if proposal.get("rfc_id"):
+                message["Message-ID"] = proposal["rfc_id"]
+            raw = base64.urlsafe_b64encode(message.as_bytes()).decode("ascii")
             path = "/drafts" if save else "/messages/send"
             payload = {"message": {"raw": raw}} if save else {"raw": raw}
             if reply_context is not None:
-                payload["threadId"] = reply_context.thread_id
+                (payload["message"] if save else payload)["threadId"] = reply_context.thread_id
             elif not save:
                 thread_id = str(proposal.get("thread_id") or "").strip()
                 if thread_id and _SAFE_DRAFT_ID_RE.fullmatch(thread_id):
@@ -803,7 +946,11 @@ class PodGmailMailboxActions(GmailMailboxActions):
         if (
             not isinstance(identifier, str)
             or not 1 <= len(identifier) <= 256
-            or (reply_context is not None and body.get("threadId") != reply_context.thread_id)
+            or (
+                reply_context is not None
+                and (body.get("message", {}) if save else body).get("threadId")
+                != reply_context.thread_id
+            )
         ):
             raise _unknown_outcome()
         if save:

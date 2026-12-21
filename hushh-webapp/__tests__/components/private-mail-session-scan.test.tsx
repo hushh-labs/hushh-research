@@ -11,6 +11,7 @@ import { PrivateMailSessionProvider, useMailOnScreen, usePrivateMailSession } fr
 
 const hoisted = vi.hoisted(() => ({
   brief: vi.fn(),
+  banner: vi.fn(),
   account: vi.fn(),
   accounts: vi.fn(),
 }));
@@ -27,7 +28,7 @@ vi.mock("@/lib/services/private-google-connections", () => ({
   privateMailAccounts: hoisted.accounts,
 }));
 vi.mock("@/lib/services/mail-followups-service", () => ({
-  MailFollowupsService: { brief: hoisted.brief, account: hoisted.account },
+  MailFollowupsService: { brief: hoisted.brief, account: hoisted.account, overviewBanner: hoisted.banner },
 }));
 vi.mock("@/lib/services/todo-list-pkm-service", () => ({
   TODO_LIST_PKM_DOMAIN: "todo",
@@ -76,6 +77,7 @@ async function settle(ms = 0) {
 beforeEach(() => {
   vi.useFakeTimers();
   hoisted.brief.mockReset();
+  hoisted.banner.mockReset().mockResolvedValue(null);
   hoisted.account.mockReset();
   hoisted.accounts.mockReset().mockResolvedValue([mailbox]);
 });
@@ -305,4 +307,25 @@ describe("a newly connected mailbox", () => {
     expect(hoisted.brief).toHaveBeenCalledTimes(2);
     for (const call of hoisted.brief.mock.calls) expect(call).toHaveLength(3);
   });
+});
+
+it("shows the sealed overview count while loading and queues one extension behind a live update", async () => {
+  window.localStorage.clear();
+  const first = defer<typeof brief>();
+  hoisted.banner.mockResolvedValue({ needsInput: 9, initialBootstrapCompleted: true, coveredSince: 100 });
+  hoisted.brief.mockReturnValueOnce(first.promise).mockResolvedValueOnce({
+    ...brief, scanPaused: true, coverage: { ...brief.coverage, extendingSince: 50 },
+  }).mockResolvedValue(brief);
+  function Coverage() {
+    const session = usePrivateMailSession();
+    return <button onClick={() => session?.extendHistory?.(50)}>{session?.overviewBanner?.needsInput}</button>;
+  }
+  render(<PrivateMailSessionProvider><Coverage /></PrivateMailSessionProvider>);
+  await settle(50);
+  await press("9");
+  expect(hoisted.brief).toHaveBeenCalledTimes(1);
+  await act(async () => { first.resolve(brief); });
+  await settle(500);
+  expect(hoisted.brief.mock.calls.map(call => call[3])).toEqual([undefined, 50, undefined]);
+  expect(hoisted.brief.mock.calls.every(call => call[0].connection === mailbox.credentialId)).toBe(true);
 });

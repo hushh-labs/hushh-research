@@ -1,0 +1,123 @@
+.hero {
+  display: flex;
+  align-items: center;
+  min-height: 120px;
+  background: linear-gradient(108deg, #e2efff, #e6f0ff);
+  color: #1b3154;
+  border-radius: 20px;
+  overflow: hidden;
+  gap: clamp(8px, 1.4vw, 20px);
+  margin-bottom: 0;
+  position: relative;
+  padding-inline-end: 16px;
+  font-size: 12px;
+}
+.art {
+  width: 23%;
+  max-width: 190px;
+  flex-shrink: 0;
+  align-self: stretch;
+  overflow: visible;
+  pointer-events: none;
+}
+.content {
+  min-width: 0;
+  flex: 1;
+  padding-block: 10px;
+  z-index: 1;
+  overflow-wrap: anywhere;
+}
+.content h2 {
+  --foundation-title2-size: 16px;
+  --foundation-title3-size: 16px;
+  --foundation-title2-line: 22px;
+  margin: 0;
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 600;
+}
+.content button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 44px;
+  font-size: 14px;
+  line-height: 19px;
+  font-weight: 600;
+  color: #1854ae;
+  cursor: pointer;
+  text-align: start;
+}
+.content button:active {
+  opacity: 0.68;
+}
+.content button:disabled {
+  color: inherit;
+  cursor: default;
+}
+.links {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 14px;
+}
+.content .chip {
+  font-size: 12px;
+  font-weight: 500;
+}
+.chip span {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.54);
+}
+.content .metrics {
+  display: flex;
+  align-items: stretch;
+}
+.metrics button {
+  padding-inline: 0 5%;
+  max-width: 50%;
+  color: inherit;
+}
+.metrics button + button {
+  padding-inline: 5% 0;
+  border-inline-start: 1px solid #93b4e066;
+}
+.metrics strong {
+  color: #1556aa;
+}
+.metrics svg {
+  flex: none;
+}
+:global(.dark) .hero {
+  background: linear-gradient(108deg, #192f51, #182a44);
+  color: #e6f0ff;
+}
+:global(.dark) .content button,
+:global(.dark) .metrics strong {
+  color: #b6d6ff;
+}
+:global(.dark) .chip span {
+  background: #ffffff12;
+}
+@media (max-width: 540px) {
+  .hero {
+    padding-inline-end: 8px;
+    min-height: 136px;
+  }
+  .art {
+    width: 22%;
+  }
+  .metrics button {
+    display: block;
+    padding-inline: 0 3%;
+  }
+  .metrics button + button {
+    padding-inline: 3% 0;
+  }
+  .metrics svg {
+    display: none;
+  }
+}

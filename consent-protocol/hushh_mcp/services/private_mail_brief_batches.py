@@ -1,6 +1,6 @@
 """Progressive, resumable synchronization of one private mailbox for Overview and Follow-ups.
 
-Nothing here counts messages or days. The first run reads the whole mailbox, newest first, one Gmail
+The first run reads the initial window, newest first, one Gmail
 page at a time, and keeps its place: after a page is fully assessed and saved, the next run carries
 on from the following page, however it was interrupted (a cut connection, a restart, a rate limit).
 Once the mailbox has been read, every later run asks Gmail only what changed since the saved
@@ -14,8 +14,7 @@ conversation only when it is new or its messages changed.
 What was found is kept in `pod_mail_sync_state` (sealed, per mailbox). The checkpoint moves forward
 only inside the same write that saves the findings it covers, so a crash can repeat a page but can
 never skip one. Gmail answering 404 for the saved position (it keeps history for a limited time)
-sends the run back over mail since its last complete point, less a day; the saved conversations make
-that cheap.
+uses a bounded recovery scan and records any interval outside the mailbox window.
 
 Code owns authorization, source verification, signatures and storage. The model reads a few
 conversations at a time and decides what needs the owner; its findings reach the owner only when
@@ -230,11 +229,18 @@ class _Run:
         wall,
         budget,
         window_days,
+        extend_since,
+        notification_slot,
     ):
         self.new_reader, self.check = new_reader, check
         self.owner, self.account = owner, account
         self.credential, self.subject = credential, subject
         self.legacy_window_choice = window_days
+        self.extend_since = extend_since
+        self.notification_slot = notification_slot
+        self.delivery: dict[str, Any] | None = None
+        self.offered: set[str] = set()
+        self.replayed: set[str] = set()
         self.consent, self.model_factory, self.store = consent, model_factory, store
         self.seal = partial(seal_source_id, key=key)
         self.clock, self.wall = clock, wall
@@ -306,12 +312,10 @@ class _Run:
         return {
             "account": self.account,
             "generated_at": self.started.isoformat(),
-            "coverage": {
-                "messages": len(self.ledger.threads),
-                # What was read when the mailbox was connected. Older mail is read only if it changes.
-                "window_days": self.ledger.window_days(),
-                "may_be_partial": not complete,
-            },
+            "coverage": self.ledger.coverage(
+                complete=complete and self.persisted, unverified=bool(unverified)
+            ),
+            "last_synced_at": int(self.ledger.history["at"]) or None,
             "scan": {
                 "checked": scan["seen"],
                 # Gmail counts the whole mailbox, not the window that is read, so a total here would
@@ -394,6 +398,8 @@ class _Run:
             )
             if any(owner_of.get(row["message_id"]) != row["thread_id"] for row in got):
                 raise GmailMetadataError("source_changed")
+            if self.delivery:
+                self.offered.update(row["message_id"] for row in got)
             rows.extend(got)
         return rows
 
@@ -717,15 +723,21 @@ class _Run:
 
     # -- the first scan ------------------------------------------------------------------------
 
-    async def _page(self) -> dict[str, Any]:
-        scan = self.ledger.scan
+    async def _page(self, scan: dict, *, older: bool = False) -> dict[str, Any] | None:
         query = BRIEF_SCAN_QUERY
         if scan["after"]:
             query += f" after:{scan['after']}"
         if scan["before"]:
             query += f" before:{scan['before']}"
-        token, baseline = scan["page"], scan["baseline"] is None
-        self._page_key = (self.owner, self.credential, self.subject, query, token, scan["started"])
+        token, baseline = scan["page"], not older and scan["baseline"] is None
+        self._page_key = (
+            self.owner,
+            self.credential,
+            self.subject,
+            query,
+            token,
+            self.ledger.scan["started"],
+        )
         kept = _take_page(self._page_key, needs_baseline=baseline)
         if kept is not None:
             return kept
@@ -736,12 +748,42 @@ class _Run:
                 )
             )
         except GmailMetadataError as exc:
-            # Gmail stops honouring an old page token. Carry on by date from the oldest message
-            # reached; the page's conversations that are already saved are skipped.
-            if exc.code != "retryable" or not token or not scan["oldest"]:
+            # A thread may include years of older mail. Only the listing owns pagination.
+            if exc.code == "page_token_expired" and token and query not in self.replayed:
+                self.replayed.add(query)
+                scan["page"] = None
+                self.ledger.dirty = True
+                return await self._page(scan, older=older)
+            if exc.code not in {"retryable", "page_token_expired"}:
                 raise
-            self.ledger.settle_scan(page=None, before=int(scan["oldest"]) + 1)
-            return await self._page()
+            self.paused = True
+            return None
+
+    async def _extend(self) -> AsyncIterator[None]:
+        """One older page per turn, always after catching up on current mail."""
+        ledger = self.ledger
+        work = ledger.next_extension()
+        if not work:
+            return
+        if self._out_of_time():
+            self.paused = True
+            return
+        page = await self._page(work, older=True)
+        if page is None:
+            return
+        states = {thread: info["members"] for thread, info in page["threads"].items()}
+        async for _ in self._assess(self._stale(states)):
+            yield
+        if self.paused:
+            # Refresh membership after the next history check so an older page
+            # cannot overwrite a new reply received between requests.
+            return
+        ledger.settle_scan(seen=ledger.scan["seen"] + len(states))
+        if page["next"]:
+            work["page"] = page["next"]
+        else:
+            ledger.finish_extension()
+        self.paused = bool(ledger.backfill)
 
     async def _first_scan(self) -> AsyncIterator[None]:
         ledger = self.ledger
@@ -755,7 +797,9 @@ class _Run:
             if self._out_of_time():
                 self.paused = True
                 return
-            page = await self._page()
+            page = await self._page(ledger.scan)
+            if page is None:
+                return
             if ledger.scan["baseline"] is None and page["baseline"]:
                 ledger.settle_scan(baseline=page["baseline"], total=None)
             states = {thread: info["members"] for thread, info in page["threads"].items()}
@@ -765,22 +809,17 @@ class _Run:
                 _keep_page(self._page_key, page)
                 await self._save()
                 return
-            reached = [
-                member["at"]
-                for members in states.values()
-                for member in members or []
-                if member["at"]
-            ]
             changes: dict[str, Any] = {"seen": ledger.scan["seen"] + len(states)}
-            if reached:
-                changes["oldest"] = min(
-                    reached + ([ledger.scan["oldest"]] if ledger.scan["oldest"] else [])
-                )
             if page["next"]:
                 changes["page"] = page["next"]
                 ledger.settle_scan(**changes)
             else:
                 # Everything up to the baseline has been read. Later runs read only changes.
+                if not ledger.scan["baseline"]:
+                    raise GmailMetadataError("invalid_response")
+                if ledger.covered_since is None:
+                    ledger.covered_since = ledger.scan["after"]
+                ledger.initial_bootstrap_completed = True
                 ledger.settle_scan(**changes, state="ready", page=None, before=None, after=None)
                 # The position is the baseline read when the scan began, so the time it stands for
                 # is when the scan began. A scan that took days must not claim the day it ended.
@@ -819,8 +858,14 @@ class _Run:
                 return
             except GmailMetadataError as exc:
                 # A saved page token Gmail no longer honours: read this history again from its start.
-                if exc.code != "retryable" or not page:
+                if exc.code == "retryable" or (
+                    exc.code == "page_token_expired" and "history" in self.replayed
+                ):
+                    self.paused = True
+                    return
+                if exc.code != "page_token_expired" or not page:
                     raise
+                self.replayed.add("history")
                 page = None
                 ledger.settle_history(start=None, page=None, target=None)
                 continue
@@ -863,14 +908,13 @@ class _Run:
                 return
         # Never wider than the mailbox window: with no known position the read starts one
         # window back from now, not at the beginning of the mailbox.
-        ledger.reset_scan(
-            after=anchor - _DAY_SECONDS
-            if anchor
-            else self.wall() - ledger.window_days() * _DAY_SECONDS
-        )
+        floor = int(self.wall() - ledger.window_days() * _DAY_SECONDS)
+        if anchor and anchor < floor:
+            ledger.uncovered_gaps.append({"from": int(anchor), "to": floor})
+        ledger.reset_scan(after=max(anchor - _DAY_SECONDS, floor) if anchor else floor)
         ledger.settle_history(id=None, start=None, page=None, target=None)
         self.gap = True
-        self.mode = "first"
+        self.mode = "update"
         await self._save(force=True)
 
     async def _retry_unverified(self) -> AsyncIterator[None]:
@@ -918,7 +962,41 @@ class _Run:
                 if not self.paused:
                     async for _ in self._retry_unverified():
                         yield
+                if not self.paused and self.ledger.backfill:
+                    async for _ in self._extend():
+                        yield
                 return
+
+    async def _observe_delivery(self) -> None:
+        if self.notification_slot is None:
+            return
+        from hushh_mcp.services.pod_gmail_doorbell import pod_gmail_doorbell
+
+        slot, credential = self.notification_slot
+        try:
+            async with asyncio.timeout(1):
+                delivery = await pod_gmail_doorbell().queued_work(account_id=slot)
+                if delivery and delivery["credentialId"] == credential:
+                    self.delivery = delivery
+        except Exception:
+            # A notification is a hint only. History is authoritative.
+            _logger.info("private_mail_sync delivery_unavailable")
+
+    async def _settle_delivery(self) -> None:
+        from hushh_mcp.services.pod_gmail_doorbell import pod_gmail_doorbell
+
+        if not self.delivery or self.notification_slot is None:
+            return
+        offered = self.offered.intersection(self.delivery["messageIds"])
+        if not offered:
+            return
+        try:
+            async with asyncio.timeout(1):
+                await pod_gmail_doorbell().acknowledge_read(
+                    self.delivery, tuple(offered), account_id=self.notification_slot[0]
+                )
+        except Exception:
+            _logger.info("private_mail_sync delivery_pending")
 
     async def frames(self) -> AsyncIterator[dict[str, Any]]:
         async with _lock(self.owner, self.credential):
@@ -931,7 +1009,12 @@ class _Run:
             self.ledger = await ensure_window(
                 self.store, self.ledger, now, self.legacy_window_choice
             )
-            self.mode = "first" if self.ledger.scan["state"] == "first" else "update"
+            self.mode = "update" if self.ledger.initial_bootstrap_completed else "first"
+            if self.extend_since is not None:
+                if not 0 < self.extend_since < now:
+                    raise MailOverviewError("INVALID_MAIL_RANGE", "Choose an earlier date.", 422)
+                self.ledger.request_extension(self.extend_since)
+                await self._save(force=True)
             if unset and self.mode == "first":
                 await self.check()
                 # The first progress frame comes before Gmail and only after the range is saved.
@@ -941,15 +1024,30 @@ class _Run:
                 if self.ledger.threads:
                     # What was found before is shown at once, from any device, before Gmail is asked.
                     yield self._frame(complete=False, saved=True)
+                await self._observe_delivery()
                 async for _ in self._steps():
                     await self.check()
                     yield self._frame(complete=False)
                 complete = not self.paused and self.ledger.scan["state"] == "ready"
                 # A run that ended before the mailbox was up to date asks to be run again.
                 self.paused = self.paused or not complete
+                frame = self._frame(complete=complete)
+                if self.ledger.scan["state"] == "ready":
+                    banner = {
+                        "needsInput": len(frame["attention"]),
+                        "unverified": bool(frame["incomplete"]),
+                    }
+                    if banner != self.ledger.banner:
+                        self.ledger.banner = banner
+                        self.ledger.dirty = True
                 await self._save(force=True)
                 await self.check()
-                yield self._frame(complete=complete)
+                if self.persisted and not self.ledger.dirty and self.delivery and self.offered:
+                    await self._settle_delivery()
+                    await self.check()
+                frame["scan"]["stored"] = self.persisted
+                frame["coverage"]["may_be_partial"] |= not self.persisted
+                yield frame
             finally:
                 await self._save(force=True)
                 _logger.info(
@@ -986,6 +1084,8 @@ async def brief_batches(
     wall=time.time,
     budget=SCAN_BUDGET_SECONDS,
     window_days=None,
+    extend_since=None,
+    notification_slot=None,
 ):
     """Frames of what needs the owner in one mailbox, each a full and verified picture.
 
@@ -1009,6 +1109,8 @@ async def brief_batches(
         wall,
         budget,
         window_days,
+        extend_since,
+        notification_slot,
     )
     async for frame in run.frames():
         yield frame

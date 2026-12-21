@@ -58,7 +58,7 @@ import {
   type ResolveReceiptHandler,
 } from "./receipts/use-receipt-auto-enrich";
 import { useReceiptTracking } from "./receipts/receipt-tracking-context";
-import { pendingCancellations } from "@/lib/mail/receipt-tracking";
+import { pendingCancellations, setReceiptFiled } from "@/lib/mail/receipt-tracking";
 import {
   buildReceiptLogoUrl,
   buildRecentReceiptRows,
@@ -529,10 +529,24 @@ export function GmailRecentReceipts({
     [resolvingSet],
   );
   const tracking = useReceiptTracking();
+  // Live source IDs can rotate. Persist the same event reference used when
+  // the encrypted snapshot replaces a live row, and project it back in memory.
+  const eventBySource = useMemo(() => {
+    const keys = new Map(Object.entries(sourceKeyAliases ?? {}).map(([event, source]) => [source, event]));
+    for (const item of receipts) if (item.event_id && item.source_id) keys.set(item.source_id, item.event_id);
+    return keys;
+  }, [sourceKeyAliases, receipts]);
+  const filed = useMemo(() => {
+    const keys = new Set(showInsights ? tracking?.doc?.filed : undefined);
+    for (const [source, event] of eventBySource) if (keys.has(event)) keys.add(source);
+    return keys;
+  }, [showInsights, tracking?.doc?.filed, eventBySource]);
+  const [filingFailed, setFilingFailed] = useState(false);
   const [search, setSearch] = useState("");
   const [selection, setSelection] = useState<ReceiptFilterSelection>(DEFAULT_FILTERS);
   const [preferences, setPreferences] = useState<ReceiptPreferencesV1 | null>(null);
   const prefsRevisionRef = useRef(0);
+  const [categoryPending, setCategoryPending] = useState(false);
   const prefsMutationEpochRef = useRef(0);
   const [categoryPickerOpen, setCategoryPickerOpen] = useState(false);
   const [categorySaveError, setCategorySaveError] = useState<string | null>(null);
@@ -571,6 +585,8 @@ export function GmailRecentReceipts({
   useEffect(() => {
     let active = true;
     const loadEpoch = ++prefsMutationEpochRef.current;
+    setCategoryPending(false);
+    let remoteLoaded = false;
     if (!prefsUserId || !prefsVaultKey || !prefsOwnerToken || !accountKey) {
       setPreferences(null);
       prefsRevisionRef.current = 0;
@@ -584,13 +600,14 @@ export function GmailRecentReceipts({
       isCurrent: () => active && (prefsSessionRef.current?.isCurrent?.() ?? true),
     };
     void readCachedReceiptPreferences(session, accountKey).then((cached) => {
-      if (active && prefsMutationEpochRef.current === loadEpoch && cached?.prefs) {
+      if (active && !remoteLoaded && prefsMutationEpochRef.current === loadEpoch && cached?.prefs) {
         setPreferences(cached.prefs);
         prefsRevisionRef.current = cached.revision;
       }
     });
     void loadReceiptPreferencesWithRevision(session, accountKey).then((loaded) => {
       if (active && prefsMutationEpochRef.current === loadEpoch) {
+        remoteLoaded = true;
         setPreferences(loaded.prefs);
         prefsRevisionRef.current = loaded.revision;
       }
@@ -668,6 +685,7 @@ export function GmailRecentReceipts({
         iconHint: choice.iconHint,
       });
       const mutationEpoch = ++prefsMutationEpochRef.current;
+      setCategoryPending(true);
       // Frame-1 optimistic update: apply category & close picker at 0ms, persist in background.
       setCategorySaveError(null);
       setCategoryPickerOpen(false);
@@ -685,8 +703,7 @@ export function GmailRecentReceipts({
             prefsRevisionRef.current = saved.revision;
             setPreferences(saved.prefs);
           }
-        }
-        if (onSaveCategoryOverride) {
+        } else if (onSaveCategoryOverride) {
           await onSaveCategoryOverride({
             ...choice,
             merchantName,
@@ -704,13 +721,15 @@ export function GmailRecentReceipts({
             setCategoryPickerOpen(true);
           }
         }
+      } finally {
+        if (prefsMutationEpochRef.current === mutationEpoch) setCategoryPending(false);
       }
     },
     [accountKey, onSaveCategoryOverride, preferences, prefsSession, receiptDetail, selectedRow],
   );
   const filteredRows = useMemo(
-    () => filterReceiptRows(rows, selection, search).sort((left, right) => receiptTimestamp(right) - receiptTimestamp(left)),
-    [rows, search, selection],
+    () => filterReceiptRows(rows, selection, search, new Date(), filed).sort((left, right) => receiptTimestamp(right) - receiptTimestamp(left)),
+    [rows, search, selection, filed],
   );
   const changeSelection = (next: ReceiptFilterSelection) => {
     setSelection(next);
@@ -883,6 +902,7 @@ export function GmailRecentReceipts({
 
   useEffect(() => {
     abortManualResolve();
+    setFilingFailed(false);
     setResolveError(null);
     setResolveNote(null);
     setCategorySaveError(null);
@@ -905,7 +925,10 @@ export function GmailRecentReceipts({
     setResolveNote(null);
     setManualResolving(targetKey, true);
     try {
-      const result = await onResolveReceipt(targetKey, { signal: controller.signal });
+      const result = await withDeadline(
+        onResolveReceipt(targetKey, { signal: controller.signal }),
+        Date.now() + 70_000,
+      );
       if (controller.signal.aborted || activeDetailKeyRef.current !== targetKey) return;
       if (result.status === "resolved" && result.item) {
         setReceiptDetail(result.item);
@@ -917,6 +940,7 @@ export function GmailRecentReceipts({
       }
     } catch (error) {
       if (controller.signal.aborted || activeDetailKeyRef.current !== targetKey) return;
+      controller.abort();
       setResolveError(resolveFailureCopy(error));
     } finally {
       if (manualResolveAbortRef.current?.controller === controller) {
@@ -965,6 +989,7 @@ export function GmailRecentReceipts({
   const showResolveAction = Boolean(
     onResolveReceipt && selectedSignals.length > 0 && selectedEnrichment !== "resolved",
   );
+  const isFiled = selectedRow?.sourceReceiptKeys.some(key => filed.has(key)) ?? false;
   const isSelectedResolving = Boolean(
     selectedReceiptKey &&
       (resolvingSet.has(selectedReceiptKey) || (selectedRow && isRowResolving(selectedRow))),
@@ -1018,6 +1043,7 @@ export function GmailRecentReceipts({
                     <ReceiptRowButton
                       key={row.id}
                       resolving={isRowResolving(row)}
+                      filed={row.sourceReceiptKeys.some(key => filed.has(key))}
                       onSelect={(selected, trigger) => {
                         selectedRowTriggerRef.current = trigger;
                         setSelectedRowId(selected.id);
@@ -1146,12 +1172,13 @@ export function GmailRecentReceipts({
                   <dd className="min-w-0 text-right">
                     <button
                       type="button"
+                      disabled={categoryPending}
                       data-testid="receipt-category-edit-trigger"
                       onClick={() => {
                         setCategorySaveError(null);
                         setCategoryPickerOpen(true);
                       }}
-                      className={`${mailStyles.rowName} inline-flex min-h-9 min-w-0 max-w-full items-center justify-end gap-1 rounded-full px-2 py-1 text-right text-foreground transition-colors hover:bg-foreground/[0.06]`}
+                      className={`${mailStyles.rowName} inline-flex min-h-11 min-w-0 max-w-full items-center justify-end gap-1 rounded-full px-2 py-1 text-right text-foreground transition-colors hover:bg-foreground/[0.06]`}
                     >
                       <span className="min-w-0 truncate [unicode-bidi:isolate]">
                         {selectedRow?.category === "Other"
@@ -1307,6 +1334,27 @@ export function GmailRecentReceipts({
                     </li>
                   ))}
                 </ul>
+              </div>
+            ) : null}
+            {showInsights && tracking?.status === "ready" && selectedRow && !selectedRow.archived ? (
+              <div className="flex flex-wrap items-center justify-between gap-x-2">
+                <p className="text-[12px] text-muted-foreground">Find filed receipts under All types.</p>
+                <button
+                  type="button"
+                  className={mailStyles.utilityAction}
+                  onClick={async () => {
+                    const key = selectedReceiptKey;
+                    const stable = (source: string) => eventBySource.get(source) ?? source;
+                    const saved = await tracking.apply((doc) => setReceiptFiled(doc, {
+                      primaryReceiptKey: stable(selectedRow.primaryReceiptKey),
+                      sourceReceiptKeys: selectedRow.sourceReceiptKeys.map(stable),
+                    }, !isFiled));
+                    if (activeDetailKeyRef.current === key) setFilingFailed(!saved);
+                  }}
+                >
+                  {isFiled ? "Unfile receipt" : "File receipt"}
+                </button>
+                {filingFailed ? <p role="alert" className="text-[12px] text-destructive">Couldn’t save filing. Try again.</p> : null}
               </div>
             ) : null}
             {showResolveAction ? (

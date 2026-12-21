@@ -168,13 +168,14 @@ export function updateStamp(update: Pick<UpdateItem, "evidence">): string | null
   return update.evidence[0]?.sourceId ?? null;
 }
 
-/** The messages the owner already has a Follow-up for in this mailbox, whatever column it is in. */
+/** Only explicit tracking moves a whole message out of Overview. Automatic tracking is per request. */
 function followedMessages(tasks: readonly TodoItem[], mailbox: Mailbox): Set<string> {
   const followed = new Set<string>();
   for (const task of tasks) {
     const item = task.mailFollowup;
     if (
       item &&
+      !item.automatic &&
       task.status !== "deleted" &&
       task.sourceAgent === "gmail" &&
       item.account === mailbox.account &&

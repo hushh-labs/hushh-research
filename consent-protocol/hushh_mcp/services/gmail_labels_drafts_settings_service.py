@@ -15,7 +15,9 @@ import base64
 import logging
 import re
 from collections.abc import Sequence
+from email import policy
 from email.message import EmailMessage
+from email.parser import BytesParser
 from typing import Any
 
 import httpx
@@ -160,12 +162,19 @@ class GmailLabelsDraftsSettingsService:
                 )
             raise _err("GMAIL_REAUTH_REQUIRED", "Reconnect Gmail in Connections to continue.")
         if isinstance(self._gmail, PodGmailConnection) and required_scope != _GMAIL_READONLY_SCOPE:
-            return await self._gmail.get_modify_access_token(
+            token = await self._gmail.get_modify_access_token(
                 user_id=user_id,
                 expected_google_sub=str(row.get("google_sub") or ""),
             )
+            if not isinstance(token, str) or not token:
+                raise _err("GMAIL_REAUTH_REQUIRED", "Reconnect Gmail in Connections to continue.")
+            return token
         token, refreshed_row = await self._gmail._ensure_access_token(user_id=user_id)
-        if required_scope not in self._gmail._granted_scopes(refreshed_row):
+        if (
+            not isinstance(token, str)
+            or not token
+            or required_scope not in self._gmail._granted_scopes(refreshed_row)
+        ):
             raise _err("GMAIL_REAUTH_REQUIRED", "Reconnect Gmail in Connections to continue.")
         return token
 
@@ -193,8 +202,6 @@ class GmailLabelsDraftsSettingsService:
                     params=params,
                     json=json_body,
                 )
-        if resp.status_code == 204 or not resp.content:
-            return {}
         if resp.status_code == 401:
             raise _err("GMAIL_REAUTH_REQUIRED", "Reconnect Gmail in Connections to continue.", 401)
         if resp.status_code == 403:
@@ -213,12 +220,14 @@ class GmailLabelsDraftsSettingsService:
             raise _err("GMAIL_NOT_FOUND", "That Gmail item could not be found.", 404)
         if resp.status_code == 409:
             raise _err("GMAIL_CONFLICT", "A Gmail item with that name already exists.", 409)
-        if resp.status_code >= 400:
+        if not 200 <= resp.status_code < 300:
             raise _err(
                 "GMAIL_API_ERROR",
                 f"Gmail returned HTTP {resp.status_code} for this request.",
                 resp.status_code,
             )
+        if resp.status_code == 204 or (not resp.content and method == "DELETE"):
+            return {}
         try:
             return resp.json()
         except ValueError as exc:
@@ -505,6 +514,7 @@ class GmailLabelsDraftsSettingsService:
         sem = asyncio.Semaphore(8)
         items: list[dict[str, Any]] = []
         draft_ids: list[str] = []
+        versions: dict[str, str] = {}
 
         async with httpx.AsyncClient(
             transport=self._transport, timeout=12.0, follow_redirects=False
@@ -545,6 +555,7 @@ class GmailLabelsDraftsSettingsService:
                 dt = datetime.fromtimestamp(int(internal_ms) / 1000.0, tz=UTC)
                 _, updated_local, _ = format_local_timestamp(dt, timezone_name)
             draft_ids.append(did)
+            versions[did] = str(msg.get("id") or "")
             items.append(
                 {
                     "ordinal": len(draft_ids),
@@ -560,12 +571,13 @@ class GmailLabelsDraftsSettingsService:
             "count": len(items),
             "drafts": items,
             "draft_ids": draft_ids,
+            "draft_versions": versions,
         }
 
     async def get_draft(self, *, user_id: str, draft_id: str) -> dict[str, Any]:
         if not _SAFE_ID_RE.fullmatch(draft_id):
             raise _err("GMAIL_INVALID_ARGUMENT", "Invalid draft reference.", 422)
-        from hushh_mcp.services.gmail_message_text import MessageTextError, cap_utf8, message_text
+        from hushh_mcp.services.gmail_message_text import MessageTextError, message_text
 
         detail = await self._request(
             user_id=user_id,
@@ -578,7 +590,7 @@ class GmailLabelsDraftsSettingsService:
         hdrs = _extract_draft_headers(msg)
         body_text = ""
         try:
-            body_text, _ = cap_utf8(message_text(msg.get("payload") or {}), 8000)
+            body_text = message_text(msg.get("payload") or {})
         except MessageTextError:
             body_text = str(msg.get("snippet") or "")
         result: dict[str, Any] = {
@@ -639,37 +651,96 @@ class GmailLabelsDraftsSettingsService:
         *,
         user_id: str,
         draft_id: str,
-        to: str,
-        subject: str,
-        body: str,
-        cc: str = "",
-        bcc: str = "",
+        version: str,
         thread_id: str = "",
+        to: str | None = None,
+        subject: str | None = None,
+        body: str | None = None,
+        cc: str | None = None,
+        bcc: str | None = None,
     ) -> dict[str, Any]:
-        if not _SAFE_ID_RE.fullmatch(draft_id):
-            raise _err("GMAIL_INVALID_ARGUMENT", "Invalid draft reference.", 422)
-        clean_thread_id = str(thread_id or "").strip()
-        if clean_thread_id and not _SAFE_ID_RE.fullmatch(clean_thread_id):
-            raise _err("GMAIL_INVALID_ARGUMENT", "Invalid thread reference.", 422)
-        raw = _build_raw_rfc822(to=to, subject=subject, body=body, cc=cc, bcc=bcc)
-        message_payload: dict[str, Any] = {"raw": raw}
-        if clean_thread_id:
-            message_payload["threadId"] = clean_thread_id
+        """Patch the exact listed revision. A display excerpt is never a write source."""
+        if not _SAFE_ID_RE.fullmatch(draft_id) or not _SAFE_ID_RE.fullmatch(version):
+            raise _err("GMAIL_DRAFT_CHANGED", "List the drafts again before editing.")
+        detail = await self._request(
+            user_id=user_id,
+            required_scope=_GMAIL_READONLY_SCOPE,
+            method="GET",
+            path=f"/drafts/{draft_id}",
+            params={"format": "raw"},
+        )
+        original = detail.get("message") or {}
+        if detail.get("id") != draft_id or original.get("id") != version:
+            raise _err("GMAIL_DRAFT_CHANGED", "This draft changed. Review it again.")
+        clean_thread_id = str(original.get("threadId") or "").strip()
+        if thread_id and thread_id != clean_thread_id:
+            raise _err("GMAIL_DRAFT_CHANGED", "This draft belongs to another thread.")
+        refusal = _err(
+            "GMAIL_DRAFT_UNSUPPORTED", "Edit this draft in Gmail to keep its formatting and files."
+        )
+        try:
+            raw = original["raw"]
+            data = base64.b64decode(raw + "=" * (-len(raw) % 4), altchars=b"-_", validate=True)
+            msg = BytesParser(policy=policy.SMTP).parsebytes(data)
+        except (KeyError, ValueError, TypeError):
+            raise refusal from None
+        if (
+            not data
+            or any(part.defects for part in msg.walk())
+            or msg.get_content_type() in {"multipart/signed", "multipart/encrypted"}
+        ):
+            raise refusal
+        for key, value in (("To", to), ("Subject", subject), ("Cc", cc), ("Bcc", bcc)):
+            if value is None:
+                continue
+            if "\n" in value or "\r" in value:
+                raise _err("GMAIL_INVALID_ARGUMENT", "Review the draft headers.", 422)
+            del msg[key]
+            if value:
+                msg[key] = value
+        if body is not None:
+            if msg.is_multipart() or msg.get_content_type() != "text/plain" or msg.get_filename():
+                raise refusal
+            msg.set_content(body)
+        outgoing = {"raw": base64.urlsafe_b64encode(msg.as_bytes()).decode("ascii")}
+        if original.get("threadId"):
+            outgoing["threadId"] = original["threadId"]
         updated = await self._request(
             user_id=user_id,
             required_scope=_GMAIL_COMPOSE_SCOPE,
             method="PUT",
             path=f"/drafts/{draft_id}",
-            json_body={"message": message_payload},
+            json_body={"message": outgoing},
         )
+        if updated.get("id") != draft_id:
+            raise _err(
+                "GMAIL_INVALID_RESPONSE", "Check the draft in Gmail before editing again.", 502
+            )
         result: dict[str, Any] = {
             "status": "draft_saved",
             "draft_only": True,
             "sent": False,
-            "draft_id": updated.get("id"),
-            "to": to,
-            "subject": subject,
+            "draft_id": draft_id,
+            "to": str(msg.get("To", "")),
+            "subject": str(msg.get("Subject", "")),
         }
+        # Only a plain message fits the prepared-send envelope. Never flatten
+        # an attachment or HTML, or substitute a display excerpt for its content.
+        if (
+            msg.get_content_type() == "text/plain"
+            and not msg.get_filename()
+            and not msg.is_multipart()
+        ):
+            try:
+                content = msg.get_content(errors="strict")
+            except (LookupError, UnicodeError):
+                content = None
+            if isinstance(content, str):
+                result["_prepared"] = {
+                    "body": content.removesuffix("\n").removesuffix("\r"),
+                    "cc": str(msg.get("Cc", "")),
+                    "bcc": str(msg.get("Bcc", "")),
+                }
         resolved_thread_id = (
             clean_thread_id or str((updated.get("message") or {}).get("threadId") or "").strip()
         )

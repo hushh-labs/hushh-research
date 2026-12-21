@@ -302,6 +302,7 @@ async def test_analysis_keeps_successful_category_when_another_category_fails(ca
     result_partial = await _run(reader, gene_fail, personal_assessor=ok_assess)
     assert result_partial["structured"]["status"] == "ok"
     assert result_partial["coverage"]["analysis_failed"] == ["action_items"]
+    assert "analysis_timeout" in result_partial["coverage"]["partial_reasons"]
     assert result_partial["analysis_failed"] == ["action_items"]
     assert "findings_action_items" not in result_partial["coverage"]
     assert result_partial["coverage"]["findings_personal_info"] == 1
@@ -410,6 +411,7 @@ async def test_all_failed_analysis_preserves_requested_categories_outside_receip
     assert result["structured"]["status"] == "unavailable"
     assert result["failure_stage"] == "analysis"
     assert result["analysis_failed"] == categories
+    assert result["may_be_partial"] and result["failure_reason"] == "analysis_timeout"
     # QA UAT-13: says what was read and the next step, never a bare failure.
     assert result["response"].startswith("I read 3 emails but could not finish the answer.")
     assert result["coverage"] is None
@@ -1930,6 +1932,7 @@ async def test_brief_leads_with_ranked_priorities_then_next_steps_then_coverage(
                     "source_ref": found[category][0],
                     "detail": found[category][1],
                     "state": found[category][2],
+                    "due_at": "2026-10-05T12:00:00Z" if category == "payments_due" else None,
                 }
                 for category in requested
                 if category in found
@@ -1952,12 +1955,12 @@ async def test_brief_leads_with_ranked_priorities_then_next_steps_then_coverage(
         text.index(section) for section in sections
     )
     priorities = text[text.index("**Priorities**") : text.index("**Next steps**")]
-    # Ranked: a security notice, then a payment, then an action item.
-    assert priorities.index("New sign-in") < priorities.index("Invoice 42")
+    # The invoice has a real deadline. A sign-in timestamp is not a deadline.
+    assert priorities.index("New sign-in") > priorities.index("Invoice 42")
     assert priorities.index("Invoice 42") < priorities.index("Q3 deck")
     assert "Lunch" not in priorities
     steps = text[text.index("**Next steps**") : text.index("**Already handled**")]
-    assert "1. **Start first** · Google:" in steps
+    assert "1. **Start first** · Invoice 42 is due:" in steps
     assert "[Draft reply](#one-mail-reply-1)" in steps
     assert "[Add to tasks](#one-mail-todo-2)" in steps
 
@@ -2072,5 +2075,6 @@ async def test_brief_surfaces_explicit_window_and_compresses_quiet_mail_noise():
         "1 item needs your attention across 4 emails (Sep 20 to Sep 26, 2026)."
     )
     assert "1. **Start first** · Priya Sharma:" in result["response"]
-    assert "The other 3 checked emails needed no action" in result["response"]
+    assert "needed no action" not in result["response"]
+    assert "3 checked emails had no reported findings" in result["response"]
     assert "Mail in this page came from" not in result["response"]

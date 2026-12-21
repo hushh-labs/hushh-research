@@ -19,14 +19,12 @@ _LABEL = re.compile(
 _WORD = re.compile(r"[a-z0-9][a-z0-9'.,/-]*", re.IGNORECASE)
 _STOP = frozenset(
     "about after again also been being both but can could did does doing each for from get gets had has have "
-    "her here him his how into its just may more most must not now off once only other our out over own "
+    "her here him his how into its just may more most now off once only other our out over own "
     "she should some such than that the their them then there these they this those through too under "
-    "until very was were what when where which while who whom why will with would you your".split()
+    "very was were what when where which while who whom why will with would you your".split()
 )
 # A bullet is a repeat when this much of what it says is already said.
 _REPEAT_SHARE = 0.6
-# A summary is two or three short lines: the lead and at most this many bullets.
-_MAX_BULLETS = 2
 
 
 def _stem(word: str) -> str:
@@ -75,7 +73,26 @@ def say_once(text: str) -> str:
     for bullet in bullets:
         body = _LABEL.sub("", bullet).strip()
         mine = _tokens(body)
-        if not mine:
+        if (
+            not mine
+            or not body.isascii()
+            or mine
+            & {
+                "not",
+                "never",
+                "until",
+                "unless",
+                "only",
+                "without",
+                "must",
+                "cannot",
+                "don't",
+                "before",
+                "after",
+            }
+        ):
+            if body and body not in kept:
+                kept.append(body)
             continue
         fresh = mine - said
         # A new figure or date is new information whatever else the bullet repeats.
@@ -87,7 +104,6 @@ def say_once(text: str) -> str:
         kept.append(body[:1].upper() + body[1:])
         said |= mine
     out = " ".join(lead)
-    kept = kept[:_MAX_BULLETS]
     if kept:
         out += "\n" + "\n".join(f"- {item}" for item in kept)
     return out

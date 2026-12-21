@@ -1441,22 +1441,16 @@ class TestGmailEmailDraftDirective:
     def test_gmail_receipt_pause_does_not_disable_personal_drafts(self):
         assert "Personal emails use `open_gmail_email_draft`" in ONE_IDENTITY_INSTRUCTION
 
-    def test_selected_gmail_request_is_turn_context_for_one(self):
-        instruction = _one_runtime_instruction(
-            SimpleNamespace(
-                state={
-                    STATE_GMAIL_INFORMATION_REQUEST_CONTEXT: "Subject: Verification\nEmail: Please share your education details.",
-                    STATE_PKM_CONTEXT: "Education: Example University",
-                }
+    def test_legacy_gmail_request_cannot_disclose_owner_memory(self):
+        with pytest.raises(ValueError, match="prepare a private draft in Mail"):
+            _one_runtime_instruction(
+                SimpleNamespace(
+                    state={
+                        STATE_GMAIL_INFORMATION_REQUEST_CONTEXT: "Please share education.",
+                        STATE_PKM_CONTEXT: "Education: Example University",
+                    }
+                )
             )
-        )
-
-        assert "SELECTED GMAIL INFORMATION REQUEST" in instruction
-        assert "Please share your education details." in instruction
-        assert "open_gmail_information_request_reply" in instruction
-        assert "do not draft a refusal" in instruction
-        assert "ask the owner plainly for exactly the missing information" in instruction
-        assert "save the details privately and prepare the email" in instruction
 
     def test_memory_in_the_persons_words_means_their_pkm(self):
         # People say "memory" or "what you know about me"; the tools say PKM.

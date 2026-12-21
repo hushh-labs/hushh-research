@@ -98,7 +98,6 @@
       "components/gmail/mail-brief.module.css": 3,
       "components/gmail/mail-draft-attachments.module.css": 1,
       "components/gmail/mail-followup-dialog.module.css": 1,
-      "components/gmail/mail-followups-board.module.css": 2,
       "components/gmail/mail-smart-replies.module.css": 1,
       "components/gmail/receipts/receipt-list-ui.tsx": 1,
       "components/onboarding/circles-v11/circles.css": 2,

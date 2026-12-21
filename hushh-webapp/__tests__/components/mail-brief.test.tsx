@@ -174,7 +174,7 @@ describe("Needs your attention", () => {
     expect(within(cards[0]!).getByText("IIT KGP · Follow-up")).toBeVisible();
     expect(within(cards[0]!).getByRole("heading", { name: "Get the signed document" })).toBeVisible();
     expect(within(cards[0]!).getByTestId("attention-meta")).toHaveTextContent("Promised 20 November");
-    expect(within(cards[0]!).getByRole("button", { name: "Review follow-up" })).toBeVisible();
+    expect(within(cards[0]!).getByRole("button", { name: "Draft follow-up" })).toBeVisible();
     // Without a stated context the label is the person.
     expect(within(cards[1]!).getByText("Maya Rao")).toBeVisible();
     expect(within(cards[2]!).getByTestId("attention-meta")).toHaveTextContent("30 to 45 days");
@@ -219,7 +219,7 @@ describe("Needs your attention", () => {
     const item = attention("a", { action: { kind: "draft_followup", sourceId: sid("a"), draft: "Could you send it?" } });
     render(<MailBriefSections {...props({ brief: part(briefOf([item])), onDraft })} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Review follow-up" }));
+    fireEvent.click(screen.getByRole("button", { name: "Draft follow-up" }));
     expect(onDraft).toHaveBeenCalledWith({ key: "att_a", sourceId: sid("a"), draft: "Could you send it?" });
     expect(screen.queryByTestId("attention-detail")).toBeNull();
   });
@@ -236,7 +236,7 @@ describe("Needs your attention", () => {
       />,
     );
     expect(screen.getByRole("alert")).toHaveTextContent("can't be found now");
-    expect(screen.getByRole("button", { name: "Review follow-up" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Draft follow-up" })).toBeEnabled();
   });
 
   it("opens the evidence for the card it was asked on", () => {
@@ -605,7 +605,7 @@ describe("what matters most", () => {
       render(<MailBriefSections {...props({ brief: part(briefOf([], [notice])) })} />);
       expect(screen.getByTestId("update-row")).toBeVisible();
       expect(screen.queryByTestId("update-badge")).toBeNull();
-      expect(screen.queryByRole("button", { name: /draft/i })).toBeNull();
+      expect(within(screen.getByTestId("update-row")).queryByRole("button", { name: /draft/i })).toBeNull();
     });
 
     it("shows one pill on an important update and none on a routine one", () => {
