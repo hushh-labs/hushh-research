@@ -12816,7 +12816,7 @@ html.native-android [data-agent-settled-row="true"] {
 /* Close controls in the two portalled Chat panes share the opener's position.
  * The panes keep their interior rail and move inward on wide screens. */
 :root:where(:not([data-workspace-split-open="true"]):has([data-app-inline-measure="bottom-chrome"][data-app-chat-active]))
-  :is([data-agent-history-drawer], .one-agent-profile-pane) {
+  :is([data-agent-history-drawer], [data-native-panel-group="profile"]) {
   --agent-chat-header-inline-gutter: max(
     var(--app-bottom-shell-inline-inset),
     calc((100vi - var(--app-bottom-shell-max-width)) / 2)

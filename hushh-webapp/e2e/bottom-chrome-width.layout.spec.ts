@@ -351,7 +351,7 @@ test("Chat controls and transcript align to the composer and bottom navigation",
         navigation,
         closeControls: {
           left: document.querySelector("[data-agent-history-close]")!.getBoundingClientRect().left,
-          right: document.querySelector(".one-agent-profile-pane .app-side-pane-close")!.getBoundingClientRect().right,
+          right: document.querySelector('[data-native-panel-group="profile"] .profile-pane-close')!.getBoundingClientRect().right,
         },
       };
     });
