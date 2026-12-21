@@ -218,6 +218,10 @@ def score_advisor_for_persona(
             score += 20
         if "fiduciary" in text_blob:
             score += 14
+    if re.search(
+        r"\bnot\s+currently\s+registered\b|\bunregistered\b|\binactive\b", str(firm), re.I
+    ):
+        score -= 30
     if candidate.get("ready") is False:
         score -= 25
     return score

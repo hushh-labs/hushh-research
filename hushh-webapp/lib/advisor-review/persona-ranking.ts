@@ -245,6 +245,9 @@ function scoreAdvisorForPersona(
     if (text.includes("fiduciary")) score += 14;
   }
 
+  if (/\bnot\s+currently\s+registered\b|\bunregistered\b|\binactive\b/i.test(String(advisor.firmName || ""))) {
+    score -= 30;
+  }
   if (advisor.ready === false) score -= 25;
   return score;
 }
