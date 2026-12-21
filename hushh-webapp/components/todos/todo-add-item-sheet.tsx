@@ -70,6 +70,8 @@ export function TodoAddItemSheet({
   const isControlled = draft !== undefined && onDraftChange !== undefined;
   const activeDraft = isControlled ? draft : localDraft;
   const { title, date, time, notes } = activeDraft;
+  const liveDueDateError = date || time ? todoDueDateError(date || null, time || null) : null;
+  const activeError = error || validationError || liveDueDateError;
   const [notesOpen, setNotesOpen] = useState(() => !!activeDraft.notes);
   const pathname = usePathname() ?? "/one/todos";
   const back = useCallback(() => {
@@ -163,6 +165,8 @@ export function TodoAddItemSheet({
               id={`${id}-date`}
               type="date"
               value={date}
+              aria-invalid={Boolean(liveDueDateError)}
+              aria-describedby={activeError ? `${id}-error` : undefined}
               onChange={(event) => updateDraft({ date: event.target.value })}
               disabled={saving}
               className={styles.scheduleInput}
@@ -174,6 +178,8 @@ export function TodoAddItemSheet({
               id={`${id}-time`}
               type="time"
               value={time}
+              aria-invalid={Boolean(liveDueDateError)}
+              aria-describedby={activeError ? `${id}-error` : undefined}
               onChange={(event) => updateDraft({ time: event.target.value })}
               disabled={saving}
               className={styles.scheduleInput}
@@ -209,9 +215,9 @@ export function TodoAddItemSheet({
           </Button>
         )}
       </div>
-      {error || validationError ? (
-        <p role="alert" data-one-type-role="caption" className="shrink-0 px-4 pt-3 text-one-caption text-destructive">
-          {error || validationError}
+      {activeError ? (
+        <p id={`${id}-error`} role="alert" data-one-type-role="caption" className="shrink-0 px-4 pt-3 text-one-caption text-destructive">
+          {activeError}
         </p>
       ) : null}
       <SheetFooter className="shrink-0 flex-row items-center justify-end gap-2 px-4 pt-4">
@@ -227,7 +233,7 @@ export function TodoAddItemSheet({
         <Button
           type="submit"
           size="prominent"
-          disabled={saving || !title.trim()}
+          disabled={saving || !title.trim() || Boolean(liveDueDateError)}
           loading={saving}
         >
           Save
