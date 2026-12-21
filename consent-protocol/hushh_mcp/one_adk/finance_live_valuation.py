@@ -49,8 +49,10 @@ def _number(value: Any) -> float | None:
 
 async def _fetch_quote_payload(symbols: list[str]) -> dict[str, Any]:
     if pod_mode():
-        return await market._fetch_hub_public_quotes(symbols)
-    return await market.fetch_market_data_batch(symbols, market.PUBLIC_MARKET_AUDIENCE, None)
+        payload: Any = await market._fetch_hub_public_quotes(symbols)
+    else:
+        payload = await market.fetch_market_data_batch(symbols, market.PUBLIC_MARKET_AUDIENCE, None)
+    return payload if isinstance(payload, dict) else {}
 
 
 async def live_quotes(symbols: list[str]) -> dict[str, dict[str, Any]]:
