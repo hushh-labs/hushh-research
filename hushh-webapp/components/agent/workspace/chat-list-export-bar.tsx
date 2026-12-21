@@ -217,14 +217,19 @@ export function extractStructuredChatExport(markdown: string): StructuredChatExp
   const detailsCount = items.filter((entry) => entry.details.length > 0).length;
   const includeDetails = detailsCount >= Math.ceil(items.length / 2);
 
-  // Avoid attaching a noisy PDF/Sheet export bar to short status checks or plain
-  // circle/location member rosters without structured detail pairs.
-  if (
+  // Avoid attaching a noisy PDF/Sheet export bar to short conversational
+  // Location/Circle status confirmations or plain member rosters.
+  const isLocationStatusConfirmation =
+    items.length <= 12 &&
+    /(?:active location shares|active public links|pending location requests|active check-in|active (?:save my soul|sms|emergency) alerts|everything is (?:currently )?clear on your location)/i.test(
+      sanitized,
+    );
+  const isPlainCircleLocationRoster =
     !includeDetails &&
     /(?:circle members|location|trusted|sms circle|everything is clear|sharing)/i.test(
       `${title} ${sanitized.slice(0, 220)}`,
-    )
-  ) {
+    );
+  if (isLocationStatusConfirmation || isPlainCircleLocationRoster) {
     return null;
   }
 
