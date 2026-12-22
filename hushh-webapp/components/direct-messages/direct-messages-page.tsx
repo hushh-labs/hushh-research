@@ -2925,12 +2925,15 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     setChatDeleteRequest({ ownerId: userId, conversation });
                   }}
                 >
+                  <PeerProfileLink href={snapshotValidatedAuthSessionOwner()?.userId === userId && conversation.peerPersonRef ? buildPersonProfileRoute(conversation.peerPersonRef, { from: ROUTES.ONE_MESSAGES }) : null}
+                    label={conversationLabel(conversation)}>
                   <ConnectionPersonAvatar personRef={conversation.peerPersonRef}
                     label={conversationLabel(conversation)}
                     photoUrl={conversation.peerPhotoUrl}
                     size="list"
                     className={styles.conversationAvatar}
                   />
+                  </PeerProfileLink>
                   <span className={styles.conversationCopy}>
                     <span className={styles.conversationName}>
                       {conversationLabel(conversation)}
