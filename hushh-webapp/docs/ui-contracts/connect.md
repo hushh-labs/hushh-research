@@ -140,7 +140,9 @@ The action opens the existing picker; its final confirmation retains its primary
 | **Refresh** in My connections (accessible label Refresh contacts) | Refreshes the accepted-connections list. This is distinct from address-book **Sync contacts**. Busy disables duplicate refresh. |
 | Accepted person's identity row | Opens the shared person profile when a public reference exists. |
 | Message icon on an accepted connection | Enters private messages through the shared navigation owner. |
+| **Options** in My connections | Opens a menu with **View profile** and **Message** (when a public reference exists), then **Remove connection** and **Block user**. |
 | **Options → Remove connection** in My connections | Opens **Remove connection?**; **Cancel** keeps it, **Remove** commits removal. |
+| **Options → Block user** in My connections | Opens **Block {name}?**; **Cancel** changes nothing, **Block** stops new direct messages from that account. |
 | **Load more connections** | Reads another accepted-connections page; preserves the current list. |
 | **Could not refresh connections** | Retains useful rows and offers tap-to-retry. Initial pending load uses placeholder rows. |
 | Directory selector **People / RIAs / Around you** | Changes the local discovery mode. RIAs filters the person directory to verified investment-adviser profiles. Around you opens the nearby directory subtree. |
@@ -579,6 +581,7 @@ selection and relationship projection. Backend owners are
 | Respond | No mutation; pending Consent Center navigation (ordinary Respond does not supply requestId) | Acceptance belongs to Consent Center. Merely opening it does not accept. |
 | Options → Remove → Cancel/outside/Escape | No DELETE | Opens target-specific AlertDialog, leaves relationship unchanged. Busy removal blocks dismissal. |
 | Options → Remove → Remove | F DELETE `/api/one/connections/<connectionId>` | After acknowledgement reread roster/update directory/Circle/graph caches; `Connection removed` or `Failed to remove connection`. Confirmation closes in finally even on error. Backend revokes proposal-bound access and related graph state as detailed in [Person Profile](./person-profile.md); independent grants retain their own owner. |
+| Options → Block user → Block | F POST `/api/one/messages/blocks`, `{blockedUserId,blockedPersonRef}` | `{name} has been blocked.` or `Could not block this user. Try again.` The connection stays. Busy blocking blocks dismissal. |
 | Exact-person review entry | F GET `/api/one/connections/<userId>/context`→`person,request`; F GET `/api/one/connections/<userId>/scope-catalog`→`counterpartUserId,items,offerableItems` | Incoming opens consent review; connected/outgoing current-state feedback. Catalog concurrency3. Opening review does not send. |
 | Ask from them / Offer now / remove selected | No API | Local scoped selections. Removing last selected person closes. Normal UI cannot enable the retained bulk-selection banner. |
 | Send requests | Same POST requests per person, selected requested/offered handles, concurrency3, cap10 people | Failed people remain; successes removed. Busy blocks close; Cancel before send makes no POST and removes `reviewPerson`. Partial/incoming outcomes are reported separately; no all-or-nothing batch promise or invented client idempotency key. |
@@ -591,8 +594,9 @@ selection and relationship projection. Backend owners are
 | Unavailable | `People are unavailable` / `Advisors are unavailable`; fallback `Failed to load people`; `Try again` |
 | Empty/query | `No one matches "{query}"`; `Try their full name.` / `Try People, or their full name.`; `No people yet` / `No advisors yet`; `Find by name, email or phone.`; `Invite them to One`; `Share an invite link with them.` |
 | Relationship/paging | `Connect`; `Sending...`; `Cancel`; `Respond`; `Connected`; `Request sent`; `Wants to connect`; `Loading…`; `Load more people`; `Retry loading people`; `Load more connections`; fallback `Hussh member` |
-| Roster error/empty | `Could not refresh connections`; `Your list may be out of date. Tap to retry.`; `No matches found`; `No RIAs yet`; `No connections yet` |
+| Roster error/empty | `Could not refresh connections`; `Your list may be out of date. Tap to retry.`; `No matches found`; `Tap to clear your search.`; `No RIAs yet`; `No connections yet` |
 | Remove confirmation | `Remove connection?`; `Remove {name} from your connections?`; `Cancel`; `Remove`; `Removing…` |
+| Block confirmation | `Block {name}?`; `Blocking stops new direct messages from this account.`; `Cancel`; `Block`; `Blocking…` |
 | Exact-person review | `Send connection requests`; `Start safe. Add sharing only if you choose.`; `Selected people`; `Remove`; `Connection access`; `Checking what they can share…`; `Ask from them`; `Optional. Each person can decline.`; `Offer now`; `Offered to everyone selected. They approve first.`; `No access yet`; `These only send requests.`; `Checking…`; `Send requests`; `Sending…`; `Cancel` |
 | Review result | `Sent {N} connection requests.`; incoming-count review and failed-count notices; `Couldn't send. Try again.`; `Already asked.` Dynamic counts/plurals come from the current result formatter, not additional endpoints. |
 

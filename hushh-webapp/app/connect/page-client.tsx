@@ -872,7 +872,10 @@ export default function ConnectPageClient() {
   const [directoryRefused, setDirectoryRefused] = useState(false);
   const directoryRetryAttemptRef = useRef(0);
   const [busyId, setBusyId] = useState<string | null>(null);
+  // The menu item that opens the dialog is gone when it closes, so the row's button is kept.
+  const removeReturnFocusRef = useRef<HTMLElement | null>(null);
   const [pendingRemoveTarget, setPendingRemoveTarget] = useState<{ ownerId: string; generation: number; connection: ConnectionSummaryEntry } | null>(null);
+  const [confirmingBlock, setConfirmingBlock] = useState(false);
   const pendingRemoveId = pendingRemoveTarget?.connection.connectionId ?? null;
   const [isSelectionMode, setIsSelectionMode] = useState(false);
   /**
@@ -2502,7 +2505,15 @@ export default function ConnectPageClient() {
       return 0;
     });
   }, [connectionSearch.active, connectionSearch.items, connections]);
+  const confirmConnectionAction = (connection: ConnectionSummaryEntry, block: boolean) => {
+    removeReturnFocusRef.current = document.querySelector<HTMLElement>(`[data-connection-options="${CSS.escape(connection.connectionId)}"]`);
+    setConfirmingBlock(block);
+    setPendingRemoveTarget(userId ? { ownerId: userId, generation: batchDraftGenerationRef.current, connection } : null);
+  };
   const pendingRemoveConnection = pendingRemoveTarget?.ownerId === userId && pendingRemoveTarget?.generation === batchDraftGenerationRef.current ? pendingRemoveTarget.connection : null;
+  // While searching, count the matches. Null until the first page of matches arrives.
+  const shownConnectionsCount = !connectionSearch.active ? connectionsTotalCount
+    : connectionSearch.items.length > 0 || (!connectionSearch.loading && !connectionSearch.error) ? connectionSearch.totalCount : null;
   // Loaded, nothing to show, nothing failed: a new person with no network yet.
   const connectionsEmptyForNewPerson = connectionsLoaded && !connectionsRefreshError && !connectionsRefreshingFirstPage &&
     !connectionSearch.active && !connectionSearch.loading && !isAdvisorTab &&
@@ -3845,7 +3856,7 @@ export default function ConnectPageClient() {
                       ) : null}
                       <SettingsGroup
                         className="bg-transparent"
-                        titleControl={<span className={styles.listMeta}>{connectionsLoaded && !connectionsEmptyForNewPerson ? `${connectionsTotalCount} ${isAdvisorTab ? connectionsTotalCount === 1 ? "RIA" : "RIAs" : connectionsTotalCount === 1 ? "connection" : "connections"}` : "Connections"}</span>}
+                        titleControl={<span className={styles.listMeta}>{connectionsLoaded && !connectionsEmptyForNewPerson && shownConnectionsCount !== null ? `${shownConnectionsCount} ${isAdvisorTab ? shownConnectionsCount === 1 ? "RIA" : "RIAs" : shownConnectionsCount === 1 ? "connection" : "connections"}` : "Connections"}</span>}
                         titleAction={connectionsEmptyForNewPerson ? undefined :
                           <Button type="button" variant="plain" size="compact"
                             aria-label="Refresh contacts" title="Check for newly accepted connections" aria-busy={connectionsRefreshingFirstPage}
@@ -3914,8 +3925,10 @@ export default function ConnectPageClient() {
                             title={
                               connectionSearch.active ? "No matches found" : isAdvisorTab ? "No RIAs yet" : "No connections yet"
                             }
+                            description={connectionSearch.active ? "Tap to clear your search." : undefined}
+                            onClick={connectionSearch.active ? () => setConnectionsQuery("") : undefined}
                             density="compact"
-                            disabled
+                            disabled={!connectionSearch.active}
                           />
                         ) : (
                           sortedConnections.map((connection) => {
@@ -3982,6 +3995,7 @@ export default function ConnectPageClient() {
                                           size="icon-touch"
                                           className="size-11"
                                           aria-label={`Options for ${connectionName}`}
+                                          data-connection-options={connection.connectionId}
                                         >
                                           <MoreHorizontal aria-hidden="true" className="size-5" />
                                         </Button>
@@ -4020,26 +4034,13 @@ export default function ConnectPageClient() {
                                         ) : null}
                                         <DropdownMenuItem
                                           variant="destructive"
-                                          onSelect={() =>
-                                            setPendingRemoveTarget(
-                                              userId
-                                                ? {
-                                                    ownerId: userId,
-                                                    generation: batchDraftGenerationRef.current,
-                                                    connection,
-                                                  }
-                                                : null,
-                                            )
-                                          }
+                                          onSelect={() => confirmConnectionAction(connection, false)}
                                         >
                                           Remove connection
                                         </DropdownMenuItem>
                                         <DropdownMenuItem
                                           variant="destructive"
-                                          disabled={blockingConnection}
-                                          onSelect={() => {
-                                            void handleBlockConnection(connection);
-                                          }}
+                                          onSelect={() => confirmConnectionAction(connection, true)}
                                         >
                                           Block user
                                         </DropdownMenuItem>
@@ -4847,48 +4848,44 @@ export default function ConnectPageClient() {
         <AlertDialog
           open={Boolean(pendingRemoveConnection)}
           onOpenChange={(open) => {
-            if (!open && !busyId) setPendingRemoveTarget(null);
+            if (!open && !busyId && !blockingConnection) setPendingRemoveTarget(null);
           }}
         >
           {/* The scope takes Profile's account-dialog roles (title, text, buttons)
               for this dialog only; the shared dialog is unchanged elsewhere. */}
-          <AlertDialogContent size="sm" data-profile-type-scale="">
+          <AlertDialogContent size="sm" data-profile-type-scale=""
+            onCloseAutoFocus={(event) => {
+              if (!removeReturnFocusRef.current?.isConnected) return;
+              event.preventDefault();
+              removeReturnFocusRef.current.focus();
+            }}>
             <AlertDialogHeader>
-              <AlertDialogTitle>Remove connection</AlertDialogTitle>
+              <AlertDialogTitle>
+                {confirmingBlock ? `Block ${connectPersonName(pendingRemoveConnection ?? {}, "this person")}?` : "Remove connection"}
+              </AlertDialogTitle>
               <AlertDialogDescription>
-                Remove {connectPersonName(pendingRemoveConnection ?? {}, "this person")}{" "}
-                from your connections?
+                {confirmingBlock
+                  ? "Blocking stops new direct messages from this account."
+                  : `Remove ${connectPersonName(pendingRemoveConnection ?? {}, "this person")} from your connections?`}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel size="standard" disabled={Boolean(busyId) || blockingConnection}>
                 Cancel
               </AlertDialogCancel>
-              {pendingRemoveConnection ? (
-                <Button
-                  type="button"
-                  variant="none"
-                  effect="fade"
-                  size="standard"
-                  disabled={Boolean(busyId) || blockingConnection}
-                  onClick={() => void handleBlockConnection(pendingRemoveConnection)}
-                  data-testid="connect-block-connection-action"
-                >
-                  {blockingConnection ? "Blocking…" : "Block user"}
-                </Button>
-              ) : null}
               <AlertDialogAction
                 variant="destructive"
                 size="standard"
                 disabled={Boolean(busyId) || blockingConnection}
                 onClick={(event) => {
                   event.preventDefault();
-                  if (pendingRemoveConnection && !busyId) {
-                    void handleRemove(pendingRemoveConnection);
-                  }
+                  if (!pendingRemoveConnection || busyId) return;
+                  void (confirmingBlock ? handleBlockConnection : handleRemove)(pendingRemoveConnection);
                 }}
               >
-                {busyId === pendingRemoveId ? "Removing…" : "Remove"}
+                {confirmingBlock
+                  ? blockingConnection ? "Blocking…" : "Block"
+                  : busyId === pendingRemoveId ? "Removing…" : "Remove"}
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
@@ -4991,7 +4988,7 @@ export default function ConnectPageClient() {
     directory: tab, directories: CONNECT_DIRECTORY_TABS.map(option => ({ ...option, run: () => setTab(option.value), web: option.value === "nearby" })),
     query: roster ? connectionsQuery : query, setQuery: roster ? setConnectionsQuery : setQuery,
     searchLabel: roster ? "Search my connections by name, email or phone" : "Search people",
-    connectionsLabel: `${connectionsHeadingLabel}${connectionsLoaded ? ` ${connectionsTotalCount}` : ""}`,
+    connectionsLabel: `${connectionsHeadingLabel}${connectionsLoaded && shownConnectionsCount !== null ? ` ${shownConnectionsCount}` : ""}`,
     heading: roster ? connectionsHeadingLabel : CONNECT_TAB_LABEL[tab], people: nativePeople,
     loading: roster ? (!connectionsLoaded || connectionSearch.loading) : directoryLoading,
     error: roster ? (connectionSearch.error || connectionsRefreshError ? "Could not refresh connections. Your list may be out of date." : null) : error,

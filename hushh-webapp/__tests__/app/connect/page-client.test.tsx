@@ -245,6 +245,7 @@ vi.mock("@/lib/share/share-link", async () => {
 
 import ConnectPageClient from "@/app/connect/page-client";
 import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
+import { DirectMessagesService } from "@/lib/services/direct-messages-service";
 import { ShareUnavailableError } from "@/lib/share/share-link";
 import { dispatchConnectionGraphChanged } from "@/lib/connections/connection-graph-events";
 import { OUTGOING_REQUEST_WATCH_INTERVAL_MS } from "@/lib/connections/use-outgoing-request-resolution-watch";
@@ -291,6 +292,12 @@ type TestConnectionPage = {
 const EVERYONE = Array.from({ length: 100 }, (_, index) =>
   person(`u${index}`, `Person ${index}`),
 );
+
+async function chooseConnectionOption(name: string, option: string) {
+  fireEvent.keyDown(await screen.findByRole("button", { name: `Options for ${name}` }), { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: option }));
+}
+const openRemoveConnection = (name: string) => chooseConnectionOption(name, "Remove connection");
 
 describe("Location command connection prerequisite", () => {
   it("discards the previous person's review and pending catalog when the requested person changes", async () => {
@@ -1209,9 +1216,7 @@ describe("Connect — People", () => {
     );
 
     mocks.routerPush.mockClear();
-    const optionsTrigger = screen.getByRole("button", { name: "Options for Scoped Friend" });
-    fireEvent.keyDown(optionsTrigger, { key: "Enter" });
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove connection" }));
+    await openRemoveConnection("Scoped Friend");
     expect(screen.getByRole("alertdialog")).toHaveTextContent("Remove Scoped Friend from your connections?");
     expect(mocks.routerPush).not.toHaveBeenCalled();
     expect(mocks.removeConnection).not.toHaveBeenCalled();
@@ -1597,9 +1602,7 @@ describe("Connect — People", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Load more connections" }),
     );
-    const removeTrigger = await screen.findByRole("button", { name: "Options for Remove Me" });
-    fireEvent.keyDown(removeTrigger, { key: "Enter" });
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove connection" }));
+    await openRemoveConnection("Remove Me");
     const dialog = await screen.findByRole("alertdialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove", exact: true }));
 
@@ -3068,15 +3071,42 @@ describe("Connect — the phone-width geometry QA reported", () => {
     expect(mocks.removeConnection).not.toHaveBeenCalled();
   });
 
+  it("opens a labelled menu before anything that removes a connection", async () => {
+    mocks.listConnections.mockResolvedValue([{ connectionId: "c-1", userId: "u-rashid", publicPersonRef: "person-ref-rashid", displayName: "Abdul Rashid" }]);
+    render(<ConnectPageClient />);
+    fireEvent.click(screen.getByRole("tab", { name: /^Connections$/ }), { button: 0, ctrlKey: false });
+    fireEvent.keyDown(await screen.findByRole("button", { name: "Options for Abdul Rashid" }), { key: "Enter" });
+    expect((await screen.findAllByRole("menuitem")).map(item => item.textContent)).toEqual(["View profile", "Message", "Remove connection", "Block user"]);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: "View profile" }));
+    expect(mocks.routerPush).toHaveBeenCalledWith(expect.stringContaining("person-ref-rashid"));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("blocks from the menu only after confirming, without removing the connection", async () => {
+    const block = vi.spyOn(DirectMessagesService, "blockUser").mockResolvedValue({ blocked: true });
+    mocks.listConnections.mockResolvedValue([{ connectionId: "c-1", userId: "u-rashid", publicPersonRef: "person-ref-rashid", displayName: "Abdul Rashid" }]);
+    render(<ConnectPageClient />);
+    fireEvent.click(screen.getByRole("tab", { name: /^Connections$/ }), { button: 0, ctrlKey: false });
+    await chooseConnectionOption("Abdul Rashid", "Block user");
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent("Block Abdul Rashid?");
+    expect(within(dialog).queryByRole("button", { name: "Remove" })).toBeNull();
+    expect(block).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Block" }));
+    await waitFor(() => expect(block).toHaveBeenCalledWith(expect.objectContaining({ blockedUserId: "u-rashid", blockedPersonRef: "person-ref-rashid" })));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(mocks.removeConnection).not.toHaveBeenCalled();
+    block.mockRestore();
+  });
+
   it("keeps Message and confirmed removal on the exact saved person", async () => {
     mocks.listConnections.mockResolvedValue([{ connectionId: "c-1", userId: "u-rashid", publicPersonRef: "person-ref-rashid", displayName: "Abdul Rashid" }]);
     render(<ConnectPageClient />);
     fireEvent.click(screen.getByRole("tab", { name: /^Connections$/ }), { button: 0, ctrlKey: false });
     fireEvent.click(await screen.findByRole("button", { name: "Message Abdul Rashid" }));
     expect(mocks.messageSelection).toHaveBeenCalledWith({ personRef: "person-ref-rashid" });
-    const rashidTrigger = screen.getByRole("button", { name: "Options for Abdul Rashid" });
-    fireEvent.keyDown(rashidTrigger, { key: "Enter" });
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove connection" }));
+    await openRemoveConnection("Abdul Rashid");
     expect(screen.getByRole("alertdialog")).toHaveTextContent("Remove connection");
     expect(mocks.removeConnection).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
@@ -4072,6 +4102,32 @@ describe("Connect saved-roster voice navigation", () => {
 });
 
 describe("Connect saved search isolation", () => {
+  it("counts the matches while searching and offers a way back when there are none", async () => {
+    const matches = deferred<TestConnectionPage>();
+    mocks.listConnectionsPage.mockImplementation(async options => {
+      if (options.query === "Alka") return matches.promise;
+      if (options.query) return { items: [], page: 1, hasMore: false, totalCount: 0, audience: "all" };
+      return { items: [{ connectionId: "c-1", userId: "u-1", displayName: "Browse friend" }], page: 1, hasMore: true, totalCount: 9, audience: "all" };
+    });
+    render(<ConnectPageClient />);
+    fireEvent.click(screen.getByRole("tab", { name: /^Connections$/ }), { button: 0, ctrlKey: false });
+    expect(await screen.findByText("9 connections")).toBeVisible();
+    const field = screen.getByLabelText("Search my connections by name, email or phone");
+
+    fireEvent.change(field, { target: { value: "Alka" } });
+    // Neither the full total nor a false zero while the matches are on their way.
+    await waitFor(() => expect(screen.queryByText("9 connections")).toBeNull());
+    expect(screen.queryByText("0 connections")).toBeNull();
+    await act(async () => matches.resolve({ items: [{ connectionId: "c-2", userId: "u-2", displayName: "Alka Soni" }], page: 1, hasMore: false, totalCount: 1, audience: "all" }));
+    expect(await screen.findByText("1 connection")).toBeVisible();
+
+    fireEvent.change(field, { target: { value: "nobody" } });
+    expect(await screen.findByText("0 connections")).toBeVisible();
+    fireEvent.click(screen.getByText("No matches found"));
+    expect(field).toHaveValue("");
+    expect(await screen.findByText("9 connections")).toBeVisible();
+  });
+
   it("discards a previous query's late page without replacing the browse count or cache", async () => {
     const latePage = deferred<TestConnectionPage>();
     mocks.listConnectionsPage.mockImplementation(async options => {
@@ -4117,9 +4173,7 @@ describe("Connect saved view entry and removal", () => {
     render(<ConnectPageClient />);
     fireEvent.click(screen.getByRole("tab", { name: /^Connections$/ }), { button: 0, ctrlKey: false });
     fireEvent.change(screen.getByLabelText("Search my connections by name, email or phone"), { target: { value: "Searched" } });
-    const searchedTrigger = await screen.findByRole("button", { name: "Options for Searched Friend" });
-    fireEvent.keyDown(searchedTrigger, { key: "Enter" });
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove connection" }));
+    await openRemoveConnection("Searched Friend");
     const dialog = screen.getByRole("alertdialog");
     expect(dialog).toHaveTextContent("Searched Friend");
     expect(mocks.removeConnection).not.toHaveBeenCalled();
