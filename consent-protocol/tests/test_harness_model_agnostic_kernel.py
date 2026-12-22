@@ -754,9 +754,9 @@ def _life_news_blocks(surface: str):
 @pytest.mark.parametrize(
     "phrase",
     (
-        "ask one related question",
-        "who lives there, rent or own",
-        "current level and shoe size",
+        "ask one question whose answer changes how you would help",
+        "any need or limit that matters for that activity",
+        "comfort first and make no offer",
         "save it (a relative as family) and set one fitting reminder",
         "its own short paragraph",
         "suggest inviting known family",
