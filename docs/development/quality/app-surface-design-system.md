@@ -247,6 +247,9 @@ scrolled fully above fixed chrome on compact viewports. 9. Decorative glass fade
     dashboard and table-heavy routes. Web workspaces with
     `inlineMeasure: "bottom-chrome"` in the route layout contract align their
     header, tabs, and content to the persistent dock's width and inline inset.
+    In unsplit desktop Chat, the header controls use the viewport gutters and
+    the account Profile drawer sits flush right. The transcript and composer
+    use the dock's measure.
 18. Route files must not add their own outer `max-w-* mx-auto px-*` shells when `AppPageShell` or `FullscreenFlowShell` already owns the page container.
 19. The top bar and fixed route-tab chrome align to the owning page's shell measure and gutters.
 20. Mobile uses page gutters, not a second outer card container. Surface padding belongs inside cards, lists, sheets, and insets.
