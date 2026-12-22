@@ -428,7 +428,18 @@ function conversationPreview(conversation: InboxConversation): string {
     return "Answered request";
   }
   const prefix = latest.senderIsViewer ? "You: " : "";
-  const preview = `${prefix}${walletMessagePreview(latest.content) || (latest.attachment ? latest.attachment.kind[0]!.toUpperCase() + latest.attachment.kind.slice(1) : "")}`.replace(/\s+/g, " ").trim();
+  const bodyPreview =
+    walletMessagePreview(latest.content) ||
+    (latest.attachment
+      ? latest.attachment.kind === "photo"
+        ? "Photo"
+        : latest.attachment.kind === "video"
+          ? "Video"
+          : latest.attachment.kind === "audio"
+            ? "Voice message"
+            : latest.attachment.name || "Document"
+      : "Attachment");
+  const preview = `${prefix}${bodyPreview}`.replace(/\s+/g, " ").trim();
   const maxLength = 88;
   return preview.length > maxLength
     ? `${preview.slice(0, maxLength - 1).trimEnd()}…`
