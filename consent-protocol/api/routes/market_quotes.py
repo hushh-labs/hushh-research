@@ -508,19 +508,28 @@ async def resolve_public_market_quote(
     return None
 
 
-def _is_logo_visible_on_white(content: bytes, content_type: str) -> bool:
-    """Reject empty or all-white raster logos that render as a blank circle on white cards."""
+def _prepare_logo_for_light_badge(content: bytes, content_type: str) -> tuple[bytes, str] | None:
+    """Validate and adapt raster logos so white-on-transparent marks stay crisp on light badges.
+
+    Returns ``(bytes, content_type)`` when renderable, or ``None`` for empty/all-white blank boxes.
+    Genuine white-on-transparent corporate logos (e.g. BLK, AIG, UNH, V, HSY, ACLS, IREN) have
+    their white foreground recolored to dark slate (#0F172A) while preserving exact alpha so the
+    original company artwork stays sharp without returning 404 or rendering as a blank circle.
+    """
     if not content:
-        return False
+        return None
     if content_type == "image/svg+xml":
-        return b"<svg" in content.lower()
+        return (content, content_type) if b"<svg" in content.lower() else None
     try:
         from PIL import Image
 
         with Image.open(io.BytesIO(content)) as img:
             rgba = img.convert("RGBA")
-            rgba.thumbnail((64, 64))
-            raw = rgba.tobytes()
+            sample = rgba.copy()
+            sample.thumbnail((64, 64))
+            sample_w, sample_h = sample.size
+            sample_total = max(1, sample_w * sample_h)
+            raw = sample.tobytes()
             visible = 0
             near_white = 0
             for idx in range(0, len(raw), 4):
@@ -528,15 +537,46 @@ def _is_logo_visible_on_white(content: bytes, content_type: str) -> bool:
                 if a < 24:
                     continue
                 visible += 1
-                if r >= 235 and g >= 235 and b >= 235:
+                if r >= 230 and g >= 230 and b >= 230:
                     near_white += 1
             if visible == 0:
-                return False
-            # If >= 92% of non-transparent pixels are near-white (e.g. white QQQ wordmark),
-            # the logo becomes invisible on light circular badges.
-            return (near_white / visible) < 0.92
+                return None
+            visible_ratio = visible / sample_total
+            near_white_ratio = near_white / visible
+
+            # Reject solid all-white opaque boxes (no discernible artwork).
+            if visible_ratio >= 0.96 and near_white_ratio >= 0.92:
+                return None
+
+            # Genuine white-on-transparent wordmark/icon: recolor white pixels to dark slate
+            # (#0F172A) while preserving exact alpha so original brand shapes render cleanly.
+            if near_white_ratio >= 0.85 and 0.01 <= visible_ratio < 0.96:
+                full_raw = bytearray(rgba.tobytes())
+                for idx in range(0, len(full_raw), 4):
+                    a = full_raw[idx + 3]
+                    if a < 16:
+                        continue
+                    r, g, b = full_raw[idx], full_raw[idx + 1], full_raw[idx + 2]
+                    if r >= 210 and g >= 210 and b >= 210:
+                        full_raw[idx] = 15
+                        full_raw[idx + 1] = 23
+                        full_raw[idx + 2] = 42
+                recolored = Image.frombytes("RGBA", rgba.size, bytes(full_raw))
+                buf = io.BytesIO()
+                recolored.save(buf, format="PNG", optimize=True)
+                out_bytes = buf.getvalue()
+                if out_bytes and len(out_bytes) <= _MAX_LOGO_BYTES:
+                    return out_bytes, "image/png"
+                return None
+
+            return content, content_type
     except Exception:  # noqa: BLE001 - degrade gracefully if image decoder fails
-        return True
+        return content, content_type
+
+
+def _is_logo_visible_on_white(content: bytes, content_type: str) -> bool:
+    """Backward-compatible helper returning True when logo is renderable on a light badge."""
+    return _prepare_logo_for_light_badge(content, content_type) is not None
 
 
 async def _fetch_upstream_stock_logo(symbol: str) -> dict[str, Any]:
@@ -561,14 +601,15 @@ async def _fetch_upstream_stock_logo(symbol: str) -> dict[str, Any]:
                 continue
             if res.status_code == 200 and res.content and len(res.content) <= _MAX_LOGO_BYTES:
                 ctype = (res.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
-                if ctype in _ALLOWED_LOGO_CONTENT_TYPES and _is_logo_visible_on_white(
-                    res.content, ctype
-                ):
-                    return {
-                        "found": True,
-                        "content_type": ctype,
-                        "data_b64": base64.b64encode(res.content).decode("ascii"),
-                    }
+                if ctype in _ALLOWED_LOGO_CONTENT_TYPES:
+                    prepared = _prepare_logo_for_light_badge(res.content, ctype)
+                    if prepared is not None:
+                        logo_bytes, logo_ctype = prepared
+                        return {
+                            "found": True,
+                            "content_type": logo_ctype,
+                            "data_b64": base64.b64encode(logo_bytes).decode("ascii"),
+                        }
             if res.status_code == 429 or res.status_code >= 500:
                 break
     return {"found": False}
@@ -588,7 +629,7 @@ async def public_market_logo(
         raise HTTPException(status_code=400, detail="Invalid ticker symbol.")
 
     logo_ttl = provider_logo_ttl_seconds()
-    cache_key = f"logo:sym:v2:{cleaned}"
+    cache_key = f"logo:sym:v3:{cleaned}"
     try:
         payload, _, _, _, _ = await _get_or_refresh_public_module(
             key=cache_key,

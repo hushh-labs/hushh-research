@@ -167,6 +167,7 @@ export function WinnersLosersCard({
                             symbol={position.displaySymbol}
                             name={position.name}
                             size="sm"
+                            loading="eager"
                             className="size-6 rounded-md"
                           />
                           <span className="min-w-0 flex-1 text-left">
@@ -217,7 +218,7 @@ function MoverRow({
   const gain = position.gainLoss ?? 0;
   return (
     <button type="button" aria-haspopup="dialog" className={cn(styles.mover, financeStyles.interactiveRow, "relative isolate", className)} onClick={onOpen}>
-      <SymbolAvatar symbol={position.displaySymbol} name={position.name} size="md" className="size-8 rounded-lg" />
+      <SymbolAvatar symbol={position.displaySymbol} name={position.name} size="md" loading="eager" className="size-8 rounded-lg" />
       <span className="min-w-0">
         <span className={cn("block truncate", styles.rowLabel)}>{position.displaySymbol}</span>
         {position.name && position.name !== position.displaySymbol ? <span className={cn("block truncate", styles.label)}>{position.name}</span> : null}
