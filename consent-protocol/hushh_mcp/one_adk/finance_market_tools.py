@@ -21,6 +21,7 @@ import asyncio
 import logging
 import math
 import re
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from hushh_mcp.one_adk.finance_ticker_resolver import resolve_ticker_symbol
@@ -32,6 +33,10 @@ from hushh_mcp.operons.finance.fetchers import (
     fetch_market_news,
 )
 from hushh_mcp.runtime_settings import pod_mode
+from hushh_mcp.services.market_refresh_policy import (
+    infer_symbol_exchange,
+    symbol_market_session_state,
+)
 from hushh_mcp.services.renaissance_service import get_renaissance_service
 from hushh_mcp.types import UserID
 
@@ -71,6 +76,10 @@ _MAX_SUMMARY_CHARS = 300
 _FETCH_TIMEOUT_SECONDS = 20.0
 # Letters, digits and the separators real tickers use: BRK-B, 2222.SR, ^GSPC.
 _TICKER_PATTERN = re.compile(r"^[A-Z0-9^][A-Z0-9.\-^=]{0,15}$")
+_STALE_QUOTE_MAX_AGE_SECONDS = 30 * 60
+_REGULAR_MARKET_STATES = frozenset({"regular", "open"})
+_EXTENDED_MARKET_STATES = frozenset({"pre", "post", "prepre", "postpost", "extended"})
+_CLOSED_MARKET_STATES = frozenset({"closed"})
 
 
 def normalize_tickers(raw: Any, *, limit: int = MAX_QUOTE_TICKERS) -> list[str]:
@@ -120,7 +129,91 @@ def _infer_quote_currency(symbol: str, payload: dict[str, Any]) -> str | None:
     return None
 
 
-def _quote_row(symbol: str, payload: Any) -> dict[str, Any] | None:
+def _parse_iso_utc(raw: Any) -> datetime | None:
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    normalized = text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text
+    try:
+        parsed = datetime.fromisoformat(normalized)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
+
+
+def _format_as_of_utc(dt: datetime | None, raw: str | None) -> str | None:
+    if dt is not None:
+        return dt.strftime("%Y-%m-%d %H:%M UTC")
+    clean = str(raw or "").strip()[:40]
+    return clean or None
+
+
+def _build_quote_freshness(
+    symbol: str,
+    *,
+    as_of_raw: str | None,
+    market_state: str,
+    explicit_stale: bool,
+    now: datetime | None = None,
+) -> tuple[bool, str, str | None]:
+    """Deterministically evaluate quote staleness and non-regular session disclosure."""
+    ref_now = (
+        now.astimezone(UTC)
+        if isinstance(now, datetime) and now.tzinfo
+        else (now.replace(tzinfo=UTC) if isinstance(now, datetime) else datetime.now(UTC))
+    )
+    normalized_state = market_state.strip().lower()[:24]
+    if not normalized_state:
+        try:
+            inferred = symbol_market_session_state(symbol, ref_now)
+            if inferred:
+                normalized_state = str(inferred).strip().lower()[:24]
+        except Exception:  # noqa: BLE001 - calendar lookup never blocks quote normalization
+            normalized_state = ""
+
+    as_of_dt = _parse_iso_utc(as_of_raw)
+    age_seconds = (ref_now - as_of_dt).total_seconds() if as_of_dt is not None else None
+    is_stale = bool(explicit_stale) or (
+        age_seconds is not None and age_seconds > _STALE_QUOTE_MAX_AGE_SECONDS
+    )
+
+    is_regular = normalized_state in _REGULAR_MARKET_STATES
+    if not is_stale and (is_regular or not normalized_state):
+        return False, normalized_state, None
+
+    ts_label = _format_as_of_utc(as_of_dt, as_of_raw)
+    as_of_phrase = f" as of {ts_label}" if ts_label else ""
+    market_label = (
+        "US regular market" if infer_symbol_exchange(symbol) == "US" else "Regular market"
+    )
+
+    if normalized_state in _CLOSED_MARKET_STATES:
+        prefix = "Prior market close / delayed quote" if is_stale else "Last market close quote"
+        disclosure = (
+            f"{prefix}{as_of_phrase}; {market_label} is currently closed. "
+            "Label this price as last close with its timestamp, never as right now or a live price."
+        )
+    elif normalized_state in _EXTENDED_MARKET_STATES:
+        disclosure = (
+            f"Extended-hours / prior session quote{as_of_phrase}; {market_label} is currently closed "
+            f"({normalized_state}). Label the session and timestamp, never as a regular live price right now."
+        )
+    elif is_regular:
+        disclosure = (
+            f"Delayed or stale cached quote{as_of_phrase} (over 30 minutes old). "
+            "Label this as a delayed quote with its timestamp, never as a live price right now."
+        )
+    else:
+        disclosure = (
+            f"Prior-session or delayed quote{as_of_phrase}. "
+            "Label this price with its session and timestamp, never as right now or a current live price."
+        )
+    return is_stale, normalized_state, disclosure
+
+
+def _quote_row(symbol: str, payload: Any, *, now: datetime | None = None) -> dict[str, Any] | None:
     if not isinstance(payload, dict):
         return None
     price = _positive_float(payload.get("price"))
@@ -135,22 +228,34 @@ def _quote_row(symbol: str, payload: Any) -> dict[str, Any] | None:
             change_percent = round(parsed_change, 4) if math.isfinite(parsed_change) else None
         except (TypeError, ValueError):
             change_percent = None
-    as_of_raw = payload.get("quoted_at") or payload.get("fetched_at") or ""
+    as_of_raw = (
+        str(payload.get("quoted_at") or payload.get("fetched_at") or "").strip()[:40] or None
+    )
+    raw_market_state = str(payload.get("market_state") or "").strip().lower()[:24]
+    is_stale, market_state, session_disclosure = _build_quote_freshness(
+        symbol,
+        as_of_raw=as_of_raw,
+        market_state=raw_market_state,
+        explicit_stale=bool(payload.get("is_stale", False)),
+        now=now,
+    )
     row: dict[str, Any] = {
         "ticker": symbol,
         "name": str(payload.get("company_name") or symbol)[:120],
         "price": round(price, 2),
         "change_percent_today": change_percent,
         "source": _clean_quote_source(payload.get("source")),
-        "as_of": str(as_of_raw)[:40] or None,
-        "is_stale": bool(payload.get("is_stale", False)),
+        "as_of": as_of_raw,
+        "is_stale": is_stale,
     }
     currency = _infer_quote_currency(symbol, payload)
     if currency:
         row["currency"] = currency
-    market_state = str(payload.get("market_state") or "").strip().lower()[:24]
     if market_state:
         row["market_state"] = market_state
+    if session_disclosure:
+        row["session_disclosure"] = session_disclosure
+        row["freshness_note"] = session_disclosure
     for metric_key in (
         "pe_ratio",
         "forward_pe",
@@ -262,14 +367,30 @@ async def _enrich_quote_with_company_facts(row: dict[str, Any]) -> dict[str, Any
     return enriched
 
 
+def _shared_session_disclosure(quotes: list[dict[str, Any]]) -> str | None:
+    """Return a top-level session disclosure only when every quote shares the exact same one."""
+    if not quotes:
+        return None
+    per_quote = [
+        str(row.get("session_disclosure") or "").strip() for row in quotes if isinstance(row, dict)
+    ]
+    if not per_quote or any(not item for item in per_quote):
+        return None
+    unique = set(per_quote)
+    return per_quote[0] if len(unique) == 1 else None
+
+
 async def get_market_quotes(tickers: list[str]) -> dict[str, Any]:
     """Get the latest public market price and today's percent change for ticker symbols.
 
-    Use this for a current price, a session move or portfolio performance.
+    Use this for a price check, a session move, or portfolio performance.
     Quotes do not start a stock analysis or debate. Pass only ticker symbols (up to 10),
     for example ["NVDA", "AAPL"]; never pass names, amounts or anything else
     about the person. A symbol listed under ``unavailable`` has no quote right
-    now: say so rather than estimating a price.
+    now: say so rather than estimating a price. Whenever a returned quote has
+    ``is_stale=True`` or ``market_state`` is not ``"regular"``/``"open"``, label
+    the price with its session and ``as_of`` timestamp (for example, "last close
+    as of ...") and NEVER present it as "right now" or a "current live price".
     """
     symbols = normalize_tickers(tickers)
     if not symbols:
@@ -356,11 +477,15 @@ async def get_market_quotes(tickers: list[str]) -> dict[str, Any]:
     if live_fetcher_active and quotes and len(quotes) <= 4:
         quotes = list(await asyncio.gather(*(_enrich_quote_with_company_facts(q) for q in quotes)))
     resolved = {row["ticker"] for row in quotes}
-    return {
+    result: dict[str, Any] = {
         "status": "ok" if quotes else "unavailable",
         "quotes": quotes,
         "unavailable": [symbol for symbol in symbols if symbol not in resolved],
     }
+    shared_disclosure = _shared_session_disclosure(quotes)
+    if shared_disclosure:
+        result["freshness_note"] = shared_disclosure
+    return result
 
 
 def _mover_row(raw: Any) -> dict[str, Any] | None:
