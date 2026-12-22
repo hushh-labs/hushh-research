@@ -159,6 +159,15 @@ export function registerDirectMessageReplyCases({ mocks, visibleMessage, renderC
     view.unmount();
   });
 
+  it("puts a caption below its attachment", async () => {
+    mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, canSend: true, disconnectedNotice: null, nextBefore: null,
+      items: [{ ...visibleMessage, content: "Here is the form.", attachment: { kind: "document", name: "Form.pdf", mimeType: "application/pdf", size: 24 } }] });
+    const view = renderConnectionThread();
+    const file = await screen.findByTitle("Form.pdf");
+    expect(file.compareDocumentPosition(screen.getByText("Here is the form.")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    view.unmount();
+  });
+
   it("describes attachment-only replies without revealing deleted quote text", async () => {
     vi.spyOn(document, "hasFocus").mockReturnValue(true);
     const original = { ...visibleMessage, content: "", attachment: { kind: "document", name: "Notes.pdf", mimeType: "application/pdf", size: 24 } };

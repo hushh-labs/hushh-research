@@ -3409,10 +3409,6 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                           className={styles.messageSearchHighlight} />}</p>
                                       </button>
                                     ) : null}
-                                    <DirectMessageSharedContent key={`${message.id}:${message.conversationId}`} content={message.content} senderIsViewer={message.senderIsViewer} peerPersonRef={thread.peerPersonRef} textClassName={styles.messageText}
-                                      onRequestAnother={cardActionScope.current.enabled ? () => reviewAnother("question") : undefined}
-                                      onShareAgain={cardActionScope.current.enabled ? () => reviewAnother("location") : undefined}
-                                      searchQuery={normalizedMessageSearch} highlightClassName={styles.messageSearchHighlight} />
                                     {lane === "people" ? <MessageAttachment key={`${presentationEpoch}:${message.id}:${isCurrentRead}`} message={message} admitted={isCurrentRead} isCurrentVisit={() => operationGeneration.current === presentationEpoch && readAdmission.current.admitted && readAdmission.current.lane === "people" && readAdmission.current.ownerId === userId} getIdToken={() => {
                                       if (!user) throw new Error("Sign in to open this attachment.");
                                       return user.getIdToken();
@@ -3421,6 +3417,10 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                       if (node && atBottomRef.current) node.scrollTop = node.scrollHeight;
                                       if (node) scrollMetrics.current = { top: node.scrollTop, height: node.scrollHeight };
                                     }} /> : null}
+                                    <DirectMessageSharedContent key={`${message.id}:${message.conversationId}`} content={message.content} senderIsViewer={message.senderIsViewer} peerPersonRef={thread.peerPersonRef} textClassName={styles.messageText}
+                                      onRequestAnother={cardActionScope.current.enabled ? () => reviewAnother("question") : undefined}
+                                      onShareAgain={cardActionScope.current.enabled ? () => reviewAnother("location") : undefined}
+                                      searchQuery={normalizedMessageSearch} highlightClassName={styles.messageSearchHighlight} />
                                   </>
                                 )}
                                   <div className={styles.messageBubbleMeta}>

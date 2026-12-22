@@ -676,6 +676,14 @@ article[data-message-role="user"] .messageBubble {
   margin-inline-start: var(--messages-meta-inset);
 }
 
+/* A caption sits below its attachment and keeps the time on its own row. */
+:is(.messageAttachment, .voiceMessage):has(+ .messageText) { margin-bottom: 4px; }
+
+.messageBubble > :is(.messageAttachment, .voiceMessage) ~ .messageText + .messageBubbleMeta {
+  display: flex;
+  margin-inline-start: 0;
+}
+
 .deletedMessageBubble .messageBubbleMeta {
   float: none;
   margin: 0;
