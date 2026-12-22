@@ -241,4 +241,28 @@ describe("AgentCalendarProposalCard", () => {
 
     expect(screen.getByText("Working…")).toBeTruthy();
   });
+
+  it("tags its bottom CTA action row with data-chat-latest-controls for settled-turn reveal and Jump to latest", () => {
+    const { container } = render(
+      <AgentCalendarProposalCard
+        accountId="account-b"
+        action="create"
+        title="Planning"
+        startAt="2026-08-11T10:00:00Z"
+        endAt="2026-08-11T10:30:00Z"
+        attendees={[]}
+        location={null}
+        sendUpdates={false}
+        conflicts={[]}
+        confirmLabel="Schedule meeting"
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    const latestControls = container.querySelector('[data-chat-latest-controls="true"]');
+    expect(latestControls).toBeTruthy();
+    expect(latestControls?.querySelector('[data-testid="agent-calendar-proposal-confirm"]')).toBeTruthy();
+    expect(latestControls?.querySelector('[data-testid="agent-calendar-proposal-cancel"]')).toBeTruthy();
+  });
 });

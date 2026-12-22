@@ -266,6 +266,7 @@ export type AdkToolTrace = {
   item_count?: number;
   window?: AdkToolTraceWindow;
   error_code?: string;
+  proposal_id?: string;
 };
 
 export type AgentChatToolEvent = {
@@ -1861,6 +1862,17 @@ export function parseSafeAdkTrace(source: unknown): AdkToolTrace | null {
   const safeErrorCode = rawErrorCode.trim().toLowerCase();
   if (/^[a-z0-9_.:-]{2,64}$/.test(safeErrorCode)) {
     trace.error_code = safeErrorCode;
+  }
+  if (tool === "confirm_prepared_calendar_proposal" && status === "ok") {
+    const rawProposalId =
+      typeof candidate.proposal_id === "string"
+        ? candidate.proposal_id.trim()
+        : typeof candidate.proposalId === "string"
+          ? candidate.proposalId.trim()
+          : "";
+    if (/^gcal_[A-Za-z0-9_-]{16,64}$/.test(rawProposalId)) {
+      trace.proposal_id = rawProposalId;
+    }
   }
   return trace;
 }

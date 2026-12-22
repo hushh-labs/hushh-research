@@ -6,14 +6,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sendsAsNextTurn, type QueuedAgentPrompt } from "@/lib/agent/agent-chat-prompt-queue";
 import {
   advanceTurnSettleReveal,
+  computeSendRevealScrollTop,
+  computeSettledTurnRevealScrollTop,
   countUnseenTranscriptMessages,
   findLatestUserTurn,
   holdTranscriptAnchor,
   formatTranscriptMessageCount,
   findPendingAssistantTurn,
+  latestResponseControlsReached,
   measureTranscriptReveal,
   prepareSeenTranscriptMessages,
   resolveTranscriptRevealTopInset,
+  transcriptBottomOccluder,
   transcriptFollowsLatest,
   transcriptRevealScrollTop,
   type TranscriptFollowState,
@@ -583,5 +587,104 @@ describe("resolveTranscriptRevealTopInset", () => {
     const revealBlock = workspaceSource.slice(revealStart, revealStart + 900);
     expect(revealBlock).toContain("resolveTranscriptRevealTopInset(transcript)");
     expect(revealBlock).not.toContain("Math.min(rawTopInset, compactTopInset) - 8");
+  });
+});
+
+describe("computeSettledTurnRevealScrollTop and multi-control latestResponseControlsReached", () => {
+  const rect = (top: number, bottom: number): DOMRect =>
+    ({
+      x: 0,
+      y: top,
+      top,
+      bottom,
+      left: 0,
+      right: 390,
+      width: 390,
+      height: bottom - top,
+      toJSON: () => ({}),
+    }) as DOMRect;
+
+  it("reveals a tall interactive proposal card's bottom CTA row cleanly above the bottom occluder without clamping to maxSafeTop", () => {
+    const transcript = document.createElement("div");
+    Object.defineProperty(transcript, "scrollTop", { value: 1_000, writable: true });
+    Object.defineProperty(transcript, "scrollHeight", { value: 3_000 });
+    Object.defineProperty(transcript, "clientHeight", { value: 844 });
+    transcript.getBoundingClientRect = () => rect(0, 844);
+
+    // User turn sits near the top below the 158px header inset; tall proposal card extends below composer/pill.
+    const userRow = document.createElement("div");
+    userRow.setAttribute("data-message-role", "user");
+    userRow.getBoundingClientRect = () => rect(174, 230);
+
+    const cardCta = document.createElement("div");
+    cardCta.setAttribute("data-chat-latest-controls", "true");
+    cardCta.getBoundingClientRect = () => rect(700, 748);
+
+    const messagesEnd = document.createElement("div");
+    messagesEnd.getBoundingClientRect = () => rect(768, 768);
+
+    transcript.append(userRow, cardCta, messagesEnd);
+    const dock = document.createElement("div");
+    dock.getBoundingClientRect = () => rect(700, 844);
+    const occluder = transcriptBottomOccluder(() => dock); // visibleBottom = 650
+
+    // Negative control: send reveal clamps to maxSafeTop (1000), leaving CTA row under the pill (700..748 > 650).
+    const sendTop = computeSendRevealScrollTop(transcript, messagesEnd, occluder, 158);
+    expect(sendTop).toBe(1_000);
+
+    // Settled turn reveal scrolls down so CTA row and card end sit cleanly above visibleBottom - 16 (634).
+    const settledTop = computeSettledTurnRevealScrollTop(transcript, messagesEnd, occluder, 158);
+    expect(settledTop).toBe(1_134);
+    const ctaBottomAfter = 748 - (settledTop - 1_000);
+    expect(ctaBottomAfter).toBeLessThanOrEqual(634);
+  });
+
+  it("preserves maxSafeTop clamping for long plain-text answers with no active interactive controls", () => {
+    const transcript = document.createElement("div");
+    Object.defineProperty(transcript, "scrollTop", { value: 1_000, writable: true });
+    Object.defineProperty(transcript, "scrollHeight", { value: 3_000 });
+    Object.defineProperty(transcript, "clientHeight", { value: 844 });
+    transcript.getBoundingClientRect = () => rect(0, 844);
+
+    const userRow = document.createElement("div");
+    userRow.setAttribute("data-message-role", "user");
+    userRow.getBoundingClientRect = () => rect(174, 230);
+
+    const messagesEnd = document.createElement("div");
+    messagesEnd.getBoundingClientRect = () => rect(1_100, 1_100);
+
+    transcript.append(userRow, messagesEnd);
+    const dock = document.createElement("div");
+    dock.getBoundingClientRect = () => rect(700, 844);
+    const occluder = transcriptBottomOccluder(() => dock);
+
+    expect(computeSettledTurnRevealScrollTop(transcript, messagesEnd, occluder, 158)).toBe(
+      computeSendRevealScrollTop(transcript, messagesEnd, occluder, 158),
+    );
+  });
+
+  it("checks the last visible controls row when older controls exist earlier in the transcript", () => {
+    const transcript = document.createElement("div");
+    transcript.getBoundingClientRect = () => rect(0, 844);
+
+    const oldControls = document.createElement("div");
+    oldControls.setAttribute("data-chat-latest-controls", "true");
+    oldControls.getBoundingClientRect = () => rect(120, 164);
+
+    const newestControls = document.createElement("div");
+    newestControls.setAttribute("data-chat-latest-controls", "true");
+    newestControls.getBoundingClientRect = () => rect(720, 764);
+
+    transcript.append(oldControls, newestControls);
+    const dock = document.createElement("div");
+    dock.getBoundingClientRect = () => rect(700, 844);
+    const occluder = transcriptBottomOccluder(() => dock); // visibleBottom = 650
+
+    // Newest controls are still covered (top 720 >= 650), so not reached yet.
+    expect(latestResponseControlsReached(transcript, occluder)).toBe(false);
+
+    // Once scrolled into view above the pill slot (top 580 < 650), reached is true.
+    newestControls.getBoundingClientRect = () => rect(580, 624);
+    expect(latestResponseControlsReached(transcript, occluder)).toBe(true);
   });
 });

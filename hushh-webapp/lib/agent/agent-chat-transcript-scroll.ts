@@ -98,6 +98,21 @@ export function transcriptBottomOccluder(
 export const LATEST_RESPONSE_CONTROLS_SELECTOR = '[data-chat-latest-controls="true"]';
 
 /**
+ * Returns the latest visible (non-collapsed) interactive controls row marked
+ * with `LATEST_RESPONSE_CONTROLS_SELECTOR` inside the transcript.
+ */
+export function findLatestResponseControls(transcript: HTMLElement): HTMLElement | null {
+  const nodes = transcript.querySelectorAll<HTMLElement>(LATEST_RESPONSE_CONTROLS_SELECTOR);
+  for (let index = nodes.length - 1; index >= 0; index -= 1) {
+    const candidate = nodes[index];
+    if (candidate && candidate.getBoundingClientRect().height > 0) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+/**
  * The reader has reached the latest answer's choices once their top edge is
  * above the covered band. "Jump to latest" would only lead there, so it stops
  * floating over them (QA, 13 and 18 Dec: the pill sat on the choice chips).
@@ -106,7 +121,7 @@ export function latestResponseControlsReached(
   transcript: HTMLElement,
   occluder: Occluder | null,
 ): boolean {
-  const controls = transcript.querySelector<HTMLElement>(LATEST_RESPONSE_CONTROLS_SELECTOR);
+  const controls = findLatestResponseControls(transcript);
   if (!controls) return false;
   const controlsRect = controls.getBoundingClientRect();
   if (controlsRect.height <= 0) return false;
@@ -268,6 +283,62 @@ export function computeSendRevealScrollTop(
   // Maximum scrollTop that still keeps latestUser's top edge visible below the header.
   const maxSafeTop = Math.max(0, userGeom.scrollTop + (userGeom.elementTop - bandTop));
   return Math.min(endTop, Math.max(userTop, maxSafeTop));
+}
+
+export type SettledTurnRevealOptions = {
+  /**
+   * True when the settled turn owns an active interactive proposal / directive
+   * card at the bottom (even if its portal node is still committing).
+   */
+  hasActiveInteractiveCard?: boolean;
+};
+
+/**
+ * Compute the one-shot reveal scrollTop when an assistant turn finishes.
+ *
+ * Plain long prose answers keep the user's own prompt visible below the top
+ * header (delegating to `computeSendRevealScrollTop`), so the reader reads from
+ * the top of the answer. When the settled turn ends with an active interactive
+ * proposal or A2UI action card (`[data-chat-latest-controls="true"]` after the
+ * latest user turn, or `hasActiveInteractiveCard`), reveal the card's bottom
+ * CTA row cleanly above the bottom occluder so "Jump to latest" never overlaps
+ * the action buttons.
+ */
+export function computeSettledTurnRevealScrollTop(
+  transcript: HTMLElement,
+  messagesEnd: HTMLElement,
+  overlay: Pick<HTMLElement, "getBoundingClientRect"> | null,
+  topInsetPx: number = 0,
+  gap: number = TRANSCRIPT_REVEAL_GAP_PX,
+  options?: SettledTurnRevealOptions,
+): number {
+  const latestUser = findLatestUserTurn(transcript);
+  const latestControls = findLatestResponseControls(transcript);
+  const controlsFollowLatestUser = Boolean(
+    latestControls &&
+      (!latestUser ||
+        latestControls === latestUser ||
+        Boolean(
+          typeof latestUser.compareDocumentPosition === "function" &&
+            (latestUser.compareDocumentPosition(latestControls) &
+              Node.DOCUMENT_POSITION_FOLLOWING),
+        )),
+  );
+  if (!controlsFollowLatestUser && !options?.hasActiveInteractiveCard) {
+    return computeSendRevealScrollTop(transcript, messagesEnd, overlay, topInsetPx, gap);
+  }
+  const endTop = transcriptRevealScrollTop(
+    measureTranscriptReveal(transcript, messagesEnd, overlay, topInsetPx),
+    gap,
+  );
+  if (!controlsFollowLatestUser || !latestControls) {
+    return endTop;
+  }
+  const controlsTop = transcriptRevealScrollTop(
+    measureTranscriptReveal(transcript, latestControls, overlay, topInsetPx),
+    gap,
+  );
+  return Math.max(controlsTop, endTop);
 }
 
 /** How far the end may sit below the composer band and still be "at the end". */
