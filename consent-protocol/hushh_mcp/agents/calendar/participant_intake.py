@@ -7,7 +7,9 @@ and each offered choice the owner takes. This module only checks the answer:
 
 - every field is present, so a missing one is a failed reading and never "nobody";
 - every quote is the owner's own words in the message it cites;
-- every word of a message is accounted for, so a name it skipped is noticed.
+- every word of a message is accounted for, so a name it skipped is noticed;
+- a word that matches someone the owner knows is never just another word. The reading must
+  say it is a guest, someone left out, or knowingly not a guest.
 
 One's tool arguments are never an input, so a guest One forgot is still found.
 Provider content, tool results and One's replies are never sent. If the reading
@@ -41,8 +43,11 @@ STATE_UNREAD = "temp:hussh:calendar_intake_unread_turn"
 _READINGS = 2
 _SECOND_AFTER_SECONDS = 5.0
 _TOTAL_SECONDS = 14.0
-# A longer message is a pasted text: repeating all of it back would only time out.
-_MAX_ACCOUNTED_WORDS = 80
+# A longer message is a pasted text: repeating all of it back would only time out. The
+# people the owner knows are still looked for in all of it.
+_MAX_ACCOUNTED_WORDS = 250
+# A short form must be this long to point at a longer name: "roop" for "Roopman".
+_MIN_SHORT_FORM = 4
 
 # Sizes are checked in ``_problem``: the provider refuses a schema with this many limits.
 _MAX_ENTRIES = 50
@@ -87,6 +92,7 @@ class ParticipantIntake(BaseModel):
     participants: list[Participant]
     removed: list[Removed]
     chosen: list[Chosen]
+    not_guests: list[str]
     other_words: list[str]
 
 
@@ -98,6 +104,7 @@ def nobody_said() -> ParticipantIntake:
         participants=[],
         removed=[],
         chosen=[],
+        not_guests=[],
         other_words=[],
     )
 
@@ -142,15 +149,39 @@ def _quotes(intake: ParticipantIntake) -> list[Participant | Removed | Chosen]:
     return [*intake.participants, *intake.removed, *intake.chosen]
 
 
+def _known_words(messages: list[str], known: list[str], on_list: list[str]) -> list[str]:
+    """The owner's words that match someone they know and who is not already on the list."""
+    names = {word for name in known for word in normalize_spoken_name(name).split()}
+    listed = {word for name in on_list for word in normalize_spoken_name(name).split()}
+
+    def matches(word: str) -> bool:
+        said = normalize_spoken_name(word)
+        return said not in listed and (
+            said in names
+            or len(said) >= _MIN_SHORT_FORM
+            and any(name.startswith(said) and len(name) - len(said) > 1 for name in names)
+        )
+
+    spoken = dict.fromkeys(word for text in messages for word in _words(text))
+    return [word for word in spoken if matches(word)]
+
+
+def _placed_words(intake: ParticipantIntake) -> set[str]:
+    """The words the reading gave a meaning, not the ones it only listed as the rest."""
+    pieces = [*(one.phrase for one in _quotes(intake)), *intake.not_guests]
+    return {word for piece in pieces for word in _words(piece)}
+
+
 def _unread_words(intake: ParticipantIntake, messages: list[str]) -> list[str]:
     """The owner's words this reading says nothing about."""
-    quoted = [*(one.phrase for one in _quotes(intake)), *intake.other_words]
-    covered = {word for piece in quoted for word in _words(piece)}
+    covered = _placed_words(intake) | {w for piece in intake.other_words for w in _words(piece)}
     spoken = [words for text in messages if len(words := _words(text)) <= _MAX_ACCOUNTED_WORDS]
     return list(dict.fromkeys(w for words in spoken for w in words if w not in covered))
 
 
-def _problem(intake: ParticipantIntake, messages: list[str], on_list: list[str]) -> str:
+def _problem(
+    intake: ParticipantIntake, messages: list[str], on_list: list[str], known_words: list[str]
+) -> str:
     """Why this reading can't be used, in words the retry can act on, or nothing."""
     quotes = _quotes(intake)
     if max(len(intake.participants), len(intake.removed), len(intake.chosen)) > _MAX_ENTRIES:
@@ -172,13 +203,23 @@ def _problem(intake: ParticipantIntake, messages: list[str], on_list: list[str])
         return "removed.names may only hold names from already_on_list."
     if (intake.attendance == "named") != bool(intake.participants):
         return "attendance must be named exactly when participants lists someone."
+    placed = _placed_words(intake)
+    if unplaced := [word for word in known_words if word not in placed]:
+        return (
+            f"These words match people the owner knows: {', '.join(unplaced[:40])}. "
+            "Put each one in participants, removed or not_guests."
+        )
     if missing := _unread_words(intake, messages):
         return f"These words were not accounted for: {', '.join(missing[:40])}."
     return ""
 
 
 async def _first_good_reading(
-    context: Any, request: dict[str, Any], messages: list[str], names: list[str]
+    context: Any,
+    request: dict[str, Any],
+    messages: list[str],
+    names: list[str],
+    known_words: list[str],
 ) -> ParticipantIntake | None:
     ends = time.monotonic() + _TOTAL_SECONDS
     running: set[asyncio.Task[ParticipantIntake]] = set()
@@ -196,7 +237,7 @@ async def _first_good_reading(
                 if (error := task.exception()) is not None:
                     outcome = type(error).__name__
                     request["fix"] = "The answer did not match the schema."
-                elif problem := _problem(task.result(), messages, names):
+                elif problem := _problem(task.result(), messages, names, known_words):
                     outcome, request["fix"] = "rejected", problem
                 else:
                     return task.result()
@@ -214,11 +255,13 @@ async def read_participants(
     change: Literal["create", "edit"],
     messages: list[str],
     on_list: list[dict[str, Any]],
+    known: list[str] | None = None,
 ) -> ParticipantIntake | None:
     """The people these messages ask for, or None when they could not be read.
 
-    ``on_list`` holds each kept guest's ``name`` and whether they are ``settled``. A
-    failure is final for the turn, so a slow model costs the owner one bounded wait and
+    ``on_list`` holds each kept guest's ``name`` and whether they are ``settled``, and
+    ``known`` the names of people the owner knows. Only the owner's own words that match
+    one are passed on, so no name from a contact list reaches the reading. A failure is final for the turn, so a slow model costs the owner one bounded wait and
     never one wait for each call One makes.
     """
     turn = str(getattr(context, "invocation_id", "") or "")
@@ -229,9 +272,11 @@ async def read_participants(
         "messages": [{"index": index, "text": text} for index, text in enumerate(messages)],
         "already_on_list": on_list,
     }
-    intake = await _first_good_reading(
-        context, request, messages, [str(one["name"]) for one in on_list]
-    )
+    names = [str(one["name"]) for one in on_list]
+    known_words = _known_words(messages, known or [], names)
+    if known_words:
+        request["maybe_people"] = known_words
+    intake = await _first_good_reading(context, request, messages, names, known_words)
     if intake is None:
         context.state[STATE_UNREAD] = turn
         logger.info("calendar.participant_intake outcome=unread")

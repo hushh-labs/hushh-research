@@ -57,6 +57,9 @@ _PERSON_FIELDS = (
 )
 
 
+_NAMES = ("name", "matched_name")
+
+
 def _binding(state_getter: Callable[[str], Any]) -> list[str]:
     return [
         str(state_getter("hussh:user_id") or ""),
@@ -84,6 +87,12 @@ def _held(state_getter: Callable[[str], Any]) -> dict[str, Any] | None:
     if not people and not current:
         return None
     return {**raw, "people": people, "searched": current}
+
+
+def known_people(state_getter: Callable[[str], Any]) -> list[str]:
+    """The names of the people this chat has been about."""
+    held = _held(state_getter)
+    return [str(p.get(key) or "") for p in (held or {}).get("people", ()) for key in _NAMES]
 
 
 def _count(state: Any, keys: list[str]) -> None:

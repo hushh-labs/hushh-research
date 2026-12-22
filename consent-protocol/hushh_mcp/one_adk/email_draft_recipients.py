@@ -16,8 +16,9 @@ several share the same name or one has no display name). Refusals name the
 person as said and never carry an email address. A To question between several
 connections also carries opaque choice refs, so "both" or "all" can address the
 ones the owner picked; a ref is checked by recomputing it over the owner's
-current connections, never stored, and refs never single out one of several
-connections that share a name.
+current connections, and on its own never singles out one of several
+connections that share a name. Only the owner's own pick does that
+(``email_recipient_offer``), passed here as ``picks``.
 """
 
 from __future__ import annotations
@@ -25,10 +26,16 @@ from __future__ import annotations
 import asyncio
 import logging
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from hushh_mcp.one_adk.email_draft_choices import CHOICES_TAIL, choice_ref, parse_choice_refs
+from hushh_mcp.one_adk.email_draft_choices import (
+    CHOICES_TAIL,
+    RecipientPick,
+    choice_ref,
+    parse_choice_refs,
+)
 from hushh_mcp.services.connections_service import ConnectionsService
 from hushh_mcp.services.gmail_delivery_service import GmailDeliveryError, normalize_draft
 from hushh_mcp.services.spoken_name_resolver import (
@@ -51,6 +58,10 @@ _UNNAMED_CONNECTION = "Hussh member"
 # "*", bullet and ellipsis mask addresses for display (pii_sanitizer,
 # ria_claim_service). A masked value is never a real destination.
 _MASK_CHARACTERS = frozenset("*•…")
+LOOKUP_UNAVAILABLE = {
+    "status": "recipient_lookup_unavailable",
+    "message": "Connections couldn't be checked right now. Ask for the email address or try again.",
+}
 _ROLE_LABELS = {"to": "To", "cc": "Cc", "bcc": "Bcc"}
 
 
@@ -266,7 +277,7 @@ def _addressed(row: dict[str, Any], name: str) -> _Match | dict[str, Any]:
 
 
 def _match_ref(
-    owner: str, rows: list[dict[str, Any]], ref: str, refs: list[str]
+    owner: str, rows: list[dict[str, Any]], ref: str, refs: list[str], picked: set[str]
 ) -> _Match | dict[str, Any]:
     row = next((row for row in rows if choice_ref(owner, row) == ref), None)
     if row is None:
@@ -288,7 +299,7 @@ def _match_ref(
         for peer in _one_per_mailbox(same, shown)
         if _usable_address(peer.get("email")) != address
     ]
-    if any(choice_ref(owner, peer) not in refs for peer in peers):
+    if ref not in picked and any(choice_ref(owner, peer) not in refs for peer in peers):
         return _refusal(
             "recipient_choice_needed",
             f"{len(peers) + 1} connections are named {shown}. "
@@ -348,7 +359,7 @@ def _active_connections(owner: str) -> list[dict[str, Any]]:
 
 
 def _match_names(
-    owner: str, names: list[str], refs: list[str], choosable: set[str]
+    owner: str, names: list[str], refs: list[str], choosable: set[str], picked: set[str]
 ) -> list[_Match | None] | dict[str, Any]:
     """Read the owner's active connections once; the first problem wins.
 
@@ -362,7 +373,7 @@ def _match_names(
         offer = name in choosable
         answered = offer and any(choice_ref(owner, row) in refs for row in candidates)
         outcomes.append(None if answered else _match_one(owner, name, candidates, offer))
-    outcomes += [_match_ref(owner, rows, ref, refs) for ref in refs]
+    outcomes += [_match_ref(owner, rows, ref, refs, picked) for ref in refs]
     for outcome in outcomes:
         if isinstance(outcome, dict):
             return outcome
@@ -370,19 +381,15 @@ def _match_names(
 
 
 async def _resolve_names(
-    user_id: str, names: list[str], refs: list[str], choosable: set[str]
+    user_id: str, names: list[str], refs: list[str], choosable: set[str], picked: set[str]
 ) -> list[_Match | None] | dict[str, Any]:
-    unavailable = {
-        "status": "recipient_lookup_unavailable",
-        "message": "Connections couldn't be checked right now. "
-        "Ask for the email address or try again.",
-    }
+    unavailable = dict(LOOKUP_UNAVAILABLE)
     owner = str(user_id or "").strip()
     if not owner:
         return unavailable
     try:
         # Matching is CPU work over every connection, so it shares the thread.
-        return await asyncio.to_thread(_match_names, owner, names, refs, choosable)
+        return await asyncio.to_thread(_match_names, owner, names, refs, choosable, picked)
     except Exception as exc:  # noqa: BLE001 - a failed lookup is a refusal, never a guess
         logger.warning(
             "one.email_draft.recipients outcome=lookup_failed error=%s", type(exc).__name__
@@ -430,6 +437,7 @@ async def resolve_draft_recipients(
     recipient_names: str = "",
     cc_names: str = "",
     recipient_choices: str = "",
+    picks: Sequence[RecipientPick] = (),
 ) -> dict[str, Any]:
     """Validate supplied addresses and match names to the owner's active connections.
 
@@ -437,7 +445,8 @@ async def resolve_draft_recipients(
     an address, validated by the delivery normalizer and kept as supplied; any
     other token is a name for that role. ``recipient_names`` adds names for To
     and ``cc_names`` for Cc; ``recipient_choices`` adds comma-separated choice
-    refs for To. Connections are read once, and only when there are names or
+    refs for To. ``picks`` are choices the owner took: each fills its own field in
+    place of the name it answers. Connections are read once, and only when there are names or
     refs. A name resolves only to the one connection it matches whole (see the
     module docstring). Every outcome carries ``status``; every refusal a
     ``message``:
@@ -474,7 +483,20 @@ async def resolve_draft_recipients(
     if isinstance(parsed, dict):
         return parsed
     choosable = {entry.text for entry in parsed if entry.address is None and entry.role == "to"}
-    parsed = [*parsed, *(_Entry("to", ref) for ref in refs)]
+    parsed = [
+        entry
+        for entry in parsed
+        if entry.address is not None
+        or not any(
+            entry.role == pick.role and normalize_spoken_name(entry.text) in pick.names
+            for pick in picks
+        )
+    ]
+    picked = {pick.ref for pick in picks}
+    refs = [ref for ref in refs if ref not in picked]
+    parsed += [_Entry("to", ref) for ref in refs]
+    parsed += [_Entry(pick.role, pick.ref) for pick in picks]
+    refs = list(dict.fromkeys([*refs, *(pick.ref for pick in picks)]))
     distinct = {entry.address or normalize_spoken_name(entry.text) for entry in parsed}
     if len(distinct) > MAX_DRAFT_RECIPIENTS:
         return _refusal(
@@ -489,7 +511,7 @@ async def resolve_draft_recipients(
     )
     if not names and not refs:
         return _envelope(parsed, {})
-    outcome = await _resolve_names(user_id, names, refs, choosable)
+    outcome = await _resolve_names(user_id, names, refs, choosable, picked)
     if isinstance(outcome, dict):
         return outcome
     envelope = _envelope(parsed, dict(zip([*names, *refs], outcome, strict=True)))
