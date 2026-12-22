@@ -182,7 +182,7 @@ describe("Top app bar responsive contract", () => {
     expect(back).toContain('return action(breadcrumb.backHref, "replace")');
     expect(back).toContain("params.navigate(action);");
     expect(source).toContain('replace: action.mode === "replace"');
-    expect(source).toContain('source: "tap"');
+    expect(source).toContain('source: "back"');
     // The resolver owns whether back is a screen change or an in-place close.
     // Both call sites pass its answer through; neither hardcodes a mode.
     expect(back).toContain('? "contextual"');
