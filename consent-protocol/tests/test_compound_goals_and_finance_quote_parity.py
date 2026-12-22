@@ -451,7 +451,7 @@ async def test_receipt_before_model_and_prompts_enforce_quote_freshness_and_exac
     assert "current live price" in finance_skill_text
 
     finance_yaml_text = FINANCE_YAML.read_text(encoding="utf-8")
-    assert "formatted_market_value" in finance_yaml_text
+    assert "formatted market value" in finance_yaml_text
     assert "exact cent" in finance_yaml_text
     assert "current live price" in finance_yaml_text
 
