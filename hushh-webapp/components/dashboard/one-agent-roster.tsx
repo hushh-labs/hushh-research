@@ -35,12 +35,16 @@ import { PreVaultUserStateService } from "@/lib/services/pre-vault-user-state-se
 import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { countGoalsActionsFromDomain } from "@/lib/goals/goals-action-count";
 import { usePrivateMailSession } from "@/lib/mail/private-mail-session";
+import {
+  markdownMemoryToAgentContext,
+  peekMarkdownMemory,
+  subscribeMarkdownMemory,
+} from "@/lib/pkm/markdown-memory";
 import type { OneLocationState } from "@/lib/one-location/types";
 import type { KaiHomeInsightsV2, KaiHomeMover } from "@/lib/services/api-service";
 import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
 import { readCachedIdentityVerificationStatus } from "@/lib/services/identity-verification-service";
 import type { CapabilityStatus } from "@/lib/services/capability-setup-state-service";
-import type { PersonalKnowledgeModelMetadata } from "@/lib/services/personal-knowledge-model-service";
 import type { RiaHomeResponse } from "@/lib/services/ria-service";
 import { TODO_LIST_PKM_DOMAIN } from "@/lib/services/todo-list-pkm-service";
 import { cn } from "@/lib/utils";
@@ -234,14 +238,13 @@ export function resolveCachedAgentMetrics(
     };
   }
 
-  const metadata = cache.peek<PersonalKnowledgeModelMetadata>(
-    CACHE_KEYS.PKM_METADATA(userId),
-  )?.data;
-  const attributes = positiveNumber(metadata?.totalAttributes);
-  if (attributes !== null) {
+  // Count the saved memories themselves. PKM metadata attribute totals span
+  // every private domain, so they never matched what the owner had saved.
+  const memory = peekMarkdownMemory(userId);
+  if (memory) {
     metrics.pkm = {
-      value: String(attributes),
-      label: attributes === 1 ? "saved" : "saved",
+      value: String(markdownMemoryToAgentContext(memory).totalAttributes),
+      label: "saved",
     };
   }
 
@@ -283,7 +286,10 @@ function useCachedAgentMetrics(
 
   useEffect(() => {
     if (!userId) return;
-    return CacheService.getInstance().subscribe((event) => {
+    const unsubscribeMemory = subscribeMarkdownMemory(userId, () =>
+      setRevision((current) => current + 1),
+    );
+    const unsubscribeCache = CacheService.getInstance().subscribe((event) => {
       const keys =
         event.type === "set"
           ? [event.key]
@@ -294,6 +300,10 @@ function useCachedAgentMetrics(
         setRevision((current) => current + 1);
       }
     });
+    return () => {
+      unsubscribeMemory();
+      unsubscribeCache();
+    };
   }, [userId]);
 
   // `revision` is deliberately read so cache events cause a fresh, read-only
