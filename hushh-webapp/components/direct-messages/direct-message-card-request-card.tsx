@@ -275,7 +275,9 @@ function MessagesWalletRequestReview({ requestId, userId, vaultKey, vaultOwnerTo
   const [failed, setFailed] = useState(false);
   const [revision, setRevision] = useState(0);
   const callbacks = useRef({ getIdToken, isCurrent });
-  callbacks.current = { getIdToken, isCurrent };
+  useEffect(() => {
+    callbacks.current = { getIdToken, isCurrent };
+  }, [getIdToken, isCurrent]);
   const context = useMemo<CardShareContext>(() => {
     const epoch = snapshotVaultSessionEpoch();
     return { userId, vaultKey, vaultOwnerToken, getIdToken: () => callbacks.current.getIdToken(),
