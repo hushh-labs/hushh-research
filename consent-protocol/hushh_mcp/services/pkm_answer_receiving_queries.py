@@ -34,6 +34,20 @@ PARTICIPANT_STATE = """SELECT r.owner_user_id, r.requester_user_id, r.status, r.
                 WHERE r.request_id=:request
                 AND (r.owner_user_id=:user OR r.requester_user_id=:user)"""
 
+PARTICIPANT_PRESENTATIONS = """SELECT r.request_id, r.owner_user_id, r.requester_user_id, r.status, r.question,
+                   r.created_at, r.expires_at, r.answered_at, r.cancelled_at, r.declined_at, r.revoked_at,
+                   r.format_preference,
+                   owner_identity.display_name AS owner_display_name,
+                   owner_identity.email AS owner_email,
+                   requester_identity.display_name AS requester_display_name,
+                   requester_identity.email AS requester_email
+                FROM pkm_answer_requests r
+                LEFT JOIN pkm_answer_deliveries d ON d.request_id=r.request_id
+                LEFT JOIN actor_identity_cache owner_identity ON owner_identity.user_id=r.owner_user_id
+                LEFT JOIN actor_identity_cache requester_identity ON requester_identity.user_id=r.requester_user_id
+                WHERE r.request_id = ANY(CAST(:requests AS uuid[]))
+                AND (r.owner_user_id=:user OR r.requester_user_id=:user)"""
+
 ANSWERABLE_WITH_RECIPIENT = """SELECT r.request_id, r.question, r.period_start, r.period_end,
                               r.requester_user_id, r.terms_digest, r.answer_deadline_at,
                               recipient.key_id, recipient.public_key_jwk, recipient.algorithm
