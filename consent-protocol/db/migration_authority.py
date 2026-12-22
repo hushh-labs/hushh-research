@@ -712,6 +712,50 @@ END $duration$;
     return entry.sql[:drop] + entry.sql[mode:add] + guard + entry.sql[end:]
 
 
+def _replay_location_auto_approve_scope_sql(entry: MigrationManifestEntryV2) -> str:
+    """Replay 199 without narrowing an already validated timed auto-approve constraint."""
+    checksum = hashlib.sha256(entry.sql.encode("utf-8")).hexdigest()
+    if (
+        checksum != "6d5da780a31d2d5a2239cdb40e5dd81b472c6743551e821a18f0d790ff99ebb1"
+        or entry.checksum_sha256 != checksum
+    ):
+        raise MigrationAuthorityError("Location auto-approve scope replay source checksum changed")
+    # Only the exact validated 466 timed-window predicate may survive replay.
+    # Fresh and pre-466 schemas still install 199's multi-circle constraint.
+    successor = (
+        "CHECK ((((NOT enabled) AND (scope_kind IS NULL) AND (circle_id IS NULL) AND "
+        "(circle_ids IS NULL) AND (enabled_at IS NULL)) OR (enabled AND (enabled_at IS NOT NULL) AND "
+        "(((scope_kind = 'all_contacts'::text) AND (circle_id IS NULL) AND (circle_ids IS NULL)) OR "
+        "((scope_kind = 'circle'::text) AND (circle_id IS NOT NULL) AND (circle_ids IS NULL)) OR "
+        "((scope_kind = 'circles'::text) AND (circle_id IS NULL) AND (circle_ids IS NOT NULL) AND "
+        "(cardinality(circle_ids) > 0)) OR "
+        "((scope_kind = 'timed'::text) AND (expires_at IS NOT NULL) AND (expires_at > enabled_at) AND "
+        "((circle_ids IS NULL) OR ((circle_id IS NULL) AND (cardinality(circle_ids) > 0))))))))"
+    ).replace("'", "''")
+    drop = entry.sql.index(
+        "ALTER TABLE one_location_auto_approve_preferences\n"
+        "  DROP CONSTRAINT IF EXISTS one_location_auto_approve_scope_check;"
+    )
+    end = entry.sql.index(
+        "COMMENT ON COLUMN one_location_auto_approve_preferences.circle_ids", drop
+    )
+    guard = f"""DO $auto_approve_scope$
+BEGIN
+ IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+     WHERE c.conrelid = 'one_location_auto_approve_preferences'::regclass
+       AND c.conname = 'one_location_auto_approve_scope_check'
+       AND c.contype = 'c' AND c.convalidated AND NOT c.connoinherit
+       AND pg_get_constraintdef(c.oid) = '{successor}'
+ ) THEN
+{entry.sql[drop:end]}
+ END IF;
+END $auto_approve_scope$;
+
+"""
+    return entry.sql[:drop] + guard + entry.sql[end:]
+
+
 def _replay_pwm_lifecycle_sql(entry: MigrationManifestEntryV2) -> str:
     """Keep the exact validated Calendar Feed successor during historical replay."""
     checksum = hashlib.sha256(entry.sql.encode("utf-8")).hexdigest()
@@ -770,6 +814,11 @@ def _replay_sql(entry: MigrationManifestEntryV2) -> str:
         and entry.filename == "150_one_location_until_stopped_grants.sql"
     ):
         return _replay_location_duration_sql(entry)
+    if (
+        entry.migration_id == "199"
+        and entry.filename == "199_one_location_auto_approve_multi_circle_scope.sql"
+    ):
+        return _replay_location_auto_approve_scope_sql(entry)
 
     if entry.migration_id in {"418", "419", "437"}:
         from db.firebase_erasure_adoption import replay_sql
