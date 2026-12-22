@@ -1,0 +1,494 @@
+"""Tests for close-match people lookup and multi-attendee Calendar free/busy."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import httpx
+import pytest
+from pydantic import ValidationError
+
+from hushh_mcp.agents.calendar import tools as calendar_tools
+from hushh_mcp.one_adk import action_tools, contacts_tool
+from hushh_mcp.one_adk import pod_data_door_specialist as pod_side
+from hushh_mcp.services import google_calendar_service, pod_hub_client
+from hushh_mcp.services import pod_data_door as door
+from hushh_mcp.services.connections_chat_service import ConnectionsChatService
+from hushh_mcp.services.google_calendar_service import GoogleCalendarService
+from tests.services.test_google_calendar_service import (
+    _Connections,
+    _Db,
+    _provider_response,
+    _record_calendar_provider,
+)
+
+
+def _ctx(state: dict | None = None, *, invocation_id: str = "inv-1") -> SimpleNamespace:
+    base = {
+        "hussh:user_id": "owner-1",
+        "hussh:conversation_id": "conv-1",
+        "hussh:timezone": "America/Los_Angeles",
+        "temp:one_execution_surface": "typed_chat",
+    }
+    if state:
+        base.update(state)
+    return SimpleNamespace(state=base, invocation_id=invocation_id)
+
+
+# ---------------------------------------------------------------------------
+# Requirement 1: Close-match people lookup (Chrish -> Chris)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_list_my_connections_surfaces_close_match_for_typo_without_guessing(
+    monkeypatch,
+) -> None:
+    sample_connections = [
+        {
+            "connectionId": "conn-1",
+            "userId": "u-manish",
+            "displayName": "Manish Sainani",
+            "email": "manish@hushh.ai",
+        },
+        {
+            "connectionId": "conn-2",
+            "userId": "u-chris",
+            "displayName": "Chris Park",
+            "email": "chris@hushh.ai",
+        },
+        {
+            "connectionId": "conn-3",
+            "userId": "u-priya",
+            "displayName": "Priya Patel",
+            "email": "priya@example.com",
+        },
+    ]
+    fake_service = MagicMock()
+    fake_service.list_connections.return_value = sample_connections
+    monkeypatch.setattr(action_tools, "ConnectionsService", lambda: fake_service)
+    monkeypatch.setattr(
+        action_tools, "_information_read_user_id", AsyncMock(return_value=("owner-1", None))
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.services.pod_information_discovery.private_information_discovery",
+        lambda _uid: None,
+    )
+
+    # Single typo query: does not pretend Chrish is an exact connection, surfaces Chris Park.
+    res_single = await action_tools.list_my_connections(_ctx(), query="Chrish")
+    assert res_single["status"] == "ok"
+    assert res_single["connections"] == []
+    assert res_single["count"] == 0
+    assert res_single["total_connections"] == 3
+    assert len(res_single["near_matches"]) == 1
+    assert res_single["near_matches"][0]["query"] == "Chrish"
+    assert res_single["near_matches"][0]["suggestions"][0]["displayName"] == "Chris Park"
+    assert "Did you mean Chris Park instead of Chrish?" in res_single["suggestion_message"]
+
+    # Compound query: resolves Manish Sainani directly and asks Did you mean Chris Park for Chrish.
+    res_compound = await action_tools.list_my_connections(_ctx(), query="Manish and Chrish")
+    assert res_compound["status"] == "ok"
+    assert [c["displayName"] for c in res_compound["connections"]] == ["Manish Sainani"]
+    assert res_compound["count"] == 1
+    assert res_compound["near_matches"][0]["query"] == "Chrish"
+    assert res_compound["near_matches"][0]["suggestions"][0]["displayName"] == "Chris Park"
+
+    # Empty query retains exact existing full-list contract.
+    res_all = await action_tools.list_my_connections(_ctx())
+    assert res_all["status"] == "ok"
+    assert res_all["count"] == 3
+    assert "near_matches" not in res_all
+
+
+def test_connections_chat_service_list_my_connections_suggests_close_matches() -> None:
+    all_items = [
+        {"connectionId": "c1", "userId": "u1", "displayName": "Manish Sainani"},
+        {"connectionId": "c2", "userId": "u2", "displayName": "Chris Park"},
+    ]
+    svc = MagicMock()
+
+    def _page(user_id, *, query="", page=1, limit=25):
+        if query == "Chrish":
+            return {"items": [], "page": page, "limit": limit, "total": 0}
+        return {"items": all_items, "page": page, "limit": limit, "total": len(all_items)}
+
+    svc.list_connections_page.side_effect = _page
+    tools = ConnectionsChatService(service=svc)._build_tools("owner-1")
+    result = tools["list_my_connections"](query="Chrish")
+
+    assert result["items"] == []
+    assert result["near_matches"][0]["query"] == "Chrish"
+    assert result["near_matches"][0]["suggestions"][0]["displayName"] == "Chris Park"
+    assert "Did you mean Chris Park instead of Chrish?" in result["suggestion_message"]
+
+
+@pytest.mark.asyncio
+async def test_search_my_contacts_surfaces_typo_near_matches_without_auto_inviting(
+    monkeypatch,
+) -> None:
+    async def _fake_owner(_ctx, _provider):
+        return "owner-1"
+
+    monkeypatch.setattr("hushh_mcp.one_adk.pod_connector_tools.pod_tool_owner", _fake_owner)
+
+    fake_people = SimpleNamespace(
+        contacts_grant_binding=lambda level="read": ("cred-1", "sub-1", "100", "contacts.readonly"),
+        ContactsUnavailable=RuntimeError,
+    )
+
+    async def _search_contacts(query="", *, limit=10, emails_only=False, other=False):
+        if query.casefold() == "manish":
+            return [{"name": "Manish Sainani", "emails": ["manish@hushh.ai"]}]
+        if query.casefold() == "chrish":
+            return []
+        if query.casefold() == "chri":
+            return [{"name": "Chris Park", "emails": ["chris@hushh.ai"]}]
+        return []
+
+    fake_people.search_contacts = _search_contacts
+
+    with patch.dict("sys.modules", {"hushh_mcp.pod_connectors.google_people": fake_people}):
+        # Direct non-calendar search for typo "Chrish"
+        direct = await contacts_tool.search_my_contacts(_ctx(), query="Chrish")
+        assert direct["status"] == "ok"
+        assert direct["people"] == []
+        assert [p["name"] for p in direct["near_matches"]] == ["Chris Park"]
+        assert "Did you mean Chris Park?" in direct["message"]
+
+        # Calendar multi-guest lookup: never auto-selects near match or leaks raw email
+        cal = await contacts_tool.search_my_contacts(
+            _ctx(), for_calendar=True, queries=["Manish", "Chrish"]
+        )
+        assert cal["status"] == "ok"
+        assert cal["attendee_choices"] == []
+        assert cal["unresolved_queries"] == ["Chrish"]
+        assert cal["near_matches"] == [
+            {
+                "query": "Chrish",
+                "suggestions": [{"name": "Chris Park", "mailbox_hint": "c… (hushh.ai)"}],
+            }
+        ]
+        assert "chris@hushh.ai" not in str(cal)
+        assert "Did you mean Chris Park instead of Chrish?" in cal["message"]
+
+
+# ---------------------------------------------------------------------------
+# Requirement 2: Multi-attendee Google Calendar Free/Busy & mutual openings
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_calendar_availability_checks_attendee_freebusy_and_isolates_private_calendars(
+    monkeypatch,
+) -> None:
+    service = GoogleCalendarService(db=_Db(), connections=_Connections())
+    start = "2030-12-11T17:00:00Z"  # 09:00 PST
+    end = "2030-12-11T21:00:00Z"  # 13:00 PST
+
+    responses = iter(
+        [
+            _provider_response(
+                200,
+                {
+                    "timeZone": "America/Los_Angeles",
+                    "calendars": {
+                        "primary": {
+                            "busy": [
+                                {"start": "2030-12-11T17:00:00Z", "end": "2030-12-11T18:00:00Z"}
+                            ]
+                        }
+                    },
+                },
+            ),
+            _provider_response(
+                200,
+                {
+                    "calendars": {
+                        "manish@hushh.ai": {
+                            "busy": [
+                                {"start": "2030-12-11T18:00:00Z", "end": "2030-12-11T19:00:00Z"}
+                            ]
+                        },
+                        "private@gmail.com": {
+                            "errors": [{"domain": "global", "reason": "notFound"}],
+                            "busy": [],
+                        },
+                    }
+                },
+            ),
+        ]
+    )
+    requests: list[dict] = []
+    real_async_client = httpx.AsyncClient
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        import json as _json
+
+        requests.append(
+            {
+                "method": request.method,
+                "url": str(request.url),
+                "json": _json.loads(request.content.decode()) if request.content else None,
+            }
+        )
+        return next(responses)
+
+    transport = httpx.MockTransport(_handler)
+    monkeypatch.setattr(
+        "hushh_mcp.services.google_calendar_service.httpx.AsyncClient",
+        lambda *a, **k: real_async_client(transport=transport),
+    )
+    monkeypatch.setattr(calendar_tools, "get_google_calendar_service", lambda: service)
+
+    result = await calendar_tools.calendar_availability(
+        _ctx(),
+        start_at=start,
+        end_at=end,
+        attendee_emails=["manish@hushh.ai", "private@gmail.com", "MANISH@HUSHH.AI"],
+    )
+
+    assert result["status"] == "ok"
+    assert result["checked_attendees"] == ["manish@hushh.ai"]
+    assert result["unavailable_attendees"] == ["private@gmail.com"]
+    assert "private@gmail.com" in result["attendee_visibility_note"]
+    by_email = {item["email"]: item for item in result["attendee_availability"]}
+    assert by_email["manish@hushh.ai"]["status"] == "available"
+    assert by_email["manish@hushh.ai"]["busy"][0]["local_start"] == "2030-12-11T10:00:00-08:00"
+    assert by_email["private@gmail.com"]["status"] == "unavailable_or_private"
+    assert by_email["private@gmail.com"]["reason"] == "not_shared"
+    assert len(requests) == 2
+    assert requests[1]["json"]["items"] == [
+        {"id": "manish@hushh.ai"},
+        {"id": "private@gmail.com"},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_calendar_free_slots_intersects_visible_attendees_and_discloses_private_ones(
+    monkeypatch,
+) -> None:
+    conns = _Connections()
+    conns.list_scope = True
+    service = GoogleCalendarService(db=_Db(), connections=conns)
+    start = "2030-12-11T17:00:00Z"  # 09:00 PST
+    end = "2030-12-11T21:00:00Z"  # 13:00 PST
+
+    responses = iter(
+        [
+            # list_calendars for board coverage
+            _provider_response(
+                200,
+                {"items": [{"id": "primary", "primary": True, "accessRole": "owner"}]},
+            ),
+            # owner's primary freebusy: busy 09:00-10:00 PST
+            _provider_response(
+                200,
+                {
+                    "timeZone": "America/Los_Angeles",
+                    "calendars": {
+                        "primary": {
+                            "busy": [
+                                {"start": "2030-12-11T17:00:00Z", "end": "2030-12-11T18:00:00Z"}
+                            ]
+                        }
+                    },
+                },
+            ),
+            # attendees' freebusy: Manish busy 10:00-11:00 PST, Chris private (notFound)
+            _provider_response(
+                200,
+                {
+                    "calendars": {
+                        "manish@hushh.ai": {
+                            "busy": [
+                                {"start": "2030-12-11T18:00:00Z", "end": "2030-12-11T19:00:00Z"}
+                            ]
+                        },
+                        "chris@gmail.com": {
+                            "errors": [{"domain": "global", "reason": "notFound"}],
+                            "busy": [],
+                        },
+                    }
+                },
+            ),
+            # list_events for blocking_events context
+            _provider_response(200, {"items": []}),
+        ]
+    )
+
+    real_async_client = httpx.AsyncClient
+    transport = httpx.MockTransport(lambda _request: next(responses))
+    monkeypatch.setattr(
+        "hushh_mcp.services.google_calendar_service.httpx.AsyncClient",
+        lambda *a, **k: real_async_client(transport=transport),
+    )
+    monkeypatch.setattr(calendar_tools, "get_google_calendar_service", lambda: service)
+
+    result = await calendar_tools.calendar_free_slots(
+        _ctx(),
+        start_at=start,
+        end_at=end,
+        duration_minutes=30,
+        limit=2,
+        attendee_emails=["manish@hushh.ai", "chris@gmail.com"],
+    )
+
+    assert result["status"] == "ok"
+    assert result["checked_attendees"] == ["manish@hushh.ai"]
+    assert result["unavailable_attendees"] == ["chris@gmail.com"]
+    assert "chris@gmail.com" in result["attendee_visibility_note"]
+    # Owner is busy 17:00-18:00Z and Manish is busy 18:00-19:00Z -> first mutual opening is 19:00Z (11:00 PST)!
+    assert result["openings"][0]["start_at"] == "2030-12-11T19:00:00Z"
+    assert result["openings"][0]["end_at"] == "2030-12-11T19:30:00Z"
+    assert result["openings"][0]["local_start_at"] == "2030-12-11T11:00:00-08:00"
+
+
+@pytest.mark.asyncio
+async def test_calendar_tools_validate_attendee_emails_and_bound_limit(monkeypatch) -> None:
+    service = GoogleCalendarService(db=_Db(), connections=_Connections())
+    monkeypatch.setattr(calendar_tools, "get_google_calendar_service", lambda: service)
+
+    bad = await calendar_tools.calendar_availability(
+        _ctx(),
+        start_at="2030-12-11T17:00:00Z",
+        end_at="2030-12-11T21:00:00Z",
+        attendee_emails=["not-an-email"],
+    )
+    assert bad["status"] == "input_required"
+    assert bad["reason_code"] == "calendar_attendee_invalid"
+
+    too_many = await calendar_tools.calendar_free_slots(
+        _ctx(),
+        start_at="2030-12-11T17:00:00Z",
+        end_at="2030-12-11T21:00:00Z",
+        attendee_emails=[f"u{i}@example.com" for i in range(11)],
+    )
+    assert too_many["status"] == "input_required"
+    assert too_many["reason_code"] == "calendar_attendee_invalid"
+
+
+@pytest.mark.asyncio
+async def test_pod_data_door_passes_attendee_emails_and_computes_mutual_openings(
+    monkeypatch,
+) -> None:
+    start = "2030-12-11T17:00:00Z"
+    end = "2030-12-11T21:00:00Z"
+
+    service = SimpleNamespace(
+        freebusy=AsyncMock(
+            return_value={
+                "time_min": start,
+                "time_max": end,
+                "time_zone": "UTC",
+                "calendars": {
+                    "primary": {
+                        "busy": [{"start": "2030-12-11T17:00:00Z", "end": "2030-12-11T18:00:00Z"}]
+                    }
+                },
+                "secret": "drop-me",
+            }
+        ),
+        attendee_freebusy=AsyncMock(
+            return_value={
+                "manish@hushh.ai": {
+                    "status": "known",
+                    "reason": None,
+                    "busy": [
+                        (
+                            datetime(2030, 12, 11, 18, 0, tzinfo=UTC),
+                            datetime(2030, 12, 11, 19, 0, tzinfo=UTC),
+                        )
+                    ],
+                },
+                "private@gmail.com": {
+                    "status": "unknown",
+                    "reason": "not_shared",
+                    "busy": [],
+                },
+            }
+        ),
+        find_openings=AsyncMock(),
+    )
+    monkeypatch.setattr(google_calendar_service, "get_google_calendar_service", lambda: service)
+
+    class _DoorClient:
+        def read_specialist(self, name, scope_token, *, calendar_read):
+            return asyncio.run(
+                door.run_pod_data_door_read(
+                    name,
+                    owner_id="owner-1",
+                    calendar_read=door.CalendarReadOptions.model_validate(calendar_read),
+                )
+            )
+
+    monkeypatch.setattr(pod_hub_client, "PodHubClient", _DoorClient)
+    monkeypatch.setattr("hushh_mcp.runtime_settings.pod_mode", lambda: True)
+
+    pod_ctx = _ctx({pod_side.STATE_DATA_DOOR_GRANTS: {"calendar": "synthetic-scope"}})
+    result = await calendar_tools.calendar_free_slots(
+        pod_ctx,
+        start_at=start,
+        end_at=end,
+        duration_minutes=30,
+        limit=2,
+        attendee_emails=["manish@hushh.ai", "private@gmail.com"],
+    )
+
+    assert result["status"] == "ok"
+    assert result["source"] == "data_door"
+    assert "secret" not in result
+    assert result["checked_attendees"] == ["manish@hushh.ai"]
+    assert result["unavailable_attendees"] == ["private@gmail.com"]
+    assert result["openings"][0]["start_at"] == "2030-12-11T19:00:00Z"
+    assert result["openings"][0]["end_at"] == "2030-12-11T19:30:00Z"
+    assert "private@gmail.com" in result["attendee_visibility_note"]
+
+
+@pytest.mark.parametrize(
+    "bad_options",
+    [
+        {"operation": "events", "attendee_emails": ["a@example.com"]},
+        {"operation": "availability", "attendee_emails": ["not-an-email"]},
+        {
+            "operation": "openings",
+            "duration_minutes": 30,
+            "attendee_emails": [f"p{i}@example.com" for i in range(11)],
+        },
+    ],
+)
+def test_calendar_read_options_rejects_invalid_attendee_emails(bad_options) -> None:
+    with pytest.raises(ValidationError):
+        door.CalendarReadOptions.model_validate(
+            {
+                "start_at": "2030-12-11T17:00:00Z",
+                "end_at": "2030-12-11T21:00:00Z",
+                **bad_options,
+            }
+        )
+
+
+def test_attendee_freebusy_provider_failure_degrades_gracefully(monkeypatch) -> None:
+    service = GoogleCalendarService(db=_Db(), connections=_Connections())
+    _record_calendar_provider(monkeypatch, _provider_response(503, {"error": {"message": "down"}}))
+    entries, extra_busy = asyncio.run(
+        door.read_attendee_freebusy(
+            service,
+            user_id="owner-1",
+            start_at="2030-12-11T17:00:00Z",
+            end_at="2030-12-11T21:00:00Z",
+            emails=["manish@hushh.ai"],
+        )
+    )
+    assert extra_busy == []
+    assert entries == [
+        {
+            "email": "manish@hushh.ai",
+            "status": "unavailable_or_private",
+            "reason": "unavailable",
+            "busy": [],
+        }
+    ]

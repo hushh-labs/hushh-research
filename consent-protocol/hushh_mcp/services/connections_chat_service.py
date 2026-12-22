@@ -153,13 +153,82 @@ class ConnectionsChatService:
         service = self._service
 
         def list_my_connections(query: str = "", page: int = 1, limit: int = 25) -> dict:
-            """Read one bounded page of active connections; query filters names, page is 1-based and limit is at most 100."""
-            return service.list_connections_page(
+            """Read one bounded page of active connections; query filters names, page is 1-based and limit is at most 100.
+
+            When query has no exact match, surfaces close spelling or phonetic matches from the
+            owner's existing connections so One can ask "Did you mean ...?" without guessing.
+            """
+            clean_query = str(query or "").strip()
+            clean_page = max(1, int(page or 1))
+            clean_limit = max(1, min(int(limit or 25), 100))
+            page_result = service.list_connections_page(
                 user_id,
                 query=query,
-                page=max(1, int(page or 1)),
-                limit=max(1, min(int(limit or 25), 100)),
+                page=clean_page,
+                limit=clean_limit,
             )
+            if (
+                clean_query
+                and clean_page == 1
+                and isinstance(page_result, dict)
+                and not page_result.get("items")
+            ):
+                from hushh_mcp.services.phonetic_person_matcher import (
+                    TIER_FUZZY,
+                    rank_candidates,
+                )
+                from hushh_mcp.services.spoken_name_resolver import (
+                    join_names_for_speech,
+                    split_spoken_names,
+                )
+
+                fallback = service.list_connections_page(
+                    user_id,
+                    query="",
+                    page=1,
+                    limit=100,
+                )
+                pool = fallback.get("items") if isinstance(fallback, dict) else None
+                if isinstance(pool, list) and pool:
+                    near_matches: list[dict] = []
+                    prompt_parts: list[str] = []
+                    for spoken_name in split_spoken_names(clean_query) or [clean_query]:
+                        ranked = rank_candidates(spoken_name, pool, limit=5)
+                        if not ranked:
+                            continue
+                        suggestions = [
+                            {
+                                "displayName": item.display_name,
+                                **(
+                                    {"userId": item.candidate["userId"]}
+                                    if item.candidate.get("userId")
+                                    else {}
+                                ),
+                                **(
+                                    {"connectionId": item.candidate["connectionId"]}
+                                    if item.candidate.get("connectionId")
+                                    else {}
+                                ),
+                                "match_kind": "fuzzy" if item.tier <= TIER_FUZZY else "phonetic",
+                            }
+                            for item in ranked
+                            if item.display_name
+                        ]
+                        if suggestions:
+                            near_matches.append({"query": spoken_name, "suggestions": suggestions})
+                            names = join_names_for_speech([s["displayName"] for s in suggestions])
+                            prompt_parts.append(f"Did you mean {names} instead of {spoken_name}?")
+                    if near_matches:
+                        return {
+                            **page_result,
+                            "near_matches": near_matches,
+                            "suggestion_message": (
+                                "No exact connection matched. "
+                                + " ".join(prompt_parts)
+                                + " Confirm with the owner before assuming who they meant."
+                            ),
+                        }
+            return page_result
 
         def list_pending_requests(direction: str = "incoming") -> dict:
             """Read pending incoming or outgoing requests. Use returned request ids for proposals."""
