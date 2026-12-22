@@ -5,6 +5,7 @@ import {
   Suspense,
   memo,
   startTransition,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -175,7 +176,7 @@ const SLOT_SURFACE_LABELS: Record<PrimaryRetainedTabSlot, string> = {
 function RetainedTabSlotPane({
   paneId,
   active,
-  glideDirection,
+  resolveGlideDirection,
   baseStyle,
   scrollMode,
   scrollClassName,
@@ -185,7 +186,7 @@ function RetainedTabSlotPane({
 }: {
   paneId: PrimaryRetainedTabSlot;
   active: boolean;
-  glideDirection: "forward" | "back" | null;
+  resolveGlideDirection: (paneId: PrimaryRetainedTabSlot) => "forward" | "back" | null;
   baseStyle: CSSProperties;
   scrollMode: "fullscreen-flow" | "standard";
   scrollClassName: string;
@@ -236,6 +237,7 @@ function RetainedTabSlotPane({
       delete content.dataset.retainedTabGlide;
       return;
     }
+    const glideDirection = resolveGlideDirection(paneId);
     if (!glideDirection || (!becameActive && !firstMount)) return;
 
     const reduced =
@@ -262,7 +264,7 @@ function RetainedTabSlotPane({
     const timer = window.setTimeout(clearGlide, PEER_TAB_GLIDE_SETTLE_MS);
     content.addEventListener("animationend", clearGlide, { once: true });
     glideCleanupRef.current = clearGlide;
-  }, [active, glideDirection, scrollMode]);
+  }, [active, paneId, resolveGlideDirection, scrollMode]);
 
   const combinedStyle = useMemo<CSSProperties>(
     () => ({
@@ -446,15 +448,16 @@ export const RetainedPrimaryTabDeck = memo(function RetainedPrimaryTabDeck({
 }: RetainedPrimaryTabDeckProps) {
   useRedeemReferralAttribution();
   const previousActiveSlotRef = useRef<PrimaryRetainedTabSlot | null>(activeSlot);
-  const peerGlideDirection: "forward" | "back" | null =
-    activeSlot !== null &&
-    previousActiveSlotRef.current !== null &&
-    activeSlot !== previousActiveSlotRef.current
-      ? RETAINED_SLOT_INDEX[activeSlot] >
-        RETAINED_SLOT_INDEX[previousActiveSlotRef.current]
+  const resolveGlideDirection = useCallback(
+    (paneId: PrimaryRetainedTabSlot): "forward" | "back" | null => {
+      const previous = previousActiveSlotRef.current;
+      if (previous === null || previous === paneId) return null;
+      return RETAINED_SLOT_INDEX[paneId] > RETAINED_SLOT_INDEX[previous]
         ? "forward"
-        : "back"
-      : null;
+        : "back";
+    },
+    [],
+  );
 
   useLayoutEffect(() => {
     previousActiveSlotRef.current = activeSlot;
@@ -606,7 +609,7 @@ export const RetainedPrimaryTabDeck = memo(function RetainedPrimaryTabDeck({
         <RetainedTabSlotPane
           paneId="chat"
           active={activeSlot === "chat"}
-          glideDirection={activeSlot === "chat" ? peerGlideDirection : null}
+          resolveGlideDirection={resolveGlideDirection}
           baseStyle={CHAT_SLOT_CONTAIN_STYLE}
           scrollMode="fullscreen-flow"
           scrollClassName="flex-1 overflow-hidden relative z-10 min-h-0 flex flex-col h-full"
@@ -624,7 +627,7 @@ export const RetainedPrimaryTabDeck = memo(function RetainedPrimaryTabDeck({
         <RetainedTabSlotPane
           paneId="dashboard"
           active={activeSlot === "dashboard"}
-          glideDirection={activeSlot === "dashboard" ? peerGlideDirection : null}
+          resolveGlideDirection={resolveGlideDirection}
           baseStyle={STANDARD_ONE_SLOT_STYLE}
           scrollMode="standard"
           scrollClassName="flex-1 overflow-y-auto overflow-x-hidden overscroll-x-none touch-pan-y pb-[var(--app-scroll-bottom-pad,var(--app-bottom-content-clearance))] relative z-10 min-h-0"
@@ -643,7 +646,7 @@ export const RetainedPrimaryTabDeck = memo(function RetainedPrimaryTabDeck({
         <RetainedTabSlotPane
           paneId="connect"
           active={activeSlot === "connect"}
-          glideDirection={activeSlot === "connect" ? peerGlideDirection : null}
+          resolveGlideDirection={resolveGlideDirection}
           baseStyle={STANDARD_ONE_SLOT_STYLE}
           scrollMode="standard"
           scrollClassName="flex-1 overflow-y-auto overflow-x-hidden overscroll-x-none touch-pan-y pb-[var(--app-scroll-bottom-pad,var(--app-bottom-content-clearance))] relative z-10 min-h-0"
@@ -662,7 +665,7 @@ export const RetainedPrimaryTabDeck = memo(function RetainedPrimaryTabDeck({
         <RetainedTabSlotPane
           paneId="feed"
           active={activeSlot === "feed"}
-          glideDirection={activeSlot === "feed" ? peerGlideDirection : null}
+          resolveGlideDirection={resolveGlideDirection}
           baseStyle={STANDARD_ONE_SLOT_STYLE}
           scrollMode="standard"
           scrollClassName="flex-1 overflow-y-auto overflow-x-hidden overscroll-x-none touch-pan-y pb-[var(--app-scroll-bottom-pad,var(--app-bottom-content-clearance))] relative z-10 min-h-0"
