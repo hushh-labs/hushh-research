@@ -5,7 +5,7 @@ import { LocationAccountSettingsResource, updateLocationAccountSettings } from "
 import { DEFAULT_MAX_FIX_AGE_MS, publishPointToGrants } from "@/lib/location/publisher";
 import { activeOwnerGrants } from "@/lib/location/sharing-state";
 import { isLocationPermissionDeniedError } from "@/lib/one-location/location-readiness";
-import { OwnerOperationGate, stopSosShares } from "./command-sos";
+import { OwnerOperationGate, stopSosOnServer } from "./command-sos";
 import { encryptLocationForRecipient } from "./encryption";
 import { LocationBus } from "./location-bus";
 import { isSmsTriggeredGrant } from "./notifications";
@@ -261,13 +261,11 @@ export async function stopChatSos(session: OwnerSession & {
     if (signal?.aborted) return { revoked: [], unresolved: grantIds };
     pendingEmails.delete(ownerId);
 
-    const result = await stopSosShares({ grantIds, signal, revoke: (grantId) => {
-      requireCurrent(isCurrent);
-      return OneLocationService.revokeGrant({ vaultOwnerToken: token, grantId });
-    } });
-    if (isCurrent()) settleSosStop(ownerId, result.revoked, result.unresolved);
-    if (grantIds.length) CacheSyncService.onOneLocationStateMutated(ownerId);
-    return result;
+    if (!grantIds.length) return { revoked: [], unresolved: [] };
+    const { revoked, ended, unresolved } = await stopSosOnServer(token, grantIds, true);
+    if (isCurrent()) settleSosStop(ownerId, ended, unresolved);
+    CacheSyncService.onOneLocationStateMutated(ownerId);
+    return { revoked, unresolved };
   } finally {
     operations.finish(ownerId, operation);
   }

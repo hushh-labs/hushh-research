@@ -727,7 +727,8 @@ def two_sos_shares(location_plans, monkeypatch):
     return service, db, {str(grant["id"]) for grant in grants}, notified, saved
 
 
-def test_sos_stop_revokes_every_share_when_one_recipient_is_deleted(two_sos_shares):
+@pytest.mark.parametrize("scoped", [False, True])
+def test_sos_stop_revokes_every_share_when_one_recipient_is_deleted(two_sos_shares, scoped):
     service, db, grant_ids, notified, saved = two_sos_shares
     for table, columns in (
         ("one_location_share_grants", "'owner_user_id', 'recipient_user_id'"),
@@ -741,7 +742,8 @@ def test_sos_stop_revokes_every_share_when_one_recipient_is_deleted(two_sos_shar
     db.execute_raw("INSERT INTO public.actor_profiles VALUES ('other')")
     db.execute_raw("DELETE FROM public.actor_profiles WHERE user_id = 'other'")
 
-    stopped = service.stop_emergency_sos(owner_user_id="owner")
+    scope = grant_ids if scoped else None
+    stopped = service.stop_emergency_sos(owner_user_id="owner", grant_ids=scope)
 
     assert set(stopped["revokedGrantIds"]) == grant_ids
     assert saved() == (["revoked", "revoked"], ["third"])
@@ -750,7 +752,7 @@ def test_sos_stop_revokes_every_share_when_one_recipient_is_deleted(two_sos_shar
         ("third", "location_sos_safe_stopped"),
     ]
 
-    retry = service.stop_emergency_sos(owner_user_id="owner")
+    retry = service.stop_emergency_sos(owner_user_id="owner", grant_ids=scope)
     assert retry["revokedGrantIds"] == []
     assert saved() == (["revoked", "revoked"], ["third"])
     assert len(notified) == 2

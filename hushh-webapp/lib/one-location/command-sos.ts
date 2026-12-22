@@ -22,32 +22,6 @@ export class OwnerOperationGate {
   }
 }
 
-/** Stop only this incident's shares. A failed/lost response remains unresolved;
- * it never removes the incident or claims that a live grant was revoked. */
-export async function stopSosShares(input: {
-  grantIds: readonly string[];
-  signal?: AbortSignal;
-  revoke(id: string): Promise<{ id: string; status: string }>;
-}) {
-  const revoked: string[] = [];
-  const unresolved: string[] = [];
-  for (const id of new Set(input.grantIds)) {
-    if (input.signal?.aborted) {
-      unresolved.push(id);
-      continue;
-    }
-    try {
-      const grant = await input.revoke(id);
-      if (grant.id === id && ["revoked", "expired"].includes(grant.status))
-        revoked.push(id);
-      else unresolved.push(id);
-    } catch {
-      unresolved.push(id);
-    }
-  }
-  return { revoked, unresolved };
-}
-
 /** Stop every active SOS share, or only `requestedIds` when `scoped`. An id the
  * server does not name is checked against a fresh state read; if that read
  * fails it stays unresolved, so an unverified stop is never claimed. */
