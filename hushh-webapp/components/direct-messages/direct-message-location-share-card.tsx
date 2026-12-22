@@ -51,10 +51,12 @@ export function DirectMessageLocationShareCard({
   grantId,
   senderIsViewer,
   onShareAgain,
+  onSearchTextChange,
 }: {
   grantId: string;
   senderIsViewer: boolean;
   onShareAgain?: () => void;
+  onSearchTextChange?: (text: string | null) => void;
 }) {
   const { userId } = useAuth();
   const vault = useContext(VaultContext);
@@ -230,6 +232,23 @@ export function DirectMessageLocationShareCard({
   const unavailable = isVaultUnlocked && !checking && !active && !ended;
   const endValue = grant?.status === "revoked" ? grant.revokedAt : grant?.expiresAt;
   const endAtMs = parseTimestamp(endValue);
+  const searchableSummary = useMemo(() => {
+    const heading = senderIsViewer ? "Location shared" : "Live location";
+    const status = active && grant
+      ? durationText(grant)
+      : ended
+        ? "This location share has ended."
+        : null;
+    return [heading, status].filter(Boolean).join(" ");
+  }, [active, ended, grant, senderIsViewer]);
+
+  useEffect(() => {
+    if (!onSearchTextChange) return;
+    onSearchTextChange(searchableSummary);
+    return () => {
+      onSearchTextChange(null);
+    };
+  }, [onSearchTextChange, searchableSummary]);
 
   return (
     <div

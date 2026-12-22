@@ -1742,6 +1742,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           [
             directMessagePlainText(message.content),
             sharedCardSearchTextRef.current.get(message.id) ?? null,
+            message.attachment?.name ?? null,
             message.replyTo && !message.replyTo.deletedForEveryoneAt
               ? directMessagePlainText(message.replyTo.content) : null,
           ]
