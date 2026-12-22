@@ -380,7 +380,7 @@ function TopShellBreadcrumbTrail({
                   requestInternalAppNavigation({
                     href: item.href!,
                     scroll: false,
-                    source: "tap",
+                    source: "back",
                     transitionMode: "full",
                   })
                 }
@@ -911,7 +911,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
           href: action.href,
           replace: action.mode === "replace",
           scroll: false,
-          source: "tap",
+          source: "back",
           transitionMode: action.transitionMode,
           feedback: "light",
         });

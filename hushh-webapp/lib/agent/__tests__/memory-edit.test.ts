@@ -267,4 +267,21 @@ describe("memory edits on the one paged memory.md", () => {
     await saveMemoryEdit(session, [{ kind: "change", before: "Preferred name: Asha", text: "Preferred name: Ash", section: "Owner Profile" }]);
     expect(mocks.style).toHaveBeenCalledWith(expect.objectContaining({ changedPages: ["identity"] }));
   });
+
+  it("says an empty memory is already empty instead of refusing a request to forget everything", async () => {
+    store.markdown = emptyMemoryV2();
+    mocks.rewrite.mockClear();
+    const proposal = await proposeMemoryEdit({ session, request: "Bro delete all my memory that you have saved." });
+    expect(proposal).toMatchObject({ changes: [], alreadyEmpty: true });
+    expect(mocks.rewrite).not.toHaveBeenCalled();
+  });
+
+  it("treats an empty rewrite of an empty memory as no change", async () => {
+    store.markdown = emptyMemoryV2();
+    await expect(propose("tidy things up", () => "")).resolves.toMatchObject({ changes: [], alreadyEmpty: true });
+  });
+
+  it("still refuses an empty rewrite when the memory holds facts", async () => {
+    await expect(propose("tidy things up", () => "")).rejects.toThrow("so nothing changed");
+  });
 });

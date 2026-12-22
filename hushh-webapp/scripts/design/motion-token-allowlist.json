@@ -25,7 +25,6 @@
       "components/agent/one-agent-profile-sheet.tsx": 3,
       "components/agent/one-model-connection.tsx": 1,
       "components/agent/workspace/agent-bubble.tsx": 2,
-      "components/app-ui/app-edge-back-gesture.tsx": 1,
       "components/app-ui/command-fields.tsx": 1,
       "components/app-ui/data-table.tsx": 2,
       "components/app-ui/native-chat-chrome.tsx": 2,
@@ -142,7 +141,7 @@
       "components/wallet/wallet-sharing.module.css": 1
     },
     "raw-cubic-bezier": {
-      "app/globals.css": 46,
+      "app/globals.css": 43,
       "app/marketplace/page.tsx": 1,
       "components/agent/agent-attachment-composer.tsx": 1,
       "components/agent/agent-chat-workspace.tsx": 1,
@@ -183,12 +182,11 @@
       "lib/theme/theme-preference.ts": 1
     },
     "tailwind-ease": {
-      "app/globals.css": 14,
+      "app/globals.css": 13,
       "app/marketplace/page.tsx": 1,
       "components/agent/agent-attachment-composer.tsx": 1,
       "components/agent/agent-message-reaction.module.css": 1,
       "components/agent/agent-voice-edge-glow.tsx": 2,
-      "components/app-ui/app-edge-back-gesture.tsx": 1,
       "components/app-ui/command-fields.tsx": 1,
       "components/app-ui/data-table.tsx": 2,
       "components/app-ui/section-toc.tsx": 1,
