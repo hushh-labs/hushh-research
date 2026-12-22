@@ -412,3 +412,77 @@ async def test_reconcile_freshest_symbol_quotes_upgrades_older_batch_from_picks_
     assert resolved["META"]["change_percent"] == 1.59
     assert seeded["quotes:sym:v1:SPY"]["price"] == 731.82
     assert seeded["quotes:sym:v1:META"]["price"] == 723.81
+
+
+@pytest.mark.asyncio
+async def test_overlay_us_priority_snapshots_reconciles_pick_rows_from_l2_symbol_cache(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """N5: Warm home cache hits must upgrade pick_rows/renaissance_list from L2 quotes:sym:v1:{SYM}."""
+    from api.routes.finance import market_insights
+
+    class _FakeSharedQuotes:
+        async def load_indices(
+            self, _warm_source: str
+        ) -> tuple[dict[str, Any], bool, int, str, bool]:
+            return ({"quotes": {}, "provider_status": {}}, False, 0, "memory", True)
+
+    async def _fake_movers(_warm_source: str) -> tuple[dict[str, Any], bool, int, str, bool]:
+        return ({"gainers": [], "losers": [], "active": []}, False, 0, "memory", True)
+
+    class _FakeL1:
+        def peek(self, key: str) -> Any:
+            if key == "quotes:sym:v1:META":
+                # Simulate an older L1 value on one Cloud Run instance while L2 has newer $724.65.
+                return SimpleNamespace(
+                    value={
+                        "symbol": "META",
+                        "price": 723.81,
+                        "change_percent": 1.59,
+                        "quoted_at": "2026-12-21T20:44:00Z",
+                    }
+                )
+            return None
+
+    class _FakeStore:
+        async def get_entries(self, keys: list[str]) -> dict[str, Any]:
+            assert "quotes:sym:v1:META" in keys
+            return {
+                "quotes:sym:v1:META": SimpleNamespace(
+                    payload={
+                        "symbol": "META",
+                        "price": 724.65,
+                        "change_percent": 1.71,
+                        "quoted_at": "2026-12-21T20:55:00Z",
+                    }
+                )
+            }
+
+    monkeypatch.setattr(market_insights, "_shared_quotes", lambda: _FakeSharedQuotes())
+    monkeypatch.setattr(market_insights, "_load_us_movers", _fake_movers)
+    monkeypatch.setattr(market_insights, "market_insights_cache", _FakeL1())
+    monkeypatch.setattr(market_insights, "get_market_cache_store_service", lambda: _FakeStore())
+
+    meta_row = {
+        "symbol": "META",
+        "quote_symbol": "META",
+        "price": 723.81,
+        "change_pct": 1.59,
+        "quoted_at": "2026-12-21T20:44:00Z",
+        "as_of": "2026-12-21T20:44:00Z",
+    }
+    payload: dict[str, Any] = {
+        "market_overview": [],
+        "pick_rows": [dict(meta_row)],
+        "renaissance_list": [dict(meta_row)],
+        "watchlist": [dict(meta_row)],
+        "spotlights": [dict(meta_row)],
+        "provider_status": {},
+        "meta": {},
+    }
+
+    await market_insights._overlay_us_priority_snapshots(payload, "request")
+    for field in ("pick_rows", "renaissance_list", "watchlist", "spotlights"):
+        assert payload[field][0]["price"] == 724.65
+        assert payload[field][0]["change_pct"] == 1.71
+        assert payload[field][0]["quoted_at"] == "2026-12-21T20:55:00Z"
