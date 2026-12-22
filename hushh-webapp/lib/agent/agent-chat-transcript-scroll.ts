@@ -177,14 +177,34 @@ export function resolveTranscriptRevealTopInset(transcript: HTMLElement): number
     Number.parseFloat(computed.scrollPaddingTop) ||
     0;
   const topBarHeight = Number.parseFloat(computed.getPropertyValue("--one-chat-top-bar-height"));
+  const headerHeight = Number.parseFloat(computed.getPropertyValue("--agent-chat-header-height"));
+  const liveShellHeight = Number.parseFloat(computed.getPropertyValue("--top-shell-live-height"));
   const safeTop = Number.parseFloat(computed.getPropertyValue("--agent-chat-header-safe-top"));
   const safeTopPx = Number.isFinite(safeTop) ? Math.max(0, safeTop) : 0;
-  const barBottom =
-    Number.isFinite(topBarHeight) && topBarHeight > 0 ? topBarHeight + safeTopPx : 0;
+  const barBottom = Math.max(
+    Number.isFinite(topBarHeight) && topBarHeight > 0 ? topBarHeight + safeTopPx : 0,
+    Number.isFinite(headerHeight) && headerHeight > 0 ? headerHeight : 0,
+    Number.isFinite(liveShellHeight) && liveShellHeight > 0 ? liveShellHeight : 0,
+  );
   let chromeInset = barBottom > 0 ? barBottom + 12 : rawTopInset;
+  let liveActionsBottom = 0;
 
   const splitSection = transcript.closest<HTMLElement>("[data-one-chat-split-section]");
   const header = splitSection?.querySelector<HTMLElement>(":scope > .agent-chat-header") ?? null;
+  if (header) {
+    const transcriptRect = transcript.getBoundingClientRect();
+    const actions = header.querySelector<HTMLElement>('[data-agent-chat-header-region="actions"]');
+    if (actions) {
+      const actionsRect = actions.getBoundingClientRect();
+      if (actionsRect.height > 0) {
+        const relativeBottom = actionsRect.bottom - transcriptRect.top;
+        if (relativeBottom > 0) {
+          liveActionsBottom = relativeBottom + 12;
+          chromeInset = Math.max(chromeInset, liveActionsBottom);
+        }
+      }
+    }
+  }
   if (header?.dataset.oneCenteredHeader === "true") {
     const headerComputed = window.getComputedStyle(header);
     const pillTop = Number.parseFloat(headerComputed.getPropertyValue("--one-header-pill-top"));
@@ -218,10 +238,8 @@ export function resolveTranscriptRevealTopInset(transcript: HTMLElement): number
     }
   }
 
-  if (rawTopInset > 0) {
-    return Math.max(0, Math.min(rawTopInset, chromeInset));
-  }
-  return Math.max(0, chromeInset);
+  const bounded = rawTopInset > 0 ? Math.min(rawTopInset, chromeInset) : chromeInset;
+  return Math.max(0, liveActionsBottom, bounded);
 }
 
 /**
