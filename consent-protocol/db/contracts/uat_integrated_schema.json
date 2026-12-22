@@ -1,7 +1,7 @@
 {
   "contract_name": "uat_integrated_schema",
-  "expected_migration_version": 498,
-  "expected_schema_head": 498,
+  "expected_migration_version": 499,
+  "expected_schema_head": 499,
   "migration_version_policy": "exact",
   "required_functions": [
     "account_cleanup_effective_inventory",
@@ -2541,6 +2541,12 @@
       "updated_at",
       "user_id"
     ],
+    "feed_attention_favourites": [
+      "created_at",
+      "scope_key",
+      "scope_kind",
+      "user_id"
+    ],
     "feed_attention_preferences": [
       "kind",
       "scope_key",
@@ -2552,6 +2558,15 @@
       "feature",
       "revision",
       "updated_at"
+    ],
+    "feed_attention_settings": [
+      "digest_times",
+      "focus_mode",
+      "quiet_hours_end",
+      "quiet_hours_start",
+      "subagent_tiers",
+      "updated_at",
+      "user_id"
     ],
     "feed_event_counterparts": [
       "counterpart_user_id",
