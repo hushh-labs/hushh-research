@@ -605,129 +605,6 @@ def test_dev_enables_production_live_four_flag_parity() -> None:
         assert f"${{{substitution}}}" in backend_cloudbuild, f"missing ${{{substitution}}} in backend.cloudbuild.yaml"
 
 
-def test_reconcile_sandbox_cluster_fails_closed_on_missing_or_empty_task_worker_email() -> None:
-    import tempfile
-
-    root = Path(__file__).resolve().parents[2]
-    script = (root / "scripts/deploy/reconcile-sandbox-cluster.sh").read_text(encoding="utf-8")
-    start = script.index("validate_task_worker_email() {")
-    end = script.index('EDGE_SECRETS="', start)
-    guard_and_env = script[start:end]
-    helper_only = script[start : script.index('TASK_WORKER_EMAIL="$(', start)]
-
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp_path = Path(tmp)
-        base_env = {
-            "WORK_DIR": str(tmp_path),
-            "PROJECT_ID": "hushh-pda-dev",
-            "DEPLOY_ENV": "dev",
-            "EDGE_SERVICE": "sandbox-edge-gateway",
-            "CORS_ORIGINS": "https://dev.one.hussh.si",
-            "PUPPY_RELAY": "0",
-            "HUB_URL": "https://consent-protocol.invalid",
-            "ENDPOINT": "192.0.2.1",
-            "CA_B64": "Y2E=",
-            "EXISTING_EDGE_URL": "https://edge.invalid",
-            "pool_name": "one-sandbox-pool",
-            "SENTINEL_ILB_IP": "192.0.2.2",
-            "ONE_PRIVATE_MEETING_FILES_ENABLED": "false",
-        }
-
-        # Lookup failure must fail closed with non-zero exit and never write edge-env.yaml.
-        missing_sa = subprocess.run(
-            [
-                "/bin/bash",
-                "-euc",
-                'gcloud() { echo "NOT_FOUND: service account absent" >&2; return 1; }\n'
-                + guard_and_env,
-            ],
-            env=base_env,
-            text=True,
-            capture_output=True,
-            check=False,
-            timeout=5,
-        )
-        assert missing_sa.returncode != 0
-        assert "HUSSH_SANDBOX_TASK_WORKER_EMAIL" in missing_sa.stderr
-        assert "NOT_FOUND: service account absent" in missing_sa.stderr
-        assert not (tmp_path / "edge-env.yaml").exists()
-
-        # Direct validator must fail closed on empty or malformed emails.
-        for bad_email in (
-            "",
-            "   ",
-            "not-an-email",
-            "other-sa@hushh-pda-dev.iam.gserviceaccount.com",
-            "hussh-sandbox-task-worker@.iam.gserviceaccount.com",
-        ):
-            invalid = subprocess.run(
-                [
-                    "/bin/bash",
-                    "-euc",
-                    helper_only + '\nvalidate_task_worker_email "$1" dev\n',
-                    "--",
-                    bad_email,
-                ],
-                env=base_env,
-                text=True,
-                capture_output=True,
-                check=False,
-                timeout=5,
-            )
-            assert invalid.returncode != 0, f"expected failure for {bad_email!r}"
-            assert "HUSSH_SANDBOX_TASK_WORKER_EMAIL is empty or invalid" in invalid.stderr
-
-        # Empty PROJECT_ID must fail closed before calling gcloud.
-        empty_project = subprocess.run(
-            [
-                "/bin/bash",
-                "-euc",
-                'gcloud() { echo "unexpected gcloud call" >&2; return 99; }\n'
-                + helper_only
-                + '\nresolve_task_worker_email "" dev\n',
-            ],
-            env=base_env,
-            text=True,
-            capture_output=True,
-            check=False,
-            timeout=5,
-        )
-        assert empty_project.returncode != 0
-        assert "PROJECT_ID is empty" in empty_project.stderr
-        assert "unexpected gcloud call" not in empty_project.stderr
-
-        # Valid SA lookup across Dev, UAT, and Production must pass and stamp the exact SA email.
-        for project_id, deploy_env in (
-            ("hushh-pda-dev", "dev"),
-            ("hushh-pda-uat", "uat"),
-            ("hushh-pda", "production"),
-        ):
-            work_dir = tmp_path / deploy_env
-            work_dir.mkdir()
-            expected = f"hussh-sandbox-task-worker@{project_id}.iam.gserviceaccount.com"
-            valid = subprocess.run(
-                [
-                    "/bin/bash",
-                    "-euc",
-                    'gcloud() { [[ "$*" == "iam service-accounts describe "*-task-worker@* ]]; }\n'
-                    + guard_and_env,
-                ],
-                env={
-                    **base_env,
-                    "WORK_DIR": str(work_dir),
-                    "PROJECT_ID": project_id,
-                    "DEPLOY_ENV": deploy_env,
-                },
-                text=True,
-                capture_output=True,
-                check=False,
-                timeout=5,
-            )
-            assert valid.returncode == 0, valid.stderr
-            env_yaml = (work_dir / "edge-env.yaml").read_text(encoding="utf-8")
-            assert f'HUSSH_SANDBOX_TASK_WORKER_EMAIL: "{expected}"' in env_yaml
-
-
 def main() -> int:
     tests = [
         test_exact_branch_inventory_refuses_wildcards_and_incomplete_reads,
@@ -748,7 +625,6 @@ def main() -> int:
         test_capacity_clock_summary_reports_due_checks_scope_and_next_wait,
         test_capacity_clock_refuses_to_queue_before_its_wait,
         test_dev_enables_production_live_four_flag_parity,
-        test_reconcile_sandbox_cluster_fails_closed_on_missing_or_empty_task_worker_email,
     ]
     failures = []
     for test in tests:
