@@ -421,6 +421,7 @@ class PublicNamedCirclePreviewResponse(_CamelModel):
 
 class CircleMemberPageItem(_CamelModel):
     user_id: str = Field(alias="userId")
+    public_person_ref: str | None = Field(default=None, alias="publicPersonRef")
     display_name: str = Field(alias="displayName")
     photo_url: str | None = Field(default=None, alias="photoUrl")
     role: str

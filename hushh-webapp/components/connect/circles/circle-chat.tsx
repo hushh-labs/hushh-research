@@ -9,7 +9,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { ConversationComposer } from "@/components/app-ui/conversation-composer";
 import { guardMessagePaste, guardMessageTyping, messageLengthLabel, messageLimitFeedback } from "@/lib/direct-messages/message-length";
 import { SHELL_ICON_BUTTON_CLASSNAME } from "@/components/app-ui/shell-action-surface";
-import { MessageCircle, ImageIcon, ArrowDown, Plus, Play, FileText, Smile, X } from "@/components/icons";
+import { MessageCircle, ImageIcon, ArrowDown, Plus, Play, FileText, Smile, Mic, X } from "@/components/icons";
 import { CONNECT_CIRCLES_LIST_HREF } from "@/lib/navigation/connect-routes";
 import { CircleChatService, type CircleChatSession, type CircleChatState, type CircleChatReceipt, type CircleMembershipEvent, type CircleChatPage, type CircleMessageState, type ChatMutationResult } from "@/lib/services/circle-chat-service";
 import { ApiError, apiErrorCode } from "@/lib/services/api-client";
@@ -270,6 +270,36 @@ export function CircleChat({ session, circleName, initialOpen = false, onOpenInt
               visible={open && paneActive}
               sendDisabled
               showSend={false}
+              leadingAction={
+                <button
+                  type="button"
+                  className={`${SHELL_ICON_BUTTON_CLASSNAME} ${laneStyles.attachButton} !h-11 !w-11`}
+                  aria-label="Attach photo, video, or document"
+                  disabled
+                >
+                  <Plus aria-hidden="true" className="size-5" />
+                </button>
+              }
+              trailingAction={
+                <button
+                  type="button"
+                  className={`${SHELL_ICON_BUTTON_CLASSNAME} !h-11 !w-11`}
+                  aria-label="Add emoji"
+                  disabled
+                >
+                  <Smile aria-hidden="true" className="size-5" />
+                </button>
+              }
+              emptyAction={
+                <button
+                  type="button"
+                  className={`${SHELL_ICON_BUTTON_CLASSNAME} !h-11 !w-11`}
+                  aria-label="Talk to One"
+                  disabled
+                >
+                  <Mic aria-hidden="true" className="size-5" />
+                </button>
+              }
             />
           </div>
         </AgentDockPortal>
@@ -1005,8 +1035,11 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
         }
       }}>Load earlier messages</Button> : null}
       <div role="log" aria-label="Circle message history" aria-live={atBottom && visible ? "polite" : "off"} aria-relevant="additions" aria-busy={loading || loadingOlder}><ol ref={messageList}>{timelineItems
-        .map((item) => item.kind === "event" ? <CircleMembershipEventPill key={`event:${item.id}`} events={item.events} /> : <CircleChatMessage key={`message:${item.id}`}
-          message={item.message} previous={item.previous} session={session} visible={visible} layoutBlocked={readingBlocked} scrollRoot={transcript} messagesLane={chatLane}
+        .map((item, index) => {
+          const previousTimeline = index > 0 ? timelineItems[index - 1] : undefined;
+          const showDay = !previousTimeline || new Date(item.createdAt).toDateString() !== new Date(previousTimeline.createdAt).toDateString();
+          return item.kind === "event" ? <CircleMembershipEventPill key={`event:${item.id}`} events={item.events} showDay={showDay} /> : <CircleChatMessage key={`message:${item.id}`}
+          message={item.message} previous={item.previous} showDayOverride={showDay} session={session} visible={visible} layoutBlocked={readingBlocked} scrollRoot={transcript} messagesLane={chatLane}
           onReply={handleReply}
           onReactionSettled={reactionSettled}
           replyDisabled={replyDisabled}
@@ -1017,7 +1050,8 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
           onTogglePin={togglePinCircleMessage}
           replyTarget={"replyToMessageId" in item.message && item.message.replyToMessageId ? messageById.get(item.message.replyToMessageId) ?? replyTargets.get(item.message.replyToMessageId) : undefined}
           onJump={jump}
-          onViewerChange={viewerChanged} onMediaError={handleMediaError} />)}</ol></div>
+          onViewerChange={viewerChanged} onMediaError={handleMediaError} />;
+        })}</ol></div>
       {!loading && !error && !messages.length && !outgoing ? (
         <div className={`flex flex-col items-center gap-3 text-center ${membershipEvents.length ? "py-4" : "py-8"}`}>
           {!membershipEvents.length ? (
@@ -1062,7 +1096,7 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
       busy={sending} locked={Boolean(pending)} sendLabel={pending ? "Retry message" : "Send message"}
       sendDisabled={loading || jumping || (chatLane && !pending && text.length > MAX_CHAT_TEXT) || (!pending && Boolean(file) && validFile !== file) || (!text.trim() && !file && !pending)}
       showSend={!chatLane || Boolean(text.trim() || file || pending || sending)}
-      trailingAction={chatLane ? <DirectMessageEmojiPicker messagesLane triggerIcon={<Smile className="size-5" />} restoreTriggerFocusOnSelect={false} disabled={sending || Boolean(pending)} dismissSignal={pickerDismissSignal} onEmojiSelect={(emoji) => {
+      trailingAction={<DirectMessageEmojiPicker messagesLane={chatLane} triggerIcon={<Smile className="size-5" />} restoreTriggerFocusOnSelect={false} disabled={sending || Boolean(pending)} dismissSignal={pickerDismissSignal} onEmojiSelect={(emoji) => {
         const editor = composerEditor.current;
         const start = editor?.selectionStart ?? text.length;
         const end = editor?.selectionEnd ?? start;
@@ -1073,11 +1107,11 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
           if (!active.current || !visibleRef.current || composerEditor.current !== editor) return;
           editor?.focus(); editor?.setSelectionRange(start + emoji.length, start + emoji.length);
         });
-      }} /> : undefined}
-      emptyAction={chatLane ? <ChatLaneMicAction /> : undefined}
+      }} />}
+      emptyAction={<ChatLaneMicAction />}
       leadingAction={<DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <button type="button" className={`${SHELL_ICON_BUTTON_CLASSNAME} ${chatLane ? `${laneStyles.attachButton} !h-11 !w-11` : "!h-11 !w-11"}`} aria-label="Attach photo, video, or document" disabled={sending || Boolean(pending)}>{chatLane ? <Plus aria-hidden="true" className="size-5" /> : <ImageIcon aria-hidden="true" className="size-5" />}</button>
+          <button type="button" className={`${SHELL_ICON_BUTTON_CLASSNAME} ${chatLane ? `${laneStyles.attachButton} !h-11 !w-11` : "!h-11 !w-11"}`} aria-label="Attach photo, video, or document" disabled={sending || Boolean(pending)}><Plus aria-hidden="true" className="size-5" /></button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" side="top" className="min-w-40" data-one-type-scale="16-14-12" data-messages-type-scale={chatLane || undefined}>
           <DropdownMenuItem onSelect={() => fileInput.current?.click()}>
