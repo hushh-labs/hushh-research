@@ -2,15 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 Hushh
 /**
- * Ratcheted dead-file check for hushh-webapp/components and hushh-webapp/lib.
+ * Fails on a components/ or lib/ file whose name appears in no other file.
  *
- * Matches file names as words, so a name mentioned only in a comment or doc
- * counts as used. It can miss dead files; it does not trace imports.
- *
- * Flags any non-test, non-index, non-generated TypeScript file whose filename
- * stem appears in zero other files across hushh-webapp/, scripts/, or
- * consent-protocol/scripts/. Existing legacy candidates live in
- * dead-code-allowlist.json and may only shrink.
+ * It matches names as words and does not trace imports, so it can miss dead
+ * files. Known ones live in dead-code-allowlist.json, which may only shrink.
  */
 
 import fs from "node:fs";
@@ -110,32 +105,11 @@ export function findUnreferencedFiles(webRoot, extraDirs = []) {
   }
 
   const tokenToFiles = new Map();
-  const tokenRe = /[A-Za-z0-9_.-]+/g;
   for (const filePath of corpusPaths) {
-    const content = fs.readFileSync(filePath, "utf8");
-    const seen = new Set();
-    for (const match of content.matchAll(tokenRe)) {
-      const tok = match[0];
-      if (!seen.has(tok)) {
-        seen.add(tok);
-        let set = tokenToFiles.get(tok);
-        if (!set) {
-          set = new Set();
-          tokenToFiles.set(tok, set);
-        }
-        set.add(filePath);
-      }
-      if (tok.includes(".")) {
-        const base = tok.split(".")[0];
-        if (base && !seen.has(base)) {
-          seen.add(base);
-          let set = tokenToFiles.get(base);
-          if (!set) {
-            set = new Set();
-            tokenToFiles.set(base, set);
-          }
-          set.add(filePath);
-        }
+    for (const [token] of fs.readFileSync(filePath, "utf8").matchAll(/[A-Za-z0-9_.-]+/g)) {
+      for (const name of [token, token.split(".")[0]]) {
+        if (!tokenToFiles.has(name)) tokenToFiles.set(name, new Set());
+        tokenToFiles.get(name).add(filePath);
       }
     }
   }
@@ -186,19 +160,7 @@ export function evaluateDeadCode({
 }
 
 function main() {
-  const args = new Set(process.argv.slice(2));
   const result = evaluateDeadCode();
-
-  if (args.has("--write-allowlist")) {
-    const payload = {
-      _note:
-        "Shrinking ratchet of unreferenced hushh-webapp files pending owner confirmation (#10879). Never add entries; remove entries as files are deleted or wired.",
-      files: result.observed,
-    };
-    fs.writeFileSync(DEFAULT_ALLOWLIST_PATH, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
-    console.log(`Wrote ${result.observed.length} baseline entries to dead-code-allowlist.json.`);
-    return;
-  }
 
   let failed = false;
   if (result.newDeadFiles.length > 0) {
