@@ -10,6 +10,7 @@ import type {
 } from "@/components/agent/email-delivery-history-card";
 import {
   parseEmailDraftToolResult,
+  type ClearedEmailDraftField,
   type EmailDraftPrimaryAction,
   type GmailSendReadiness,
 } from "@/lib/agent/email-draft-tool-result";
@@ -587,6 +588,7 @@ export function getGmailEmailDraftPayload(
   scheduledSendAt?: string | null;
   scheduledSendDisplay?: string | null;
   credentialWarning?: boolean;
+  cleared?: ClearedEmailDraftField[];
 } | null {
   if (
     !event ||
@@ -659,6 +661,7 @@ export function getGmailEmailDraftPayload(
         ...(result?.scheduledSendAt ? { scheduledSendAt: result.scheduledSendAt } : {}),
         ...(result?.scheduledSendDisplay ? { scheduledSendDisplay: result.scheduledSendDisplay } : {}),
         ...(result?.credentialWarning ? { credentialWarning: true } : {}),
+        ...(result?.cleared ? { cleared: result.cleared } : {}),
       }
     : null;
 }
@@ -691,12 +694,14 @@ export function getTypedEmailSendOutcome(
  * Merge a follow-up draft directive into the currently open editable draft card.
  * Preserves live user-typed edits when a partial follow-up omits unchanged fields,
  * while avoiding stale cc/bcc/subject/driveFileId bleed when starting a brand-new
- * email to a different recipient with a fresh body.
+ * email to a different recipient with a fresh body. Only a field named in
+ * `cleared` is emptied; any other empty field was not mentioned.
  */
 export function mergeOpenEmailDraft(
   currentOpenDraft: EmailDraft | null,
   incomingDraft: EmailDraft | null,
   incomingDriveFileId: string | null,
+  cleared: readonly ClearedEmailDraftField[] = [],
 ): EmailDraft | null {
   const hasCurrent = Boolean(
     currentOpenDraft &&
@@ -745,12 +750,14 @@ export function mergeOpenEmailDraft(
   const pick = (incoming: string | undefined, current: string) =>
     incoming?.trim() ? incoming : current;
   const mergedDriveFileId =
-    incomingDriveFileId?.trim() || currentOpenDraft.driveFileId?.trim() || "";
+    incomingDriveFileId?.trim() ||
+    (cleared.includes("drive_file_id") ? "" : currentOpenDraft.driveFileId?.trim()) ||
+    "";
   const proposalId = incomingDraft?.proposalId ?? currentOpenDraft.proposalId;
   return {
     to: pick(incomingDraft?.to, currentOpenDraft.to),
-    cc: pick(incomingDraft?.cc, currentOpenDraft.cc),
-    bcc: pick(incomingDraft?.bcc, currentOpenDraft.bcc),
+    cc: pick(incomingDraft?.cc, cleared.includes("cc") ? "" : currentOpenDraft.cc),
+    bcc: pick(incomingDraft?.bcc, cleared.includes("bcc") ? "" : currentOpenDraft.bcc),
     subject: pick(incomingDraft?.subject, currentOpenDraft.subject),
     body: pick(incomingDraft?.body, currentOpenDraft.body),
     ...(mergedDriveFileId ? { driveFileId: mergedDriveFileId } : {}),

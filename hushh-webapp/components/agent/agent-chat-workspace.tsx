@@ -1120,9 +1120,10 @@ export function getGmailReplyDraftPayload(
   const sourceMailRef = typeof parsed.source_mail_ref === "string" ? parsed.source_mail_ref.trim() : "";
   const body = typeof event.slots.body === "string" ? event.slots.body.trim() : "";
   if (!SOURCE_MAIL_REF_PATTERN.test(sourceMailRef) || !body || body.length > 12_000) return null;
+  // The address, not the name: a private agent sends only to the exact address reviewed.
   const to =
-    (typeof parsed.recipient_display === "string" && parsed.recipient_display.trim()) ||
     (typeof parsed.to === "string" && parsed.to.trim()) ||
+    (typeof parsed.recipient_display === "string" && parsed.recipient_display.trim()) ||
     "Recipient verified when you send";
   const cc = typeof parsed.cc === "string" && parsed.cc.trim() ? parsed.cc.trim().slice(0, 8192) : undefined;
   const subject =
@@ -5656,6 +5657,7 @@ export function AgentChatWorkspace({
         emailDraftOpen ? (emailDraftCardValueRef.current ?? emailDraftInitialValue) : null,
         payload.initialDraft,
         payload.driveFileId,
+        payload.cleared,
       );
       setEmailDraftInstruction(payload.instruction);
       setGmailKycEmailDraftWorkflowId(null);
@@ -5680,6 +5682,7 @@ export function AgentChatWorkspace({
 
   const openPreparedGmailReview = (directive: SpecialistDirectiveEvent, assistantMessageId: string) =>
     openPreparedEmailReview(directive, assistantMessageId, {
+      openDraft: emailDraftOpen ? emailDraftInitialValue : null,
       hasChatAccess, requireAccess: () => { if (user) setVaultDialogOpen(true); else router.push(ROUTES.LOGIN); },
       resetKyc: () => { setGmailKycReplyRequest(null); setGmailKycEmailDraftWorkflowId(null); setGmailKycEmailDraftEnvelope(null); },
       setInstruction: setEmailDraftInstruction, setDraft: setEmailDraftInitialValue,

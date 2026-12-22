@@ -1757,6 +1757,11 @@ def _mail_draft_tool_response(tool_name: str, raw: Any) -> dict[str, Any] | None
         out["scheduled_send_display"] = scheduled_display
     if payload.get("credential_warning") is True:
         out["credential_warning"] = True
+    raw_cleared = payload.get("cleared")
+    if isinstance(raw_cleared, list):
+        cleared = [key for key in ("cc", "bcc", "drive_file_id") if key in raw_cleared]
+        if cleared:
+            out["cleared"] = cleared
     raw_omitted = payload.get("attachments_omitted")
     if isinstance(raw_omitted, list):
         omitted = [

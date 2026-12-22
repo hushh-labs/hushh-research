@@ -1798,10 +1798,10 @@ async def _specialist_turn(
 async def open_gmail_email_draft(
     request: str,
     tool_context: ToolContext,
-    drive_file_id: str = "",
+    drive_file_id: str | None = None,
     to: str = "",
-    cc: str = "",
-    bcc: str = "",
+    cc: str | None = None,
+    bcc: str | None = None,
     subject: str = "",
     body: str = "",
     recipient_names: str = "",
@@ -1818,7 +1818,8 @@ async def open_gmail_email_draft(
     draft shown in PENDING MAIL DRAFT, always re-call open_gmail_email_draft
     with the complete revised fields (carrying unchanged to, cc, bcc, subject,
     body, and drive_file_id forward); never claim in chat that a draft was
-    updated without calling this tool.
+    updated without calling this tool. To remove Cc, Bcc or the attached file,
+    pass cc, bcc or drive_file_id as an empty string; one left out stays.
     Before drafting, even with an address, verify any requested attachment by
     owner selection or authorized lookup. If unresolved, ask the owner to choose
     and wait. Put the exact verified Drive file ID in drive_file_id for review.
@@ -1841,6 +1842,9 @@ async def open_gmail_email_draft(
     persisted state, and only the owner's explicit tap sends, saves, or schedules.
     """
 
+    removable = {"cc": cc, "bcc": bcc, "drive_file_id": drive_file_id}
+    emptied = {k for k, value in removable.items() if isinstance(value, str) and not value.strip()}
+    cc, bcc, drive_file_id = cc or "", bcc or "", drive_file_id or ""
     user_id = str(tool_context.state.get(STATE_USER_ID) or "").strip()
     instruction = str(request or "").strip()
     if not user_id:
@@ -1865,6 +1869,7 @@ async def open_gmail_email_draft(
         resolve_draft,
     )
     from hushh_mcp.one_adk.mail_instruction import DRAFT_CARD_OWNS_STATUS
+    from hushh_mcp.one_adk.pending_email_draft import fields_left_on_card
     from hushh_mcp.services.gmail_sensitive_content import detect_outbound_credentials
     from hushh_mcp.services.owner_time import (
         ScheduleTimeError,
@@ -1990,6 +1995,16 @@ async def open_gmail_email_draft(
                     "An editable draft is open. The person can tap Send on the card, or "
                     "reply 'Confirm and send' to send it directly." + DRAFT_CARD_OWNS_STATUS
                 )
+    cleared = sorted(key for key in emptied if not (result["draft"].get(key) or ""))
+    if cleared:
+        result["cleared"] = cleared
+    kept = fields_left_on_card(tool_context.state.get, result["draft"], cleared)
+    if kept:
+        result["message"] += (
+            f" Still on the open draft: {', '.join(kept)}. Never say these were removed. "
+            "Pass cc, bcc or drive_file_id as an empty string to remove it; the person can "
+            "empty To or Subject on the card."
+        )
     cred_categories = detect_outbound_credentials(f"{subject}\n{body}")
     if cred_categories:
         result["credential_warning"] = True
