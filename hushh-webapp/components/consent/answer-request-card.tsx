@@ -78,6 +78,7 @@ export interface AnswerRequestCardProps {
   embedded?: boolean;
   messagesLane?: boolean;
   onClose?: () => void;
+  onSearchTextChange?: (text: string | null) => void;
 }
 
 type RefreshLease = { pending: boolean; current: () => boolean; before: string | null };
@@ -100,7 +101,7 @@ function latestNegotiationNote(
   return null;
 }
 
-export function AnswerRequestCard({ requestId, embedded = false, messagesLane = false, onClose }: AnswerRequestCardProps) {
+export function AnswerRequestCard({ requestId, embedded = false, messagesLane = false, onClose, onSearchTextChange }: AnswerRequestCardProps) {
   const router = useRouter();
   const { user, userId } = useAuth();
   const { isVaultUnlocked, vaultKey, vaultOwnerToken } = useVault();
@@ -118,6 +119,14 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
   const loadSequence = useRef(0);
   const [pending, setPending] = useState<PendingAnswerRequest | null>(null);
   const [payment, setPayment] = useState<AnswerPaymentView | null>(null);
+  const searchableQuestion = state?.question?.trim() || pending?.question?.trim() || null;
+  useEffect(() => {
+    if (!onSearchTextChange) return;
+    onSearchTextChange(searchableQuestion);
+    return () => {
+      onSearchTextChange(null);
+    };
+  }, [onSearchTextChange, searchableQuestion]);
   // Payments are a separate rollout gate from request intake, so an approved
   // and priced request can exist in a deployment that cannot charge for it.
   // Offering Pay there is a dead control: checkout 503s. Tri-state keeps

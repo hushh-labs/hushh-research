@@ -34,6 +34,13 @@ export class DirectMessagesResourceService {
     return entry ?? null;
   }
 
+  static readAllThreads(owner: string): ThreadSnapshot[] {
+    const entries = cache().get<ThreadSnapshot[]>(CACHE_KEYS.DIRECT_MESSAGE_THREADS(owner));
+    if (!entries?.length) return [];
+    const now = Date.now();
+    return entries.filter((item) => now - item.savedAt <= TTL);
+  }
+
   static writeThread(owner: string, session: object, selection: string, thread: DirectMessageThread, messages: DirectMessage[]): void {
     if (cache().get(CACHE_KEYS.DIRECT_MESSAGE_SESSION(owner)) !== session) return;
     const key = CACHE_KEYS.DIRECT_MESSAGE_THREADS(owner);
