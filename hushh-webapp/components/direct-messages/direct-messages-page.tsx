@@ -1713,17 +1713,10 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       ) ?? null
     : null;
   const normalizedMessageSearch = messageSearchOpen && isCurrentRead ? messageSearchQuery.trim() : "";
-  // The inbox is already an authenticated latest-message snapshot. Show it
-  // while the full history refreshes, without making it a pagination boundary
-  // or granting message actions, receipts, attachment reads or send permission.
-  // Even an empty cached transcript can reflect a confirmed deletion. Never
-  // restore an older inbox preview over that authoritative presentation.
-  const latestPreview = !isCurrentRead && hasPresentation && !presentedFromCache
-    ? selectedInboxItem?.latestMessage : null;
-  const displayMessages = isCurrentRead || hasPresentation
-    ? latestPreview && latestPreview.conversationId === selectedInboxItem?.id
-      ? mergeMessages(messages, [latestPreview]) : messages
-    : [];
+  // A latest-message inbox snapshot is not a transcript. Keep warm history,
+  // but wait for the authoritative first page on a cold entry.
+  const displayMessages = isCurrentRead || hasPresentation ? messages : [];
+  const coldHistoryPending = pendingSelection && !presentedFromCache && displayMessages.length === 0;
   // Search navigates the transcript rather than removing the surrounding context.
   // Live human text and already-authorized visible request copy are searchable;
   // opaque share envelopes themselves remain unsearchable.
@@ -3281,6 +3274,12 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                 }}
                 aria-label={`${selectedLabel} message feed`}
               >
+                {coldHistoryPending ? <div role="status" aria-label="Loading message history" className="space-y-3 p-4">
+                  <span className="sr-only">Loading message history</span>
+                  <div aria-hidden="true" className="h-10 w-2/3 rounded-2xl bg-muted" />
+                  <div aria-hidden="true" className="ml-auto h-10 w-1/2 rounded-2xl bg-muted" />
+                  <div aria-hidden="true" className="h-10 w-2/3 rounded-2xl bg-muted" />
+                </div> : null}
                 {threadError && !thread.disconnectedNotice ? (
                   <div className={styles.threadError} role="alert">
                     <p>{threadError}</p>
