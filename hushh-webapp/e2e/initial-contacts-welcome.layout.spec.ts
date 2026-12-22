@@ -141,6 +141,8 @@ for (const width of [320, 393, 1440]) {
     await expect(page.locator('[data-sonner-toast]')).toHaveCount(0, { timeout: 10_000 });
     await choose.click();
     await expect(picker).toBeVisible();
+    // A toast mounts a moment after the picker, so an instant check can miss it.
+    await page.waitForTimeout(500);
     expect(await page.locator('[data-sonner-toast]').count()).toBe(0);
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('fixture:back', { detail: 3 })));
     await expect(page.getByRole('button', { name: 'Close people picker' })).toHaveCount(0);
