@@ -25,4 +25,25 @@ describe("PublicProfileDiscoveryService", () => {
       "Verify your phone number before starting public-profile discovery.",
     );
   });
+
+  it("deduplicates concurrent status calls and caches 404 across reads", async () => {
+    mocks.apiFetch.mockResolvedValue({
+      ok: false,
+      status: 404,
+      json: async () => ({}),
+    });
+    const uniqueToken = `test-token-dedup-${Date.now()}`;
+    const [first, second] = await Promise.allSettled([
+      PublicProfileDiscoveryService.getStatus(uniqueToken),
+      PublicProfileDiscoveryService.getStatus(uniqueToken),
+    ]);
+    expect(first.status).toBe("rejected");
+    expect(second.status).toBe("rejected");
+    expect(mocks.apiFetch).toHaveBeenCalledTimes(1);
+
+    await expect(
+      PublicProfileDiscoveryService.getStatus(uniqueToken),
+    ).rejects.toThrow("profile_discovery_unavailable");
+    expect(mocks.apiFetch).toHaveBeenCalledTimes(1);
+  });
 });

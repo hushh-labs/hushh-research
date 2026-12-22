@@ -119,7 +119,7 @@ function ActionButton({
           : "w-auto min-w-[4.75rem] max-w-full shrink-0 whitespace-nowrap px-3.5 text-[12.5px] font-semibold tracking-[-0.01em]",
         !glyph &&
           compact &&
-          "h-8 min-h-8 min-w-[4.25rem] rounded-full px-3.5 [@media(pointer:coarse)]:min-h-9",
+          "min-h-11 min-w-[4.25rem] rounded-full px-3.5 py-2",
         dense && "max-sm:px-3",
         // Below 375px the row itself opens the same Details (see onSelect),
         // so the icon steps aside and the two decisions keep one line.
