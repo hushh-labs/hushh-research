@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from google.genai import types
 
 from hushh_mcp.one_adk import (
     action_tools,
@@ -78,12 +79,54 @@ async def test_similar_missing_and_unavailable_are_three_different_answers(world
     [unknown] = await person_lookup.lookup_people(OWNER, ["Zed"], directory_names=["Zed"])
     assert unknown.status == "search_unavailable_or_timeout"
     assert unknown.unavailable == ("hussh_directory",)
+    assert unknown.searched == ("connections",) and not unknown.unchecked
 
 
 async def test_a_name_the_owner_did_not_say_never_leaves_the_roster(world):
     [person] = await person_lookup.lookup_people(OWNER, ["Dev"], directory_names=[])
     assert person.status == "not_found" and person.searched == ("connections",)
+    assert person.unchecked == ("hussh_directory",) and not person.unavailable
     world.assert_not_called()
+
+
+def _said(*texts, surface="typed_chat"):
+    events = [
+        SimpleNamespace(
+            author="user",
+            invocation_id=f"turn-{index}",
+            content=types.Content(role="user", parts=[types.Part(text=text)]),
+        )
+        for index, text in enumerate(texts)
+    ]
+    return SimpleNamespace(
+        state={"temp:one_execution_surface": surface},
+        invocation_id=events[-1].invocation_id,
+        user_content=events[-1].content,
+        session=SimpleNamespace(events=events),
+    )
+
+
+@pytest.mark.parametrize(
+    ("texts", "allowed"),
+    [
+        (["find Lani"], True),
+        (["I meant Lani, only in my Hussh connections"], False),
+        (["look for Lani in my connections only"], False),
+        (["search only my connections on Hussh for Lani"], False),
+        (["find Lani, but don't search the directory"], False),
+        (["find Lani, not outside my connections"], False),
+        # The limit stays until the owner lifts it.
+        (["only my connections please", "what about Lani?"], False),
+        (["only my connections please", "ok check the directory for Lani"], True),
+        (["only my connections please", "look for Lani outside my connections"], True),
+        (["is Lani in the directory, not just my connections"], True),
+        (["is Lani one of my connections?"], True),
+    ],
+)
+def test_the_owners_limit_on_where_to_look_is_kept_in_code(texts, allowed):
+    context = _said(*texts)
+    assert person_lookup.owner_said(context, ["Lani"]) == (["Lani"] if allowed else [])
+    assert person_lookup.owner_said(context, ["Invented"]) == []
 
 
 def test_a_roster_name_that_is_an_address_never_matches():

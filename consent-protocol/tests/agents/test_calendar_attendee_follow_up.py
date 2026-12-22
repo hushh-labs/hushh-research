@@ -5,7 +5,9 @@ from types import SimpleNamespace
 import pytest
 
 from hushh_mcp.agents.calendar import tools as calendar_tools
+from hushh_mcp.agents.calendar.guest_resolution import guest_question
 from hushh_mcp.one_adk import email_draft_recipients
+from hushh_mcp.one_adk.person_lookup import CONNECTIONS, DIRECTORY, PersonLookup
 
 ROWS = [{"displayName": "Asha", "email": "asha@example.com", "publicPersonRef": "asha"}]
 
@@ -29,6 +31,7 @@ async def test_keeps_found_attendees_and_reports_the_rest_in_one_result(monkeypa
     ]
     assert follow_up["message"] == "Ready: Asha. Still to settle: Bo, Cy."
     assert "Keep the time, length and every guest" in follow_up["next_step"]
+    assert "Never ask again for someone already found" in follow_up["next_step"]
 
 
 @pytest.mark.asyncio
@@ -45,6 +48,23 @@ async def test_lookup_outage_offers_a_retry_without_a_code(monkeypatch):
     assert follow_up["people"][0]["status"] == "search_unavailable_or_timeout"
     assert "recipient_lookup_unavailable" not in follow_up["message"]
     assert "try again" in follow_up["next_step"] and "Never show" in follow_up["next_step"]
+
+
+def test_a_directory_outage_never_blames_the_owners_connections():
+    missing = PersonLookup(
+        "Bo",
+        "search_unavailable_or_timeout",
+        searched=(CONNECTIONS,),
+        unavailable=(DIRECTORY,),
+    )
+    question = guest_question([missing])
+    assert question is not None
+    assert "connections" not in question["message"].lower()
+    assert question["message"] == "Other people on Hussh couldn't be checked just now."
+    failed = PersonLookup(
+        "Bo", "search_unavailable_or_timeout", searched=(), unavailable=(CONNECTIONS,)
+    )
+    assert "connections" in (guest_question([failed]) or {})["message"]
 
 
 @pytest.mark.asyncio

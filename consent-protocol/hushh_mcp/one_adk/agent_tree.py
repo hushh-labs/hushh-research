@@ -3160,6 +3160,7 @@ def build_one_text_agent(
     text_model = _resolve_text_model(model, vertex_project=vertex_project)
     google_search_model = search_model_for_text_head(text_model, google_search_model)
     from hushh_mcp.agents.calendar.guest_clarification import guest_before_model
+    from hushh_mcp.agents.calendar.tools import withdraw_rejected_review
     from hushh_mcp.one_adk.chat_memory import chat_memory_after_model, chat_memory_before_model
     from hushh_mcp.one_adk.chat_task_state import log_turn_trace
     from hushh_mcp.one_adk.finance_share_context import finance_model_callbacks
@@ -3215,6 +3216,8 @@ def build_one_text_agent(
             settle_pod_workspace_providers,
             track_current_consent,
             record_hidden_continuation_turn,
+            # A typed "cancel it" ends the prepared card before One answers.
+            withdraw_rejected_review,
         ],
         before_tool_callback=_before_one_tool,
         after_tool_callback=_after_one_tool,

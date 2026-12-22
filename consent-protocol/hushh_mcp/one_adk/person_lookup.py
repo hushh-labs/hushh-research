@@ -11,6 +11,10 @@ people, invents an address, or writes the sentence One says:
 - ``not_found``: every source in ``searched`` answered and held no match.
 - ``search_unavailable_or_timeout``: a source failed, so absence is unknown.
 
+Each source is in exactly one place. ``searched`` answered, so nothing found
+there is a real absence. ``unavailable`` failed. ``unchecked`` was not asked,
+because the owner limited the search or did not say the name.
+
 The active connections are the owner's own, so their addresses may be shown to
 the owner as choices. The Location review resolves people in the app with the
 same status names (``hushh-webapp/lib/agent/location-people-resolution.ts``).
@@ -20,8 +24,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import Collection
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from hushh_mcp.services.phonetic_person_matcher import is_definite_name_match, rank_candidates
@@ -63,6 +68,7 @@ class PersonLookup:
     suggestions: tuple[dict[str, str], ...] = ()
     searched: tuple[str, ...] = (CONNECTIONS,)
     unavailable: tuple[str, ...] = ()
+    unchecked: tuple[str, ...] = ()
 
     def public(self) -> dict[str, Any]:
         """The model-facing facts. Empty fields are left out."""
@@ -82,6 +88,8 @@ class PersonLookup:
         result["searched"] = list(self.searched)
         if self.unavailable:
             result["unavailable"] = list(self.unavailable)
+        if self.unchecked:
+            result["unchecked"] = list(self.unchecked)
         return result
 
 
@@ -112,6 +120,13 @@ def _only_one_letter_apart(spoken: str, display_name: str) -> bool:
     )
 
 
+def is_same_name(spoken: str, display_name: str) -> bool:
+    """The one rule for treating a spoken name as this person without asking."""
+    return bool(is_definite_name_match(spoken, display_name)) and not _only_one_letter_apart(
+        spoken, display_name
+    )
+
+
 def match_connection(rows: list[dict[str, Any]], name: str) -> PersonLookup:
     """Match one name against the active roster only. Rows sharing a mailbox count once."""
     from hushh_mcp.one_adk.email_draft_recipients import _holds_address, _one_per_mailbox
@@ -122,9 +137,7 @@ def match_connection(rows: list[dict[str, Any]], name: str) -> PersonLookup:
         [row for row in named if is_definite_name_match(name, str(row.get("displayName") or ""))],
         name,
     )
-    if len(definite) == 1 and not _only_one_letter_apart(
-        name, str(definite[0].get("displayName") or "")
-    ):
+    if len(definite) == 1 and is_same_name(name, str(definite[0].get("displayName") or "")):
         choice = _choice(definite[0])
         return PersonLookup(
             name, "matched_unique", matched_name=choice["name"], address=choice.get("email")
@@ -176,7 +189,7 @@ def _read_directory(owner: str, name: str) -> _Directory:
 
 def _with_directory(roster: PersonLookup, found: _Directory) -> PersonLookup:
     if found.status == "not_checked":
-        return roster
+        return replace(roster, unchecked=(DIRECTORY,))
     if found.status == "unavailable":
         # A near spelling is still worth asking about; "not found" would be a claim.
         status: PersonStatus = (
@@ -186,12 +199,7 @@ def _with_directory(roster: PersonLookup, found: _Directory) -> PersonLookup:
             roster.name, status, suggestions=roster.suggestions, unavailable=(DIRECTORY,)
         )
     searched = (CONNECTIONS, DIRECTORY)
-    exact = tuple(
-        p
-        for p in found.people
-        if is_definite_name_match(roster.name, p["name"])
-        and not _only_one_letter_apart(roster.name, p["name"])
-    )
+    exact = tuple(p for p in found.people if is_same_name(roster.name, p["name"]))
     if exact:
         return PersonLookup(
             roster.name,
@@ -229,17 +237,23 @@ async def search_directory_for(
 ) -> list[PersonLookup]:
     """Check the directory for the permitted names the roster did not settle."""
     allowed = {normalize_spoken_name(name) for name in directory_names}
-    pending = [
+    unsettled = [
         index
         for index, item in enumerate(results)
         if item.status in {"not_found", "similar_name_needs_clarification"}
-        and normalize_spoken_name(item.name) in allowed
+    ]
+    pending = [
+        index
+        for index in unsettled
+        if normalize_spoken_name((item := results[index]).name) in allowed
         and 3 <= len(item.name) <= 160
         and item.name.isprintable()
         and any(char.isalpha() for char in item.name)
     ][:_MAX_DIRECTORY_NAMES]
     found = await asyncio.gather(*(_directory(owner, results[index].name) for index in pending))
     merged = list(results)
+    for index in set(unsettled) - set(pending):
+        merged[index] = replace(merged[index], unchecked=(DIRECTORY,))
     for index, directory in zip(pending, found, strict=True):
         merged[index] = _with_directory(merged[index], directory)
     return merged
@@ -283,7 +297,11 @@ async def lookup_people(
     if rows is None:
         return [
             PersonLookup(
-                name, "search_unavailable_or_timeout", searched=(), unavailable=(CONNECTIONS,)
+                name,
+                "search_unavailable_or_timeout",
+                searched=(),
+                unavailable=(CONNECTIONS,),
+                unchecked=(DIRECTORY,),
             )
             for name in wanted
         ]
@@ -301,12 +319,69 @@ async def lookup_people(
     return results
 
 
+# An owner's limit is honoured in code, like an explicit "do not book". Recognising
+# too much only keeps a name private until the owner asks for a wider search.
+_NOT_BEYOND = re.compile(
+    r"\b(?:do not|don['’]?t|never|without|not)\b[^.!?\n]{0,24}"
+    r"\b(?:directory|outside|beyond|all of hussh|everyone on hussh)\b",
+    re.IGNORECASE,
+)
+_BEYOND = re.compile(
+    r"\bdirectory\b|\b(?:outside|beyond|other than|not just|not only)\b[^.!?\n]{0,12}"
+    r"\b(?:connections?|network)\b",
+    re.IGNORECASE,
+)
+_CONNECTIONS_ONLY = re.compile(
+    r"\b(?:only|just|sirf|bas)\b[^.!?\n]{0,40}\b(?:connections?|connected|my network)\b"
+    r"|\b(?:connections?|connected people|my network)\b[^.!?\n]{0,12}\b(?:only|alone|hi)\b",
+    re.IGNORECASE,
+)
+_ANYWHERE = re.compile(
+    r"\b(?:search|check|look|try|find|include)\b[^.!?\n]{0,40}\b(?:on|in|all of|across) hussh\b",
+    re.IGNORECASE,
+)
+
+
+def _owner_messages(context: Any) -> list[str]:
+    from hushh_mcp.agents.calendar.request_scope import (
+        _extract_user_content_text,
+        current_user_messages,
+    )
+
+    invocation = getattr(context, "invocation_id", None)
+    earlier = [
+        _extract_user_content_text(getattr(event, "content", None))
+        for event in getattr(getattr(context, "session", None), "events", None) or []
+        if getattr(event, "author", None) == "user"
+        and getattr(event, "invocation_id", None) != invocation
+    ]
+    return [*(text for text in earlier if text), *current_user_messages(context)]
+
+
+def connections_only(context: Any) -> bool:
+    """Whether the owner's latest word on where to look is their connections alone."""
+    for text in reversed(_owner_messages(context)):
+        if _NOT_BEYOND.search(text):
+            return True
+        if _BEYOND.search(text):
+            return False
+        if _CONNECTIONS_ONLY.search(text):
+            return True
+        if _ANYWHERE.search(text):
+            return False
+    return False
+
+
 def owner_said(context: Any, names: list[str]) -> list[str]:
-    """The names the owner used in recent typed chat. Only these may leave the roster."""
+    """The names that may be searched outside the owner's connections.
+
+    Only names the owner used in recent typed chat, and none at all while the
+    owner has limited the search to their connections.
+    """
     from hushh_mcp.agents.calendar.request_scope import owner_scope_messages
     from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 
-    if context.state.get(STATE_EXECUTION_SURFACE) != "typed_chat":
+    if context.state.get(STATE_EXECUTION_SURFACE) != "typed_chat" or connections_only(context):
         return []
     messages = [f" {normalize_spoken_name(text)} " for text in owner_scope_messages(context)]
     return [
@@ -322,6 +397,8 @@ __all__ = [
     "PersonLookup",
     "PersonStatus",
     "active_connections",
+    "connections_only",
+    "is_same_name",
     "lookup_people",
     "match_connection",
     "owner_said",

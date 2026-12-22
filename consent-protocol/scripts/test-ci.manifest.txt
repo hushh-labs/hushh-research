@@ -123,6 +123,7 @@ tests/agents/test_calendar_shared_opening_tools.py
 tests/agents/test_calendar_request_scope.py
 tests/agents/test_calendar_contract_matrix.py
 tests/agents/test_calendar_guest_clarification.py
+tests/agents/test_calendar_guest_adversarial.py
 tests/agents/test_calendar_guest_review.py
 tests/agents/test_calendar_review_boundary.py
 tests/agents/test_calendar_conversation_compatibility.py

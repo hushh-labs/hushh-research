@@ -18,27 +18,30 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from hushh_mcp.agents.calendar.guest_review import STATE_GUEST_ROSTER
+from hushh_mcp.agents.calendar.guest_review import stored_rosters
 from hushh_mcp.one_adk.account_context_contract import (
     ACCOUNT_CONTEXT_TOOL,
     STATE_ACCOUNT_CONTEXT_ENABLED,
 )
+from hushh_mcp.one_adk.private_chat_state import read_private, write_private
 from hushh_mcp.services.spoken_name_resolver import normalize_spoken_name
 
 logger = logging.getLogger(__name__)
 
-STATE_CHAT_TASK = "hussh:chat_task_state"
+_CHAT_TASK = "chat_task_state"
 STATE_CHAT_TRACE = "temp:hussh:chat_trace"
+STATE_REVIEW_WITHDRAWN = "temp:hussh:calendar_review_withdrawn"
 _TTL_SECONDS = 24 * 60 * 60
 _MAX_PEOPLE = 12
 _MAX_CHOICES = 10
 
-# Tools whose use means a source was searched. Names only, never the query.
+# Tools that search one source. It counts as searched only when the read completed.
 _SOURCE_TOOLS = {
     "gmail_search_mail": "gmail",
     "search_my_contacts": "google_contacts",
     "list_my_connections": "connections",
 }
+_COMPLETED = frozenset({"ok", "no_match"})
 _PERSON_FIELDS = (
     "name",
     "status",
@@ -49,6 +52,7 @@ _PERSON_FIELDS = (
     "suggestions",
     "searched",
     "unavailable",
+    "unchecked",
 )
 
 
@@ -60,7 +64,7 @@ def _binding(state_getter: Callable[[str], Any]) -> list[str]:
 
 
 def _held(state_getter: Callable[[str], Any]) -> dict[str, Any] | None:
-    raw = state_getter(STATE_CHAT_TASK)
+    raw = read_private(state_getter, _CHAT_TASK)
     if (
         not isinstance(raw, dict)
         or raw.get("binding") != _binding(state_getter)
@@ -71,6 +75,18 @@ def _held(state_getter: Callable[[str], Any]) -> dict[str, Any] | None:
     return raw
 
 
+def _count(state: Any, keys: list[str]) -> None:
+    counts = dict(state.get(STATE_CHAT_TRACE) or {})
+    for key in keys:
+        counts[key] = counts.get(key, 0) + 1
+    state[STATE_CHAT_TRACE] = counts
+
+
+def record_account_read(state: Any) -> None:
+    """Count an account read whose facts really arrived from the owner's device."""
+    _count(state, ["account.read"])
+
+
 def record_chat_task_facts(tool: Any, context: Any, response: Any) -> None:
     """Keep the person statuses a tool returned. Never raises into the turn."""
     try:
@@ -79,11 +95,9 @@ def record_chat_task_facts(tool: Any, context: Any, response: Any) -> None:
             return
         name = str(getattr(tool, "name", "") or "")
         if name == ACCOUNT_CONTEXT_TOOL:
-            read = isinstance(response, dict) and response.get("status") != "unavailable"
-            state[STATE_CHAT_TRACE] = {
-                **(state.get(STATE_CHAT_TRACE) or {}),
-                f"account.{'read' if read else 'unavailable'}": 1,
-            }
+            # The device read reports success itself: its receipt looks the same either way.
+            if not (state.get(STATE_CHAT_TRACE) or {}).get("account.read"):
+                _count(state, ["account.unavailable"])
             return
         source = _SOURCE_TOOLS.get(name)
         found = response.get("people") if isinstance(response, dict) else None
@@ -94,6 +108,14 @@ def record_chat_task_facts(tool: Any, context: Any, response: Any) -> None:
         ]
         if not rows and source is None:
             return
+        failed = source is not None and not (
+            isinstance(response, dict) and response.get("status") in _COMPLETED
+        )
+        if failed:
+            _count(state, [f"unavailable.{source}"])
+            source = None
+            if not rows:
+                return
         held = _held(state.get) or {
             "binding": _binding(state.get),
             "people": [],
@@ -108,49 +130,63 @@ def record_chat_task_facts(tool: Any, context: Any, response: Any) -> None:
         searched = [*held["searched"], *([source] if source else [])]
         for row in rows:
             searched.extend(row.get("searched", ()))
-        state[STATE_CHAT_TASK] = {
-            "binding": held["binding"],
-            "people": [*kept, *rows][-_MAX_PEOPLE:],
-            "searched": list(dict.fromkeys(searched)),
-            "revision": held["revision"] + 1,
-            "expires_at": time.time() + _TTL_SECONDS,
-        }
-        counts = dict(state.get(STATE_CHAT_TRACE) or {})
-        for row in rows:
-            for key in (
-                f"status.{row['status']}",
-                *(f"searched.{item}" for item in row.get("searched", ())),
-                *(f"unavailable.{item}" for item in row.get("unavailable", ())),
-            ):
-                counts[key] = counts.get(key, 0) + 1
-        state[STATE_CHAT_TRACE] = counts
+        write_private(
+            state,
+            _CHAT_TASK,
+            {
+                "binding": held["binding"],
+                "people": [*kept, *rows][-_MAX_PEOPLE:],
+                "searched": list(dict.fromkeys(searched)),
+                "revision": held["revision"] + 1,
+                "expires_at": time.time() + _TTL_SECONDS,
+            },
+        )
+        _count(
+            state,
+            [
+                key
+                for row in rows
+                for key in (
+                    f"status.{row['status']}",
+                    *(f"searched.{item}" for item in row.get("searched", ())),
+                    *(f"unavailable.{item}" for item in row.get("unavailable", ())),
+                    *(f"unchecked.{item}" for item in row.get("unchecked", ())),
+                )
+            ],
+        )
     except Exception as exc:  # noqa: BLE001 - losing a hint must never fail the tool
         logger.info("one.chat_task_state outcome=not_recorded error=%s", type(exc).__name__)
 
 
+def _guest_view(guest: dict[str, Any]) -> dict[str, Any]:
+    if guest.get("email"):
+        return {"name": guest["name"], "status": "settled", "email": guest["email"]}
+    if guest.get("contact_ref"):
+        # The address and its reference stay out of every prompt.
+        return {"name": guest["name"], "status": "settled", "source": "google_contacts"}
+    return {**(guest.get("lookup") or {}), "name": guest["name"], "still_open": True}
+
+
 def _calendar(state_getter: Callable[[str], Any]) -> list[dict[str, Any]]:
-    rosters = state_getter(STATE_GUEST_ROSTER)
     views = []
-    for action, roster in (rosters if isinstance(rosters, dict) else {}).items():
+    for roster in stored_rosters(state_getter).values():
         if (
             not isinstance(roster, dict)
             or [roster.get("owner_id"), roster.get("conversation_id")] != _binding(state_getter)
             or float(roster.get("expires_at") or 0) <= time.time()
         ):
             continue
-        guests = [
-            {"name": guest["name"], "status": "settled", "email": guest["email"]}
-            if guest.get("email")
-            else {**(guest.get("lookup") or {}), "name": guest["name"], "still_open": True}
-            for guest in roster.get("guests") or ()
-        ]
+        guests = [_guest_view(guest) for guest in roster.get("guests") or ()]
+        unplaced = list(roster.get("unplaced") or ())
         views.append(
             {
-                "change": action,
+                "change": roster.get("action"),
                 "guests": guests,
+                **({"named_not_placed": unplaced} if unplaced else {}),
                 "left_out_by_owner": roster.get("removed") or [],
                 "revision": roster.get("revision") or 0,
                 "review_covers_everyone": bool(roster.get("proposal_id"))
+                and not unplaced
                 and not any("still_open" in guest for guest in guests),
             }
         )
@@ -162,11 +198,20 @@ def chat_task_instruction(state_getter: Callable[[str], Any] | None) -> str:
     if state_getter is None or state_getter("temp:one_execution_surface") != "typed_chat":
         return ""
     held = _held(state_getter)
-    calendar = [view for view in _calendar(state_getter) if view["guests"]]
-    if held is None and not calendar:
+    calendar = [
+        view for view in _calendar(state_getter) if view["guests"] or view.get("named_not_placed")
+    ]
+    withdrawn = state_getter(STATE_REVIEW_WITHDRAWN)
+    if held is None and not calendar and not withdrawn:
         return ""
     in_review = {normalize_spoken_name(g["name"]) for view in calendar for g in view["guests"]}
     facts: dict[str, Any] = {}
+    if withdrawn:
+        facts["calendar_review_just_cancelled_by_owner"] = {
+            "withdrawn": "expired, nothing was booked or sent",
+            "not_pending": "it was no longer waiting; check its status before saying what happened",
+            "failed": "it could not be cancelled and may still be open; say so and offer to retry",
+        }.get(str(withdrawn), "unknown")
     if calendar:
         facts["calendar"] = calendar
     if held is not None:
@@ -180,31 +225,32 @@ def chat_task_instruction(state_getter: Callable[[str], Any] | None) -> str:
         + json.dumps(facts, ensure_ascii=False, separators=(",", ":"))
         + "\nUse it to know who a name, a pronoun or 'the other one' means, and never ask again "
         "for something settled here. The owner's newest words win over it. Everyone marked "
-        "still_open stays part of the request until settled or left out by the owner. Statuses "
+        "still_open or named_not_placed stays part of the request until settled or left out by the "
+        "owner. Statuses "
         "can change, so call the tool again before acting."
     )
 
 
 def log_turn_trace(callback_context: Any) -> None:
-    """One line per typed turn: fixed codes, counts and short run labels only."""
+    """One line per typed turn: fixed codes, counts and opaque ids only."""
     try:
         state = callback_context.state
         if state.get("temp:one_execution_surface") != "typed_chat":
             return
         from hushh_mcp.one_adk.agui_turn_timing import (
-            _RUN_LABEL_LENGTH,
             _sanitize_correlation_id,
             current_turn_timing,
+            opaque_correlation_id,
         )
         from hushh_mcp.one_adk.chat_memory import _REQUEST_BYTES_KEY
-
-        def label(value: Any) -> str:
-            return _sanitize_correlation_id(str(value or ""), max_len=_RUN_LABEL_LENGTH)
 
         timing = current_turn_timing()
         counts = state.get(STATE_CHAT_TRACE) or {}
         views = _calendar(state.get)
-        open_guests = sum("still_open" in g for view in views for g in view["guests"])
+        open_guests = sum(
+            sum("still_open" in g for g in view["guests"]) + len(view.get("named_not_placed", ()))
+            for view in views
+        )
         gate = (
             "none"
             if not views
@@ -219,12 +265,20 @@ def log_turn_trace(callback_context: Any) -> None:
         logger.info(
             "one.chat_turn_trace conversation=%s turn=%s model=%s lookups=%s memory=%s "
             "account_read=%s review_gate=%s open_guests=%d guest_revision=%d",
-            label(state.get("hussh:conversation_id")),
-            label(timing.run if timing is not None else callback_context.invocation_id),
+            opaque_correlation_id(state.get("hussh:conversation_id")),
+            timing.run
+            if timing is not None
+            else opaque_correlation_id(callback_context.invocation_id),
             _sanitize_correlation_id(str(model or "").rsplit("/", 1)[-1]),
             ",".join(f"{key}:{value}" for key, value in sorted(counts.items())) or "none",
             "supplied" if memory else "empty" if memory == "" else "not_supplied",
-            "offered" if state.get(STATE_ACCOUNT_CONTEXT_ENABLED) else "not_offered",
+            "read"
+            if counts.get("account.read")
+            else "unavailable"
+            if counts.get("account.unavailable")
+            else "offered"
+            if state.get(STATE_ACCOUNT_CONTEXT_ENABLED)
+            else "not_offered",
             gate,
             open_guests,
             max((view["revision"] for view in views), default=0),
@@ -234,9 +288,10 @@ def log_turn_trace(callback_context: Any) -> None:
 
 
 __all__ = [
-    "STATE_CHAT_TASK",
     "STATE_CHAT_TRACE",
+    "STATE_REVIEW_WITHDRAWN",
     "chat_task_instruction",
     "log_turn_trace",
+    "record_account_read",
     "record_chat_task_facts",
 ]

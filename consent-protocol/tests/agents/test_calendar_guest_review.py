@@ -239,7 +239,7 @@ async def test_a_roster_from_another_owner_conversation_or_day_is_ignored(chat):
         chat.state[key] = value
         assert guest_review.load_roster(context, "create") is None
         chat.state[key] = held
-    chat.state[guest_review.STATE_GUEST_ROSTER]["create"]["expires_at"] = time.time() - 1
+    guest_review.stored_rosters(chat.state.get)["create"]["expires_at"] = time.time() - 1
     assert guest_review.load_roster(context, "create") is None
 
 
@@ -315,4 +315,4 @@ async def test_parallel_calls_share_one_roster(chat):
     names = ["Ari", "Bo", "Drew"]
     results = await asyncio.gather(*(chat.call(context, attendee_names=names) for _ in range(3)))
     assert {result["status"] for result in results} == {"input_required"}
-    assert len(chat.state[guest_review.STATE_GUEST_ROSTER]["create"]["guests"]) == 3
+    assert len(guest_review.stored_rosters(chat.state.get)["create"]["guests"]) == 3

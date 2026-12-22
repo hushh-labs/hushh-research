@@ -77,7 +77,7 @@ async def test_a_whole_name_or_whole_word_of_one_connection_addresses_the_draft(
 @pytest.mark.parametrize(
     ("said", "closest", "address"),
     [
-        ("Mark", "Mary Chen", "mary@example.com"),
+        ("Mary", "Mary Chen", "mary@example.com"),
         ("Jo", "Benjamin Jones", "ben@example.com"),
     ],
 )
@@ -94,6 +94,22 @@ async def test_single_unique_active_connection_match_resolves_for_editable_draft
     assert result["status"] == "ok"
     assert result["to"] == address
     assert result["recipients"] == [{"name": closest, "role": "to"}]
+
+
+@pytest.mark.parametrize(
+    ("said", "closest"), [("Nali", "Nalia"), ("Nali", "Nalia Shore"), ("Mark", "Mary Chen")]
+)
+async def test_a_name_that_is_only_close_is_asked_about_and_never_addressed(
+    connections, said, closest
+):
+    connections.rows = [_row(closest, "someone@example.com")]
+
+    result = await recipients.resolve_draft_recipients(OWNER, recipient_names=said)
+
+    assert result["status"] == "recipient_choice_needed"
+    assert f"No connection is named {said} exactly" in result["message"]
+    assert f"Ask whether they mean {closest}" in result["message"]
+    assert not result.get("to") and "someone@example.com" not in str(result)
 
 
 async def test_two_matching_connections_need_a_choice_without_any_email(connections):

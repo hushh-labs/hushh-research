@@ -160,6 +160,14 @@ def _has_whole_word(row: dict[str, Any], name: str) -> bool:
     return f" {normalize_spoken_name(name)} " in f" {normalize_spoken_name(display_name)} "
 
 
+def _is_meant(row: dict[str, Any], name: str) -> bool:
+    """The same rule Calendar and people search use to accept a name without asking."""
+    from hushh_mcp.one_adk.person_lookup import is_same_name
+
+    shown = _shown_name(row)
+    return shown != _UNNAMED_CONNECTION and is_same_name(name, shown)
+
+
 def _broad_matches(rows: list[dict[str, Any]], name: str) -> list[dict[str, Any]]:
     """Every connection the shared spoken-name rule matches, substring or fuzzy."""
     resolution = resolve_spoken_names(rows, name, _display_name)
@@ -302,9 +310,9 @@ def _match_one(
             reason="not_found",
             name=name,
         )
-    if len(candidates) > 1 or _shown_name(candidates[0]) == _UNNAMED_CONNECTION:
-        # When multiple connections match (or the only row holds a raw email as
-        # its display name), ask the owner instead of guessing.
+    if len(candidates) > 1 or not _is_meant(candidates[0], name):
+        # When multiple connections match, or the only one is just close to what was
+        # said (or holds a raw email as its name), ask the owner instead of guessing.
         names = _distinct_names(candidates)[:_MAX_CANDIDATES]
         message, extra = _choice_message(candidates, names, name), {}
         choices = [{"ref": choice_ref(owner, row), "name": _shown_name(row)} for row in candidates]
