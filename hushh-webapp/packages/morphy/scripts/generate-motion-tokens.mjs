@@ -72,6 +72,24 @@ const TOKENS = [
     preset: SPRING_PRESETS.press,
     fallback: { duration: "180ms", ease: "cubic-bezier(0.22, 1, 0.36, 1)" },
   },
+  {
+    name: "route-push",
+    comment: "Native route push drill-in (SPRING_PRESETS.routePush): critically damped, zero overshoot.",
+    preset: SPRING_PRESETS.routePush,
+    fallback: { duration: "220ms", ease: "cubic-bezier(0.22, 1, 0.36, 1)" },
+  },
+  {
+    name: "route-pop",
+    comment: "Native route pop back and subtle peer-tab glide (SPRING_PRESETS.routePop): critically damped, zero overshoot.",
+    preset: SPRING_PRESETS.routePop,
+    fallback: { duration: "190ms", ease: "cubic-bezier(0.22, 1, 0.36, 1)" },
+  },
+  {
+    name: "route-modal",
+    comment: "Native fullscreen modal route rise/dismiss (SPRING_PRESETS.routeModal): critically damped, zero overshoot.",
+    preset: SPRING_PRESETS.routeModal,
+    fallback: { duration: "220ms", ease: "cubic-bezier(0.22, 1, 0.36, 1)" },
+  },
 ];
 
 const base = [];

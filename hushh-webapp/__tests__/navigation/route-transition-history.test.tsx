@@ -8,17 +8,23 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(window.location.search),
 }));
 
-import { beginRouteTransition, useRouteTransition } from "@hushh/morphy/ui/hooks/use-route-transition";
+import {
+  beginRouteTransition,
+  useRouteTransition,
+} from "@hushh/morphy/ui/hooks/use-route-transition";
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
+import { INTERNAL_APP_NAVIGATION_REQUEST_EVENT } from "@/lib/utils/browser-navigation";
 
 function RouteTransitionHarness() {
   useRouteTransition();
   return <main data-app-shell-content="true" />;
 }
 
-describe("route transition History compatibility observer", () => {
+describe("route transition History compatibility observer & commit-synced springs", () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    router.push.mockReset();
+    router.replace.mockReset();
     window.history.replaceState({}, "", "/");
   });
 
@@ -26,15 +32,22 @@ describe("route transition History compatibility observer", () => {
     vi.runOnlyPendingTimers();
     vi.useRealTimers();
     delete document.documentElement.dataset.routeTransition;
+    delete document.documentElement.dataset.routeDirection;
+    delete document.documentElement.dataset.routeClass;
   });
 
-  it("commits a cross-route replaceState synchronously instead of replaying it", () => {
+  it("commits a cross-route replaceState synchronously and classifies modal/stack transitions through the 4-class resolver", () => {
     const view = render(<RouteTransitionHarness />);
 
     window.history.replaceState({ source: "next-router" }, "", "/one/setup");
 
     expect(window.location.pathname).toBe("/one/setup");
     expect(document.documentElement.dataset.routeTransition).toBe("pending");
+    expect(document.documentElement.dataset.routeDirection).toBe("modal-present");
+    expect(document.documentElement.dataset.routeClass).toBe("modal-present");
+
+    view.rerender(<RouteTransitionHarness />);
+    expect(document.documentElement.dataset.routeTransition).toBe("entering");
 
     view.unmount();
   });
@@ -61,66 +74,33 @@ describe("route transition History compatibility observer", () => {
 
     expect(window.location.pathname).toBe("/one/memory");
     expect(document.documentElement.dataset.routeTransition).toBe("pending");
+    expect(document.documentElement.dataset.routeDirection).toBe("push");
+    expect(document.documentElement.dataset.routeClass).toBe("stack-push");
     view.rerender(<RouteTransitionHarness />);
     view.unmount();
   });
 
-  it("settles startViewTransition synchronously on Frame 1 without holding an unresolved 120ms snapshot freeze", async () => {
-    const settled = vi.fn();
+  it("commits on Frame 0 and starts the spring enter synchronously in useLayoutEffect([pathname]) with zero OLD->OLD sync VT", () => {
+    const startViewTransition = vi.fn();
     const original = Object.getOwnPropertyDescriptor(document, "startViewTransition");
     Object.defineProperty(document, "startViewTransition", {
       configurable: true,
-      value: (update: () => void | Promise<void>) => {
-        const ready = Promise.resolve(update()).then(settled);
-        return { ready, finished: ready, skipTransition: vi.fn() };
-      },
+      value: startViewTransition,
     });
     const view = render(<RouteTransitionHarness />);
     try {
-      const href = "/portfolio/shared";
-      beginRouteTransition(href, () => window.history.pushState({}, "", href), "programmatic");
-      await Promise.resolve();
-      expect(settled).toHaveBeenCalledOnce();
+      const href = "/one/pkm";
+      beginRouteTransition(href, () => window.history.pushState({}, "", href), "tap");
+      expect(startViewTransition).not.toHaveBeenCalled();
+      expect(window.location.pathname).toBe("/one/pkm");
+      expect(document.documentElement.dataset.routeDirection).toBe("push");
+      expect(document.documentElement.dataset.routeTransition).toBe("pending");
 
-      view.rerender(<RouteTransitionHarness />);
-      await Promise.resolve();
-      expect(settled).toHaveBeenCalledOnce();
-    } finally {
-      view.unmount();
-      if (original) Object.defineProperty(document, "startViewTransition", original);
-      else Reflect.deleteProperty(document, "startViewTransition");
-    }
-  });
-
-  it.each(["idle", "pending", "entering"])("does not freeze painting on an async destination from %s and plays enter when the late commit arrives", async (previousPhase) => {
-    let finishVt!: () => void;
-    const finished = new Promise<void>((resolve) => {
-      finishVt = resolve;
-    });
-    const original = Object.getOwnPropertyDescriptor(document, "startViewTransition");
-    Object.defineProperty(document, "startViewTransition", {
-      configurable: true,
-      value: (update: () => void | Promise<void>) => {
-        const ready = Promise.resolve(update());
-        return { ready, finished, skipTransition: vi.fn() };
-      },
-    });
-    const view = render(<RouteTransitionHarness />);
-    try {
-      document.documentElement.dataset.routeTransition = previousPhase;
-      beginRouteTransition("/one/pkm", () => undefined, "tap", "full");
-      finishVt();
-      await finished;
-      await Promise.resolve();
-
-      expect(window.location.pathname).toBe("/");
-      expect(document.documentElement.dataset.routeTransition).toBe("idle");
-      expect(document.documentElement.dataset.viewTransitionActive).toBeUndefined();
-
-      window.history.pushState({}, "", "/one/pkm");
-      expect(document.documentElement.dataset.routeTransition).toBe("idle");
       view.rerender(<RouteTransitionHarness />);
       expect(document.documentElement.dataset.routeTransition).toBe("entering");
+
+      vi.advanceTimersByTime(340);
+      expect(document.documentElement.dataset.routeTransition).toBe("idle");
     } finally {
       view.unmount();
       if (original) Object.defineProperty(document, "startViewTransition", original);
@@ -128,92 +108,55 @@ describe("route transition History compatibility observer", () => {
     }
   });
 
-  it("releases a capture immediately even when an outgoing query update runs before the destination commits", async () => {
-    const settled = vi.fn();
-    let finishVt!: () => void;
-    const finished = new Promise<void>((resolve) => {
-      finishVt = resolve;
-    });
-    const original = Object.getOwnPropertyDescriptor(document, "startViewTransition");
-    Object.defineProperty(document, "startViewTransition", {
-      configurable: true,
-      value: (update: () => void | Promise<void>) => {
-        const ready = Promise.resolve(update()).then(settled);
-        return { ready, finished, skipTransition: vi.fn() };
-      },
-    });
+  it("routes <Link> clicks targeting a retained primary tab through requestInternalAppNavigation so <Link> and Navbar share Frame-0 switching", () => {
+    const onInternalNav = vi.fn();
+    window.addEventListener(INTERNAL_APP_NAVIGATION_REQUEST_EVENT, onInternalNav);
+    const view = render(
+      <>
+        <RouteTransitionHarness />
+        <div data-retained-tab-pane="chat" />
+        <a href="/one/connect">Connect</a>
+        <a href="/one/files">Files</a>
+      </>,
+    );
+    try {
+      fireEvent.click(view.getByText("Connect"));
+      expect(onInternalNav).toHaveBeenCalledTimes(1);
+      expect((onInternalNav.mock.calls[0]?.[0] as CustomEvent).detail).toMatchObject({
+        href: "/one/connect",
+        source: "tap",
+        transitionMode: "contextual",
+      });
+      expect(router.push).not.toHaveBeenCalled();
+
+      fireEvent.click(view.getByText("Files"));
+      expect(router.push).toHaveBeenCalledWith("/one/files");
+    } finally {
+      window.removeEventListener(INTERNAL_APP_NAVIGATION_REQUEST_EVENT, onInternalNav);
+      view.unmount();
+    }
+  });
+
+  it("sets pop direction on browser popstate and modal-dismiss when leaving a modal route", () => {
+    window.history.replaceState({}, "", "/one/files");
     const view = render(<RouteTransitionHarness />);
     try {
-      beginRouteTransition("/one/pkm", () => undefined, "tap", "full");
-      window.history.replaceState({}, "", "/?pane=saved");
+      window.history.replaceState({}, "", "/one");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      expect(document.documentElement.dataset.routeDirection).toBe("pop");
+      expect(document.documentElement.dataset.routeClass).toBe("stack-pop");
+
       view.rerender(<RouteTransitionHarness />);
-      await Promise.resolve();
-      expect(settled).toHaveBeenCalledOnce();
+      expect(document.documentElement.dataset.routeTransition).toBe("entering");
 
-      finishVt();
-      await finished;
-      await Promise.resolve();
-
-      expect(window.location.pathname).toBe("/");
-      expect(document.documentElement.dataset.viewTransitionActive).toBeUndefined();
-      expect(document.documentElement.dataset.routeTransition).toBe("idle");
+      window.history.replaceState({}, "", "/one/location/map");
+      view.rerender(<RouteTransitionHarness />);
+      window.history.replaceState({}, "", "/one/location");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      expect(document.documentElement.dataset.routeDirection).toBe("modal-dismiss");
+      expect(document.documentElement.dataset.routeClass).toBe("modal-dismiss");
     } finally {
       view.unmount();
-      if (original) Object.defineProperty(document, "startViewTransition", original);
-      else Reflect.deleteProperty(document, "startViewTransition");
-    }
-  });
-
-  it("retires a rejected capture while preserving its admitted navigation", async () => {
-    const skip = vi.fn();
-    const navigate = vi.fn();
-    const original = Object.getOwnPropertyDescriptor(document, "startViewTransition");
-    Object.defineProperty(document, "startViewTransition", {
-      configurable: true,
-      value: (update: () => void | Promise<void>) => ({
-        ready: Promise.reject(new DOMException("Capture unavailable", "InvalidStateError")),
-        finished: Promise.resolve(update()),
-        skipTransition: skip,
-      }),
-    });
-    const view = render(<RouteTransitionHarness />);
-    try {
-      beginRouteTransition("/one/pkm", navigate, "tap", "full");
-      await Promise.resolve();
-      expect(navigate).toHaveBeenCalledOnce();
-      expect(skip).toHaveBeenCalledOnce();
-      expect(document.documentElement.dataset.viewTransitionActive).toBeUndefined();
-      expect(document.documentElement.dataset.routeTransition).toBe("idle");
-    } finally {
-      view.unmount();
-      if (original) Object.defineProperty(document, "startViewTransition", original);
-      else Reflect.deleteProperty(document, "startViewTransition");
-    }
-  });
-
-  it("releases the snapshot before a non-link shell control handles its click", () => {
-    const skip = vi.fn();
-    const action = vi.fn();
-    const original = Object.getOwnPropertyDescriptor(document, "startViewTransition");
-    Object.defineProperty(document, "startViewTransition", {
-      configurable: true,
-      value: (update: () => void | Promise<void>) => {
-        const done = Promise.resolve(update());
-        return { ready: done, finished: new Promise<void>(() => {}), skipTransition: skip };
-      },
-    });
-    const view = render(<><RouteTransitionHarness /><button onClick={action}>Actions</button></>);
-    try {
-      beginRouteTransition("/one/pkm", () => undefined, "tap", "full");
-      fireEvent.click(view.getByText("Actions"));
-      expect(skip).toHaveBeenCalledOnce();
-      expect(action).toHaveBeenCalledOnce();
-      expect(document.documentElement.dataset.viewTransitionActive).toBeUndefined();
-      expect(document.documentElement.dataset.routeTransition).toBe("idle");
-    } finally {
-      view.unmount();
-      if (original) Object.defineProperty(document, "startViewTransition", original);
-      else Reflect.deleteProperty(document, "startViewTransition");
     }
   });
 
