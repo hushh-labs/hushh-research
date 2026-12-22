@@ -609,7 +609,12 @@ export function PrivateMailOverview({
           mailboxFailed: lanes.some(lane => lane.error),
         }}
         verifiedMailbox={box}
-        mailboxes={viewAll ? lanes.map(lane => lane.box) : undefined}
+        mailboxes={lanes.map(({ box, brief }) => ({
+          ...box,
+          windowDays: brief?.coverage?.windowDays,
+          historySince: brief?.coverage?.historySince,
+          lastSyncedAt: brief?.lastSyncedAt,
+        }))}
         brief={brief}
         attention={cards}
         updates={updates}

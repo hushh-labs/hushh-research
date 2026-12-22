@@ -111,3 +111,12 @@ it("keeps explicit preference changes separate from one-time backfill and legacy
   await MailFollowupsService.brief(mailbox, signal());
   expect(requests()).toEqual([{ ...selected, history_days: 30 }, { ...selected, history_since: 200 }, selected]);
 });
+
+it("keeps only lifetime drafts on older pods and accepts scoped Inbox counts without changing the account request", async () => {
+  const scoped = { inbox: 7, drafts: 2, inbox_after: 1700000000, inbox_days: 30 };
+  pod.mockResolvedValueOnce(Response.json({ ...selected, counts: { inbox: 987, drafts: 2 } }))
+    .mockResolvedValueOnce(Response.json({ ...selected, counts: scoped }));
+  expect(await MailFollowupsService.folderCounts(mailbox, signal())).toEqual({ inbox: null, drafts: 2 });
+  expect(await MailFollowupsService.folderCounts(mailbox, signal())).toEqual(scoped);
+  expect(requests()).toEqual(Array(2).fill({ ...selected, folder_counts: true }));
+});

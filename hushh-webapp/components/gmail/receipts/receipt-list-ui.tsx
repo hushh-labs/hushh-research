@@ -132,7 +132,7 @@ export function MonthHeader({ label, summary, headingId }: { label: string; summ
         </p>
       </div>
       <div className="min-w-0 max-w-[58%] break-words text-right">
-        <p className="break-words text-[16px] font-semibold tabular-nums text-foreground">{money.main}</p>
+        <p className="break-words text-[14px] leading-[21px] font-semibold tabular-nums text-foreground">{money.main}</p>
         {money.extra.length ? <p className="break-words text-[12px] leading-[18px] tabular-nums text-muted-foreground">{money.extra.join(" · ")}</p> : null}
         <p className="break-words text-[12px] leading-[18px] text-muted-foreground">{caption}</p>
       </div>
@@ -148,7 +148,11 @@ function rowDate(value: string | null): string | null {
 
 function rowStatus(row: RecentReceiptRow): { text: string | null; tone: "neutral" | "bad" } {
   const kind = receiptMoneyKind(row);
-  const label = receiptAttentionLabel(row.attentionState, row.attentionReason, row.attentionIsPrediction) || receiptStatusLabel(row.status);
+  const raw = receiptStatusLabel(row.status);
+  const monetary = row.status === "paid" || row.status === "refunded" || row.eventTimeline[0]?.eventKind === "refund";
+  const label = receiptAttentionLabel(row.attentionState, row.attentionReason, row.attentionIsPrediction) ||
+    (monetary && kind === "unconfirmed" ? "Excluded from spending" :
+      monetary && !row.amountConfirmed && raw ? `${raw} · Amount unconfirmed` : raw);
   return { text: label, tone: kind === "failed" || row.status === "overdue" || row.status === "suspended" ? "bad" : "neutral" };
 }
 
@@ -208,7 +212,7 @@ export function ReceiptRowButton({
         </span>
         <span className="flex min-w-0 items-center gap-2">
           <span className="min-w-0 text-right [overflow-wrap:anywhere]">
-            <span className={cn("block text-[14px] leading-[21px] font-bold tabular-nums", kind === "failed" || kind === "cancelled" ? "text-muted-foreground line-through" : "text-foreground")} title={amount ? undefined : "Amount not found"}>
+            <span className={cn("block text-[12px] leading-[18px] font-bold tabular-nums", kind === "failed" || kind === "cancelled" ? "text-muted-foreground line-through" : "text-foreground")} title={amount ? undefined : "Amount not found"}>
               {kind === "refund" && amount ? `+${amount}` : amount ?? "—"}
               {!amount ? <span className="sr-only">Amount not found</span> : null}
             </span>

@@ -147,4 +147,59 @@ describe("Wave 5 Report 12 intelligence", () => {
     fireEvent.click(confirmAnyway);
     await waitFor(() => expect(executePrivateCheckInMock).toHaveBeenCalledTimes(1));
   });
+
+  it("reuses a fresh matching precheck GPS fix on Send check-in without forcing a second capture", async () => {
+    listRecipientsMock.mockResolvedValue([
+      {
+        userId: "u-neelesh",
+        displayName: "Neelesh Meena",
+        canReceiveLocation: true,
+        keyId: "k1",
+        publicKeyJwk: { kty: "EC" },
+      },
+    ]);
+    listCirclesMock.mockResolvedValue([]);
+    reverseGeocodeMock.mockResolvedValue({
+      formattedAddress: "1, Sukhdham Enclave Rd, Kota",
+      name: "Sukhdham Enclave",
+    });
+    executePrivateCheckInMock.mockResolvedValue({
+      succeededRecipientIds: ["u-neelesh"],
+      failedRecipientIds: [],
+    });
+
+    const capturePoint = vi.fn(async () => ({
+      latitude: 25.1825,
+      longitude: 75.8648,
+      accuracyM: 12,
+      capturedAt: new Date().toISOString(),
+      sourcePlatform: "web" as const,
+    }));
+
+    render(
+      <LocationChatCheckIn
+        proposal={{
+          id: "checkin-office-match",
+          action: "check_in",
+          people: ["Neelesh"],
+          checkInPlace: "Office",
+          durationHours: 0.5,
+        }}
+        ownerId="owner-1"
+        token="tok-1"
+        capturePoint={capturePoint}
+        renderPoint={() => <div />}
+        onChanged={vi.fn()}
+        onBack={vi.fn()}
+        onConversationText={vi.fn()}
+      />,
+    );
+
+    await screen.findByText(/1, Sukhdham Enclave Rd, Kota/);
+    const callsBeforeTap = capturePoint.mock.calls.length;
+    const sendBtn = await screen.findByRole("button", { name: "Send check-in" });
+    fireEvent.click(sendBtn);
+    await waitFor(() => expect(executePrivateCheckInMock).toHaveBeenCalledTimes(1));
+    expect(capturePoint.mock.calls.length).toBe(callsBeforeTap);
+  });
 });

@@ -9,6 +9,10 @@ import { useKaiCompanyNews } from "@/lib/finance/use-finance-company-news";
 import { useStockHistoryLoader } from "@/lib/finance/stock-history-resource";
 import { loadPublicStockQuote, type StockQuoteLoader } from "@/lib/services/public-stock-quote";
 import { useVault } from "@/lib/vault/vault-context";
+import {
+  savedDecisionForSymbol,
+  useSavedStockDecisions,
+} from "@/lib/finance/use-saved-stock-decisions";
 import { useMoverCompanyFacts } from "@/lib/finance/use-mover-company-facts";
 
 export type MarketMoverSelection = { row: OneMarketDisplayRow; market: "US" | "IN" };
@@ -20,7 +24,8 @@ export function MarketMoverDetailSurface({ selection, userId, onClose, footer, h
   footer?: ReactNode;
   historyLoader?: StockHistoryLoader;
 }) {
-  const { vaultOwnerToken } = useVault();
+  const { vaultKey, vaultOwnerToken } = useVault();
+  const savedDecisions = useSavedStockDecisions(userId, vaultKey, selection?.row.symbol);
   const market = selection?.market ?? "US";
   const { facts, loading } = useMoverCompanyFacts(userId, market, selection?.row.symbol);
   const loadData = useKaiCompanyNews(userId, vaultOwnerToken);
@@ -66,6 +71,7 @@ export function MarketMoverDetailSurface({ selection, userId, onClose, footer, h
           loadHistory={historyLoader ?? localHistory}
           loadQuote={loadMoverQuote}
           loadCompanyNews={loadCompanyNews}
+          savedDecision={savedDecisionForSymbol(savedDecisions, selection.row.symbol)}
         />
       ) : null}
     </KaiControlSurface>

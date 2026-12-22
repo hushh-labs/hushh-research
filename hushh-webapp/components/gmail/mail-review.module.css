@@ -95,9 +95,14 @@
 .guidance button { border-radius: var(--app-radius-pill, 9999px); }
 .prompt textarea {
   width: 100%;
+  font-size: var(--one-type-caption-size);
+  line-height: var(--one-type-caption-line);
   margin-top: 6px;
   min-height: 80px;
   resize: vertical;
+}
+@media (max-width: 620px) {
+  .prompt textarea { font-size: var(--one-type-input-mobile-floor); }
 }
 .suggestions { gap: 6px; min-height: 94px; align-content: center; }
 .suggestions p { color: var(--app-secondary-label); }

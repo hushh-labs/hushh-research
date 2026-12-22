@@ -44,7 +44,11 @@ from hushh_mcp.market_data.http_pool import market_http_client
 from hushh_mcp.market_data.ports import MarketDataRequest
 from hushh_mcp.operons.finance.fetchers import fetch_market_data_batch
 from hushh_mcp.services.market_cache_store import get_market_cache_store_service
-from hushh_mcp.services.market_provider_cache import _resolve_closed_shared_quote_fallback
+from hushh_mcp.services.market_provider_cache import (
+    _extract_symbol_quote_from_payload,
+    _quote_observation_ts,
+    _resolve_closed_shared_quote_fallback,
+)
 from hushh_mcp.services.market_refresh_policy import (
     MarketPriceRefreshPaused,
     infer_symbol_exchange,
@@ -230,6 +234,103 @@ def _sanitize_public_quote_source(raw: Any) -> str:
     return text or "Unknown"
 
 
+async def _reconcile_freshest_symbol_quotes(
+    requested: list[str],
+    resolved: dict[str, Any],
+    *,
+    fresh_ttl: int,
+    stale: bool,
+) -> None:
+    """Monotonically converge every returned symbol to the newest shared observation across L1/L2.
+
+    Prevents a single-symbol batch blob (`quotes:public:batch:<META>` or `quotes:public:live:<SPY>`)
+    from replaying an older cached price when a newer observation exists in `quotes:sym:v1:{SYM}`
+    or shared `picks:us:*` last-close caches (N5 single-price parity across screens and Chat).
+    """
+    if not requested or not resolved:
+        return
+    l1_cache = _market_insights.market_insights_cache
+    store = _market_insights.get_market_cache_store_service()
+    now_ts = _market_insights.time()
+
+    l1_picks = l1_cache.items_with_prefix(("picks:us:",))
+    l2_picks_entries: list[Any] | None = None
+    check_l2_picks = (stale or len(requested) <= 10) and hasattr(store, "find_latest_by_prefix")
+
+    for sym in requested:
+        current = resolved.get(sym)
+        if not isinstance(current, dict) or (finite_number(current.get("price")) or 0) <= 0:
+            continue
+        best = dict(current)
+        best_obs_ts = _quote_observation_ts(best)
+
+        sym_key = symbol_quote_cache_key(sym)
+        canonical_obs_ts = 0.0
+        l1_sym = l1_cache.peek(sym_key)
+        if (
+            l1_sym is not None
+            and isinstance(l1_sym.value, dict)
+            and (finite_number(l1_sym.value.get("price")) or 0) > 0
+        ):
+            l1_obs_ts = _quote_observation_ts(l1_sym.value)
+            canonical_obs_ts = max(canonical_obs_ts, l1_obs_ts)
+            if l1_obs_ts > best_obs_ts + 0.5:
+                best = dict(l1_sym.value)
+                best_obs_ts = l1_obs_ts
+        elif hasattr(store, "get_entry"):
+            try:
+                l2_sym = await store.get_entry(sym_key)
+                if (
+                    l2_sym is not None
+                    and isinstance(l2_sym.payload, dict)
+                    and (finite_number(l2_sym.payload.get("price")) or 0) > 0
+                ):
+                    l2_obs_ts = _quote_observation_ts(l2_sym.payload)
+                    canonical_obs_ts = max(canonical_obs_ts, l2_obs_ts)
+                    if l2_obs_ts > best_obs_ts + 0.5:
+                        best = dict(l2_sym.payload)
+                        best_obs_ts = l2_obs_ts
+            except Exception:  # noqa: BLE001
+                pass
+
+        for _, pick_entry in l1_picks:
+            candidate = _extract_symbol_quote_from_payload(pick_entry.value, sym)
+            if candidate:
+                cand_obs_ts = _quote_observation_ts(candidate)
+                if cand_obs_ts > best_obs_ts + 0.5:
+                    best = dict(candidate)
+                    best_obs_ts = cand_obs_ts
+
+        if check_l2_picks and infer_symbol_exchange(sym) == "US":
+            if l2_picks_entries is None:
+                try:
+                    l2_picks_entries = await store.find_latest_by_prefix("picks:us:", limit=6)
+                except Exception:  # noqa: BLE001
+                    l2_picks_entries = []
+            for pick_entry in l2_picks_entries:
+                candidate = _extract_symbol_quote_from_payload(pick_entry.payload, sym)
+                if candidate:
+                    cand_obs_ts = _quote_observation_ts(candidate)
+                    if cand_obs_ts > best_obs_ts + 0.5:
+                        best = dict(candidate)
+                        best_obs_ts = cand_obs_ts
+
+        resolved[sym] = best
+        if best_obs_ts > canonical_obs_ts + 0.5:
+            l1_cache.seed_entry(sym_key, best, now_ts)
+            if hasattr(store, "set_entry"):
+                try:
+                    await store.set_entry(
+                        cache_key=sym_key,
+                        payload=best,
+                        fresh_ttl_seconds=fresh_ttl,
+                        stale_ttl_seconds=price_cache_retention_seconds(STALE_TTL_SECONDS),
+                        provider_status={"provider": str(best.get("source") or "public_quotes")},
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
+
+
 @router.get("/quotes")
 async def public_market_quotes(
     symbols: str = Query(
@@ -332,6 +433,13 @@ async def public_market_quotes(
     if not resolved:
         raise HTTPException(status_code=503, detail="Market quotes are temporarily unavailable.")
 
+    await _reconcile_freshest_symbol_quotes(
+        requested,
+        resolved,
+        fresh_ttl=fresh_ttl,
+        stale=stale,
+    )
+
     # The caller's order, and only symbols that actually resolved. A row with no price is omitted
     # rather than zero-filled: a rendered zero is indistinguishable from a real one.
     rows = [
@@ -374,6 +482,30 @@ async def public_market_quotes(
         "requested": len(requested),
         "cache": {"tier": cache_tier, "hit": bool(cache_hit), "age_seconds": int(age_seconds)},
     }
+
+
+async def resolve_public_market_quote(
+    symbol: str,
+    *,
+    live: bool = True,
+) -> dict[str, Any] | None:
+    """Resolve one symbol through the exact public quote cache and closed-market fallback as GET /api/market/quotes."""
+    normalized = normalize_symbols(symbol)
+    if not normalized:
+        return None
+    sym = normalized[0]
+    try:
+        payload = await public_market_quotes(symbols=sym, live=live)
+    except HTTPException:
+        return None
+    except Exception:  # noqa: BLE001
+        return None
+    rows = payload.get("quotes") if isinstance(payload, dict) else None
+    if isinstance(rows, list):
+        for row in rows:
+            if isinstance(row, dict) and str(row.get("symbol") or "").strip().upper() == sym:
+                return dict(row)
+    return None
 
 
 def _is_logo_visible_on_white(content: bytes, content_type: str) -> bool:
