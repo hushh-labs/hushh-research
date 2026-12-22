@@ -1864,6 +1864,7 @@ async def open_gmail_email_draft(
         draft_opened_result,
         resolve_draft,
     )
+    from hushh_mcp.one_adk.mail_instruction import DRAFT_CARD_OWNS_STATUS
     from hushh_mcp.services.gmail_sensitive_content import detect_outbound_credentials
     from hushh_mcp.services.owner_time import (
         ScheduleTimeError,
@@ -1941,15 +1942,16 @@ async def open_gmail_email_draft(
         result["primary_action"] = action_mode
         if action_mode == "save_draft":
             result["message"] = (
-                "An editable draft is open. Nothing saves or sends until the person "
-                "reviews it and taps Save draft."
+                "An editable draft is open. It is saved only when the person reviews it "
+                "and taps Save draft." + DRAFT_CARD_OWNS_STATUS
             )
     if scheduled_iso:
         result["scheduled_send_at"] = scheduled_iso
         result["scheduled_send_display"] = scheduled_display
         result["message"] = (
-            f"An editable draft is ready to schedule for {scheduled_display}. "
-            "Nothing schedules or sends until the person reviews it and taps Schedule."
+            f"An editable draft is open for {scheduled_display}. It is scheduled only when "
+            "the person taps Schedule. If the card says their private agent can't schedule "
+            "email, Send sends it right away. Never say it is scheduled." + DRAFT_CARD_OWNS_STATUS
         )
     if (
         not file_id
@@ -1979,15 +1981,14 @@ async def open_gmail_email_draft(
             result["draft"]["proposalId"] = sealed_pid
             if action_mode == "save_draft":
                 result["message"] = (
-                    "An editable draft is open (draft only, nothing saved or sent yet). "
-                    "The person can tap Save draft or Send on the card, or reply "
-                    "'Confirm and send' to send it directly."
+                    "An editable draft is open. The person can tap Save draft or Send on "
+                    "the card, or reply 'Confirm and send' to send it directly."
+                    + DRAFT_CARD_OWNS_STATUS
                 )
             else:
                 result["message"] = (
-                    "An editable draft is open (draft only, nothing sent yet). "
-                    "The person can tap Send on the card, or reply 'Confirm and send' "
-                    "to send it directly."
+                    "An editable draft is open. The person can tap Send on the card, or "
+                    "reply 'Confirm and send' to send it directly." + DRAFT_CARD_OWNS_STATUS
                 )
     cred_categories = detect_outbound_credentials(f"{subject}\n{body}")
     if cred_categories:
