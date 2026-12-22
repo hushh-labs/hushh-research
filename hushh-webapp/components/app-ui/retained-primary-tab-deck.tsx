@@ -201,7 +201,12 @@ function RetainedTabSlotPane({
   useLayoutEffect(() => {
     const becameActive = !wasActiveRef.current && active;
     wasActiveRef.current = active;
-    if (becameActive && scrollMode === "standard" && scrollRef.current) {
+    if (
+      becameActive &&
+      scrollMode === "standard" &&
+      savedScrollTopRef.current > 0 &&
+      scrollRef.current
+    ) {
       scrollRef.current.scrollTop = savedScrollTopRef.current;
     }
   }, [active, scrollMode]);
@@ -520,8 +525,13 @@ export const RetainedPrimaryTabDeck = memo(function RetainedPrimaryTabDeck({
   }, [effectiveWarmed, enabled, prewarmEpoch]);
 
   useEffect(() => {
-    if (!enabled || activeSlot === null) return;
-    requestInfinityScrollScan();
+    if (!enabled || activeSlot === null || typeof window === "undefined") return;
+    // Defer the scroll-edge scan strictly past the tab-switch commit + paint
+    // frame so frame 1 stays free of container queries and layout reads.
+    const raf = window.requestAnimationFrame(() => {
+      requestInfinityScrollScan();
+    });
+    return () => window.cancelAnimationFrame(raf);
   }, [activeSlot, enabled]);
 
   if (!enabled) return null;

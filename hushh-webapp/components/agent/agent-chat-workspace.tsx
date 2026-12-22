@@ -16843,13 +16843,12 @@ export function AgentChatWorkspace({
                     position="popper"
                     align="end"
                     sideOffset={6}
-                    className="min-w-[12.5rem] rounded-[16px]"
+                    className="min-w-[12.5rem]"
                   >
                     {modelPreference.choices.map((choice) => (
                       <SelectItem
                         key={choice.model_id}
                         value={choice.model_id}
-                        className="rounded-[10px]"
                       >
                         {choice.label}
                       </SelectItem>
@@ -17006,10 +17005,10 @@ export function AgentChatWorkspace({
                   position="popper"
                   align="start"
                   sideOffset={6}
-                  className="w-[var(--radix-select-trigger-width)] rounded-[16px]"
+                  className="w-[var(--radix-select-trigger-width)]"
                 >
                   {modelPreference.choices.map((choice) => (
-                    <SelectItem key={choice.model_id} value={choice.model_id} className="rounded-[10px]">
+                    <SelectItem key={choice.model_id} value={choice.model_id}>
                       {choice.label}
                     </SelectItem>
                   ))}
