@@ -17,7 +17,7 @@ from hushh_mcp.one_adk.email_draft_recipients import (
     resolve_draft_recipients,
 )
 from hushh_mcp.one_adk.mail_instruction import draft_opened_message, needs_draft_addresses
-from hushh_mcp.one_adk.person_lookup import lookup_people
+from hushh_mcp.one_adk.person_lookup import PLAIN_REPLY, lookup_people
 from hushh_mcp.services.spoken_name_resolver import split_spoken_names
 
 logger = logging.getLogger(__name__)
@@ -81,9 +81,9 @@ async def with_people(
         **envelope,
         "people": [person.public() for person in people],
         "next_step": (
-            "Settle everyone in people with one short question. Someone on Hussh but not "
+            "Settle everyone in people at once, numbering any choices. Someone on Hussh but not "
             "connected needs a connection request or an email address from the owner. A source "
-            "in unavailable was not checked, so never say that person is missing."
+            f"in unavailable was not checked, so never say that person is missing. {PLAIN_REPLY}"
         ),
     }
 

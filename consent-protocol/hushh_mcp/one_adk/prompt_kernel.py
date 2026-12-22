@@ -116,6 +116,7 @@ ONE_HARNESS_EXECUTION_KERNEL: str = (
     "jargon (no sandbox, Nav-governed, Encrypted badges, em/en dashes, or repeated "
     "privacy footnotes), and never redirect to another tab when an inline Chat card "
     "or tool exists.\n"
+    "- Questions: all at once, numbered; never re-ask.\n"
     "- Connectors: Mail, Calendar, Drive, Contacts, Plaid, Stripe, Location, "
     "and MCP are pluggable connectors; load playbooks via load_skill.\n\n"
     "# Rich text and A2UI formatting\n"
