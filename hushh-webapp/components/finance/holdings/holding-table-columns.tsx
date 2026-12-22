@@ -32,7 +32,7 @@ export function holdingTableColumns(
       cell: ({ row }) => {
         const holding = row.original;
         return <div className={cn("flex w-40 min-w-0 items-center gap-2", holding.pending_delete && "opacity-60")}>
-          <SymbolAvatar symbol={holding.symbol} name={holding.name} isCash={holding.is_cash_equivalent} size="sm" />
+          <SymbolAvatar symbol={holding.symbol} name={holding.name} isCash={holding.is_cash_equivalent} size="sm" loading="eager" />
           <div className="min-w-0">
             <span className={cn("block truncate font-semibold", holding.pending_delete && "line-through")}>{holding.symbol}</span>
             <span title={holding.name} className="block truncate text-xs text-muted-foreground">{holding.name || "Unnamed security"}</span>

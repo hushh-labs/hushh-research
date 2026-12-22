@@ -45,7 +45,7 @@ import {
   subscribePublicStockQuotes,
 } from "@/lib/finance/public-quote-cache";
 import { getTickerUniverseSnapshot, preloadTickerUniverse } from "@/lib/finance/ticker-universe-cache";
-import { resolveEquitySector } from "@/lib/finance/sector-classification";
+import { canonicalizeSectorLabel, resolveEquitySector } from "@/lib/finance/sector-classification";
 
 const ALL_FILTER = "all";
 const PICKS_BATCH_SIZE = 24;
@@ -234,7 +234,9 @@ export function RiaPicksList({
         symbol: row.quote_symbol || row.symbol,
         name: row.company_name,
         holdingSector: row.sector,
-      }) || String(row.sector || "").trim(),
+      }) ||
+      canonicalizeSectorLabel(row.sector) ||
+      String(row.sector || "").trim(),
     [],
   );
 
@@ -309,7 +311,8 @@ export function RiaPicksList({
     if (!normalizedQuery) return baseMatches;
 
     // Include ALL user portfolio holdings, popular stocks/ETFs (TSLA, SPY, VOO, CCL, etc.),
-    // full ticker universe (equities, ETFs, mutual funds, REITs, ADRs), and direct ticker lookup.
+    // full ticker universe (equities, ETFs, mutual funds, REITs, ADRs), and direct ticker lookup,
+    // strictly honoring the active sector filter and skipping synthetic placeholder entries.
     const existingSymbols = new Set(
       baseMatches.map((row) => String(row.quote_symbol || row.symbol || "").trim().toUpperCase()),
     );
@@ -317,12 +320,23 @@ export function RiaPicksList({
     const pushExtra = (symbol: string, companyName: string, sector?: string | null) => {
       const cleanSym = symbol.trim().toUpperCase();
       if (!cleanSym || existingSymbols.has(cleanSym)) return;
+      const resolvedSector =
+        resolveEquitySector({
+          symbol: cleanSym,
+          name: companyName,
+          holdingSector: sector,
+        }) ||
+        canonicalizeSectorLabel(sector) ||
+        "US Market";
+      if (sectorFilter !== ALL_FILTER && resolvedSector !== sectorFilter) {
+        return;
+      }
       existingSymbols.add(cleanSym);
       extras.push({
         symbol: cleanSym,
         quote_symbol: cleanSym,
         company_name: companyName || cleanSym,
-        sector: sector || resolveEquitySector({ symbol: cleanSym, name: companyName }) || "US Market",
+        sector: resolvedSector,
         tier: "",
       } as KaiHomeRenaissanceItem);
     };
@@ -343,10 +357,20 @@ export function RiaPicksList({
 
     for (const item of tickerUniverse) {
       if (extras.length >= 25) break;
+      if (item.tradable === false) continue;
       const ticker = String(item.ticker || "").trim().toUpperCase();
       const title = String(item.title || "").trim();
+      const titleLower = title.toLowerCase();
+      if (
+        !ticker ||
+        ((titleLower === "new holding" || titleLower === "unnamed security" || titleLower === "test holding") &&
+          !item.cik &&
+          !item.exchange)
+      ) {
+        continue;
+      }
       const hay = `${ticker} ${title} ${item.sector || ""}`.toLowerCase();
-      if (ticker && hay.includes(normalizedQuery)) {
+      if (hay.includes(normalizedQuery)) {
         pushExtra(ticker, title || ticker, item.sector);
       }
     }
@@ -355,6 +379,7 @@ export function RiaPicksList({
     if (
       baseMatches.length === 0 &&
       extras.length === 0 &&
+      sectorFilter === ALL_FILTER &&
       DIRECT_US_SYMBOL_RE.test(upperQuery)
     ) {
       pushExtra(upperQuery, `${upperQuery} (Listed security)`, resolveEquitySector({ symbol: upperQuery }));
@@ -603,8 +628,23 @@ export function RiaPicksList({
       <h2 className="ui-text-section-label">Companies</h2>
       <SettingsGroup className={marketSettingsGroupClassName}>
         {filteredRows.length === 0 ? (
-          <div className="px-4 py-4 text-sm text-muted-foreground">
-            {rows.length ? "No stocks match the current filters." : `No stocks are available in ${activeSource?.label || "this list"}.`}
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-4 text-sm text-muted-foreground">
+            <span>
+              {rows.length
+                ? sectorFilter !== ALL_FILTER && query.trim()
+                  ? `No stocks match "${query.trim()}" in ${sectorFilter}.`
+                  : "No stocks match the current filters."
+                : `No stocks are available in ${activeSource?.label || "this list"}.`}
+            </span>
+            {sectorFilter !== ALL_FILTER && query.trim() ? (
+              <button
+                type="button"
+                onClick={() => setSectorFilter(ALL_FILTER)}
+                className="text-xs font-semibold text-primary underline-offset-4 hover:underline"
+              >
+                Search in all sectors
+              </button>
+            ) : null}
           </div>
         ) : (
           <div
@@ -757,7 +797,9 @@ export function RiaPicksList({
             ? [
                 selectedRow.symbol,
                 rowSector(selectedRow),
-                activeSource?.label || "Advisor list",
+                availableSources.length > 1 && activeSource?.label && !activeSource.is_default
+                  ? activeSource.label
+                  : null,
               ]
                 .filter(Boolean)
                 .join(" • ")

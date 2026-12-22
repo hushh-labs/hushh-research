@@ -56,6 +56,19 @@ class TickerRow:
     tradable: Optional[bool] = True
 
 
+_PLACEHOLDER_TITLES = frozenset({"new holding", "unnamed security", "unknown", "test holding"})
+
+
+def _is_placeholder_ticker_row(r: dict) -> bool:
+    """Filter synthetic placeholder rows (e.g. AAPLB 'New Holding' synced from manual edits)."""
+    if r.get("tradable") is False:
+        return True
+    title = str(r.get("title") or "").strip().lower()
+    if title in _PLACEHOLDER_TITLES and not r.get("cik") and not r.get("exchange"):
+        return True
+    return False
+
+
 class TickerCache:
     def __init__(self) -> None:
         self._lock = threading.RLock()
@@ -145,7 +158,7 @@ class TickerCache:
         for r in data:
             try:
                 ticker = (r.get("ticker") or "").upper().strip()
-                if not ticker:
+                if not ticker or _is_placeholder_ticker_row(r):
                     continue
                 rows.append(
                     TickerRow(
