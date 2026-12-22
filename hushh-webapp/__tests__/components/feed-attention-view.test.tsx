@@ -176,3 +176,19 @@ it("renders pinned live SOS alerts, persistent Needs you, and proof-grade price 
   expect(screen.getByTestId("feed-attention-proof")).toHaveTextContent("1 person");
   view.unmount();
 });
+
+it("renders quiet weekly seller earnings digest when present and omits it on zero-state", async () => {
+  mocks.attentionPage.mockResolvedValue({
+    items: [], live: [], needs_you_preview: [], needs_you_count: 0, overflow_count: 0,
+    unread_count: 0, covered_operation_keys: [], view: "for_you", config: { snooze_days: 30 },
+    seller_digest: { subscriber_count: 3, earned_cents: 2733, scopes: ["drive"], window_days: 7 },
+  });
+  const view = render(
+    <FeedAttentionView owner="feed-user" active getToken={async () => "memory-only"}
+      isCurrent={() => true} actions={[]} onOpen={vi.fn()} onDisabled={vi.fn()} />
+  );
+  const digest = await screen.findByTestId("feed-attention-seller-digest");
+  expect(digest).toHaveTextContent("3 people accessed Drive this week");
+  expect(digest).toHaveTextContent("$27.33 earned");
+  view.unmount();
+});

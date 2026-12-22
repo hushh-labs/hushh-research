@@ -52,9 +52,16 @@ export type AttentionCase = {
   destination: string; next_action: string | null; child_count: number; children: AttentionChild[]; unread: boolean;
   proof?: AttentionProof;
 };
+export type AttentionSellerDigest = {
+  subscriber_count: number;
+  earned_cents: number;
+  scopes: string[];
+  window_days: number;
+};
 export type AttentionPage = { items: AttentionCase[]; live: AttentionCase[]; next_cursor: string | null;
   revision: string; view: AttentionView; overflow_count: number; following_count?: number; needs_you_count: number; unread_count: number;
   needs_you_preview?: AttentionCase[];
+  seller_digest?: AttentionSellerDigest | null;
   covered_operation_keys: string[]; config: { snooze_days: number } };
 type RequestScope = { idToken: string; isCurrent: () => boolean; signal?: AbortSignal };
 
