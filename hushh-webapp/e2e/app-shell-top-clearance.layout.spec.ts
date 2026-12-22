@@ -16,6 +16,8 @@ import {
 } from "../components/app-ui/signed-in-shell-content-offset";
 import { SECTION_TOC_RAIL_CLASSNAME } from "../components/app-ui/section-toc-constants";
 import { publishOneHeaderPillGeometry } from "../components/agent/one-header-pill-geometry";
+import { ONE_TURN_PHASE_LABELS } from "../components/agent/one-thinking-indicator";
+import { one, read } from "./fixtures/agent-surface-extraction";
 
 /**
  * Nothing a route paints may sit under the fixed top shell.
@@ -729,5 +731,58 @@ test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
       expect(belowDimRgb[1]).toBeLessThan(15);
       expect(belowDimRgb[2]).toBeGreaterThan(160);
     });
+  }
+});
+
+test.describe("chat header pill width", () => {
+  // The statuses of an ordinary reply. Working ones carry the 12px spinner.
+  const STATUSES = [
+    { text: "Ready", working: false },
+    { text: ONE_TURN_PHASE_LABELS.waking, working: true },
+    { text: ONE_TURN_PHASE_LABELS.thinking, working: true },
+    { text: "Writing…", working: true },
+    { text: "Finishing…", working: false },
+    { text: "Done", working: false },
+  ];
+  // Read from ChatAgentSubtitle, so a layout change there is measured here.
+  const BUBBLE = "components/agent/workspace/agent-bubble.tsx";
+  const subtitle = read(BUBBLE).split("export function ChatAgentSubtitle")[1]!.split("\n}\n")[0]!;
+  const shipped = (pattern: RegExp, what: string) => one(subtitle, pattern, what, BUBBLE)[1]!;
+  const STATUS = shipped(/data-testid="agent-chat-header-status" className="([^"]+)"/, "status line class");
+  const LINE = shipped(/<span className=\{`([^$`]+) \$\{visible/, "status row class");
+  const MARK = shipped(/display\.working \? <span className="([^"]+)">/, "status mark class");
+  const WORDS = shipped(/<span className="([^"]+)">\{display\.text\}/, "status words class");
+
+  for (const layout of ["portrait", "compact"] as const) {
+    for (const width of [390, 1280]) {
+      test(`holds one width and centers its words through a reply (${layout}, ${width}px)`, async ({ page }) => {
+        const headers = STATUSES.map(
+          ({ text, working }) => `<div class="agent-chat-header relative flex items-center justify-between gap-3 px-4" data-agent-header-layout="${layout}"${layout === "portrait" ? ' data-one-centered-header="true"' : ""}>
+              <div data-agent-chat-header-region="identity" class="flex min-w-0 flex-1 items-center gap-3 overflow-x-clip">
+                <div data-agent-chat-brand-tile class="h-11 w-11 shrink-0"></div>
+                <div data-agent-chat-identity-pill="true" class="min-w-0">
+                  <div class="truncate text-base font-semibold leading-5">One</div>
+                  <p class="${STATUS}"><span class="${LINE}">${working ? `<span class="${MARK}"><svg class="size-3 shrink-0"></svg></span>` : ""}<span data-words class="${WORDS}">${text}</span></span></p>
+                </div>
+              </div>
+            </div>`,
+        ).join("");
+        const css = await buildStylesheet(headers.split(/[\s"]+/));
+        await page.setViewportSize({ width, height: 844 });
+        await page.setContent(`<!doctype html><html><head><meta charset="utf-8"><style>${css}</style><style>${productFontStyle()}</style></head><body>${headers}</body></html>`);
+        await awaitProductFont(page);
+        const pills = await page.locator("[data-agent-chat-identity-pill]").evaluateAll((all) => all.map((pill) => {
+          const box = pill.getBoundingClientRect();
+          const words = pill.querySelector("[data-words]")!.getBoundingClientRect();
+          return { width: box.width, offset: Math.abs(words.left + words.width / 2 - (box.left + box.width / 2)) };
+        }));
+        expect(pills).toHaveLength(STATUSES.length);
+        const widths = pills.map((pill) => pill.width);
+        expect(Math.max(...widths) - Math.min(...widths), widths.join(", ")).toBeLessThan(0.5);
+        // The words sit under the middle of the pill, spinner or not.
+        const offsets = pills.map((pill) => pill.offset);
+        expect(Math.max(...offsets), offsets.join(", ")).toBeLessThan(1);
+      });
+    }
   }
 });
