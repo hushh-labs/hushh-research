@@ -1,6 +1,7 @@
 "use client";
 
 import { DirectCallTrigger } from "./direct-calling-provider";
+import { afterMessagePaint } from "@/lib/direct-messages/after-message-paint";
 
 import { PersonProfileLink } from "@/components/connections/person-profile-link";
 import { PersonSelectionSurface } from "@/components/connections/person-selection-surface";
@@ -635,6 +636,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   );
   const scrollingToBottomRef = useRef(false);
   const [replyingTo, setReplyingTo] = useState<DirectMessage | null>(null);
+  const forwardFeedbackCleanup = useRef<() => void>(() => {});
+  useEffect(() => () => forwardFeedbackCleanup.current(), []);
   const [forwardRequest, setForwardRequest] = useState<{ message: DirectMessage; ownerId: string; selection: string; generation: number; principal: NonNullable<ReturnType<typeof snapshotValidatedAuthSessionOwner>> } | null>(null);
   const forwardBusy = useRef(false);
   const [editingMessage, setEditingMessage] = useState<DirectMessage | null>(null);
@@ -958,6 +961,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       latest.editedAt === request.message.editedAt && JSON.stringify(latest.attachment ?? null) === JSON.stringify(request.message.attachment ?? null));
   }, []);
   useEffect(() => subscribeAuthSessionGeneration(() => {
+    forwardFeedbackCleanup.current();
     forwardFocus.current = null;
     forwardBusy.current = false;
     setForwardRequest(null);
@@ -4067,7 +4071,21 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               cacheSession.current = DirectMessagesResourceService.beginRequest(forwardRequest.ownerId);
             }
             const targetLabel = conversationLabel(result.conversation);
-            toast.success(targetLabel && targetLabel !== "Conversation" ? `Forwarded to ${targetLabel}` : "Message forwarded");
+            const accepted = forwardRequest;
+            const epoch = snapshotVaultSessionEpoch();
+            const current = () => ownerRef.current === accepted.ownerId && isValidatedAuthSessionOwnerCurrent(accepted.principal)
+              && isVaultSessionEpochCurrent(epoch) && operationGeneration.current === accepted.generation;
+            forwardFeedbackCleanup.current();
+            let notice: string | number | undefined;
+            const cancelPaint = afterMessagePaint(() => {
+              notice = toast.success(targetLabel && targetLabel !== "Conversation" ? `Forwarded to ${targetLabel}` : "Forwarded to your selected chat", {
+                action: { label: "Open chat", onClick: () => {
+                  if (ownerRef.current === accepted.ownerId && isValidatedAuthSessionOwnerCurrent(accepted.principal) && isVaultSessionEpochCurrent(epoch))
+                    void navigateDirectMessage(router, { conversationId: result.conversation.id });
+                } },
+              });
+            }, current);
+            forwardFeedbackCleanup.current = () => { cancelPaint(); if (notice !== undefined) toast.dismiss(notice); };
           }} />
       ) : null}
       {(thread.peerPersonRef ?? requestedPersonRef) && (shareDialogMode === "answer" || shareDialogMode === "question") ? (
