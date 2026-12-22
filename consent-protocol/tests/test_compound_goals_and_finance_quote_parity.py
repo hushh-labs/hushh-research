@@ -4,7 +4,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,10 +15,19 @@ from unittest.mock import AsyncMock
 import pytest
 from google.adk.tools import FunctionTool
 
-from hushh_mcp.one_adk import agent_tree, finance_live_valuation, finance_market_tools
+from hushh_mcp.one_adk import (
+    agent_tree,
+    finance_live_valuation,
+    finance_market_tools,
+    pod_chat_memory,
+)
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 from hushh_mcp.one_adk.goal_plan_proposal import review_saved_goal_workspace
-from hushh_mcp.one_adk.pod_chat_memory import PodChatMemory, PodSingleMemoryChat
+from hushh_mcp.one_adk.pod_chat_memory import (
+    PodChatMemory,
+    PodSingleMemoryChat,
+    _hydrate_pod_goals_grounding,
+)
 from hushh_mcp.one_adk.receipt_client_tools import STATE_RECEIPT_RESULT, receipt_before_model
 from hushh_mcp.one_adk.request_secrets import store_request_secret
 from hushh_mcp.one_adk.state_keys import STATE_GOALS_GROUNDING
@@ -468,3 +479,182 @@ async def test_receipt_before_model_and_prompts_enforce_quote_freshness_and_exac
     assert "is_stale=true" in blocks.context
     assert "\u2014" not in blocks.instruction
     assert "\u2013" not in blocks.instruction
+
+
+# ---------------------------------------------------------------------------
+# Code-review hardening: currency fallback, mixed-market disclosure, goals timeout
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_live_valuation_uses_account_currency_for_inr_and_omits_when_both_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    finance_live_valuation.clear_live_quotes_for_tests()
+    monkeypatch.setattr(finance_live_valuation, "_fetch_quote_payload", AsyncMock(return_value={}))
+
+    inr_read = {
+        "status": "ok",
+        "source": "statement",
+        "currency": "INR",
+        "total_value": 250000.0,
+        "holdings": {
+            "positions": [
+                {
+                    "ticker": "RELIANCE.NS",
+                    "name": "Reliance Industries",
+                    "currency": None,
+                    "quantity": 100.0,
+                    "market_value": 250000.0,
+                }
+            ],
+            "total_count": 1,
+            "matched_count": 1,
+        },
+    }
+    marked_inr = await finance_live_valuation.mark_portfolio_read_live(inr_read)
+    inr_pos = marked_inr["holdings"]["positions"][0]
+    assert inr_pos["formatted_market_value"] == "₹250,000.00"
+    assert "$" not in inr_pos["formatted_market_value"]
+
+    unknown_ccy_read = {
+        "status": "ok",
+        "source": "statement",
+        "currency": None,
+        "total_value": 250000.0,
+        "holdings": {
+            "positions": [
+                {
+                    "ticker": "MYSTERY",
+                    "name": "Mystery Asset",
+                    "currency": None,
+                    "quantity": 100.0,
+                    "market_value": 250000.0,
+                }
+            ],
+            "total_count": 1,
+            "matched_count": 1,
+        },
+    }
+    marked_unknown = await finance_live_valuation.mark_portfolio_read_live(unknown_ccy_read)
+    unknown_pos = marked_unknown["holdings"]["positions"][0]
+    assert "formatted_market_value" not in unknown_pos
+
+
+@pytest.mark.asyncio
+async def test_mixed_market_closed_nse_and_open_us_keeps_row_disclosure_without_mislabeled_top_level(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    finance_live_valuation.clear_live_quotes_for_tests()
+    recent_open_iso = datetime.now(UTC).isoformat(timespec="seconds")
+    mixed_payloads = {
+        "RELIANCE.NS": {
+            "ticker": "RELIANCE.NS",
+            "company_name": "Reliance Industries",
+            "price": 2500.0,
+            "currency": "INR",
+            "source": "Market Data",
+            "quoted_at": "2026-01-10T10:00:00+00:00",
+            "market_state": "closed",
+            "is_stale": False,
+        },
+        "NVDA": {
+            "ticker": "NVDA",
+            "company_name": "NVIDIA Corporation",
+            "price": 140.0,
+            "currency": "USD",
+            "source": "Finnhub",
+            "quoted_at": recent_open_iso,
+            "market_state": "regular",
+            "is_stale": False,
+        },
+    }
+
+    async def fake_fetch_single(symbol: str, *_args, **_kwargs):
+        return mixed_payloads[symbol]
+
+    monkeypatch.setattr(finance_market_tools, "fetch_market_data", fake_fetch_single)
+    quote_result = await finance_market_tools.get_market_quotes(["RELIANCE.NS", "NVDA"])
+    assert quote_result["status"] == "ok"
+    by_ticker = {row["ticker"]: row for row in quote_result["quotes"]}
+    assert "session_disclosure" in by_ticker["RELIANCE.NS"]
+    assert "closed" in by_ticker["RELIANCE.NS"]["session_disclosure"].lower()
+    assert "session_disclosure" not in by_ticker["NVDA"]
+    assert "freshness_note" not in quote_result
+
+    async def fake_fetch_batch(symbols: list[str]) -> dict[str, dict]:
+        return {sym: mixed_payloads[sym] for sym in symbols if sym in mixed_payloads}
+
+    monkeypatch.setattr(finance_live_valuation, "_fetch_quote_payload", fake_fetch_batch)
+    portfolio_read = {
+        "status": "ok",
+        "source": "statement",
+        "total_value": 264000.0,
+        "holdings": {
+            "positions": [
+                {
+                    "ticker": "RELIANCE.NS",
+                    "name": "Reliance Industries",
+                    "currency": "INR",
+                    "quantity": 100.0,
+                    "market_value": 245000.0,
+                },
+                {
+                    "ticker": "NVDA",
+                    "name": "NVIDIA Corporation",
+                    "currency": "USD",
+                    "quantity": 100.0,
+                    "market_value": 13500.0,
+                },
+            ],
+            "total_count": 2,
+            "matched_count": 2,
+        },
+    }
+    marked = await finance_live_valuation.mark_portfolio_read_live(portfolio_read)
+    pos_by_ticker = {p["ticker"]: p for p in marked["holdings"]["positions"]}
+    assert pos_by_ticker["RELIANCE.NS"]["formatted_market_value"] == "₹250,000.00"
+    assert "session_disclosure" in pos_by_ticker["RELIANCE.NS"]
+    assert pos_by_ticker["NVDA"]["formatted_market_value"] == "$14,000.00"
+    assert "session_disclosure" not in pos_by_ticker["NVDA"]
+    assert "session_disclosure" not in marked["valuation"]
+
+
+@pytest.mark.asyncio
+async def test_hydrate_pod_goals_grounding_times_out_and_logs_class_name_without_pii(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    secret_owner = "owner-pii-secret@example.com"
+    secret_hushh_id = "hushh-pii-secret-id"
+    context = SimpleNamespace(owner=secret_owner, hushh_id=secret_hushh_id, log=object())
+
+    async def slow_read(*_args, **_kwargs):
+        await asyncio.sleep(0.5)
+        return None, None
+
+    monkeypatch.setattr(pod_chat_memory, "_GOALS_GROUNDING_TIMEOUT_SECONDS", 0.02)
+    monkeypatch.setattr(goals_store, "read_pod_goals_projection", slow_read)
+
+    with caplog.at_level(logging.WARNING, logger=pod_chat_memory.logger.name):
+        timed_out = await _hydrate_pod_goals_grounding(context)
+
+    assert timed_out == ""
+    assert any("TimeoutError" in rec.message for rec in caplog.records)
+    assert all(secret_owner not in rec.message for rec in caplog.records)
+    assert all(secret_hushh_id not in rec.message for rec in caplog.records)
+
+    caplog.clear()
+
+    async def failing_read(*_args, **_kwargs):
+        raise RuntimeError(f"boom for {secret_owner}")
+
+    monkeypatch.setattr(goals_store, "read_pod_goals_projection", failing_read)
+
+    with caplog.at_level(logging.WARNING, logger=pod_chat_memory.logger.name):
+        failed = await _hydrate_pod_goals_grounding(context)
+
+    assert failed == ""
+    assert any("RuntimeError" in rec.message for rec in caplog.records)
+    assert all(secret_owner not in rec.message for rec in caplog.records)
+    assert all(secret_hushh_id not in rec.message for rec in caplog.records)
