@@ -174,6 +174,34 @@ def _quote_row(symbol: str, payload: Any) -> dict[str, Any] | None:
 
 
 async def _fetch_quote(symbol: str) -> dict[str, Any] | None:
+    if fetch_market_data.__module__ == "hushh_mcp.operons.finance.fetchers":
+        # Prefer the single-source-of-truth public /api/market/quotes resolver so
+        # open and closed markets match Finance Stocks List, Quick View, and Analysis
+        # Header to the exact penny (N5 single-price parity).
+        try:
+            if pod_mode():
+                hub_payload = await asyncio.wait_for(
+                    _fetch_hub_public_quotes([symbol]),
+                    timeout=_FETCH_TIMEOUT_SECONDS,
+                )
+                parsed_hub = _quote_row(
+                    symbol,
+                    (hub_payload or {}).get(symbol) if isinstance(hub_payload, dict) else None,
+                )
+                if parsed_hub is not None:
+                    return parsed_hub
+            else:
+                from api.routes.market_quotes import resolve_public_market_quote
+
+                public_row = await asyncio.wait_for(
+                    resolve_public_market_quote(symbol, live=True),
+                    timeout=_FETCH_TIMEOUT_SECONDS,
+                )
+                parsed_public = _quote_row(symbol, public_row)
+                if parsed_public is not None:
+                    return parsed_public
+        except Exception:  # noqa: BLE001 - fall through to direct provider lookup
+            pass
     try:
         payload = await asyncio.wait_for(
             fetch_market_data(symbol, PUBLIC_MARKET_AUDIENCE, None, allow_slow_fallbacks=False),
