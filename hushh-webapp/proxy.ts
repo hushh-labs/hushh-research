@@ -66,6 +66,8 @@ const LEGACY_ROUTE_REDIRECTS: Record<string, string> = {
   "/one/kai/analysis": ROUTES.KAI_ANALYSIS,
   "/one/finance/portfolio": ROUTES.KAI_PORTFOLIO,
   "/one/finance/analysis": ROUTES.KAI_ANALYSIS,
+  "/one/finance/stocks": "/one/finance?tab=analysis",
+  "/one/finance/market": ROUTES.KAI_HOME,
   // Canonical onboarding and hosting-setup aliases so deep links and bookmarks
   // always land inside the governed setup and Back-navigation graph.
   "/onboarding": ROUTES.ONE_SETUP,

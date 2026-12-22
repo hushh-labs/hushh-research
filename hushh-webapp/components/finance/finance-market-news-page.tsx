@@ -128,10 +128,15 @@ function UsMarketNewsPage() {
   const nativeFrame = useRef<HTMLDivElement | null>(null);
   const [nativeWindow, setNativeWindow] = useState({ key: "", page: 0 });
   const userId = ownerId ?? "";
-  const trackedSymbols = useMemo(
-    () => (userId ? KaiMarketHomeResourceService.resolveTrackedSymbols(userId).slice(0, 3) : []),
+  const allOwnedSymbols = useMemo(
+    () => (userId ? KaiMarketHomeResourceService.resolveTrackedSymbols(userId) : []),
     [userId],
   );
+  const ownedSymbolSet = useMemo(
+    () => new Set(allOwnedSymbols.map((sym) => String(sym || "").trim().toUpperCase()).filter(Boolean)),
+    [allOwnedSymbols],
+  );
+  const trackedSymbols = useMemo(() => allOwnedSymbols.slice(0, 3), [allOwnedSymbols]);
   const mode = vaultOwnerToken && trackedSymbols.length > 0 ? "personalized" : "baseline";
   const scope = mode === "personalized" ? `personalized:${trackedSymbols.join("-")}` : "baseline";
   const cacheKey = userId
@@ -187,11 +192,17 @@ function UsMarketNewsPage() {
         counts.set(sym, (counts.get(sym) ?? 0) + 1);
       }
     }
-    return [...counts.entries()]
+    const sorted = [...counts.entries()]
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-      .slice(0, 8)
       .map(([sym]) => sym);
-  }, [rows]);
+    if (mode === "personalized" && ownedSymbolSet.size > 0) {
+      const ownedMatches = sorted.filter((sym) => ownedSymbolSet.has(sym));
+      if (ownedMatches.length > 0) {
+        return ownedMatches.slice(0, 8);
+      }
+    }
+    return sorted.slice(0, 8);
+  }, [mode, ownedSymbolSet, rows]);
   const filteredRows = useMemo(() => {
     const needle = searchQuery.trim().toLowerCase();
     return rows.filter((item) => {
