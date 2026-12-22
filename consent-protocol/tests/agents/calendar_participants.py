@@ -6,8 +6,10 @@ import re
 import sys
 from types import SimpleNamespace
 
+from hushh_mcp.agents.calendar import participant_intake
 from hushh_mcp.agents.calendar.participant_intake import (
     Chosen,
+    NotGuest,
     Participant,
     ParticipantIntake,
     Removed,
@@ -108,7 +110,13 @@ class Reader:
         return intake(
             found.values(),
             # A right answer says so when a word that matches someone known is no guest.
-            not_guests=[w for w in request.get("maybe_people", ()) if w not in placed],
+            not_guests=[
+                NotGuest(word=w, quote=message["text"], message_index=message["index"])
+                for w in request.get("maybe_people", ())
+                if w not in placed
+                for message in request["messages"]
+                if w in participant_intake._words(message["text"])
+            ],
             messages=[message["text"] for message in request["messages"]],
             operation=self.operation,
             chosen=chosen,

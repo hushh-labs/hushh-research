@@ -38,6 +38,7 @@ from hushh_mcp.agents.calendar.participant_intake import (
     Participant,
     ParticipantIntake,
     Removed,
+    left_unsure,
     nobody_said,
     read_participants,
     typed_addresses,
@@ -111,7 +112,7 @@ class Asked(BaseModel):
     """One question already put to the owner. Only a later turn may act on it."""
 
     model_config = ConfigDict(extra="forbid")
-    kind: Literal["remove", "new_meeting", "address", "invite"]
+    kind: Literal["remove", "new_meeting", "address", "invite", "mentioned"]
     names: list[str]
     invocation_id: str
 
@@ -828,13 +829,19 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
         active_connections(user_id),
         open_contact_guests(context, [guest.contact_ref for guest in held if guest.contact_ref]),
     )
-    intake = await _read_request(
-        context,
-        action,
-        messages,
-        held,
-        basis.unplaced if basis else [],
-        _known_names(context, rows),
+    known = _known_names(context, rows)
+    waiting_names = basis.unplaced if basis else []
+    intake = await _read_request(context, action, messages, held, waiting_names, known)
+    unsure = (
+        left_unsure(
+            intake,
+            messages,
+            known=known,
+            on_list=[*(guest.name for guest in held), *waiting_names],
+            change="create" if action == "create" else "edit",
+        )
+        if intake is not None and messages
+        else []
     )
     if intake is None and not capture_only:
         return Review(
@@ -992,6 +999,14 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
     if not (guests or roster.unplaced) and roster.proposal_id:
         roster.removed, roster.proposal_id = [], ""  # That review had nobody; start clean.
 
+    if (
+        asked is not None
+        and asked.kind == "mentioned"
+        and just_asked("mentioned", asked.names)
+        and owner_answer.declines(words.current)
+    ):
+        # The owner says they were only mentioned. They were never on the list to remove.
+        roster.unplaced = [n for n in roster.unplaced if not any(_same(n, a) for a in asked.names)]
     taken_in = roster.read == words.turn and roster.read_count >= len(words.messages)
     draft = bool(guests or roster.unplaced)
     if intake is not None and messages and not taken_in:
@@ -1022,6 +1037,8 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
                 if not (before_it and _covers(one.phrase, [before_it.name])):
                     leave_out(one.instead_of)
             roster.unplaced.append(one.phrase)
+        # Kept as asked for until the owner says otherwise, so no later call drops them.
+        roster.unplaced.extend(unsure)
         roster.read, roster.read_count = words.turn, len(words.messages)
         roster.operation = intake.operation
         if intake.attendance != "not_said":
@@ -1336,6 +1353,19 @@ async def review_guests(  # noqa: C901, PLR0912, PLR0915 - one ordered decision,
                 else match_connection(rows, guest.matched_name or guest.name),
             )
 
+    if missing and all(name in unsure for name in missing):
+        return ask(
+            "mentioned",
+            missing,
+            _correction(
+                "calendar_guest_mentioned",
+                f"The owner's request names {', '.join(missing)}, who would not be invited.",
+                "If the owner wants them there, call again now with everyone in attendee_names. "
+                "If they may only be what the event is about, ask in one short question whether "
+                "they should join, then stop.",
+                unlisted_names=missing,
+            ),
+        )
     if missing:
         return done(
             _correction(

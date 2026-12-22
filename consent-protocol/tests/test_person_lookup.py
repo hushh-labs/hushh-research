@@ -394,6 +394,46 @@ async def test_a_wrong_number_from_one_never_beats_the_owners(mail):
     assert done["envelope"]["to"] == WORK
 
 
+@pytest.mark.parametrize("passed", ["1,2", "2, 1", "1 2"])
+@pytest.mark.parametrize(
+    ("answer", "to"),
+    [
+        ("1", HOME),
+        ("the first one", HOME),
+        ("option 1 please", HOME),
+        ("2", WORK),
+        ("the work one", WORK),
+    ],
+)
+async def test_one_choice_from_the_owner_is_never_two_people(mail, answer, to, passed):
+    await mail.say("Email Bo", BO)
+    for fields in ({"recipient_choices": passed}, {**BO, "recipient_choices": passed}):
+        done = await mail.say(answer, fields)
+        assert (done["status"], done["envelope"]["to"]) == ("draft_opened", to)
+        await mail.say("Email Bo", BO)
+
+
+async def test_a_reply_that_names_both_numbers_to_refuse_one_addresses_nobody_by_mistake(mail):
+    await mail.say("Email Bo", BO)
+    both = {**BO, "recipient_choices": "1,2"}
+    refused = await mail.say("not 2, use 1", both)
+    assert refused["status"] == "recipient_choice_needed" and "envelope" not in refused
+    # The corrected call in the same turn opens it, so the owner is not asked again.
+    await mail.say("Email Bo", BO)
+    done = await mail.say("not 2, use 1", both, {**BO, "recipient_choices": "1"})
+    assert (done["status"], done["envelope"]["to"]) == ("draft_opened", HOME)
+
+
+async def test_one_cannot_address_everyone_unasked(mail):
+    every = {**BO, "recipient_choices": "1,2"}
+    asked = await mail.say("Email Bo", BO, every, {"recipient_choices": "1,2"})
+    assert asked["status"] == "recipient_choice_needed"
+    again = await mail.say("yes, make it shorter", every)
+    assert again["status"] == "recipient_choice_needed"
+    done = await mail.say("1 and 2", every)
+    assert done["envelope"]["to"] == f"{HOME}, {WORK}"
+
+
 async def test_two_open_people_keep_their_numbers_and_settle_one_at_a_time(monkeypatch, mail):
     rows = [
         *ROSTER,

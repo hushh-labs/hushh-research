@@ -109,6 +109,7 @@ def take_choices(
     One says which choice the owner means, and the owner's own words must bear it out. A
     choice they do not bear out is asked about again, never used.
     """
+    from hushh_mcp.agents.calendar import owner_answer
     from hushh_mcp.agents.calendar.request_scope import current_user_messages
 
     shown = {ref: _choice(row) for row in rows if (ref := choice_ref(owner, row))}
@@ -125,14 +126,28 @@ def take_choices(
     rest = [token for token in tokens if token not in offered]
 
     open_groups = {_group(entry) for entry in entries if not entry.get("chosen")}
+    everyone = owner_answer.takes_all(text)
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for entry in entries:
+        groups.setdefault(_group(entry), []).append(entry)
+    single = len(open_groups) == 1
+    said_by = {
+        group: [e for e in peers if _taken(e, peers, shown, text, only_list=single)]
+        for group, peers in groups.items()
+    }
     taken: dict[tuple[str, str], list[dict[str, Any]]] = {}
-    for entry in named:
-        peers = [peer for peer in entries if _group(peer) == _group(entry)]
-        if entry["turn"] != _turn(context) and (
-            (len(peers) > 1 and all(peer in named for peer in peers))
-            or _taken(entry, peers, shown, text, only_list=len(open_groups) == 1)
+    for group, peers in groups.items():
+        mine = [e for e in peers if e in named and e["turn"] != _turn(context)]
+        picked = [entry for entry in mine if entry in said_by[group]]
+        # One choice from the owner is one person, however many One passed.
+        if len(picked) > 1 and not owner_answer.takes_several(
+            text, {entry["number"] for entry in picked}
         ):
-            taken.setdefault(_group(entry), []).append(entry)
+            picked = []
+        if not picked and everyone and not said_by[group] and len(mine) == len(peers):
+            picked = mine
+        if picked:
+            taken[group] = picked
     for entry in entries:
         if _group(entry) in taken:  # The newest pick wins over an earlier one.
             entry["chosen"] = entry in taken[_group(entry)]
@@ -142,12 +157,15 @@ def take_choices(
     for entry in named:
         if _group(entry) in chosen:
             continue
-        # Not the owner's pick yet. A To ref keeps its older rule: someone their name alone
-        # tells apart, or everyone of that name. Otherwise the name is asked about again.
-        peers = [peer for peer in entries if _group(peer) == _group(entry)]
+        # Not the owner's pick yet. A To ref keeps its older rule: the one person their name
+        # alone tells apart, or everyone when the owner asked for everyone. Otherwise the name
+        # is asked about again.
+        peers = groups[_group(entry)]
+        mine = [peer for peer in peers if peer in named]
         full = [normalize_spoken_name(shown[peer["ref"]]["name"]) for peer in peers]
         apart = full.count(normalize_spoken_name(shown[entry["ref"]]["name"])) == 1
-        if entry["role"] == "to" and (apart or all(peer in named for peer in peers)):
+        alone = len(mine) == 1 and apart and not said_by[_group(entry)]
+        if entry["role"] == "to" and (alone or (everyone and len(mine) == len(peers))):
             rest.append(entry["ref"])
         else:
             fields[entry["role"]] = f"{fields[entry['role']]}, {entry['name']}".strip(", ")
