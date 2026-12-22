@@ -357,6 +357,9 @@ async def search_my_contacts(
                             [s["name"] or s["mailbox_hint"] for s in suggestions]
                         )
                         prompt_parts.append(f"Did you mean {labels} instead of {missing_name}?")
+            if binding is not None and google_people.contacts_grant_binding() != binding:
+                near_matches = []
+                prompt_parts = []
         except Exception:  # noqa: BLE001 - near-match hint is strictly best-effort
             near_matches = []
             prompt_parts = []
