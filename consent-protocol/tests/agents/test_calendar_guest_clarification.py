@@ -26,6 +26,8 @@ from hushh_mcp.one_adk import agent_tree
 from tests.agents.test_calendar_contract_matrix import port_with_event
 from tests.agents.test_calendar_request_scope import call
 
+pytestmark = pytest.mark.usefixtures("calendar_participants")
+
 REQUEST = "Book a 30-minute Planning meeting tomorrow at 9 AM Asia/Kolkata."
 READ_ONLY = "Show tomorrow's meetings. Read only; do not prepare anything."
 GUEST = "guest@example.test"

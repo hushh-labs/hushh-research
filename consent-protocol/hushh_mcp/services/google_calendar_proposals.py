@@ -117,7 +117,8 @@ class SqlCalendarProposalStore:
     ) -> Optional[str]:
         """Expire a pending proposal the owner has replaced; returns its final status.
 
-        An executed proposal's row is removed at once, so a missing row is executed.
+        Executed, cancelled and timed-out rows are all removed later, so a missing row
+        is None: over, with no claim about how it ended.
         """
         ids = {"proposal_id": proposal_id, "user_id": user_id}
         if expire:
@@ -134,7 +135,7 @@ class SqlCalendarProposalStore:
                WHERE proposal_id = :proposal_id AND user_id = :user_id""",
             ids,
         )
-        return str(held.data[0]["status"]) if held.data else "executed"
+        return str(held.data[0]["status"]) if held.data else None
 
     async def claim(self, *, user_id: str, proposal_id: str) -> Optional[dict[str, Any]]:
         claim = await self._execute(

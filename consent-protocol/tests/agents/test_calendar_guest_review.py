@@ -10,12 +10,12 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from google.genai import types
 
-from hushh_mcp.agents.calendar import guest_review, tools
-from hushh_mcp.agents.calendar.guest_review import unlisted_names
+from hushh_mcp.agents.calendar import guest_review, participant_intake, tools
 from hushh_mcp.one_adk import email_draft_recipients
 from hushh_mcp.services.google_calendar_service import GoogleCalendarService
 from hushh_mcp.services.pod_action_proposals import PodActionProposalStore
 from hushh_mcp.services.pod_google_connections import PodCalendarProposalStore
+from tests.agents.calendar_participants import Reader
 
 PENDING = "hussh:pending_calendar_proposal"
 CARD = "hussh:pending_directive:calendar"
@@ -35,6 +35,8 @@ class Chat:
 
     def __init__(self, monkeypatch, rows=ROWS):
         self.rows = rows
+        self.reader = Reader()
+        monkeypatch.setattr(participant_intake, "_ask", self.reader)
         self.events: list = []
         self.state = {
             "hussh:user_id": "owner",
@@ -44,7 +46,15 @@ class Chat:
             "temp:one_calendar_review_contract": True,
         }
         self.turn = 0
-        self.supersede = AsyncMock(return_value="expired")
+        # Where the last card stands before this chat changes it.
+        self.card_status = "pending"
+
+        async def supersede(*, expire=True, **_ids):
+            if self.card_status == "pending" and expire:
+                return "expired"
+            return self.card_status
+
+        self.supersede = AsyncMock(side_effect=supersede)
         validator = GoogleCalendarService(db=SimpleNamespace(), connections=SimpleNamespace())
 
         async def propose(*, user_id, action, payload, **_kwargs):
@@ -132,19 +142,38 @@ async def test_settling_each_guest_produces_one_review_with_all_of_them(chat):
     assert len(chat.invited()) == 3
 
 
-async def test_an_address_without_a_name_is_not_guessed_onto_a_waiting_guest(chat):
-    await chat.say("meet Ari and Drew", attendee_names=["Ari", "Drew"])
-    result = await chat.say("add sam@example.net", attendees=["sam@example.net"])
+async def test_an_address_without_a_name_is_not_guessed_onto_waiting_guests(chat):
+    await chat.say("meet Drew and Ros", attendee_names=["Drew", "Ros"])
+    result = await chat.say("it is sam@example.net", attendees=["sam@example.net"])
     assert result["reason_code"] == "calendar_guest_address_unbound"
-    assert result["waiting"] == ["Drew"]
+    assert result["waiting"] == ["Drew", "Ros"]
+
+
+async def test_the_address_one_guest_was_waiting_for_settles_them_at_once(chat):
+    await chat.say("meet Ari and Drew", attendee_names=["Ari", "Drew"])
+    done = await chat.say("use d.lane@example.net", attendees=["d.lane@example.net"])
+    assert done["status"] == "confirmation_required"
+    assert chat.invited() == ["ari@example.com", "d.lane@example.net"]
+
+
+async def test_an_address_that_is_someone_new_leaves_the_waiting_guest_open(chat):
+    await chat.say("meet Ari and Drew", attendee_names=["Ari", "Drew"])
+    text = "also add sam@example.net"
+    chat.reader.people[text] = ["sam@example.net"]
+    waiting = await chat.say(text, attendee_names=["Ari", "Drew"], attendees=["sam@example.net"])
+    assert {p["name"]: p["status"] for p in waiting["people"]} == {
+        "Ari": "matched_unique",
+        "Drew": "not_found",
+        "sam@example.net": "matched_unique",
+    }
 
 
 async def test_an_ambiguous_mailbox_is_never_preselected(chat):
     guessed = await chat.say("book Bo", attendees=["bo@studio.example"])
     assert guessed["people"][0]["status"] == "ambiguous"
     assert len(guessed["people"][0]["choices"]) == 2
-    # An indirect answer is read back once, and only a later turn settles it.
-    context = chat.context("the second one")
+    # Words that single out neither mailbox are read back once, and only a later turn settles it.
+    context = chat.context("the usual one")
     for _ in range(2):
         again = await chat.call(context, attendees=["bo@studio.example"])
         assert again["status"] == "input_required"
@@ -187,10 +216,9 @@ async def test_a_new_name_with_an_omitted_guest_is_corrected_in_the_same_turn(ch
 
 async def test_a_separate_meeting_starts_clean_and_keeps_the_earlier_card(chat):
     await chat.say("meet Ari", attendee_names=["Ari"])
-    chat.supersede.return_value = "pending"
     done = await chat.say("also book Cy at 6", hour=18, attendee_names=["Cy"], new_meeting=True)
     assert done["status"] == "confirmation_required" and chat.invited() == ["cy@example.com"]
-    assert chat.supersede.await_args.kwargs["expire"] is False
+    assert all(call.kwargs.get("expire") is False for call in chat.supersede.await_args_list)
 
 
 async def test_new_meeting_cannot_be_used_to_drop_a_waiting_guest(chat):
@@ -208,7 +236,6 @@ async def test_a_correction_retires_the_earlier_card_before_anything_else(chat):
     assert chat.supersede.await_args.kwargs == {
         "user_id": "owner",
         "proposal_id": first,
-        "expire": True,
     }
     assert chat.state[PENDING] is None and chat.state[CARD] is None
     refused = await tools.confirm_prepared_calendar_proposal(chat.context("yes"), first)
@@ -218,7 +245,7 @@ async def test_a_correction_retires_the_earlier_card_before_anything_else(chat):
 
 async def test_a_booked_meeting_closes_its_guest_list(chat):
     await chat.say("meet Ari", attendee_names=["Ari"])
-    chat.supersede.return_value = "executed"
+    chat.card_status = "executed"
     done = await chat.say("now book Cy", attendee_names=["Cy"])
     assert done["status"] == "confirmation_required" and chat.invited() == ["cy@example.com"]
 
@@ -259,23 +286,6 @@ async def test_the_title_may_not_list_someone_who_is_not_invited(monkeypatch, ch
     # The owner's own list is checked even when the title is neutral.
     neutral = await Chat(monkeypatch).say("meet Ari and Cy tomorrow", attendee_names=["Ari"])
     assert neutral["unlisted_names"] == ["Cy"]
-
-
-@pytest.mark.parametrize(
-    "title",
-    [
-        "Call with Ari about Cy",
-        "Ari, Q3 budget and hiring",
-        "Planning",
-        "Ari and planning review",
-        "Meeting with Ari",
-        "Ari and the team",
-    ],
-)
-def test_an_ordinary_title_is_not_read_as_a_guest_list(title):
-    owner = "book Ari to talk Q3 budget, hiring and planning review about Cy"
-    rows = [*ROWS, {"displayName": "Theo Park", "email": "theo@example.com"}]
-    assert unlisted_names(title, ["Ari Vale"], rows, owner_text=owner) == []
 
 
 class _Log:

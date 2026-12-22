@@ -9,6 +9,8 @@ from hushh_mcp.one_adk import email_draft_recipients
 from hushh_mcp.services.google_calendar_service import GoogleCalendarService
 from tests.agents.test_calendar_request_scope import call, chat
 
+pytestmark = pytest.mark.usefixtures("calendar_participants")
+
 CASES = {
     # case: (guests in the owner's words, tool arguments, invited guests or None)
     "incomplete": ("Alex, Taylor, Robin and Drew", {"attendee_names": ["Alex", "Taylor"]}, None),

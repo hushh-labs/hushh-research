@@ -57,7 +57,7 @@ def blocked(chat, result):
         "Ari, Bo and Ros at 5",
         "Invite Ros",
         "invite ros and kit",
-        "lunch with mom and dad tomorrow",
+        "block 5 PM for ros",
     ],
 )
 @pytest.mark.parametrize("guests", [{}, {"attendees": []}, {"attendee_names": []}])
@@ -72,23 +72,23 @@ async def test_a_request_that_names_people_never_gets_a_card_without_them(chat, 
     [
         ("Meet Ros and Ari", "Ros"),
         ("Meet Ari and Ros tomorrow", "Ros"),
-        ("Meet Ari and drew", "drew"),
+        ("Meet Ari and drew", "Drew"),
         ("Meet Ari, Ros tomorrow at 5", "Ros"),
         ("Meet Ari & Ros at 5", "Ros"),
         ("Meet Ari/Ros at 5", "Ros"),
         ("Meet Ari at 5. Also invite Ros", "Ros"),
         ("Meet Ari and Cy", "Cy"),
-        ("schedule ari cy sync", "cy"),
+        ("schedule ari cy sync", "Cy"),
     ],
 )
 async def test_a_name_the_model_left_out_blocks_even_with_a_neutral_title(chat, text, missing):
     result = await chat.say(text, title="Planning", attendee_names=["Ari"])
     assert blocked(chat, result) and result["unlisted_names"] == [missing]
-    # Repeating the same call, a later time change, or calling the name "not a guest"
-    # never gets past it: only the owner can leave a person out.
+    # Repeating the same call or a later time change never gets past it: only the owner
+    # can leave a person out.
     again = await chat.call(chat.context("make it 6 PM"), hour=18, attendee_names=["Ari"])
     assert blocked(chat, again) and again["unlisted_names"] == [missing]
-    denied = await chat.say("6 PM please", attendee_names=["Ari"], not_guests=[missing])
+    denied = await chat.say("6 PM please", attendee_names=["Ari"], removed_guests=[missing])
     assert blocked(chat, denied)
     assert denied["reason_code"] == "calendar_guest_removal_unconfirmed"
     done = await chat.say(f"leave {missing} out", attendee_names=["Ari"], removed_guests=[missing])
@@ -111,6 +111,7 @@ async def test_a_time_question_with_no_tool_call_still_keeps_the_first_request(c
 
 
 async def test_an_earlier_finished_topic_is_not_part_of_this_request(chat):
+    chat.reader.people["Tell me about Ros and Kit"] = []  # Judged by meaning, not by names.
     chat.context("Tell me about Ros and Kit")
     reply(chat, "They are two people in your notes.")
     done = await chat.say("Meet Ari at 5", attendee_names=["Ari"])
@@ -144,17 +145,6 @@ async def test_words_that_are_not_people_never_hold_up_a_named_guest(chat, text)
 async def test_a_name_after_a_dash_has_to_be_accounted_for(chat):
     result = await chat.say("Meet Ari \u2014 Ros too", attendee_names=["Ari"])
     assert blocked(chat, result) and result["unlisted_names"] == ["Ros"]
-
-
-async def test_topics_are_cleared_by_one_typed_claim_and_not_asked_again(chat):
-    text = "Meet Ari at 5 about Design and Budget"
-    first = await chat.say(text, attendee_names=["Ari"])
-    if first["status"] == "input_required":
-        topics = first["unlisted_names"]
-        first = await chat.call(
-            SimpleNamespace(**vars(chat.context(text))), attendee_names=["Ari"], not_guests=topics
-        )
-    assert first["status"] == "confirmation_required" and chat.invited() == ["ari@example.com"]
 
 
 @pytest.mark.parametrize(
@@ -246,12 +236,16 @@ def contacts(monkeypatch, chat):
         "hushh_mcp.pod_connectors.google_people",
         SimpleNamespace(contacts_grant_binding=lambda *_: grant.binding),
     )
+    grant.name = "Juno"
     monkeypatch.setattr(
         contacts_tool,
         "resolve_calendar_contact_attendees",
-        AsyncMock(return_value=(["juno@private.example"], BINDING)),
+        AsyncMock(
+            side_effect=lambda *_: contacts_tool.ContactSelection(
+                ["juno@private.example"], BINDING, [grant.name]
+            )
+        ),
     )
-    monkeypatch.setattr(contacts_tool, "calendar_contact_names", lambda *_: ["Juno"])
     return grant
 
 
@@ -277,10 +271,8 @@ async def test_a_chosen_contact_survives_a_time_change_without_its_address(chat,
     assert chat.invited() == []  # The address goes only through the grant-checked channel.
 
 
-async def test_a_contact_is_never_labelled_with_its_address(chat, contacts, monkeypatch):
-    monkeypatch.setattr(
-        contacts_tool, "calendar_contact_names", lambda *_: ["juno@private.example"]
-    )
+async def test_a_contact_is_never_labelled_with_its_address(chat, contacts):
+    contacts.name = "juno@private.example"
     await chat.say("meet them", contact_ordinals=[1])
     assert "juno@private.example" not in json.dumps(chat.state, default=str)
 

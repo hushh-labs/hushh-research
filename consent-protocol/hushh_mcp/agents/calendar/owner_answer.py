@@ -40,6 +40,18 @@ _KEPT_IN = _phrase(
     r"(?:hata\S*|nikal\S*|हटा\S*|निकाल\S*) (?:mat|मत)",
 )
 _SEPARATE = _phrase("separate|another|new|different|second|alag|अलग")
+_ORDINALS = (
+    ("first", "1st", "pehla", "pehle", "पहला"),
+    ("second", "2nd", "dusra", "doosra", "दूसरा"),
+    ("third", "3rd", "teesra", "तीसरा"),
+    ("fourth", "4th", "chautha"),
+    ("fifth", "5th", "paanchva"),
+)
+_TIME = re.compile(
+    r"\b(?:at|by|till|until|from|around|after|before|to|for|-)\s*\d{1,2}(?:[:.]\d{2})?\b"
+    r"|\b\d{1,2}[:.]\d{2}\b"
+    r"|\b\d{1,2}\s*(?:am|pm|a\.m|p\.m|o['’]?clock|baje|बजे|h|hrs?|hours?|min\w*|days?|weeks?)\b"
+)
 _CLAUSE = re.compile(r"[.,;!?\n।]|\bbut\b|(?=\bkeep\b)", re.IGNORECASE)
 _WITHDRAW = re.compile(
     r"(?:no )?(?:please )?(?:cancel|scrap|discard|forget|reject|decline|drop)"
@@ -127,10 +139,25 @@ def holds(text: str) -> bool:
     return bool(_NO.search(plain) or _KEEP.search(plain))
 
 
+def picks(text: str, number: int, *, position: int = 0, last: bool = False) -> bool:
+    """Whether the owner answers with this choice's number, or its place in one short list.
+
+    A number that belongs to a time ("2 PM", "at 2", "2:30") is never a choice.
+    """
+    said = _TIME.sub(" ", unicodedata.normalize("NFKC", text).casefold())
+    plain = _plain(said).split()
+    if number and str(number) in plain:
+        return True
+    return bool(position) and (
+        (position <= len(_ORDINALS) and bool(set(_ORDINALS[position - 1]) & set(plain)))
+        or (last and "last" in plain)
+    )
+
+
 def withdraws(text: str, *, card_just_shown: bool) -> bool:
     """Whether the whole message only withdraws the prepared card."""
     plain = _plain(text)
     return bool(_WITHDRAW.fullmatch(plain) or (card_just_shown and _WITHDRAW_NEXT.fullmatch(plain)))
 
 
-__all__ = ["accepts", "holds", "removes", "sets_aside", "starts_another", "withdraws"]
+__all__ = ["accepts", "holds", "picks", "removes", "sets_aside", "starts_another", "withdraws"]

@@ -109,7 +109,10 @@ def test_facts_expire_and_never_leave_in_public_state():
     assert PRIVATE_CONTAINER in state and PRIVATE_CONTAINER not in public
     assert chat_task_state.STATE_CHAT_TRACE not in public
     held = read_private(state.get, "chat_task_state")
-    write_private(state, "chat_task_state", {**held, "expires_at": time.time() - 1})
+    past = time.time() - 1
+    held["people"] = [{**person, "expires_at": past} for person in held["people"]]
+    held["searched"] = dict.fromkeys(held["searched"], past)
+    write_private(state, "chat_task_state", held)
     assert chat_task_state.chat_task_instruction(state.get) == ""
 
 
