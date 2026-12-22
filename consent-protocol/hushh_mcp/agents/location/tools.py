@@ -263,8 +263,7 @@ async def search_places(query: str) -> dict[str, Any]:
         results = await GoogleMapsService().autocomplete(cleaned, nearby_only=False)
         return {
             "places": [
-                {"placeId": item.get("placeId"), "name": item.get("text")}
-                for item in results[:8]
+                {"placeId": item.get("placeId"), "name": item.get("text")} for item in results[:8]
             ]
         }
     except GoogleMapsError as exc:
