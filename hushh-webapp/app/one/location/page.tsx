@@ -6015,10 +6015,29 @@ export function OneLocationAgentPageContent({
         });
         if (isStale()) return { point: null };
         if (!result.ready || !result.point) {
-          const lastKnown = sending && ownerId && result.failure === "no-fix"
-            && !readOneLocationControlState(ownerId).paused
-            ? OneLocationService.getRecentSosPosition(ownerId)
-            : null;
+          const fallbackOwnerId =
+            sending &&
+            ownerId &&
+            result.failure === "no-fix" &&
+            !readOneLocationControlState(ownerId).paused
+              ? ownerId
+              : null;
+          const recentSos = fallbackOwnerId ? OneLocationService.getRecentSosPosition(fallbackOwnerId) : null;
+          const sessionMeasured =
+            !recentSos && fallbackOwnerId && typeof LocationBus.getRecentMeasuredFix === "function"
+              ? LocationBus.getRecentMeasuredFix(fallbackOwnerId, 5 * 60_000)
+              : null;
+          const lastKnown: PlainLocationPoint | null =
+            recentSos ??
+            (sessionMeasured
+              ? {
+                  latitude: sessionMeasured.latitude,
+                  longitude: sessionMeasured.longitude,
+                  accuracyM: sessionMeasured.accuracyM ?? null,
+                  capturedAt: sessionMeasured.capturedAt,
+                  sourcePlatform: sessionMeasured.sourcePlatform ?? "web",
+                }
+              : null);
           if (lastKnown) return { point: lastKnown, lastKnown: true };
           setSosEmergencyStatus((current) =>
             // A number already confirmed nearby stays on screen: losing the
