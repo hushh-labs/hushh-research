@@ -463,6 +463,97 @@ def test_location_duration_replay_preserves_only_validated_circle_trips(referral
             conn.rollback()
 
 
+def test_location_auto_approve_scope_replay_preserves_validated_timed_rules(
+    referral_replay_postgres,
+):
+    conn, _ = referral_replay_postgres
+    migrations_dir = Path(__file__).resolve().parents[1] / "db/migrations"
+    entry = build_manifest_entries(
+        migrations_dir,
+        ["199_one_location_auto_approve_multi_circle_scope.sql"],
+    )[0]
+    migration_466 = (migrations_dir / "466_location_auto_approve_window.sql").read_text(
+        encoding="utf-8"
+    )
+    with conn.cursor() as cur:
+        cur.execute("""
+            CREATE TABLE one_location_auto_approve_preferences (
+                user_id TEXT PRIMARY KEY,
+                enabled BOOLEAN NOT NULL DEFAULT FALSE,
+                scope_kind TEXT,
+                circle_id UUID,
+                enabled_at TIMESTAMPTZ,
+                rule_version BIGINT NOT NULL DEFAULT 0,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                CONSTRAINT one_location_auto_approve_scope_check CHECK (
+                    (NOT enabled AND scope_kind IS NULL AND circle_id IS NULL AND enabled_at IS NULL)
+                    OR (
+                        enabled AND enabled_at IS NOT NULL AND (
+                            (scope_kind = 'all_contacts' AND circle_id IS NULL)
+                            OR (scope_kind = 'circle' AND circle_id IS NOT NULL)
+                        )
+                    )
+                )
+            )
+        """)
+        cur.execute(_replay_sql(entry))
+        circle = str(uuid.uuid4())
+        with pytest.raises(psycopg2.errors.CheckViolation):
+            cur.execute(
+                """
+                INSERT INTO one_location_auto_approve_preferences
+                    (user_id, enabled, scope_kind, enabled_at)
+                VALUES ('u-timed', TRUE, 'timed', NOW())
+                """
+            )
+        conn.rollback()
+        cur.execute(migration_466)
+        cur.execute(
+            """
+            INSERT INTO one_location_auto_approve_preferences
+                (user_id, enabled, scope_kind, circle_ids, enabled_at, expires_at)
+            VALUES (
+                'u-timed',
+                TRUE,
+                'timed',
+                ARRAY[%s::uuid],
+                NOW(),
+                NOW() + INTERVAL '1 hour'
+            )
+            """,
+            (circle,),
+        )
+        conn.commit()
+        for _ in range(2):
+            cur.execute(_replay_sql(entry))
+        cur.execute("SELECT user_id, scope_kind FROM one_location_auto_approve_preferences")
+        assert cur.fetchall() == [("u-timed", "timed")]
+        with pytest.raises(psycopg2.errors.CheckViolation):
+            cur.execute(
+                """
+                INSERT INTO one_location_auto_approve_preferences
+                    (user_id, enabled, scope_kind, enabled_at, expires_at)
+                VALUES ('u-bad', TRUE, 'timed', NOW(), NOW() - INTERVAL '5 minutes')
+                """
+            )
+        conn.rollback()
+
+
+def test_location_auto_approve_scope_replay_preserves_shape_and_ddl():
+    migrations_dir = Path(__file__).resolve().parents[1] / "db/migrations"
+    entry = build_manifest_entries(
+        migrations_dir,
+        ["199_one_location_auto_approve_multi_circle_scope.sql"],
+    )[0]
+    replayed = _replay_sql(entry)
+    assert "ADD COLUMN IF NOT EXISTS circle_ids UUID[];" in replayed
+    assert "DO $auto_approve_scope$" in replayed
+    assert "attname = 'expires_at'" in replayed
+    assert "one_location_auto_approve_scope_check" in replayed
+    assert "COMMENT ON COLUMN one_location_auto_approve_preferences.circle_ids IS" in replayed
+
+
 @pytest.mark.parametrize(
     "filename",
     (
@@ -470,6 +561,7 @@ def test_location_duration_replay_preserves_only_validated_circle_trips(referral
         "338_one_referral_usd_catalogue.sql",
         "425_account_phone_transfers.sql",
         "150_one_location_until_stopped_grants.sql",
+        "199_one_location_auto_approve_multi_circle_scope.sql",
         "341_pwm_research_lifecycle.sql",
     ),
 )
