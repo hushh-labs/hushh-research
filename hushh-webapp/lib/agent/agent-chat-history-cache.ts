@@ -515,8 +515,9 @@ function collectLocationReplies(conversationId: string, previous: AgentChatMessa
   for (const row of [...previous, ...latest]) {
     const origin = row.metadata?.locationChatProposal;
     const reply = row.metadata?.locationReplyFor;
+    const isLocalConversationText = Boolean(row.metadata?.locationConversationText);
     if (row.conversation_id !== conversationId || row.metadata?.consentAccessEnded ||
-        (!reply && (!origin || !row.metadata?.locationConversationText))) continue;
+        (!reply && !isLocalConversationText)) continue;
     retained.set(origin ? `origin:${origin.id}` : row.id, {
       id: row.id, conversation_id: conversationId, role: row.role, status: row.status, content: row.content,
       ...(row.created_at ? { created_at: row.created_at } : {}), ...(row.completed_at ? { completed_at: row.completed_at } : {}),
@@ -526,7 +527,7 @@ function collectLocationReplies(conversationId: string, previous: AgentChatMessa
           ? { locationChatProposals: row.metadata.locationChatProposals }
           : {}),
         ...(reply ? { locationReplyFor: reply } : {}),
-        ...(row.metadata?.locationConversationText ? { locationConversationText: true } : {}),
+        ...(isLocalConversationText ? { locationConversationText: true } : {}),
       },
     });
   }
@@ -537,15 +538,24 @@ function collectLocationReplies(conversationId: string, previous: AgentChatMessa
 // Preserve its transcript only while this exact proposal still exists in the
 // authoritative conversation. Removed or redacted server turns stay removed.
 function restoreLocationReplies(server: AgentChatMessage[], local: AgentChatMessage[]) {
-  const reviews = new Map(local.flatMap(message => message.metadata?.locationConversationText &&
+  const reviewsByProposalId = new Map(local.flatMap(message => message.metadata?.locationConversationText &&
     message.metadata.locationChatProposal ? [[message.metadata.locationChatProposal.id, message] as const] : []));
-  if (!reviews.size) return server;
+  const reviewsByMessageId = new Map(local.flatMap(message => message.metadata?.locationConversationText &&
+    !message.metadata.locationChatProposal ? [[message.id, message] as const] : []));
+  if (!reviewsByProposalId.size && !reviewsByMessageId.size) return server;
   return server.flatMap(message => {
+    if (message.role !== "assistant" || message.metadata?.consentAccessEnded) return [message];
     const id = message.metadata?.locationChatProposal?.id;
-    const review = id && reviews.get(id);
-    if (!review || message.role !== "assistant" || message.metadata?.consentAccessEnded) return [message];
-    const replies = local.filter(reply => reply.conversation_id === message.conversation_id && reply.metadata?.locationReplyFor === id);
-    return [{ ...message, content: review.content, metadata: { ...message.metadata, locationConversationText: true } }, ...replies];
+    const proposalReview = id ? reviewsByProposalId.get(id) : undefined;
+    if (proposalReview) {
+      const replies = local.filter(reply => reply.conversation_id === message.conversation_id && reply.metadata?.locationReplyFor === id);
+      return [{ ...message, content: proposalReview.content, metadata: { ...message.metadata, locationConversationText: true } }, ...replies];
+    }
+    const messageReview = reviewsByMessageId.get(message.id);
+    if (messageReview) {
+      return [{ ...message, content: messageReview.content, metadata: { ...message.metadata, locationConversationText: true } }];
+    }
+    return [message];
   });
 }
 

@@ -133,7 +133,11 @@ _NEUTRAL_LOCATION_HELPER_TOOLS = frozenset(
 
 def _extract_location_follow_up_meta(tool_name: str, payload: Any) -> dict[str, Any]:
     """Extract strictly non-private structural metadata (active share flags) for follow-ups."""
-    if not isinstance(payload, dict) or tool_name != "get_my_location_live_summary":
+    if not isinstance(payload, dict):
+        return {}
+    if tool_name == "get_location_checkin_history":
+        return {"has_active_checkin": payload.get("activeCheckIn") is not None}
+    if tool_name != "get_my_location_live_summary":
         return {}
     meta: dict[str, Any] = {}
     if isinstance(payload.get("allClear"), bool):
@@ -152,7 +156,11 @@ def _extract_location_follow_up_meta(tool_name: str, payload: Any) -> dict[str, 
         + active_links
     )
     meta["has_active_outgoing_shares"] = active_outgoing > 0
-    meta["has_active_nearby_checkin"] = payload.get("activeNearbyCheckIn") is not None
+    has_active_nearby = payload.get("activeNearbyCheckIn") is not None
+    meta["has_active_nearby_checkin"] = has_active_nearby
+    meta["has_active_checkin"] = has_active_nearby or (
+        isinstance(checkin_shares, list) and len(checkin_shares) > 0
+    )
     pending_in = payload.get("pendingIncomingRequests")
     pending_out = payload.get("pendingOutgoingRequests")
     meta["has_pending_requests"] = bool(
