@@ -11,6 +11,8 @@ export type DirectoryPersonMatch = {
   relationship: DirectoryPerson["relationship"];
   /** Only a different spelling matched, so ask before treating this as the person. */
   similar?: true;
+  /** More than one person has this name, so the owner chooses before anything is offered. */
+  ambiguous?: true;
 };
 
 /**
@@ -96,15 +98,23 @@ function writeLearnedMap(ownerId: string, map: Map<string, DirectoryPersonMatch>
   }
 }
 
+/**
+ * The rule every chat surface uses to accept a name without asking (`is_same_name` in
+ * person_lookup.py): each word is a word of the name, or shortens one by more than a
+ * letter ("Rob" for "Robbie"). One letter apart ("Nali", "Nalia") is another name or a typo.
+ */
+function isSameName(query: string, candidate: string): boolean {
+  const words = normalizeLookup(candidate).split(" ");
+  const said = normalizeLookup(query).split(" ").filter(Boolean);
+  return said.length > 0 && said.every((part) => words.includes(part) ||
+    (part.length >= 3 && words.some((word) => word.startsWith(part) && word.length - part.length > 1)));
+}
+
 export function rememberDirectoryPerson(ownerId: string, match: DirectoryPersonMatch): void {
   if (!ownerId || !match.userId || !match.displayName.trim()) return;
   const map = readLearnedMap(ownerId);
-  const fullNorm = normalizeLookup(match.displayName);
-  const queryNorm = normalizeLookup(match.query);
-  const firstToken = fullNorm.split(" ")[0] ?? "";
-  if (fullNorm) map.set(fullNorm, match);
-  if (queryNorm) map.set(queryNorm, match);
-  if (firstToken.length >= 3) map.set(firstToken, match);
+  // One entry per person, so two people who share a name never replace each other.
+  map.set(`id:${match.userId}`, match);
   writeLearnedMap(ownerId, map);
 }
 
@@ -115,26 +125,12 @@ export function recallLearnedDirectoryPerson(
   if (!ownerId) return null;
   const norm = normalizeLookup(rawQuery);
   if (!norm) return null;
-  const map = readLearnedMap(ownerId);
-  const exact = map.get(norm);
-  if (exact) return { ...exact, query: formatPersonDisplayCase(rawQuery) };
-  const candidates = new Map<string, DirectoryPersonMatch>();
-  for (const [, value] of map.entries()) {
-    const candidate = normalizeLookup(value.displayName);
-    if (
-      candidate === norm ||
-      candidate.startsWith(`${norm} `) ||
-      candidate.split(" ").includes(norm) ||
-      (norm.length >= 4 && candidate.startsWith(norm))
-    ) {
-      candidates.set(value.userId, value);
-    }
-  }
-  // Two remembered people with this name is a question, never the first one.
-  const [only] = candidates.values();
-  return only && candidates.size === 1
-    ? { ...only, query: formatPersonDisplayCase(rawQuery) }
-    : null;
+  const people = new Map([...readLearnedMap(ownerId).values()].map((value) => [value.userId, value]));
+  const full = [...people.values()].filter((value) => normalizeLookup(value.displayName) === norm);
+  const known = full.length ? full : [...people.values()].filter((value) =>
+    isSameName(norm, value.displayName) || normalizeLookup(value.query) === norm);
+  // Two remembered people with this name is a question, never the first or the latest one.
+  return known.length === 1 ? { ...known[0]!, query: formatPersonDisplayCase(rawQuery) } : null;
 }
 
 function similarityScore(query: string, candidate: string): number {
@@ -142,12 +138,12 @@ function similarityScore(query: string, candidate: string): number {
   const c = normalizeLookup(candidate);
   if (!q || !c) return 0;
   if (c === q) return 1;
-  if (c.startsWith(`${q} `) || c.split(" ").includes(q)) return 0.92;
+  if (isSameName(q, c)) return 0.92;
   const qCompact = q.replace(/\s+/g, "");
   const cCompact = c.replace(/\s+/g, "");
   if (cCompact === qCompact) return 0.95;
-  if (cCompact.startsWith(qCompact)) return 0.85;
-  if (qCompact.startsWith(cCompact)) return 0.8;
+  // Close, but not the same name: always asked about.
+  if (cCompact.startsWith(qCompact) || qCompact.startsWith(cCompact)) return 0.8;
   // Bounded Levenshtein ratio for close spelling variants ("Sharukh" -> "Sharu Khan").
   const m = qCompact.length;
   const n = cCompact.length;
@@ -188,7 +184,7 @@ function buildSearchProbes(rawQuery: string): string[] {
   return probes;
 }
 
-/** Whole-word or start-of-word matches; anything lower is only a similar spelling. */
+/** The same name under the shared rule; anything lower is only a similar spelling. */
 const DEFINITE_SCORE = 0.85;
 const SIMILAR_SCORE = 0.72;
 
@@ -231,6 +227,7 @@ async function searchPerson(
     displayName: (entry.displayName ?? name).trim(),
     relationship: entry.relationship,
     ...(definite.length ? {} : { similar: true as const }),
+    ...(definite.length > 1 ? { ambiguous: true as const } : {}),
   }));
   const status = definite.length === 1
     ? "discoverable_unconnected"
@@ -296,6 +293,27 @@ export async function resolveUnconnectedLocationPeople(
   };
 }
 
+/**
+ * Who a connection request may be offered for, and who the owner has to pick first.
+ * A person is certain when they are the only match for the name and spelled the same.
+ */
+export function directoryRequestTargets(
+  matches: readonly DirectoryPersonMatch[],
+  chosenIds: readonly string[],
+): { connect: DirectoryPersonMatch[]; choose: DirectoryPersonMatch[] } {
+  const connect: DirectoryPersonMatch[] = [];
+  const choose: DirectoryPersonMatch[] = [];
+  for (const match of matches) {
+    const group = matches.filter((other) => other.query === match.query);
+    const chosen = group.some((other) => chosenIds.includes(other.userId));
+    const certain = group.length === 1 && !match.similar && !match.ambiguous;
+    if (match.relationship !== "none") continue;
+    if (certain || chosenIds.includes(match.userId)) connect.push(match);
+    else if (!chosen) choose.push(match);
+  }
+  return { connect, choose };
+}
+
 function joinNames(names: string[], word: "and" | "or"): string {
   return names.length < 2
     ? (names[0] ?? "")
@@ -317,7 +335,7 @@ export function directoryMatchNote(
     const names = group.map((match) => match.displayName);
     if (group.some((match) => match.similar)) {
       questions.push(`Did you mean ${joinNames(names, "or")} when you said ${query}?`);
-    } else if (group.length > 1) {
+    } else if (group.length > 1 || group.some((match) => match.ambiguous)) {
       questions.push(`More than one person on Hussh matches ${query}: ${joinNames(names, "and")}. Which one?`);
     } else {
       certain.push(...names);

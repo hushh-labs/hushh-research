@@ -1,6 +1,8 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import {
   directoryMatchNote,
+  directoryRequestTargets,
+  recallLearnedDirectoryPerson,
   rememberDirectoryPerson,
   resolveUnconnectedLocationPeople,
   uncheckedPeopleNote,
@@ -80,4 +82,55 @@ it("never recalls the first of two remembered people who share a name", async ()
   directory.mockResolvedValue({ items: [person("a", "Asha Robin Lee"), person("b", "Bela Robin Shaw")] });
   const found = await resolveUnconnectedLocationPeople(id, ["robin"]);
   expect(found.people[0]).toMatchObject({ status: "ambiguous" });
+});
+
+const learned = (id: string, userId: string, displayName: string, query = displayName) =>
+  rememberDirectoryPerson(id, { query, userId, displayName, relationship: "none" });
+
+it("keeps both people when two share a first name, in either order", () => {
+  for (const order of [["a", "b"], ["b", "a"]]) {
+    const id = nextOwner();
+    const names: Record<string, string> = { a: "Robin Vale", b: "Robin Shaw" };
+    for (const userId of order) learned(id, userId, names[userId]!, "robin");
+    expect(recallLearnedDirectoryPerson(id, "Robin")).toBeNull();
+    expect(recallLearnedDirectoryPerson(id, "robin vale")?.userId).toBe("a");
+    expect(recallLearnedDirectoryPerson(id, "robin shaw")?.userId).toBe("b");
+  }
+});
+
+it("keeps two people with the same full name apart", () => {
+  const id = nextOwner();
+  learned(id, "a", "Robin Vale");
+  learned(id, "b", "Robin Vale");
+  expect(recallLearnedDirectoryPerson(id, "Robin Vale")).toBeNull();
+});
+
+it.each([["Nali", "Nalia"], ["Nali", "Nalia Shore"], ["Mari", "Maria Lee"]])(
+  "asks whether %s means %s, one letter away, and never recalls it as the same person",
+  async (said, displayName) => {
+    const id = nextOwner();
+    learned(id, "a", displayName);
+    expect(recallLearnedDirectoryPerson(id, said)).toBeNull();
+    directory.mockResolvedValue({ items: [person("a", displayName)] });
+    const found = await resolveUnconnectedLocationPeople(id, [said]);
+    expect(found.people[0]?.status).toBe("similar_name_needs_clarification");
+    expect(directoryRequestTargets(found.onHussh, [])).toMatchObject({
+      connect: [],
+      choose: [{ userId: "a" }],
+    });
+  },
+);
+
+it("offers a request at once only for one certain person, and otherwise after a choice", async () => {
+  directory.mockResolvedValue({ items: [person("a", "Robin Vale"), person("b", "Robin Shaw")] });
+  const { onHussh } = await resolveUnconnectedLocationPeople(nextOwner(), ["Robin"]);
+  expect(directoryRequestTargets(onHussh, []).connect).toEqual([]);
+  expect(directoryRequestTargets(onHussh, []).choose.map((match) => match.userId)).toEqual(["a", "b"]);
+  expect(directoryRequestTargets(onHussh, ["b"])).toMatchObject({ connect: [{ userId: "b" }], choose: [] });
+  // One of the two alone is still not certain.
+  expect(directoryRequestTargets(onHussh.slice(1), []).connect).toEqual([]);
+
+  directory.mockResolvedValue({ items: [person("c", "Robbie Ray")] });
+  const certain = await resolveUnconnectedLocationPeople(nextOwner(), ["robb"]);
+  expect(directoryRequestTargets(certain.onHussh, []).connect).toHaveLength(1);
 });

@@ -51,6 +51,7 @@ import {
 import {
   formatPersonDisplayCase,
   directoryMatchNote,
+  directoryRequestTargets,
   resolveUnconnectedLocationPeople,
   uncheckedPeopleNote,
   sendChatConnectionRequest,
@@ -484,6 +485,8 @@ export function LocationChatE2eActions({
   const [notOnHusshPeople, setNotOnHusshPeople] = useState<string[]>([]);
   const [sendingConnectUserId, setSendingConnectUserId] = useState<string | null>(null);
   const [sentConnectUserIds, setSentConnectUserIds] = useState<string[]>([]);
+  const [chosenMatchIds, setChosenMatchIds] = useState<string[]>([]);
+  const directoryTargets = directoryRequestTargets(directoryMatches, chosenMatchIds);
   const [inviteCopiedNotice, setInviteCopiedNotice] = useState<string | null>(null);
   const [existingCircleMemberIds, setExistingCircleMemberIds] = useState<string[]>([]);
   const [candidatePeers, setCandidatePeers] = useState<OneLocationRecipient[]>([]);
@@ -3027,8 +3030,13 @@ export function LocationChatE2eActions({
     const invitedNames = (proposal.people ?? []).map(formatPersonDisplayCase).filter(Boolean);
     const tier3List = notOnHusshPeople.length ? notOnHusshPeople : invitedNames;
     const inviteActions = [
-      ...directoryMatches
-        .filter((m) => m.relationship === "none" && !sentConnectUserIds.includes(m.userId))
+      ...directoryTargets.choose.map((m) => ({
+        id: `choose:${m.userId}`,
+        label: `I mean ${m.displayName}`,
+        variant: "secondary" as const,
+      })),
+      ...directoryTargets.connect
+        .filter((m) => !sentConnectUserIds.includes(m.userId))
         .map((m) => ({
           id: `connect:${m.userId}`,
           label: sendingConnectUserId === m.userId ? "Sending request…" : `Send connection request to ${m.displayName}`,
@@ -3039,7 +3047,7 @@ export function LocationChatE2eActions({
             {
               id: "copy-invite",
               label: inviteCopiedNotice ? "Invite link copied" : "Copy invite link",
-              variant: directoryMatches.some((m) => m.relationship === "none" && !sentConnectUserIds.includes(m.userId))
+              variant: directoryTargets.connect.some((m) => !sentConnectUserIds.includes(m.userId))
                 ? ("secondary" as const)
                 : ("primary" as const),
             },
@@ -3079,6 +3087,10 @@ export function LocationChatE2eActions({
           if (actionId === "done") {
             setSettled(true);
             setStatus(inviteCopiedNotice || "Invite link ready to share.");
+            return;
+          }
+          if (actionId.startsWith("choose:")) {
+            setChosenMatchIds((prev) => [...prev, actionId.slice("choose:".length)]);
             return;
           }
           if (actionId.startsWith("connect:")) {
@@ -3181,8 +3193,13 @@ export function LocationChatE2eActions({
     if (!isCreate && !isRename && !isDelete && !isRemove && matchedPeers.length === 0 && unmatchedPeople.length > 0 && !existingCircleMemberIds.some((id) => matchedPeers.some((p) => p.userId === id))) {
       const inviteShare = buildInviteToOneShare();
       const recoveryActions = [
-        ...directoryMatches
-          .filter((m) => m.relationship === "none" && !sentConnectUserIds.includes(m.userId))
+        ...directoryTargets.choose.map((m) => ({
+          id: `choose:${m.userId}`,
+          label: `I mean ${m.displayName}`,
+          variant: "secondary" as const,
+        })),
+        ...directoryTargets.connect
+          .filter((m) => !sentConnectUserIds.includes(m.userId))
           .map((m) => ({
             id: `connect:${m.userId}`,
             label: sendingConnectUserId === m.userId ? "Sending request…" : `Send connection request to ${m.displayName}`,
@@ -3201,7 +3218,9 @@ export function LocationChatE2eActions({
             description:
               inviteCopiedNotice ||
               (directoryMatches.length > 0
-                ? `${directoryMatches.map((m) => m.displayName).join(", ")} ${directoryMatches.length === 1 ? "is" : "are"} on Hussh but not connected yet. Send a connection request below — once they accept, you can add them to ${circleLabel}.`
+                ? directoryTargets.choose.length
+                  ? directoryMatchNote(directoryMatches, " but not connected yet.")
+                  : `${directoryMatches.map((m) => m.displayName).join(", ")} ${directoryMatches.length === 1 ? "is" : "are"} on Hussh but not connected yet. Send a connection request below — once they accept, you can add them to ${circleLabel}.`
                 : `${unmatchedPeople.map(formatPersonDisplayCase).join(", ")} ${unmatchedPeople.length === 1 ? "isn’t" : "aren’t"} in your connections yet. Share an invite link so they can join One first.`),
             facts: [
               ...directoryMatches.map((m) => ({
@@ -3222,6 +3241,10 @@ export function LocationChatE2eActions({
           onRecover={(actionId) => {
             if (actionId === "cancel") {
               dismiss();
+              return;
+            }
+            if (actionId.startsWith("choose:")) {
+              setChosenMatchIds((prev) => [...prev, actionId.slice("choose:".length)]);
               return;
             }
             if (actionId.startsWith("connect:")) {

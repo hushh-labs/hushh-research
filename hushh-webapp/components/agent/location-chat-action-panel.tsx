@@ -26,6 +26,7 @@ import {
 import {
   formatPersonDisplayCase,
   directoryMatchNote,
+  directoryRequestTargets,
   resolveUnconnectedLocationPeople,
   uncheckedPeopleNote,
   sendChatConnectionRequest,
@@ -590,6 +591,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
   const [uncheckedPeople, setUncheckedPeople] = useState<string[]>([]);
   const [sendingConnectId, setSendingConnectId] = useState<string | null>(null);
   const [sentConnectIds, setSentConnectIds] = useState<string[]>([]);
+  const [chosenMatchIds, setChosenMatchIds] = useState<string[]>([]);
   const [copiedInviteNotice, setCopiedInviteNotice] = useState<string | null>(null);
   const [creatingSuggestedCircle, setCreatingSuggestedCircle] = useState(false);
   const [createdSuggestedCircleName, setCreatedSuggestedCircleName] = useState<string | null>(null);
@@ -2066,7 +2068,9 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
       } else {
         const displayMissing = formatPersonDisplayCase(currentChoice.label);
         const singleTier2 =
-          tier2Matches.length === 1 && !tier2Matches[0]?.similar ? tier2Matches[0] : undefined;
+          tier2Matches.length === 1 && !tier2Matches[0]?.similar && !tier2Matches[0]?.ambiguous
+            ? tier2Matches[0]
+            : undefined;
         const openTierNote =
           tier2Matches.length > 0
             ? directoryMatchNote(tier2Matches, "")
@@ -2706,16 +2710,29 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
 
   const showDualChoicePills =
     !paused && allowReview && stage === "choose" && !chosenOrSingle && Boolean(currentChoice) && !viewCanOfferAsk;
-  const pendingTier2Matches = tier2Matches.filter((match) => match.relationship === "none");
+  const { connect: pendingTier2Matches, choose: unsettledTier2Matches } =
+    directoryRequestTargets(tier2Matches, chosenMatchIds);
   const hasThreeTierActions =
     !paused &&
     allowReview &&
     (stage === "choose" || stage === "review" || stage === "settled") &&
-    (pendingTier2Matches.length > 0 || tier3NotOnHussh.length > 0 || Boolean(copiedInviteNotice));
+    (pendingTier2Matches.length > 0 || unsettledTier2Matches.length > 0 || tier3NotOnHussh.length > 0 || Boolean(copiedInviteNotice));
   const embedThreeTierInChoicePills =
     showDualChoicePills && (currentChoice?.targets.length ?? 0) === 0;
   const threeTierActionButtons = hasThreeTierActions ? (
     <>
+      {unsettledTier2Matches.map((match) => (
+        <Button
+          key={match.userId}
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={() => setChosenMatchIds((prev) => [...prev, match.userId])}
+          className="min-h-11 rounded-full px-4"
+        >
+          {`I mean ${match.displayName}`}
+        </Button>
+      ))}
       {pendingTier2Matches.map((match) => {
         const alreadySent = sentConnectIds.includes(match.userId);
         return (
