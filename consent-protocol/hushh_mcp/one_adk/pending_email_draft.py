@@ -156,6 +156,43 @@ def admit_pending_email_draft(forwarded: dict) -> str:
     return store_request_secret("\n".join(lines))
 
 
+_CARD_LABELS = {
+    "to": "To",
+    "cc": "Cc",
+    "bcc": "Bcc",
+    "subject": "Subject",
+    "drive_file_id": "Attached Drive file id",
+}
+
+
+def fields_left_on_card(
+    state_getter: Any, revision: dict[str, Any], cleared: list[str]
+) -> list[str]:
+    """What the open card still shows because this revision did not mention it.
+
+    The app fills a gap in a revision from the open card (``mergeOpenEmailDraft``), except
+    in a whole new email to someone else. One has to know, or it reports a removal that
+    never happened.
+    """
+    draft = resolve_request_secret(state_getter(STATE_PENDING_EMAIL_DRAFT))
+    if not isinstance(draft, str) or not draft.startswith("Kind: personal email"):
+        return []
+    head = draft.partition("\nBody:\n")[0]
+    shown = {
+        key: match.group(1).strip()
+        for key, label in _CARD_LABELS.items()
+        if (match := re.search(rf"(?m)^{label}: (.*)$", head))
+    }
+    new_to = str(revision.get("to") or "").strip().lower()
+    if new_to and shown.get("to") and new_to != shown["to"].lower() and revision.get("body"):
+        return []
+    return [
+        "attached file" if key == "drive_file_id" else _CARD_LABELS[key]
+        for key, value in shown.items()
+        if value and key not in cleared and not str(revision.get(key) or "").strip()
+    ]
+
+
 def _prepared_proposals_instruction(state_getter: Any) -> str:
     raw_map = state_getter(STATE_PREPARED_DRAFT_PROPOSALS) if callable(state_getter) else None
     if not isinstance(raw_map, dict) or not raw_map:
@@ -200,6 +237,7 @@ def pending_email_draft_instruction(state_getter: Any) -> str:
             + draft.strip()
             + "\nFor a requested body revision, call ask_email_agent with the requested change. "
             "It receives this pending draft and revalidates the original source reference. "
+            "Its recipients, Cc included, are fixed by the original email: if they ask to change them, say this reply can't do that and offer a separate new email instead. "
             "Do not use the KYC information-request reply tool, replace its recipient, or create a new compose to revise this reply. The existing card still requires the owner's Send click."
         )
     digest_match = _SCREEN_DIGEST_RE.search(draft)
@@ -234,7 +272,8 @@ def pending_email_draft_instruction(state_getter: Any) -> str:
         "the complete revised draft; it replaces the card on screen. For a personal email, "
         "call open_gmail_email_draft with their request and every field of the revised "
         "draft, carrying unchanged fields over exactly and keeping the attached Drive file "
-        "id as drive_file_id unless they ask to drop it. For a reply to the selected Gmail "
+        "id as drive_file_id. To remove Cc, Bcc or the file, pass that field as an empty "
+        "string; leaving it out keeps it. For a reply to the selected Gmail "
         "request, call open_gmail_information_request_reply with the full revised body; "
         "that reply always goes back to the original thread, so if they ask for different "
         "recipients, say so and offer a separate new email instead. Never invent an email "
