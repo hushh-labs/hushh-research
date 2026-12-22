@@ -15,6 +15,9 @@ import {
 } from "@/lib/services/public-stock-quote";
 
 const PUBLIC_TICKER_RE = /^[A-Z][A-Z0-9.-]{0,15}$/;
+const PLAN_OR_FUND_CODE_RE = /^[A-Z]{2,4}\d{4,}$/;
+const OCC_OPTION_SYMBOL_RE = /^[A-Z]{1,6}\d{6}[CP]\d{8}$/;
+const CUSIP_SYMBOL_RE = /^[0-9A-Z]{9}$/;
 
 export type LiveRepricedHolding<T extends Holding = Holding> = T & {
   price_basis?: "live" | "statement";
@@ -48,6 +51,13 @@ export function isLiveQuotableHolding(holding: Holding): boolean {
   if (holding.identifier_type === "cusip" || holding.identifier_type === "derived") return false;
   const sym = normalizeSymbol(holding.symbol);
   if (!sym || !PUBLIC_TICKER_RE.test(sym)) return false;
+  if (
+    PLAN_OR_FUND_CODE_RE.test(sym) ||
+    OCC_OPTION_SYMBOL_RE.test(sym) ||
+    (CUSIP_SYMBOL_RE.test(sym) && /\d/.test(sym) && !sym.includes("."))
+  ) {
+    return false;
+  }
   const assetHint = `${holding.asset_type || ""} ${holding.asset_class || ""}`.toLowerCase();
   if (assetHint.includes("receivable") || assetHint.includes("cash") || assetHint.includes("sweep")) {
     return false;
