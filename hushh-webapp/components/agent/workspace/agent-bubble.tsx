@@ -301,6 +301,14 @@ type AgentBubbleProps = {
   allowFinancePreviewStart?: boolean;
   onConfirmFinanceAnalysis?: (confirmation: string) => Promise<void>;
   onA2uiFollowUpPrompt?: (prompt: string) => void;
+  onA2uiSettleSurface?: (input: {
+    messageId: string;
+    surfaceId: string;
+    status: "confirmed" | "dismissed";
+    message: string;
+    proposalId?: string;
+  }) => void;
+  onA2uiAppendConfirmationMessage?: (message: string) => void;
   onMailQuickAction?: (prompt: string) => void;
   onReplyMessage?: (detail: OneChatReplyMessageDetail) => void;
   onDeleteMessage?: (messageId: string) => void;
@@ -400,6 +408,11 @@ function areAgentBubblePropsEqual(
     Boolean(prev.onUnlockVault) === Boolean(next.onUnlockVault) &&
     Boolean(prev.onConfirmFinanceAnalysis) === Boolean(next.onConfirmFinanceAnalysis) &&
     Object.is(prev.onA2uiFollowUpPrompt ?? null, next.onA2uiFollowUpPrompt ?? null) &&
+    Object.is(prev.onA2uiSettleSurface ?? null, next.onA2uiSettleSurface ?? null) &&
+    Object.is(
+      prev.onA2uiAppendConfirmationMessage ?? null,
+      next.onA2uiAppendConfirmationMessage ?? null,
+    ) &&
     Object.is(prev.onMailQuickAction ?? null, next.onMailQuickAction ?? null) &&
     Boolean(prev.onReplyMessage) === Boolean(next.onReplyMessage) &&
     Boolean(prev.onDeleteMessage) === Boolean(next.onDeleteMessage) &&
@@ -452,6 +465,8 @@ export const AgentBubble = memo(function AgentBubble({
   allowFinancePreviewStart = false,
   onConfirmFinanceAnalysis,
   onA2uiFollowUpPrompt,
+  onA2uiSettleSurface,
+  onA2uiAppendConfirmationMessage,
   onMailQuickAction,
   onReplyMessage,
   onDeleteMessage,
@@ -1050,6 +1065,10 @@ export const AgentBubble = memo(function AgentBubble({
           return false;
         }
       },
+      onSettleSurface: onA2uiSettleSurface
+        ? (detail) => onA2uiSettleSurface({ ...detail, messageId: message.id })
+        : undefined,
+      onAppendConfirmationMessage: onA2uiAppendConfirmationMessage,
       notifySuccess: (msg) => setInlineA2uiNotice({ tone: "ok", text: msg }),
       notifyError: (msg) => setInlineA2uiNotice({ tone: "err", text: msg }),
     });

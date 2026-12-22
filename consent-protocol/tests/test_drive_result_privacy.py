@@ -823,3 +823,56 @@ def test_workspace_receipt_requires_authored_drive_listing_wrapper(changes):
     )
     assert "structured" not in json.loads(event.content)
     assert "PRIVATE_SENTINEL" not in event.content
+
+
+def test_confirm_prepared_calendar_proposal_emits_calendar_adk_trace():
+    from hushh_mcp.one_adk.drive_result_privacy import (
+        _validated_adk_trace,
+        extract_safe_adk_trace,
+    )
+
+    ok_trace = extract_safe_adk_trace(
+        "confirm_prepared_calendar_proposal",
+        {"status": "confirmed", "action": "create", "proposal_id": "gcal_test_1234567890"},
+    )
+    assert ok_trace == {
+        "tool": "confirm_prepared_calendar_proposal",
+        "provider": "calendar",
+        "status": "ok",
+    }
+    assert _validated_adk_trace({"adk_trace": ok_trace}) == ok_trace
+
+    failed_trace = extract_safe_adk_trace(
+        "confirm_prepared_calendar_proposal",
+        {"status": "failed", "error": "calendar_unavailable"},
+    )
+    assert failed_trace == {
+        "tool": "confirm_prepared_calendar_proposal",
+        "provider": "calendar",
+        "status": "failed",
+    }
+
+    projection = ConfirmationWireProjection()
+    projection.project(ToolCallStartEvent(tool_call_id="read-1", tool_call_name="mcp_" + "a" * 40))
+    projection.project(
+        ToolCallStartEvent(
+            tool_call_id="confirm-cal-1",
+            tool_call_name="confirm_prepared_calendar_proposal",
+        )
+    )
+    projected = projection.project(
+        ToolCallResultEvent(
+            message_id="res-cal-1",
+            tool_call_id="confirm-cal-1",
+            content=json.dumps({"status": "confirmed", "summary": "PRIVATE_EVENT_TITLE"}),
+        )
+    )
+    assert len(projected) == 1
+    assert "PRIVATE_EVENT_TITLE" not in projected[0].model_dump_json()
+    assert projected[0].metadata == {
+        "adk_trace": {
+            "tool": "confirm_prepared_calendar_proposal",
+            "provider": "calendar",
+            "status": "ok",
+        }
+    }
