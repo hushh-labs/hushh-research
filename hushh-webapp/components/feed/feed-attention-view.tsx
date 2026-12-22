@@ -5,7 +5,7 @@ import { SettingsDetailPanel, SettingsGroup } from "@/components/app-ui/settings
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { OneRosterAgentIcon } from "@/components/icons/agents/one-roster-agent-icon";
-import { FeedAttentionService, type AttentionCase, type AttentionFeedback, type AttentionMoney, type AttentionPage, type AttentionView } from "@/lib/services/feed-attention-service";
+import { FeedAttentionService, type AttentionCase, type AttentionFeedback, type AttentionMoney, type AttentionMutedEntry, type AttentionPage, type AttentionPreferences, type AttentionView } from "@/lib/services/feed-attention-service";
 import type { FeedActionable } from "@/lib/feed/use-feed-actionables";
 import type { FeedItem } from "@/lib/services/feed-service";
 import { presentFeedItem } from "@/lib/feed/feed-item-renderers";
@@ -178,6 +178,7 @@ function AttentionRow({ item, actions, open, feedback, busy }: {
       <DropdownMenuContent align="end" className="rounded-[14px] p-1.5">
         <DropdownMenuItem className="rounded-[8px]" onSelect={open}>Why this</DropdownMenuItem>
         <DropdownMenuItem className="rounded-[8px]" disabled={busy} data-voice-control-id="feed.attention.dismiss" onSelect={() => feedback(item, "dismiss")}>Dismiss</DropdownMenuItem>
+        {item.person_key ? <DropdownMenuItem className="rounded-[8px]" disabled={busy} onSelect={() => feedback(item, item.is_favourite ? "unfavourite_person" : "favourite_person")}>{item.is_favourite ? "Remove favourite" : "Favourite person"}</DropdownMenuItem> : null}
         {item.person_key ? <DropdownMenuItem className="rounded-[8px]" disabled={busy} data-voice-control-id="feed.attention.mute_person" onSelect={() => feedback(item, "mute_person")}>Mute person</DropdownMenuItem> : null}
         <DropdownMenuItem className="rounded-[8px]" disabled={busy} data-voice-control-id="feed.attention.mute_category" onSelect={() => feedback(item, "mute_category")}>Mute {label}</DropdownMenuItem>
         <DropdownMenuItem className="rounded-[8px]" disabled={busy} data-voice-control-id="feed.attention.not_interested" onSelect={() => feedback(item, "not_interested")}>Not interested in this type</DropdownMenuItem>
@@ -188,6 +189,14 @@ function AttentionRow({ item, actions, open, feedback, busy }: {
   </div>;
 }
 
+const DIGEST_PRESETS = ["08:00", "09:00", "13:00", "14:00", "18:00", "19:00", "21:00"] as const;
+
+function mutedKindLabel(entry: AttentionMutedEntry): string {
+  if (entry.kind === "mute_person") return "Muted person";
+  if (entry.kind === "mute_category") return `Muted ${feedScopeLabel(entry.scope_key)}`;
+  return `Hidden type · ${entry.scope_key.replaceAll("_", " ")}`;
+}
+
 export function FeedAttentionView({ owner, active, getToken, isCurrent, actions, onOpen, onDisabled, caseId, onCaseClose }: {
   owner: string; active: boolean; getToken: () => Promise<string>; isCurrent: () => boolean;
   actions: FeedActionable[]; onOpen: (item: FeedItem) => void; onDisabled: () => void;
@@ -196,6 +205,8 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
   const [view, setView] = useState<AttentionView>("for_you");
   const [page, setPage] = useState<AttentionPage | null>(null);
   const [detail, setDetail] = useState<AttentionCase | null>(null);
+  const [prefsOpen, setPrefsOpen] = useState(false);
+  const [prefs, setPrefs] = useState<AttentionPreferences | null>(null);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [seenFailed, setSeenFailed] = useState(false);
@@ -305,12 +316,88 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
     persistentNeedsYou.length ||
     pending.length
   );
+  const openPrefs = useCallback(async () => {
+    setPrefsOpen(true);
+    try {
+      const value = await FeedAttentionService.preferences({ idToken: await getToken(), isCurrent });
+      if (isCurrent()) setPrefs(value);
+    } catch (error) {
+      if (!isCurrent()) return;
+      if ((error as { code?: string }).code === "FEED_ATTENTION_DISABLED") selectLegacy();
+    }
+  }, [getToken, isCurrent, selectLegacy]);
+  const toggleFocus = useCallback(async () => {
+    if (!prefs) return;
+    const previous = prefs;
+    const nextFocus = !prefs.focus_mode;
+    setPrefs({ ...prefs, focus_mode: nextFocus });
+    try {
+      const updated = await FeedAttentionService.updatePreferences(
+        { idToken: await getToken(), isCurrent },
+        owner,
+        { focus_mode: nextFocus },
+      );
+      if (isCurrent()) {
+        setPrefs(updated);
+        await refresh();
+      }
+    } catch {
+      if (isCurrent()) setPrefs(previous);
+    }
+  }, [prefs, getToken, isCurrent, owner, refresh]);
+  const toggleDigestTime = useCallback(async (slot: string) => {
+    if (!prefs) return;
+    const exists = prefs.digest_times.includes(slot);
+    if (exists && prefs.digest_times.length <= 1) return;
+    if (!exists && prefs.digest_times.length >= 4) return;
+    const nextTimes = exists
+      ? prefs.digest_times.filter(t => t !== slot)
+      : [...prefs.digest_times, slot].sort();
+    const previous = prefs;
+    setPrefs({ ...prefs, digest_times: nextTimes });
+    try {
+      const updated = await FeedAttentionService.updatePreferences(
+        { idToken: await getToken(), isCurrent },
+        owner,
+        { digest_times: nextTimes },
+      );
+      if (isCurrent()) setPrefs(updated);
+    } catch {
+      if (isCurrent()) setPrefs(previous);
+    }
+  }, [prefs, getToken, isCurrent, owner]);
+  const unmute = useCallback(async (entry: AttentionMutedEntry) => {
+    if (!prefs) return;
+    const previous = prefs;
+    setPrefs({
+      ...prefs,
+      muted: prefs.muted.filter(m => !(m.kind === entry.kind && m.scope_key === entry.scope_key)),
+    });
+    try {
+      await FeedAttentionService.deletePreference(
+        { idToken: await getToken(), isCurrent },
+        owner,
+        entry.kind,
+        entry.scope_key,
+      );
+      if (isCurrent()) await refresh();
+    } catch {
+      if (isCurrent()) setPrefs(previous);
+    }
+  }, [prefs, getToken, isCurrent, owner, refresh]);
   if (!active) return null;
   return <section className="space-y-3" aria-label="Feed attention">
-    <div className="inline-flex min-h-9 w-full max-w-[var(--app-workspace-content-max-width,var(--container-md))] items-center gap-1 rounded-[11px] bg-[color:var(--app-segmented-track-surface)] p-[3px] text-sm" role="group" aria-label="Feed view">
-      <Button variant="ghost" aria-pressed={view === "for_you"} onClick={() => setView("for_you")} data-voice-control-id="feed.attention.for_you" className="h-8 flex-1 rounded-[8px] px-3 text-[13px] font-medium text-muted-foreground shadow-none hover:text-foreground aria-pressed:bg-[color:var(--app-card-surface-default-solid)] aria-pressed:font-semibold aria-pressed:text-[color:var(--app-accent)] aria-pressed:shadow-[0_1px_2.5px_rgba(0,0,0,0.10)] dark:aria-pressed:bg-white/[0.13]">For you</Button>
-      <Button variant="ghost" aria-pressed={view === "needs_you"} onClick={() => setView("needs_you")} data-voice-control-id="feed.attention.needs_you" className="h-8 flex-1 rounded-[8px] px-3 text-[13px] font-medium text-muted-foreground shadow-none hover:text-foreground aria-pressed:bg-[color:var(--app-card-surface-default-solid)] aria-pressed:font-semibold aria-pressed:text-[color:var(--app-accent)] aria-pressed:shadow-[0_1px_2.5px_rgba(0,0,0,0.10)] dark:aria-pressed:bg-white/[0.13]">Needs you{totalNeedsYou ? ` · ${totalNeedsYou}` : ""}</Button>
-      <Button variant="ghost" onClick={() => window.dispatchEvent(new Event(FEED_SEARCH_OPEN_EVENT))} data-voice-control-id="feed.attention.all_activity" className="h-8 flex-1 rounded-[8px] px-3 text-[13px] font-medium text-muted-foreground shadow-none hover:text-foreground">All activity</Button>
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="inline-flex min-h-9 flex-1 max-w-[var(--app-workspace-content-max-width,var(--container-md))] items-center gap-1 rounded-[11px] bg-[color:var(--app-segmented-track-surface)] p-[3px] text-sm" role="group" aria-label="Feed view">
+        <Button variant="ghost" aria-pressed={view === "for_you"} onClick={() => setView("for_you")} data-voice-control-id="feed.attention.for_you" className="h-8 flex-1 rounded-[8px] px-3 text-[13px] font-medium text-muted-foreground shadow-none hover:text-foreground aria-pressed:bg-[color:var(--app-card-surface-default-solid)] aria-pressed:font-semibold aria-pressed:text-[color:var(--app-accent)] aria-pressed:shadow-[0_1px_2.5px_rgba(0,0,0,0.10)] dark:aria-pressed:bg-white/[0.13]">For you</Button>
+        <Button variant="ghost" aria-pressed={view === "following"} onClick={() => setView("following")} className="h-8 flex-1 rounded-[8px] px-3 text-[13px] font-medium text-muted-foreground shadow-none hover:text-foreground aria-pressed:bg-[color:var(--app-card-surface-default-solid)] aria-pressed:font-semibold aria-pressed:text-[color:var(--app-accent)] aria-pressed:shadow-[0_1px_2.5px_rgba(0,0,0,0.10)] dark:aria-pressed:bg-white/[0.13]">Following</Button>
+        <Button variant="ghost" onClick={() => window.dispatchEvent(new Event(FEED_SEARCH_OPEN_EVENT))} data-voice-control-id="feed.attention.all_activity" className="h-8 flex-1 rounded-[8px] px-3 text-[13px] font-medium text-muted-foreground shadow-none hover:text-foreground">All activity</Button>
+      </div>
+      <Button variant="ghost" size="compact" onClick={() => void openPrefs()} aria-label="Feed preferences">Preferences</Button>
+    </div>
+    <div className="flex items-center justify-between px-1">
+      <button type="button" aria-pressed={view === "needs_you"} onClick={() => setView(view === "needs_you" ? "for_you" : "needs_you")} data-voice-control-id="feed.attention.needs_you" className="text-xs font-semibold text-muted-foreground hover:text-foreground aria-pressed:text-[color:var(--app-accent)]">Needs you{totalNeedsYou ? ` · ${totalNeedsYou}` : ""}</button>
+      {view === "needs_you" ? <button type="button" onClick={() => setView("for_you")} className="text-xs font-medium text-[color:var(--app-accent)]">Back to For you</button> : null}
     </div>
     {loading && !page ? <p role="status" className="py-4 text-sm text-muted-foreground">Loading…</p> : null}
     {failed ? <Button variant="ghost" onClick={() => void refresh()}>Refresh Feed</Button> : null}
@@ -320,10 +407,9 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
         <AttentionRow key={item.id} item={item} actions={actions} open={() => void open(item.id, item)} feedback={(value, operation) => void feedback(value, operation)} busy={busy} />)}</SettingsGroup>
     </div> : null}
     {view === "for_you" && (persistentNeedsYou.length > 0 || pending.length > 0) ? <div className="space-y-1.5" data-testid="feed-attention-needs-you">
-      <div className="flex items-center justify-between px-1">
-        <p className="text-xs font-semibold text-muted-foreground">Needs you{totalNeedsYou ? ` · ${totalNeedsYou}` : ""}</p>
-        {totalNeedsYou > persistentNeedsYou.length + pending.length ? <button type="button" onClick={() => setView("needs_you")} className="text-xs font-medium text-[color:var(--app-accent)]">View all</button> : null}
-      </div>
+      {totalNeedsYou > persistentNeedsYou.length + pending.length ? <div className="flex justify-end px-1">
+        <button type="button" onClick={() => setView("needs_you")} className="text-xs font-medium text-[color:var(--app-accent)]">View all</button>
+      </div> : null}
       <SettingsGroup separatorInset>
         {persistentNeedsYou.map(item =>
           <AttentionRow key={item.id} item={item} actions={actions} open={() => void open(item.id, item)} feedback={(value, operation) => void feedback(value, operation)} busy={busy} />)}
@@ -333,10 +419,41 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
     {visibleItems.length ? <SettingsGroup separatorInset>{visibleItems.map(item =>
       <AttentionRow key={item.id} item={item} actions={actions} open={() => void open(item.id, item)} feedback={(value, operation) => void feedback(value, operation)} busy={busy} />)}</SettingsGroup> : null}
     {view === "needs_you" && pending.length ? <SettingsGroup separatorInset>{pending.map(action => <FeedActionableRow key={action.id} item={action} />)}</SettingsGroup> : null}
-    {!loading && !failed && !hasAnyVisible ? <p className="py-5 text-center text-sm text-muted-foreground">{view === "needs_you" ? "Nothing needs you" : "All clear"}</p> : null}
+    {!loading && !failed && !hasAnyVisible ? <p className="py-5 text-center text-sm text-muted-foreground">{view === "needs_you" ? "Nothing needs you" : view === "following" ? "No updates from favourites yet" : "All clear"}</p> : null}
     {view === "for_you" && Boolean(page?.overflow_count) ? <Button variant="ghost" data-voice-control-id="feed.attention.digest" onClick={() => setView("digest")}>+{page!.overflow_count} in digest</Button> : null}
     {view === "digest" ? <Button variant="ghost" onClick={() => setView("for_you")}>Back to For you</Button> : null}
     {page?.next_cursor ? <Button variant="ghost" onClick={() => void refresh(page.next_cursor)}>More</Button> : null}
+    {prefsOpen ? <SettingsDetailPanel open onOpenChange={open => { if (!open) setPrefsOpen(false); }} mobilePresentation="sheet" title="Feed preferences" headerTextOverflow="wrap">
+      <div className="space-y-5 px-4 pb-6" data-testid="feed-attention-preferences">
+        {!prefs ? <p role="status" className="text-sm text-muted-foreground">Loading…</p> : <>
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-border/60 px-3.5 py-3">
+            <div>
+              <p className="text-sm font-medium text-foreground">Focus mode</p>
+              <p className="text-xs text-muted-foreground">Hold routine updates for your digest. Emergencies and deadlines still come through.</p>
+            </div>
+            <Button variant={prefs.focus_mode ? "default" : "secondary"} size="compact" aria-pressed={prefs.focus_mode} onClick={() => void toggleFocus()}>{prefs.focus_mode ? "On" : "Off"}</Button>
+          </div>
+          <div className="space-y-2">
+            <p className="text-xs font-semibold text-muted-foreground">Digest schedule (2-3 times/day)</p>
+            <div className="flex flex-wrap gap-1.5">
+              {DIGEST_PRESETS.map(slot => {
+                const selected = prefs.digest_times.includes(slot);
+                return <Button key={slot} variant={selected ? "default" : "secondary"} size="compact" aria-pressed={selected} onClick={() => void toggleDigestTime(slot)}>{slot}</Button>;
+              })}
+            </div>
+          </div>
+          <div className="space-y-2">
+            <p className="text-xs font-semibold text-muted-foreground">Muted</p>
+            {prefs.muted.length === 0 ? <p className="text-xs text-muted-foreground">Nothing muted.</p> : <SettingsGroup separatorInset>{prefs.muted.map(entry =>
+              <div key={`${entry.kind}:${entry.scope_key}`} className="flex items-center justify-between gap-2 px-3 py-2.5 text-sm">
+                <span className="min-w-0 truncate">{mutedKindLabel(entry)}</span>
+                <Button variant="ghost" size="compact" onClick={() => void unmute(entry)}>Unmute</Button>
+              </div>
+            )}</SettingsGroup>}
+          </div>
+        </>}
+      </div>
+    </SettingsDetailPanel> : null}
     {detail || caseId ? <SettingsDetailPanel open onOpenChange={open => { if (!open) closeDetail(); }} mobilePresentation="sheet" title={detail ? attentionTitle(detail, actions) : "Feed case"} headerTextOverflow="wrap">
       <div className="space-y-4 px-4 pb-5">
         {detail ? <AttentionProofSummary detail={detail} /> : null}
