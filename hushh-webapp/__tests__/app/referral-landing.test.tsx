@@ -20,21 +20,14 @@ beforeEach(() => {
   mocks.resolve.mockResolvedValue({ status: "created", attribution_id: "att-1" });
 });
 
-it("shows an invited visitor the welcome before sign-in, with the invite kept", async () => {
+it.each([
+  ["shows an invited visitor the welcome before sign-in, with the invite kept", "/?redirect=%2Fone", "att-1"],
+  ["still welcomes someone whose invite link is unavailable", "/?redirect=%2Fone", null],
+  ["opens One directly for someone already signed in", "/one", "att-1"],
+])("%s", async (_name, destination, kept) => {
+  if (destination === "/one") mocks.user = { uid: "owner" };
+  if (!kept) mocks.resolve.mockRejectedValue(new Error("offline"));
   render(<ReferralLandingPageClient slug="friend" />);
-  await waitFor(() => expect(mocks.router.replace).toHaveBeenCalledWith("/?redirect=%2Fone"));
-  expect(readPendingAttribution()).toBe("att-1");
-});
-
-it("still welcomes someone whose invite link is unavailable", async () => {
-  mocks.resolve.mockRejectedValue(new Error("offline"));
-  render(<ReferralLandingPageClient slug="gone" />);
-  await waitFor(() => expect(mocks.router.replace).toHaveBeenCalledWith("/?redirect=%2Fone"));
-  expect(readPendingAttribution()).toBeNull();
-});
-
-it("opens One directly for someone already signed in", async () => {
-  mocks.user = { uid: "owner" };
-  render(<ReferralLandingPageClient slug="friend" />);
-  await waitFor(() => expect(mocks.router.replace).toHaveBeenCalledWith("/one"));
+  await waitFor(() => expect(mocks.router.replace).toHaveBeenCalledWith(destination));
+  expect(readPendingAttribution()).toBe(kept);
 });
