@@ -430,6 +430,7 @@ export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
     // is holding a perfectly good one from seconds ago — the exact shape of the
     // "location is on but sharing says it is off" reports. Accept that cached
     // fix when it is recent enough to still be true, and only then give up.
+    const EXTENDED_CACHED_FALLBACK_MAX_AGE_MS = 2 * 60_000;
     const lastResortCachedFix = async (): Promise<WebFix> => {
       try {
         return await readOnce(false, LAST_RESORT_MAX_AGE_MS);
@@ -443,6 +444,22 @@ export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
           );
           denied.name = "LocationPermissionDeniedError";
           throw denied;
+        }
+        if (options?.fastNetworkFallback && remainingMs() > 500) {
+          try {
+            return await readOnce(false, EXTENDED_CACHED_FALLBACK_MAX_AGE_MS);
+          } catch (extendedRaw) {
+            const extendedError = extendedRaw as
+              | Partial<GeolocationPositionError>
+              | undefined;
+            if (extendedError?.code === 1) {
+              const denied = new Error(
+                "Location permission is blocked for this site. Allow location access in your browser's site settings, then try again.",
+              );
+              denied.name = "LocationPermissionDeniedError";
+              throw denied;
+            }
+          }
         }
         throw new Error(
           "Could not get your location. Turn on Location for your device/browser and try again.",
