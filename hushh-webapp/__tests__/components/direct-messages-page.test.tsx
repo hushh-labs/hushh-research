@@ -1279,6 +1279,8 @@ describe("DirectMessagesPage", () => {
       expect(screen.getByRole("button", { name: "Add attachment" })).toHaveAttribute("aria-busy", "true");
       await act(async () => finish([new File(["photo"], "selected.png", { type: "image/png" })]));
       expect(await screen.findByRole("img", { name: "Photo ready to send" })).toHaveAttribute("src", "blob:selected-photo");
+      expect(screen.getByRole("textbox", { name: "Add a caption" })).toBe(draft);
+      expect(draft).toHaveAttribute("placeholder", "Add a caption");
       expect(draft).toHaveValue("Keep my draft");
       expect(mocks.sendMessage).not.toHaveBeenCalled();
       fireEvent.click(photo);
