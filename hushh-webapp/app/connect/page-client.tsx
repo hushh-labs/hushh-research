@@ -3615,9 +3615,9 @@ export default function ConnectPageClient() {
                       />
                       <div
                         className="relative min-w-0"
-                        hidden={activeUnifiedConnectTab !== "connections"}
-                        aria-hidden={activeUnifiedConnectTab !== "connections" || undefined}
-                        inert={activeUnifiedConnectTab !== "connections"}
+                        hidden={activeUnifiedConnectTab !== "connections" || connectionsEmptyForNewPerson}
+                        aria-hidden={(activeUnifiedConnectTab !== "connections" || connectionsEmptyForNewPerson) || undefined}
+                        inert={activeUnifiedConnectTab !== "connections" || connectionsEmptyForNewPerson}
                       >
                         <SearchIcon aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 z-10 size-4 -translate-y-1/2 text-[color:var(--app-secondary-label)]" />
                         <Input
@@ -3846,13 +3846,15 @@ export default function ConnectPageClient() {
                       <SettingsGroup
                         className="bg-transparent"
                         titleControl={
-                          <span className={styles.listMeta}>
-                            {connectionsLoaded && !connectionsEmptyForNewPerson
-                              ? connectionSearch.active
-                                ? `${sortedConnections.length} of ${connectionsTotalCount} ${isAdvisorTab ? connectionsTotalCount === 1 ? "RIA" : "RIAs" : connectionsTotalCount === 1 ? "connection" : "connections"}`
-                                : `${connectionsTotalCount} ${isAdvisorTab ? connectionsTotalCount === 1 ? "RIA" : "RIAs" : connectionsTotalCount === 1 ? "connection" : "connections"}`
-                              : "Connections"}
-                          </span>
+                          connectionsEmptyForNewPerson ? undefined : (
+                            <span className={styles.listMeta}>
+                              {connectionsLoaded
+                                ? connectionSearch.active
+                                  ? `${sortedConnections.length} of ${connectionsTotalCount} ${isAdvisorTab ? connectionsTotalCount === 1 ? "RIA" : "RIAs" : connectionsTotalCount === 1 ? "connection" : "connections"}`
+                                  : `${connectionsTotalCount} ${isAdvisorTab ? connectionsTotalCount === 1 ? "RIA" : "RIAs" : connectionsTotalCount === 1 ? "connection" : "connections"}`
+                                : "Connections"}
+                            </span>
+                          )
                         }
                         titleAction={connectionsEmptyForNewPerson ? undefined :
                           <Button type="button" variant="plain" size="compact"
@@ -3896,21 +3898,23 @@ export default function ConnectPageClient() {
                         ) : connectionsEmptyForNewPerson ? (
                           // A new person has no network yet: offer the two ways to build one
                           // here, instead of a disabled row and a Refresh that cannot help.
-                          <div data-testid="connect-connections-empty" className="flex flex-col gap-2 py-2">
-                            <p className="text-sm font-medium text-foreground">No connections yet</p>
-                            <p className="text-sm text-muted-foreground">
-                              Find people you know on One.
-                            </p>
-                            <div className="flex flex-wrap gap-2">
+                          <div data-testid="connect-connections-empty" className="flex flex-col gap-3 py-4">
+                            <div className="space-y-1">
+                              <p className="text-[16px] font-semibold text-foreground">Build your connections</p>
+                              <p className="text-[12px] text-muted-foreground">
+                                Add people you know.
+                              </p>
+                            </div>
+                            <div className="flex flex-wrap gap-2.5">
                               {contactSync.available ? (
-                                <Button type="button" size="compact" disabled={contactSync.syncing}
+                                <Button type="button" size="compact" className="min-h-11" disabled={contactSync.syncing}
                                   aria-busy={contactSync.syncing}
                                   onClick={() => setSyncContactsConfirmOpen(true)}>
                                   <ContactsBookIcon aria-hidden="true" className="mr-1.5 h-3.5 w-3.5" />
                                   {contactSync.syncing ? "Syncing\u2026" : "Sync contacts"}
                                 </Button>
                               ) : null}
-                              <Button type="button" size="compact" variant={contactSync.available ? "muted" : undefined}
+                              <Button type="button" size="compact" className="min-h-11" variant={contactSync.available ? "muted" : undefined}
                                 data-voice-control-id="connect-empty-find-people"
                                 onClick={() => { setConnectionView("discover"); setTab("people"); commitSurface("all"); }}>
                                 Find people
