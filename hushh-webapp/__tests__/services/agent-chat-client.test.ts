@@ -362,6 +362,37 @@ describe("native Cloud chat", () => {
     expect(mockTransport.runAgent).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [413, { detail: { code: "PAYLOAD_TOO_LARGE" } }],
+    [500, { detail: { code: "AGENT_ERROR" } }],
+    [400, null],
+  ])("shows a sentence, never a bare code, when the pod refuses the send (%s)", async (status, body) => {
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(
+      body ? Response.json(body, { status }) : new Response("refused", { status }),
+    );
+    const turn = streamAgentChat({ ...input, handlers: { onNativeOutput: vi.fn() } });
+    await expect(turn).rejects.toThrow("One couldn't complete that response. Please try again.");
+    await expect(turn).rejects.not.toThrow(/^[A-Z_]+$/);
+  });
+
+  it("refuses a pasted text an older agent cannot read, before anything is sent", async () => {
+    const pasted = { name: "Pasted text", mimeType: "text/plain", text: "Synthetic profile line.\n".repeat(400) };
+    const turn = streamAgentChat({ ...input, message: "Save this about me", attachments: [pasted], handlers: { onNativeOutput: vi.fn() } });
+    await expect(turn).rejects.toThrow("This message is too long for One to read at once (8,000 characters at most).");
+    expect(ApiService.ownerPodRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends the same pasted text whole to an agent that reads longer messages", async () => {
+    vi.mocked(ApiService.ownerPodRequest).mockReset()
+      .mockResolvedValueOnce(Response.json({ nativeAdkChatVersion: 1, chatMessageMaxChars: 64_000 }))
+      .mockResolvedValueOnce(Response.json({ detail: { code: "AGENT_ERROR" } }, { status: 500 }));
+    const pasted = { name: "Pasted text", mimeType: "text/plain", text: "Synthetic profile line.\n".repeat(400) };
+    await expect(streamAgentChat({ ...input, message: "Save this about me", attachments: [pasted], handlers: { onNativeOutput: vi.fn() } }))
+      .rejects.toThrow("One couldn't complete that response.");
+    const sent = JSON.parse(String(vi.mocked(ApiService.ownerPodRequest).mock.calls[1]![1]!.body));
+    expect(sent.message).toContain(pasted.text);
+  });
+
   it("does not interpret service failure as an older compatible pod", async () => {
     const pod = vi.mocked(ApiService.ownerPodRequest).mockReset().mockResolvedValueOnce(
       Response.json({ code: "SANDBOX_HYDRATION_FAILED" }, { status: 503, headers: { "X-Hussh-Pod-State": "unavailable" } }),

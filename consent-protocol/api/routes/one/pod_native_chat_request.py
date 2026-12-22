@@ -5,6 +5,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
 from hushh_mcp.one_adk.multimodal_attachments import (
+    CHAT_MESSAGE_MAX_CHARS,
     NativeChatAttachmentRef,
     validate_turn_attachments,
 )
@@ -66,7 +67,7 @@ class NativePodChatRequest(BaseModel):
     receipt_context: StrictBool = Field(default=False, alias="receiptContext")
     thread_id: RunIdentity = Field(alias="threadId")
     run_id: RunIdentity = Field(alias="runId")
-    message: str | None = Field(default=None, min_length=1, max_length=8000)
+    message: str | None = Field(default=None, min_length=1, max_length=CHAT_MESSAGE_MAX_CHARS)
     attachments: list[NativeChatAttachmentRef] = Field(default_factory=list, max_length=10)
     decision: NativeMcpDecisionRequest | None = None
     forwarded_props: dict[ForwardedKey, Any] = Field(alias="forwardedProps", default_factory=dict)
