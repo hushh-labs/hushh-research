@@ -154,6 +154,18 @@ def test_a_short_form_matches_but_one_missing_letter_is_asked_about(said, status
         assert person.suggestions == ({"name": "Nalia Shore", "source": "connections"},)
 
 
+@pytest.mark.parametrize("connected", [True, False])
+def test_an_information_request_asks_about_a_close_name_too(monkeypatch, connected):
+    row = {"displayName": "Nalia Shore", "publicPersonRef": "nalia"}
+    service = SimpleNamespace(list_connections=lambda user_id: [row] if connected else [])
+    monkeypatch.setattr(action_tools, "_directory_candidates", lambda *_args: ([row], True))
+    with pytest.raises(action_tools.InformationPersonAmbiguous) as asked:
+        action_tools._resolve_person_for_information(service, OWNER, "Nali")
+    assert asked.value.candidates == [row]
+    found = action_tools._resolve_person_for_information(service, OWNER, "Nalia")
+    assert found == ("nalia", "Nalia Shore")
+
+
 async def test_email_refusal_covers_everyone_named(world):
     fields = dict.fromkeys(email_draft_tool._FIELD_LIMITS, "")
     fields["recipient_names"] = "Dev, Bo and Ari"
