@@ -1606,11 +1606,11 @@ export function shouldClearPendingCalendarProposalDirective(
   directive: { delegateAgentId: string; directive: { payload: Record<string, unknown> } } | null | undefined,
   confirmedProposalId: string | undefined,
 ): boolean {
-  if (
-    !directive ||
-    directive.delegateAgentId !== "agent_calendar" ||
-    directive.directive.payload.type !== "calendar.execute_proposal"
-  ) {
+  const isCalendarProposalDirective =
+    Boolean(directive) &&
+    directive?.delegateAgentId === "agent_calendar" &&
+    directive?.directive.payload.type === "calendar.execute_proposal";
+  if (!isCalendarProposalDirective || !directive) {
     return false;
   }
   const targetId = normalizeValidatedCalendarProposalId(confirmedProposalId);
