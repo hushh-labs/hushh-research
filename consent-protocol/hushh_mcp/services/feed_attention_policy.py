@@ -26,11 +26,14 @@ class AttentionConfig:
     max_consecutive_source: int = 2
     snooze_days: int = 30
     expiry_warning_days: tuple[int, ...] = (7, 1)
+    digest_times: tuple[str, ...] = ("09:00", "14:00", "19:00")
 
     @classmethod
     def from_contract(cls, policy: dict) -> "AttentionConfig":
         values = dict(policy["attention_contract"]["defaults"])
         values["expiry_warning_days"] = tuple(values["expiry_warning_days"])
+        if "digest_times" in values:
+            values["digest_times"] = tuple(values["digest_times"])
         return cls(**values)
 
     def __post_init__(self) -> None:
@@ -44,6 +47,42 @@ class AttentionConfig:
             raise ValueError("Invalid snooze duration")
         if not self.expiry_warning_days or any(day < 1 for day in self.expiry_warning_days):
             raise ValueError("Invalid expiry warnings")
+        if not 1 <= len(self.digest_times) <= 4:
+            raise ValueError("Invalid digest schedule")
+
+
+SubagentTierDefault = Literal["default", "digest", "workspace"]
+
+
+@dataclass(frozen=True)
+class AttentionPreferences:
+    """Owner Feed schedule, Focus/quiet hours, per-subagent tiers, and favourites."""
+
+    digest_times: tuple[str, ...] = ("09:00", "14:00", "19:00")
+    quiet_hours_start: str | None = None
+    quiet_hours_end: str | None = None
+    focus_mode: bool = False
+    subagent_tiers: dict[str, SubagentTierDefault] = field(default_factory=dict)
+    favourite_people: frozenset[str] = frozenset()
+    favourite_circles: frozenset[str] = frozenset()
+
+
+def _in_quiet_hours(now: datetime, start: str | None, end: str | None) -> bool:
+    if not start or not end:
+        return False
+    try:
+        sh, sm = (int(part) for part in start.split(":", 1))
+        eh, em = (int(part) for part in end.split(":", 1))
+    except (ValueError, AttributeError):
+        return False
+    current = now.hour * 60 + now.minute
+    start_m = sh * 60 + sm
+    end_m = eh * 60 + em
+    if start_m == end_m:
+        return False
+    if start_m < end_m:
+        return start_m <= current < end_m
+    return current >= start_m or current < end_m
 
 
 @dataclass(frozen=True)
@@ -191,6 +230,7 @@ class AttentionSelection:
     visible: list[AttentionCase] = field(default_factory=list)
     digest: list[AttentionCase] = field(default_factory=list)
     needs_you: list[AttentionCase] = field(default_factory=list)
+    following: list[AttentionCase] = field(default_factory=list)
     suppressed: list[str] = field(default_factory=list)
 
 
@@ -337,11 +377,30 @@ def _hidden(case: AttentionCase, feedback: list[AttentionFeedback], now: datetim
     return False
 
 
+def _is_favourite(case: AttentionCase, prefs: AttentionPreferences) -> bool:
+    if not prefs.favourite_people and not prefs.favourite_circles:
+        return False
+    for row in case.events:
+        if row.person_key and row.person_key in prefs.favourite_people:
+            return True
+        if row.object_id and row.object_id in prefs.favourite_circles:
+            return True
+    return False
+
+
+def _is_time_sensitive(case: AttentionCase, now: datetime) -> bool:
+    if case.protected or case.tier == 0:
+        return True
+    deadlines = [row.urgency_deadline for row in case.events if row.urgency_deadline]
+    return bool(deadlines) and min(deadlines) - now <= timedelta(days=1)
+
+
 def select_attention(
     events: list[AttentionEvent],
     feedback: list[AttentionFeedback],
     now: datetime,
     config: AttentionConfig,
+    preferences: AttentionPreferences | None = None,
 ) -> AttentionSelection:
     """Normalize source volume before the cap; caller paginates the result.
 
@@ -349,8 +408,11 @@ def select_attention(
     keep a hundred Mail cases from outvoting one Calendar case. Diversity has no
     effect on eligibility, proof, source actions or the full Needs-you inventory.
     """
+    prefs = preferences or AttentionPreferences(digest_times=config.digest_times)
+    quiet = prefs.focus_mode or _in_quiet_hours(now, prefs.quiet_hours_start, prefs.quiet_hours_end)
     result = AttentionSelection()
     buckets: dict[str, list[AttentionCase]] = defaultdict(list)
+    deferred_digest: list[AttentionCase] = []
     for case in group_cases(events, now, config):
         if any(row.active_emergency for row in case.events):
             result.live.append(case)
@@ -360,13 +422,28 @@ def select_attention(
         if _hidden(case, feedback, now):
             result.suppressed.append(case.id)
             continue
+        if _is_favourite(case, prefs):
+            result.following.append(case)
+        subagent_pref = prefs.subagent_tiers.get(case.latest.subagent, "default")
+        if not case.protected:
+            if subagent_pref == "workspace":
+                result.suppressed.append(case.id)
+                continue
+            if subagent_pref == "digest":
+                deferred_digest.append(case)
+                continue
+            if quiet and not _is_time_sensitive(case, now):
+                deferred_digest.append(case)
+                continue
         buckets[case.latest.subagent].append(case)
 
     def order(case: AttentionCase) -> tuple:
         deadlines = [row.urgency_deadline for row in case.events if row.urgency_deadline]
+        fav_rank = 0 if _is_favourite(case, prefs) else 1
         return (
             case.tier,
             min(deadlines).timestamp() if deadlines else float("inf"),
+            fav_rank,
             -case.latest.occurred_at.timestamp(),
             case.id,
         )
@@ -400,7 +477,12 @@ def select_attention(
     # A settled schedule failure cannot be deferred into quiet overflow.
     protected = [case for case in remaining if case.protected]
     result.visible.extend(protected)
-    result.digest = [case for case in remaining if not case.protected]
+    result.digest = sorted(
+        [*deferred_digest, *(case for case in remaining if not case.protected)],
+        key=order,
+    )
     result.live.sort(key=order)
     result.needs_you.sort(key=order)
+    # Following is strictly chronological newest-first (no engagement ranking).
+    result.following.sort(key=lambda case: (-case.latest.occurred_at.timestamp(), case.id))
     return result
