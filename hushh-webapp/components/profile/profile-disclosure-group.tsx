@@ -51,10 +51,14 @@ export function ProfileDisclosureGroup({
         }
       />
       {open ? (
+        // `display: contents` keeps each disclosed SettingsRow as a direct
+        // child of the parent SettingsGroup so `rowSizing="uniform"` (`grid
+        // auto-rows-fr`) never stretches every sibling row to the combined
+        // multi-row height of the expanded section.
         <div
           id={contentId}
           data-testid={testId ? `${testId}-content` : undefined}
-          className="divide-y divide-border/60 bg-black/[0.015] dark:bg-white/[0.015]"
+          className="contents"
         >
           {children}
         </div>
@@ -106,10 +110,14 @@ export function ProfileInlineDisclosure({
         }
       />
       {open ? (
+        // `display: contents` keeps each disclosed SettingsRow as a direct
+        // child of the parent SettingsGroup so `rowSizing="uniform"` (`grid
+        // auto-rows-fr`) never stretches every sibling row to the combined
+        // multi-row height of the expanded section.
         <div
           id={contentId}
           data-testid={testId ? `${testId}-content` : undefined}
-          className="divide-y divide-border/60 bg-black/[0.015] dark:bg-white/[0.015]"
+          className="contents"
         >
           {children}
         </div>

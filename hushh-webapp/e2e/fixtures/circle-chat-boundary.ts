@@ -75,6 +75,9 @@ Object.assign(fixture.chatFixture, { incoming: (text = "Incoming while reading h
   window.dispatchEvent(new CustomEvent("hushh:circle-chat-changed", { detail: { userId: ownerId, circleId: "circle" } }));
 } });
 export const CircleChatService = {
+  inbox: async () => ({ items: [{ circleId: "circle", unreadCount: 3,
+    latest: { ...history.at(-1)!, text: "Circle preview audit" } }] }),
+  preview: async (_session: unknown, message: typeof history[number]) => ({ text: message.text }),
   initialize: async () => undefined,
   wait: () => new Promise(() => {}),
   state: async () => ({ unreadCount: 1, latestSequence: history.at(-1)!.sequence, muted, membershipJoinedAt: "2026-10-02T10:00:00Z" }),

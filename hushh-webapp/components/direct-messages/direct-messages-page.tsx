@@ -1,6 +1,7 @@
 "use client";
 
 import { DirectCallTrigger } from "./direct-calling-provider";
+import { afterMessagePaint } from "@/lib/direct-messages/after-message-paint";
 
 import { PersonProfileLink } from "@/components/connections/person-profile-link";
 import { PersonSelectionSurface } from "@/components/connections/person-selection-surface";
@@ -635,6 +636,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   );
   const scrollingToBottomRef = useRef(false);
   const [replyingTo, setReplyingTo] = useState<DirectMessage | null>(null);
+  const forwardFeedbackCleanup = useRef<() => void>(() => {});
+  useEffect(() => () => forwardFeedbackCleanup.current(), []);
   const [forwardRequest, setForwardRequest] = useState<{ message: DirectMessage; ownerId: string; selection: string; generation: number; principal: NonNullable<ReturnType<typeof snapshotValidatedAuthSessionOwner>> } | null>(null);
   const forwardBusy = useRef(false);
   const [editingMessage, setEditingMessage] = useState<DirectMessage | null>(null);
@@ -958,6 +961,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       latest.editedAt === request.message.editedAt && JSON.stringify(latest.attachment ?? null) === JSON.stringify(request.message.attachment ?? null));
   }, []);
   useEffect(() => subscribeAuthSessionGeneration(() => {
+    forwardFeedbackCleanup.current();
     forwardFocus.current = null;
     forwardBusy.current = false;
     setForwardRequest(null);
@@ -1654,6 +1658,18 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     return () => { removeLifecycle(); removeLayers(); window.removeEventListener("focus", onFocus); document.removeEventListener("visibilitychange", onFocus); };
   }, [isCurrentRead, routeSelection, activeConversationId, loadingThread, messages, readRevision, thread.conversation?.unreadCount, user, userId, blockingLayer, messageSearchQuery, bottomIsUncovered, selectionGeneration, inboxFilter, filteredItems, forgetFilteredInbox]);
 
+  const acknowledging = useRef<Set<string>>(new Set());
+  const mountedDeliveryRef = useRef(true);
+  useEffect(() => {
+    mountedDeliveryRef.current = true;
+    return () => {
+      mountedDeliveryRef.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    acknowledging.current.clear();
+  }, [userId]);
+
   useEffect(() => {
     if (!user || !userId) return;
     // An inbox preview contains the received body too. A push hint alone never
@@ -1663,35 +1679,65 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       ...(!loadingThread && activeConversationId ? messages : [])];
     const batches = new Map<string, Set<string>>();
     for (const message of received) {
-      if (message.senderIsViewer || message.deliveredAt || message.readAt || message.deletedForEveryoneAt || acknowledged.current.has(message.id)) continue;
+      if (
+        message.senderIsViewer ||
+        message.deliveredAt ||
+        message.readAt ||
+        message.deletedForEveryoneAt ||
+        acknowledged.current.has(message.id) ||
+        acknowledging.current.has(message.id)
+      ) continue;
       const batch = batches.get(message.conversationId) ?? new Set<string>();
       if (batch.size < 100) batch.add(message.id);
       batches.set(message.conversationId, batch);
     }
     if (!batches.size) return;
-    const generation = selectionGeneration.current;
-    let cancelled = false;
-    const current = () => !cancelled && generation === selectionGeneration.current && ownerRef.current === userId;
+    const owner = userId;
+    const current = () => mountedDeliveryRef.current && ownerRef.current === owner;
+    const queuedIds: string[] = [];
+    for (const batch of batches.values()) {
+      for (const id of batch) {
+        acknowledging.current.add(id);
+        queuedIds.push(id);
+      }
+    }
     void (async () => {
+      let anySucceeded = false;
       try {
         const idToken = await user.getIdToken();
         if (!current()) return;
         for (const [conversationId, batch] of batches) {
           if (!current()) return;
           const messageIds = [...batch];
-          await DirectMessagesService.acknowledgeDelivery({ idToken, conversationId, messageIds, isEffectCurrent: current });
-          if (!current()) return;
-          messageIds.forEach(id => acknowledged.current.add(id));
+          try {
+            await DirectMessagesService.acknowledgeDelivery({ idToken, conversationId, messageIds, isEffectCurrent: current });
+            if (!current()) return;
+            messageIds.forEach(id => acknowledged.current.add(id));
+            anySucceeded = true;
+          } catch {
+            // Isolate failures per conversation so one stale batch never blocks
+            // delivery receipts for other conversations.
+          } finally {
+            messageIds.forEach(id => acknowledging.current.delete(id));
+          }
         }
-        setDeliveryRevision(value => value + 1);
-      } catch { /* A later history refresh retries; never invent a delivered state. */ }
+        if (anySucceeded && current()) {
+          setDeliveryRevision(value => value + 1);
+        }
+      } catch {
+        queuedIds.forEach(id => acknowledging.current.delete(id));
+      }
     })();
-    return () => { cancelled = true; };
   }, [activeConversationId, loadingThread, messages, inboxItems, isFilteredInbox, filteredItems, user, userId, deliveryRevision, selectionGeneration]);
 
   const selectedInboxItem = !threadError ? inboxItems.find((item) => requestedConversationId
     ? item.id === requestedConversationId : requestedPersonRef && item.peerPersonRef === requestedPersonRef) : undefined;
   const selectedLabel = displayThread.peerDisplayName || displayThread.conversation?.peerDisplayName || selectedInboxItem?.peerDisplayName || "Conversation";
+  const currentSendAttempt = sendAttempts.current.get(draftScope);
+  const pendingOutgoing = currentSendAttempt && (sending || currentSendAttempt.unconfirmed) ? currentSendAttempt : null;
+  useLayoutEffect(() => {
+    if (sending && lane === "people") bottomRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [sending, lane]);
   const peerPhotoUrl = displayThread.peerPhotoUrl || selectedInboxItem?.peerPhotoUrl || null;
   const peerProfileHref = thread.peerPersonRef
     ? buildPersonProfileRoute(thread.peerPersonRef, { from: ROUTES.ONE_MESSAGES })
@@ -1704,17 +1750,10 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       ) ?? null
     : null;
   const normalizedMessageSearch = messageSearchOpen && isCurrentRead ? messageSearchQuery.trim() : "";
-  // The inbox is already an authenticated latest-message snapshot. Show it
-  // while the full history refreshes, without making it a pagination boundary
-  // or granting message actions, receipts, attachment reads or send permission.
-  // Even an empty cached transcript can reflect a confirmed deletion. Never
-  // restore an older inbox preview over that authoritative presentation.
-  const latestPreview = !isCurrentRead && hasPresentation && !presentedFromCache
-    ? selectedInboxItem?.latestMessage : null;
-  const displayMessages = isCurrentRead || hasPresentation
-    ? latestPreview && latestPreview.conversationId === selectedInboxItem?.id
-      ? mergeMessages(messages, [latestPreview]) : messages
-    : [];
+  // A latest-message inbox snapshot is not a transcript. Keep warm history,
+  // but wait for the authoritative first page on a cold entry.
+  const displayMessages = isCurrentRead || hasPresentation ? messages : [];
+  const coldHistoryPending = pendingSelection && !presentedFromCache && displayMessages.length === 0;
   // Search navigates the transcript rather than removing the surrounding context.
   // Live human text and already-authorized visible request copy are searchable;
   // opaque share envelopes themselves remain unsearchable.
@@ -1742,6 +1781,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           [
             directMessagePlainText(message.content),
             sharedCardSearchTextRef.current.get(message.id) ?? null,
+            message.attachment?.name ?? null,
             message.replyTo && !message.replyTo.deletedForEveryoneAt
               ? directMessagePlainText(message.replyTo.content) : null,
           ]
@@ -2057,15 +2097,24 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     router.replace(ROUTES.ONE_MESSAGES, { scroll: false });
   };
 
+  const rememberedPeopleSelection = useRef<{ ownerId: string | null; selection: DirectMessageSelection | null }>({ ownerId: userId, selection: null });
   const chooseLane = useCallback((nextLane: "people" | "circles") => {
     if (nextLane === lane) return;
-    onClearSelection?.();
-    if (nextLane === "circles") replaceMessageHistory(null);
-    writeLastMessagesSelection(userId, nextLane === "people"
-      ? { lane: "people", token: null }
-      : { lane: "circles", circleId: null });
+    if (nextLane === "circles") {
+      rememberedPeopleSelection.current = { ownerId: userId, selection: selection ?? null };
+      onClearSelection?.();
+      replaceMessageHistory(null);
+      writeLastMessagesSelection(userId, { lane: "circles", circleId: null });
+    } else {
+      const remembered = rememberedPeopleSelection.current.ownerId === userId ? rememberedPeopleSelection.current.selection : null;
+      writeLastMessagesSelection(userId, { lane: "people", token: null });
+      if (remembered) {
+        if (onSelect) onSelect(remembered);
+        else void navigateDirectMessage(router, remembered.kind === "person" ? { personRef: remembered.ref } : { conversationId: remembered.ref });
+      }
+    }
     setLane(nextLane);
-  }, [lane, onClearSelection, userId]);
+  }, [lane, onClearSelection, onSelect, router, selection, userId]);
 
   useBackLayer(ROUTES.ONE_MESSAGES, lane === "people" && hasRouteSelection && messageSearchOpen ? 2 : 0, () => {
     setMessageSearchOpen(false);
@@ -3042,9 +3091,9 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     </span>
                     {email ? <span className="text-xs text-muted-foreground">{email}</span> : null}
                     <span className={styles.conversationPreview}>
-                      {conversation.latestMessage?.senderIsViewer && !conversation.latestMessage.deletedForEveryoneAt && !conversation.latestMessageRemoval
+                      {!(active && pendingOutgoing) && conversation.latestMessage?.senderIsViewer && !conversation.latestMessage.deletedForEveryoneAt && !conversation.latestMessageRemoval
                         ? <MessageDeliveryStatus message={conversation.latestMessage} className={styles.inboxDeliveryState} /> : null}
-                      <span>{conversationPreview(conversation)}</span>
+                      <span>{active && pendingOutgoing ? `${sending ? "Sending" : "Not confirmed"}: ${pendingOutgoing.content || pendingOutgoing.attachment?.name || "Attachment"}` : conversationPreview(conversation)}</span>
                     </span>
                   </span>
                   <span className={styles.conversationMeta}>
@@ -3263,6 +3312,12 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                 }}
                 aria-label={`${selectedLabel} message feed`}
               >
+                {coldHistoryPending ? <div role="status" aria-label="Loading message history" className="space-y-3 p-4">
+                  <span className="sr-only">Loading message history</span>
+                  <div aria-hidden="true" className="h-10 w-2/3 rounded-2xl bg-muted" />
+                  <div aria-hidden="true" className="ml-auto h-10 w-1/2 rounded-2xl bg-muted" />
+                  <div aria-hidden="true" className="h-10 w-2/3 rounded-2xl bg-muted" />
+                </div> : null}
                 {threadError && !thread.disconnectedNotice ? (
                   <div className={styles.threadError} role="alert">
                     <p>{threadError}</p>
@@ -3544,7 +3599,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                         {formatMessageTime(message.createdAt)}
                                       </time>
                                     </span>
-                                    {message.senderIsViewer ? (
+                                    {message.senderIsViewer && !message.deletedForEveryoneAt ? (
                                       <MessageDeliveryStatus message={message} className={styles.messageDeliveryState} />
                                     ) : null}
                                   </div>
@@ -3750,6 +3805,13 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     </div>
                   );
                 })}
+                {pendingOutgoing ? <div className="flex w-full justify-end" data-pending-message={pendingOutgoing.id}>
+                  <OneChatBubble tone="user" className={styles.messageBubble}>
+                    {pendingOutgoing.content ? <p className={styles.messageText}>{pendingOutgoing.content}</p> : null}
+                    {pendingOutgoing.attachment ? <p className="text-xs">{pendingOutgoing.attachment.name || "Attachment"}</p> : null}
+                    <span role="status" className="block text-xs opacity-75">{sending ? "Sending" : "Not confirmed"}</span>
+                  </OneChatBubble>
+                </div> : null}
                 <div ref={bottomRef} className={styles.bottomMarker} />
               </div>
 
@@ -4173,7 +4235,21 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               cacheSession.current = DirectMessagesResourceService.beginRequest(forwardRequest.ownerId);
             }
             const targetLabel = conversationLabel(result.conversation);
-            toast.success(targetLabel && targetLabel !== "Conversation" ? `Forwarded to ${targetLabel}` : "Message forwarded");
+            const accepted = forwardRequest;
+            const epoch = snapshotVaultSessionEpoch();
+            const current = () => ownerRef.current === accepted.ownerId && isValidatedAuthSessionOwnerCurrent(accepted.principal)
+              && isVaultSessionEpochCurrent(epoch) && operationGeneration.current === accepted.generation;
+            forwardFeedbackCleanup.current();
+            let notice: string | number | undefined;
+            const cancelPaint = afterMessagePaint(() => {
+              notice = toast.success(targetLabel && targetLabel !== "Conversation" ? `Forwarded to ${targetLabel}` : "Forwarded to your selected chat", {
+                action: { label: "Open chat", onClick: () => {
+                  if (ownerRef.current === accepted.ownerId && isValidatedAuthSessionOwnerCurrent(accepted.principal) && isVaultSessionEpochCurrent(epoch))
+                    void navigateDirectMessage(router, { conversationId: result.conversation.id });
+                } },
+              });
+            }, current);
+            forwardFeedbackCleanup.current = () => { cancelPaint(); if (notice !== undefined) toast.dismiss(notice); };
           }} />
       ) : null}
       {(thread.peerPersonRef ?? requestedPersonRef) && (shareDialogMode === "answer" || shareDialogMode === "question") ? (

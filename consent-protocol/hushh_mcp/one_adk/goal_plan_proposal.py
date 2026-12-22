@@ -414,11 +414,22 @@ def review_saved_goal_workspace(
 ) -> dict:
     """In typed Chat only, open saved goals or tasks for the owner to review here.
 
-    Use intent="view" to find or list saved items and show current status, steps
-    or progress in Chat. Pass the owner's title or short phrase as query, or
-    leave it empty for the collection. The app loads the records for the owner
-    to select. This tool returns only a review request. Never infer progress
-    from a draft or claim that a record was read or changed from this result.
+    When SAVED GOALS AND TASKS WORKSPACE is already present in this turn's context,
+    answer factual questions about saved goal titles, target_date values, outcomes,
+    and steps directly from that block (including inside compound requests combined
+    with Calendar, Mail, or Finance).
+
+    Use intent="view" to find or list saved items and open the interactive review
+    card in Chat. Pass the owner's title or short phrase as query, or leave it
+    empty for the collection. The app loads the live records for the owner to
+    view or select. This tool returns ONLY a client review request
+    (status="workspace_requested") and never returns saved goal fields or target
+    dates to the model. Never interpret workspace_requested or a missing date in
+    memory.md as "no target date saved": if saved goal metadata is not in
+    SAVED GOALS AND TASKS WORKSPACE, open the review card and tell the owner you
+    opened their saved goals workspace so they can check the live target date there.
+    Never infer progress from a draft or claim that a record was read or changed
+    from this result.
 
     Use edit for goals and complete for goals or tasks. Include only requested
     edits. To add steps, pass new titles together in updates.steps. Never recreate

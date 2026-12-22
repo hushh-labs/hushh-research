@@ -680,3 +680,67 @@ async def test_the_catalog_a_person_reads_has_no_schema_fields_app_state_or_dupl
         viewer_user_id="viewer", public_person_ref=person_ref, scope_refs=[hidden]
     )
     assert resolved[0]["scope"] == "attr.food.preferences.entities._entities.kind"
+
+
+@pytest.mark.asyncio
+async def test_viewer_request_history_includes_pkm_answer_requests() -> None:
+    """Profile request history includes live answer requests, not only information bundles."""
+    rows = iter(
+        [
+            [
+                {
+                    "user_id": "subject",
+                    "public_person_ref": "11111111-1111-4111-8111-111111111111",
+                    "display_name": "A Person",
+                    "photo_url": None,
+                    "is_verified_ria": False,
+                }
+            ],
+            [{"public_person_ref": "22222222-2222-4222-8222-222222222222"}],
+            [
+                {
+                    "bundle_id": "00000000-0000-4000-8000-000000000101",
+                    "purpose": "Share my latest electricity bill",
+                    "duration_seconds": 86400,
+                    "created_at": "2026-12-12T10:00:00+00:00",
+                    "cancelled_at": None,
+                    "request_id": "00000000-0000-4000-8000-000000000101",
+                    "scope_ref": "answer_request",
+                    "scope": "answer_request",
+                    "label": "Share my latest electricity bill",
+                    "sensitivity": "standard",
+                    "answer_status": "awaiting_owner",
+                    "answer_expires_at": "2099-01-01T00:00:00+00:00",
+                },
+                {
+                    "bundle_id": "00000000-0000-4000-8000-000000000102",
+                    "purpose": "Share my expired request",
+                    "duration_seconds": 86400,
+                    "created_at": "2026-12-01T10:00:00+00:00",
+                    "cancelled_at": None,
+                    "request_id": "00000000-0000-4000-8000-000000000102",
+                    "scope_ref": "answer_request",
+                    "scope": "answer_request",
+                    "label": "Share my expired request",
+                    "sensitivity": "standard",
+                    "answer_status": "awaiting_owner",
+                    "answer_expires_at": "2020-01-01T00:00:00+00:00",
+                },
+            ],
+            [],
+            [],
+        ]
+    )
+    db = _profile_db(rows)
+    consent = _ConsentWithBatchedHistory({})
+    service = PersonProfileService(connections=_Connections(), consent_db=consent)
+    with patch("hushh_mcp.services.person_profile_service.get_db", lambda: db):
+        payload = await service.get_viewer_profile(
+            viewer_user_id="viewer",
+            public_person_ref="11111111-1111-4111-8111-111111111111",
+        )
+    assert [(item["label"], item["status"]) for item in payload["requestHistory"]] == [
+        ("Share my latest electricity bill", "pending"),
+        ("Share my expired request", "expired"),
+    ]
+    assert consent.batch_calls == 0

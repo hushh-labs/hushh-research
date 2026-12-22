@@ -249,6 +249,39 @@ async def request_confirmation(summary: str, destructive: bool = True) -> dict[s
 # owner's approval flow. Sharing, requesting, revoking, approving, denying,
 # circles, SOS, and check-in all now run directly from One's own generated
 # actions before this agent is ever reached, so they have no tool here.
+@hushh_tool(scope=ConsentScope.CAP_LOCATION_LIVE_VIEW, name="search_places")
+async def search_places(query: str) -> dict[str, Any]:
+    """Search for places by name or address (e.g., 'Blue Bottle Coffee San Francisco',
+    'coffee in Koramangala Bengaluru'). Coordinate-free: returns place names and IDs."""
+    _ctx()
+    cleaned = str(query or "").strip()
+    if not cleaned:
+        return {"places": [], "error": "Please provide a place name or query."}
+    from hushh_mcp.services.google_maps_service import GoogleMapsError, GoogleMapsService
+
+    try:
+        results = await GoogleMapsService().autocomplete(cleaned, nearby_only=False)
+        return {
+            "places": [
+                {"placeId": item.get("placeId"), "name": item.get("text")} for item in results[:8]
+            ]
+        }
+    except GoogleMapsError as exc:
+        return {"places": [], "error": str(exc)}
+
+
+@hushh_tool(scope=ConsentScope.CAP_LOCATION_LIVE_VIEW, name="open_map")
+async def open_map() -> dict[str, Any]:
+    """Navigate the user to the Location map screen (/one/location/map)."""
+    _ctx()
+    return {
+        "clientAction": {
+            "type": "route",
+            "path": "/one/location/map",
+        }
+    }
+
+
 V2_LOCATION_TOOLS = [
     list_incoming_location_shares,
     list_public_links,
@@ -259,4 +292,6 @@ V2_LOCATION_TOOLS = [
     refer_location_recipient,
     request_incoming_choice,
     request_confirmation,
+    search_places,
+    open_map,
 ]

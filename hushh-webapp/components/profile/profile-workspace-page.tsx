@@ -4981,7 +4981,7 @@ function ProfilePageContent({
                 const secondaryEntries = group.entries.filter((entry) => !PRIMARY_SETTING_IDS.has(entry.id));
 
                 return (
-                  <SettingsGroup key={group.id} title={group.title} separatorInset rowSizing="uniform">
+                  <SettingsGroup key={group.id} title={group.title} separatorInset rowSizing="content">
                     {primaryEntries.map(renderMenuRow)}
                     {secondaryEntries.length > 0 ? (
                       <ProfileInlineDisclosure
