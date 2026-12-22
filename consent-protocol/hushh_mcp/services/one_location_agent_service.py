@@ -16,7 +16,6 @@ import uuid
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterator, NotRequired, TypedDict, cast
 from uuid import UUID
@@ -147,15 +146,6 @@ _NOTIFICATION_EXECUTOR = ThreadPoolExecutor(
     max_workers=max(1, int(os.getenv("ONE_LOCATION_NOTIFICATION_WORKERS", "2"))),
     thread_name_prefix="one-location-notify",
 )
-
-
-@dataclass(frozen=True)
-class _SosStopNotice:
-    grant_id: str
-    recipient_user_id: str
-    recipient_label: str
-    revoked_via_sms: bool
-    share_kind: str
 
 
 class _MetadataNotification(TypedDict):
@@ -14451,22 +14441,21 @@ class OneLocationAgentService:
         grant_ids: Sequence[str] | None = None,
     ) -> dict[str, Any]:
         """Stop active SOS and emergency_override shares, optionally scoped to confirmed grant ids."""
-        scoped_ids: list[str] | None = None
-        if grant_ids is not None:
-            scoped_ids = sorted({str(UUID(str(gid))) for gid in grant_ids if str(gid).strip()})
-            if not scoped_ids:
-                return {
-                    "status": "sos_stopped",
-                    "revokedCount": 0,
-                    "revokedGrantIds": [],
-                    "notifiedRecipients": 0,
-                    "notifiedRecipientNames": [],
-                    "pushQueuedRecipients": 0,
-                }
-        params: dict[str, Any] = {
-            "owner_user_id": owner_user_id,
-            "grant_ids": scoped_ids,
-        }
+        scoped_ids = (
+            None
+            if grant_ids is None
+            else sorted({str(UUID(str(gid))) for gid in grant_ids if str(gid).strip()})
+        )
+        if scoped_ids == []:
+            return {
+                "status": "sos_stopped",
+                "revokedCount": 0,
+                "revokedGrantIds": [],
+                "notifiedRecipients": 0,
+                "notifiedRecipientNames": [],
+                "pushQueuedRecipients": 0,
+            }
+        params = {"owner_user_id": owner_user_id, "grant_ids": scoped_ids}
         active_sos_where = """
                 WHERE owner_user_id = :owner_user_id
                   AND status = 'active'
@@ -14491,13 +14480,15 @@ class OneLocationAgentService:
             + active_sos_where,
             params,
         )
+        unnamed = _identity_notification_label(None)
         owner_label = (
-            _identity_notification_label(self._identity_row(owner_user_id)) if candidates else ""
+            _identity_notification_label(self._identity_row(owner_user_id))
+            if candidates
+            else unnamed
         )
-        recipient_labels: dict[str, str] = {
+        recipient_labels = {
             recipient_id: _identity_notification_label(self._identity_row(recipient_id))
-            for recipient_id in {str(c.get("recipient_user_id") or "") for c in candidates}
-            if recipient_id
+            for recipient_id in {str(c["recipient_user_id"]) for c in candidates}
         }
         with self._event_bound_writer():
             rows = self._execute_many(
@@ -14508,22 +14499,16 @@ class OneLocationAgentService:
                 params,
             )
             stopped_ids = [str(r.get("id") or "") for r in rows if r.get("id")]
-            if rows and not owner_label:
-                owner_label = _identity_notification_label(None)
-            revoked_notifications: list[_SosStopNotice] = []
+            notices: list[_MetadataNotification] = []
             for row in rows:
-                grant_id = str(row.get("id") or "")
-                recipient_user_id = str(row.get("recipient_user_id") or "") or None
-                if not grant_id:
-                    continue
-                recipient_label = recipient_labels.get(
-                    recipient_user_id or "", _identity_notification_label(None)
-                )
-                revoked_metadata = _loads_json(row.get("metadata"))
-                if not isinstance(revoked_metadata, dict):
-                    revoked_metadata = {}
-                stored_share_kind = str(revoked_metadata.get("share_kind") or "").strip().lower()
-                stored_reason = str(revoked_metadata.get("reason") or "").strip().lower()
+                grant_id = str(row["id"])
+                recipient_user_id = str(row["recipient_user_id"])
+                recipient_label = recipient_labels.get(recipient_user_id, unnamed)
+                stored_metadata = _loads_json(row.get("metadata"))
+                if not isinstance(stored_metadata, dict):
+                    stored_metadata = {}
+                stored_share_kind = str(stored_metadata.get("share_kind") or "").strip().lower()
+                stored_reason = str(stored_metadata.get("reason") or "").strip().lower()
                 revoked_via_sms = _is_sos_lane(stored_share_kind) or (
                     not stored_share_kind and stored_reason in {"sos", "sos_panic"}
                 )
@@ -14552,59 +14537,46 @@ class OneLocationAgentService:
                     )
                     if getattr(exc, "code", None) == LOCATION_PEER_UNAVAILABLE:
                         continue
-                if recipient_user_id:
-                    revoked_notifications.append(
-                        _SosStopNotice(
-                            grant_id=grant_id,
-                            recipient_user_id=recipient_user_id,
-                            recipient_label=recipient_label,
-                            revoked_via_sms=revoked_via_sms,
-                            share_kind=event_share_kind,
-                        )
+                notices.append(
+                    _MetadataNotification(
+                        user_id=recipient_user_id,
+                        notification_type="location_share_revoked",
+                        title=(
+                            "SMS location sharing stopped"
+                            if revoked_via_sms
+                            else "Location access revoked"
+                        ),
+                        body=(
+                            f"{owner_label} stopped sharing their location with you over SMS."
+                            if revoked_via_sms
+                            else f"{owner_label} removed your location access."
+                        ),
+                        notification_tag=f"one-location-revoked:{grant_id}",
+                        request_url=_one_location_url(grantId=grant_id, section="shared"),
+                        data={
+                            "grant_id": grant_id,
+                            "owner_user_id": owner_user_id,
+                            "owner_display_label": owner_label,
+                            "recipient_user_id": recipient_user_id,
+                            "recipient_display_label": recipient_label,
+                            "share_kind": event_share_kind,
+                            "sync_only": "true",
+                        },
+                        show_alert=False,
                     )
-        for notice in revoked_notifications:
-            try:
-                self._send_metadata_notification(
-                    user_id=notice.recipient_user_id,
-                    notification_type="location_share_revoked",
-                    title=(
-                        "SMS location sharing stopped"
-                        if notice.revoked_via_sms
-                        else "Location access revoked"
-                    ),
-                    body=(
-                        f"{owner_label} stopped sharing their location with you over SMS."
-                        if notice.revoked_via_sms
-                        else f"{owner_label} removed your location access."
-                    ),
-                    notification_tag=f"one-location-revoked:{notice.grant_id}",
-                    request_url=_one_location_url(grantId=notice.grant_id, section="shared"),
-                    data={
-                        "grant_id": notice.grant_id,
-                        "owner_user_id": owner_user_id,
-                        "owner_display_label": owner_label,
-                        "recipient_user_id": notice.recipient_user_id,
-                        "recipient_display_label": notice.recipient_label,
-                        "share_kind": notice.share_kind,
-                        "sync_only": "true",
-                    },
-                    show_alert=False,
                 )
+        for notice in notices:
+            try:
+                self._send_metadata_notification(**notice)
             except Exception as exc:  # noqa: BLE001
                 logger.warning(
                     "one_location.sos.safe_stop_notify_failed grant_id=%s error=%s",
-                    notice.grant_id,
+                    notice["data"]["grant_id"],
                     exc,
                 )
-        recipient_ids = sorted({notice.recipient_user_id for notice in revoked_notifications})
-        unnamed = _identity_notification_label(None)
-        notified_recipient_names = list(
-            dict.fromkeys(
-                label
-                for uid in recipient_ids
-                if (label := recipient_labels.get(uid, unnamed)) != unnamed
-            )
-        )
+        recipient_ids = sorted({notice["user_id"] for notice in notices})
+        recipient_names = dict.fromkeys(recipient_labels.get(uid, unnamed) for uid in recipient_ids)
+        notified_recipient_names = [name for name in recipient_names if name != unnamed]
         notified_count, push_queued_count = self._notify_sos_safe_stopped(
             owner_user_id=owner_user_id,
             recipient_ids=recipient_ids,

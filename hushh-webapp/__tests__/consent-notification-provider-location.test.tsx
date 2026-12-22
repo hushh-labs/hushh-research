@@ -453,12 +453,17 @@ describe("global One Location Feed-first notification policy", () => {
     },
   );
 
-  it("uses an owner event for sync without showing or recording a self-notification", async () => {
+  it.each([
+    "location_circle_renamed",
+    "location_share_revoked",
+    "location_share_expired",
+  ])("uses a sync_only %s for sync without showing or recording a notification", async (type) => {
     await renderReady();
 
     dispatchLocation({
-      type: "location_circle_renamed",
-      message_id: "location_circle_renamed:event-owner",
+      type,
+      message_id: `${type}:event-owner`,
+      grant_id: "grant-sos-stopped",
       circle_id: "circle-1",
       circle_name: "Family trip",
       sync_only: "true",
@@ -471,27 +476,6 @@ describe("global One Location Feed-first notification policy", () => {
     expect(mocks.toast).not.toHaveBeenCalled();
     expect(mocks.startTask).not.toHaveBeenCalled();
   });
-
-  it.each(["location_share_revoked", "location_share_expired"])(
-    "syncs a sync_only %s without a visible notice",
-    async (type) => {
-      await renderReady();
-
-      dispatchLocation({
-        type,
-        grant_id: "grant-sos-stopped",
-        message_id: `${type}:event-sync`,
-        sync_only: "true",
-        notification_title: "SMS location sharing stopped",
-        notification_body: "Alex stopped sharing location.",
-      });
-
-      expect(mocks.onOneLocationStateMutated).toHaveBeenCalledTimes(1);
-      expect(mocks.dispatchFeedStateChanged).not.toHaveBeenCalled();
-      expect(mocks.toast).not.toHaveBeenCalled();
-      expect(mocks.startTask).not.toHaveBeenCalled();
-    },
-  );
 
   // Without this patch, the counterpart's device only learns of a decline,
   // withdrawal, or approval once the next full `list_state` reload lands

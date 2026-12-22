@@ -48,6 +48,7 @@ import {
   StatusPill,
   TaskFlowHeader,
 } from "@hushh/morphy/ui/surface-primitives";
+import { stopSosOnServer } from "@/lib/one-location/command-sos";
 import { encryptLocationForRecipient } from "@/lib/one-location/encryption";
 import { ONE_LOCATION_SHARE_NOTE_MAX_LENGTH } from "@/lib/one-location/message-limits";
 import { isSmsTriggeredGrant } from "@/lib/one-location/notifications";
@@ -59,9 +60,9 @@ import {
   loadSosIncident,
   mergeSosGrantIds,
   reconcileSosIncident,
-  reconcileSosStopOutcome,
   removeSosIncidentGrants,
   saveSosIncident,
+  settleSosStop,
   type SosIncident,
 } from "@/lib/one-location/sos-incident";
 import {
@@ -228,15 +229,13 @@ export function SaveMySoul() {
   const [voiceSos, setVoiceSos] = useState<VoiceSos | null>(null);
   const mountedRef = useRef(true);
   const ownerRef = useRef(userId);
-  const prevUserIdRef = useRef(userId);
   const loadSeqRef = useRef(0);
   const accountGenerationRef = useRef(0);
-  if (prevUserIdRef.current !== userId) {
-    prevUserIdRef.current = userId;
+  if (ownerRef.current !== userId) {
+    ownerRef.current = userId;
     loadSeqRef.current += 1;
     accountGenerationRef.current += 1;
   }
-  ownerRef.current = userId;
   const armedGrantIdsRef = useRef<string[]>([]);
 
   useEffect(() => {
@@ -617,59 +616,29 @@ export function SaveMySoul() {
       accountGenerationRef.current !== stopGeneration;
     setBusy("stop");
     try {
-      const stopped = await OneLocationService.stopEmergencySos(vaultOwnerToken);
-      const revoked = mergeSosGrantIds(
-        null,
-        Array.isArray(stopped?.revokedGrantIds) ? stopped.revokedGrantIds : [],
-      );
-      const revokedSet = new Set(revoked);
-      const hasUnmatched = requestedIds.some((id) => !revokedSet.has(id));
-      // Read state directly: load() returns null whenever a concurrent
+      // Reads state directly: load() returns null whenever a concurrent
       // refresh supersedes it, which would mark stopped grants unresolved.
-      const refreshed = hasUnmatched
-        ? await OneLocationService.getState(vaultOwnerToken).catch(() => null)
-        : null;
+      const { revoked, ended, unresolved, refreshed } = await stopSosOnServer(vaultOwnerToken, requestedIds);
       if (isStale()) return;
 
-      const refreshedActiveSosIds = refreshed
-        ? refreshed.ownerGrants
-            .filter((grant) => grant.status === "active" && isSmsTriggeredGrant(grant))
-            .map((grant) => grant.id)
-        : null;
-      const { confirmedEnded, unresolved } = reconcileSosStopOutcome({
-        requestedIds,
-        revokedIds: revoked,
-        refreshedActiveSosIds,
-      });
-
-      let next = removeSosIncidentGrants(owner, confirmedEnded);
+      const next = settleSosStop(owner, ended, unresolved, incident?.startedAt);
+      setIncident(next);
       if (unresolved.length) {
-        const stored = loadSosIncident(owner);
-        next = saveSosIncident({
-          grantIds: unresolved,
-          startedAt:
-            next?.startedAt ?? stored?.startedAt ?? incident?.startedAt ?? new Date().toISOString(),
-          ownerUserId: owner,
-        });
-        setIncident(next);
         morphyToast.warning(
           `${unresolved.length} ${unresolved.length === 1 ? "Save My Soul share could" : "Save My Soul shares could"} not be confirmed stopped. Try again.`,
         );
+      } else if (next) {
+        morphyToast.success(
+          "Stopped selected Save My Soul shares. Another emergency alert is still active.",
+        );
       } else {
-        setIncident(next);
-        if (!next) {
-          setVoiceSos(null);
-          setTapDelivery(null);
-          morphyToast.success(
-            revoked.length > 0
-              ? "SMS alert stopped. Your live location is no longer shared."
-              : "No active Save My Soul shares were found.",
-          );
-        } else {
-          morphyToast.success(
-            "Stopped selected Save My Soul shares. Another emergency alert is still active.",
-          );
-        }
+        setVoiceSos(null);
+        setTapDelivery(null);
+        morphyToast.success(
+          revoked.length > 0
+            ? "SMS alert stopped. Your live location is no longer shared."
+            : "No active Save My Soul shares were found.",
+        );
       }
       if (refreshed) {
         loadSeqRef.current += 1;
@@ -679,7 +648,7 @@ export function SaveMySoul() {
         setStateLoadedAt(Date.now());
         setError(null);
         setStatus("ready");
-      } else if (!hasUnmatched) {
+      } else if (!unresolved.length) {
         await load({ invalidate: true });
       }
     } catch (caught) {

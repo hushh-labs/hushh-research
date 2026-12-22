@@ -2632,15 +2632,8 @@ export class OneLocationService {
 
   static async stopEmergencySos(
     vaultOwnerToken: string,
-    options?: { grantIds?: readonly string[] },
+    options?: { grantIds: readonly string[] },
   ): Promise<EmergencyStopResponse> {
-    const grantIds = options?.grantIds
-      ? Array.from(
-          new Set(
-            options.grantIds.map((id) => String(id).trim()).filter(Boolean),
-          ),
-        )
-      : undefined;
     const actor = snapshotValidatedAuthSessionOwner();
     const vaultEpoch = snapshotVaultSessionEpoch();
     const response = await apiJson<EmergencyStopResponse>(
@@ -2649,7 +2642,7 @@ export class OneLocationService {
         method: "POST",
         cache: "no-store",
         headers: jsonAuthHeaders(vaultOwnerToken),
-        ...(grantIds !== undefined ? { body: JSON.stringify({ grantIds }) } : {}),
+        ...(options ? { body: JSON.stringify(options) } : {}),
       },
     );
     if (actor && isValidatedAuthSessionOwnerCurrent(actor) && isVaultSessionEpochCurrent(vaultEpoch)) {

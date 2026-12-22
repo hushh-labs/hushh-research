@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Body, Depends, Path, Query, Response
+from fastapi import APIRouter, Depends, Path, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from api.middleware import require_vault_owner_token
@@ -220,20 +220,16 @@ def start_location_emergency_override(
 @router.post("/location/emergency-stop")
 def stop_location_emergency_sos(
     response: Response,
-    payload: StopEmergencySosRequest | None = Body(default=None),
+    payload: StopEmergencySosRequest | None = None,
     token_data: dict = Depends(require_vault_owner_token),
 ):
     """Immediately stop active SOS / emergency_override sharing (LOC-056)."""
     try:
         response.headers["Cache-Control"] = "private, no-store"
-        grant_ids = (
-            [str(grant_id) for grant_id in payload.grant_ids]
-            if payload is not None and payload.grant_ids is not None
-            else None
-        )
+        grant_ids = payload.grant_ids if payload is not None else None
         return _service().stop_emergency_sos(
             owner_user_id=_user_id(token_data),
-            grant_ids=grant_ids,
+            grant_ids=None if grant_ids is None else [str(grant_id) for grant_id in grant_ids],
         )
     except Exception as exc:
         raise _handle_error(exc) from exc

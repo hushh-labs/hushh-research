@@ -336,8 +336,7 @@ export async function runSosPanic(
           if (created?.grant?.id) {
             grantIds.push(created.grant.id);
             if (params.isStale?.()) throw new Error("The signed-in account changed.");
-            const current = incidentSoFar();
-            savedIncident = saveSosIncident(current) ?? current;
+            savedIncident = saveSosIncident(incidentSoFar());
             delivery[index] = {
               userId: recipient.userId,
               displayName: recipient.displayName,
@@ -374,8 +373,7 @@ export async function runSosPanic(
       // The backend retains the owner-scoped grant even if this browser
       // switched accounts while creation was in flight.
       if (params.isStale?.()) throw new Error("The signed-in account changed.");
-      const current = incidentSoFar();
-      savedIncident = saveSosIncident(current) ?? current;
+      savedIncident = saveSosIncident(incidentSoFar());
       // A grant accepted before suspension must remain stoppable even when
       // the old confirmation can no longer authorize its first publication.
       assertSendIntent();
@@ -405,19 +403,17 @@ export async function runSosPanic(
   // Completion of an already-dispatched publication can arrive after expiry.
   // Retain its known delivery result; expiry only refuses further mutations.
   if (firstError !== undefined || params.isStale?.()) {
-    const partial = grantIds.length ? (savedIncident ?? incidentSoFar()) : null;
     throw new SosPanicError(
       firstError instanceof Error ? firstError.message : "Could not send SMS alert.",
-      partial,
+      grantIds.length ? (savedIncident ?? incidentSoFar()) : null,
       delivery,
-      [...grantIds],
+      grantIds,
     );
   }
   // Keep every created grant stoppable, including those whose publication
   // failed. Failure for one contact never prevents the remaining attempts.
   const incident = incidentSoFar();
-  const saved = saveSosIncident(incident) ?? incident;
-  return { ...saved, createdGrantIds: incident.grantIds, delivery };
+  return { ...incident, ...saveSosIncident(incident), createdGrantIds: grantIds, delivery };
 }
 
 /**
@@ -474,8 +470,7 @@ export async function runSosPanicWithoutLocation(params: {
         });
         grantIds.push(grant.id);
         if (params.isStale?.()) throw new Error("The signed-in account changed.");
-        const current = incidentSoFar();
-        savedIncident = saveSosIncident(current) ?? current;
+        savedIncident = saveSosIncident(incidentSoFar());
         delivery[index] = {
           userId: recipient.userId,
           displayName: recipient.displayName,
@@ -498,10 +493,9 @@ export async function runSosPanicWithoutLocation(params: {
       firstError instanceof Error ? firstError.message : "Could not send SOS alert.",
       grantIds.length ? (savedIncident ?? incidentSoFar()) : null,
       delivery,
-      [...grantIds],
+      grantIds,
     );
   }
   const incident = incidentSoFar();
-  const saved = saveSosIncident(incident) ?? incident;
-  return { ...saved, createdGrantIds: incident.grantIds, delivery };
+  return { ...incident, ...saveSosIncident(incident), createdGrantIds: grantIds, delivery };
 }

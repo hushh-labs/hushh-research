@@ -10,7 +10,7 @@ import { encryptLocationForRecipient } from "./encryption";
 import { LocationBus } from "./location-bus";
 import { isSmsTriggeredGrant } from "./notifications";
 import { OneLocationService } from "./service";
-import { loadSosIncident, mergeSosGrantIds, reconcileSosIncident, removeSosIncidentGrants, saveSosIncident, type SosIncident } from "./sos-incident";
+import { loadSosIncident, mergeSosGrantIds, reconcileSosIncident, settleSosStop, type SosIncident } from "./sos-incident";
 import { createSosSendIntent, isSosShareReadyRecipient, runSosPanic, SosPanicError, type SosDeliveryOutcome } from "./sos-trigger";
 import type { OneLocationGrant, OneLocationRecipient, PlainLocationPoint } from "./types";
 
@@ -265,12 +265,7 @@ export async function stopChatSos(session: OwnerSession & {
       requireCurrent(isCurrent);
       return OneLocationService.revokeGrant({ vaultOwnerToken: token, grantId });
     } });
-    if (isCurrent()) {
-      const remaining = removeSosIncidentGrants(ownerId, result.revoked);
-      if (result.unresolved.length) {
-        saveSosIncident({ ownerUserId: ownerId, startedAt: remaining?.startedAt ?? new Date().toISOString(), grantIds: result.unresolved });
-      }
-    }
+    if (isCurrent()) settleSosStop(ownerId, result.revoked, result.unresolved);
     if (grantIds.length) CacheSyncService.onOneLocationStateMutated(ownerId);
     return result;
   } finally {

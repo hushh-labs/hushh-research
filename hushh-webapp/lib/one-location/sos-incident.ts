@@ -80,19 +80,6 @@ function normalizeIncident(incident: SosIncident): SosIncident {
   };
 }
 
-function sameOwner(a: SosIncident, b: SosIncident): boolean {
-  return (a.ownerUserId ?? "") === (b.ownerUserId ?? "");
-}
-
-function laterIsoTimestamp(first: string, second: string): string {
-  const firstMs = Date.parse(first);
-  const secondMs = Date.parse(second);
-  if (Number.isFinite(firstMs) && Number.isFinite(secondMs)) {
-    return secondMs >= firstMs ? second : first;
-  }
-  return Number.isFinite(secondMs) ? second : first;
-}
-
 /** Overwrite the stored incident when narrowing after a partial stop or reconciliation. */
 export function replaceSosIncident(incident: SosIncident): SosIncident {
   const record = normalizeIncident(incident);
@@ -109,20 +96,17 @@ export function replaceSosIncident(incident: SosIncident): SosIncident {
 export function saveSosIncident(incident: SosIncident): SosIncident {
   const incoming = normalizeIncident(incident);
   const existing = readStoredIncident();
-  if (!existing || !sameOwner(existing, incoming)) {
+  if (!existing || existing.ownerUserId !== incoming.ownerUserId) {
     return replaceSosIncident(incoming);
   }
-  const existingIds = new Set(mergeSosGrantIds(null, existing.grantIds));
-  const mergedGrantIds = mergeSosGrantIds(existing, incoming.grantIds);
-  const addedGrant = mergedGrantIds.some((id) => !existingIds.has(id));
-  const merged: SosIncident = {
-    grantIds: mergedGrantIds,
-    startedAt: addedGrant
-      ? laterIsoTimestamp(existing.startedAt, incoming.startedAt)
-      : existing.startedAt,
-    ...(incoming.ownerUserId ? { ownerUserId: incoming.ownerUserId } : {}),
-  };
-  return replaceSosIncident(merged);
+  const grantIds = mergeSosGrantIds(existing, incoming.grantIds);
+  const addedGrant = grantIds.length > mergeSosGrantIds(existing, []).length;
+  const existingIsLater = Date.parse(existing.startedAt) > Date.parse(incoming.startedAt);
+  return replaceSosIncident({
+    ...incoming,
+    grantIds,
+    startedAt: addedGrant && !existingIsLater ? incoming.startedAt : existing.startedAt,
+  });
 }
 
 /** Remove only the grant ids confirmed stopped; preserves newer and unresolved grants. */
@@ -141,6 +125,22 @@ export function removeSosIncidentGrants(
   }
   if (remaining.length === existing.grantIds.length) return existing;
   return replaceSosIncident({ ...existing, grantIds: remaining });
+}
+
+/** Drop the ended grants, and keep the unresolved ones ready for another stop. */
+export function settleSosStop(
+  ownerUserId: string,
+  ended: readonly string[],
+  unresolved: string[],
+  startedAt = new Date().toISOString(),
+): SosIncident | null {
+  const remaining = removeSosIncidentGrants(ownerUserId, ended);
+  if (!unresolved.length) return remaining;
+  return saveSosIncident({
+    grantIds: unresolved,
+    startedAt: remaining?.startedAt ?? startedAt,
+    ownerUserId,
+  });
 }
 
 export function clearSosIncident(): void {
@@ -241,52 +241,11 @@ export function sosAlertSentMessage(
 export function extractStoppedSosGrantIds(
   result: Record<string, unknown> | null | undefined,
 ): string[] {
-  if (!result) return [];
-  const toIds = (value: unknown): string[] =>
-    Array.isArray(value)
-      ? value.map((item) => (typeof item === "string" ? item.trim() : "")).filter(Boolean)
-      : [];
-  const nestedIds = Array.isArray(result.stopped)
-    ? result.stopped
-        .map((row) =>
-          row && typeof row === "object"
-            ? String((row as { grant_id?: unknown }).grant_id ?? "").trim()
-            : "",
-        )
-        .filter(Boolean)
-    : [];
-  return mergeSosGrantIds(null, [
-    ...toIds(result.revoked_grant_ids),
-    ...toIds(result.stopped_grant_ids),
-    ...nestedIds,
-  ]);
-}
-
-/**
- * Reconcile requested vs server-revoked SOS grant ids using a refreshed owner
- * state snapshot. If refreshedActiveSosIds is null (refresh failed), unmatched
- * ids remain unresolved so callers never claim an unverified stop succeeded.
- */
-export function reconcileSosStopOutcome(input: {
-  requestedIds: readonly string[];
-  revokedIds: readonly string[];
-  refreshedActiveSosIds: readonly string[] | null;
-}): { confirmedEnded: string[]; unresolved: string[] } {
-  const revoked = mergeSosGrantIds(null, input.revokedIds);
-  const revokedSet = new Set(revoked);
-  const requested = mergeSosGrantIds(null, input.requestedIds);
-  const unmatched = requested.filter((id) => !revokedSet.has(id));
-  if (!unmatched.length) {
-    return { confirmedEnded: revoked, unresolved: [] };
-  }
-  if (input.refreshedActiveSosIds === null) {
-    return { confirmedEnded: revoked, unresolved: unmatched };
-  }
-  const activeSet = new Set(input.refreshedActiveSosIds);
-  const alreadyEnded = unmatched.filter((id) => !activeSet.has(id));
-  const unresolved = unmatched.filter((id) => activeSet.has(id));
-  return {
-    confirmedEnded: mergeSosGrantIds(null, [...revoked, ...alreadyEnded]),
-    unresolved,
-  };
+  const rows = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+  const ids = [
+    ...rows(result?.revoked_grant_ids),
+    ...rows(result?.stopped_grant_ids),
+    ...rows(result?.stopped).map((row) => (row as { grant_id?: unknown } | null)?.grant_id),
+  ];
+  return mergeSosGrantIds(null, ids.filter((id) => typeof id === "string"));
 }

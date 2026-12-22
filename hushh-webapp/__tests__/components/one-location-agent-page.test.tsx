@@ -1366,12 +1366,7 @@ describe("OneLocationAgentPage", () => {
       sourcePlatform: "web",
     });
     mockRevokeGrant.mockResolvedValue({});
-    mockStopEmergencySos.mockResolvedValue({
-      status: "sos_stopped",
-      revokedCount: 0,
-      revokedGrantIds: [],
-      notifiedRecipients: 0,
-    });
+    mockStopEmergencySos.mockResolvedValue({ revokedGrantIds: [] });
     mockShortenGrant.mockResolvedValue({});
     mockSetGrantDuration.mockResolvedValue({});
     mockRequestAccess.mockResolvedValue({});
@@ -5005,15 +5000,7 @@ describe("OneLocationAgentPage", () => {
     const smsGrant = { ...baseState.ownerGrants[0]!, id: "grant_email_pending", shareKind: "sos", expiresAt: new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString() };
     let active = false;
     mockCreateGrant.mockImplementation(async () => { active = true; return smsGrant; });
-    mockStopEmergencySos.mockImplementation(async () => {
-      active = false;
-      return {
-        status: "sos_stopped",
-        revokedCount: 1,
-        revokedGrantIds: [smsGrant.id],
-        notifiedRecipients: 1,
-      };
-    });
+    mockStopEmergencySos.mockImplementation(async () => { active = false; return { revokedGrantIds: [smsGrant.id] }; });
     mockGetState.mockImplementation(async () => ({ ...baseState, ownerGrants: active ? [smsGrant] : [] }));
     let finishEmail!: (value: { emailed: number; attempted: number; configured: boolean; withoutEmail: string[] }) => void;
     mockSendSosEmails.mockReturnValueOnce(new Promise((resolve) => { finishEmail = resolve; }));
@@ -5102,15 +5089,7 @@ describe("OneLocationAgentPage", () => {
     const smsGrant = { ...baseState.ownerGrants[0]!, id: "grant_new", shareKind: "sos", expiresAt: new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString() };
     let alertActive = false;
     mockCreateGrant.mockImplementation(async () => { alertActive = true; return smsGrant; });
-    mockStopEmergencySos.mockImplementation(async () => {
-      alertActive = false;
-      return {
-        status: "sos_stopped",
-        revokedCount: 1,
-        revokedGrantIds: [smsGrant.id],
-        notifiedRecipients: 1,
-      };
-    });
+    mockStopEmergencySos.mockImplementation(async () => { alertActive = false; return { revokedGrantIds: [smsGrant.id] }; });
     mockGetState.mockImplementation(async () => ({ ...baseState, ownerGrants: alertActive ? [smsGrant] : [] }));
     render(<OneLocationAgentPage />);
     await skipLocationEntryFlow();
@@ -5137,37 +5116,31 @@ describe("OneLocationAgentPage", () => {
 
   it("scopes confirmed voice stop_sos to prepared grant ids and keeps a newer alert active", async () => {
     const baseState = locationState();
-    const aliceGrant = {
-      ...baseState.ownerGrants[0]!,
-      id: "grant_alice",
-      recipientUserId: "user_b",
-      shareKind: "sos",
-      expiresAt: new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString(),
-    };
-    const bobGrant = {
-      ...baseState.ownerGrants[0]!,
-      id: "grant_bob",
-      recipientUserId: "user_c",
-      shareKind: "sos",
-      expiresAt: new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString(),
-    };
-    let liveGrants = [aliceGrant];
-    saveSosIncident({
-      grantIds: [aliceGrant.id],
-      startedAt: new Date().toISOString(),
+    const sosGrant = (id: string, recipientUserId: string) => ({ ...baseState.ownerGrants[0]!, id, recipientUserId, shareKind: "sos", expiresAt: new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString() });
+    const recordIncident = (startedInMs = 0) => saveSosIncident({
+      grantIds: liveGrants.map((grant) => grant.id),
+      startedAt: new Date(Date.now() + startedInMs).toISOString(),
       ownerUserId: "user_a",
     });
+    const expectOnlyBobLeft = () => {
+      expect(liveGrants.map((grant) => grant.id)).toEqual(["grant_bob"]);
+      expect(loadSosIncident("user_a")?.grantIds).toEqual(["grant_bob"]);
+    };
+    const prepareStop = async () => {
+      const prepared = await prepareLocalOnboardingAction("location.stop_sos", {});
+      if (prepared?.status !== "ready") throw new Error("Missing stop preparation");
+      return prepared.binding;
+    };
+    const confirmStop = (operationId: string, preparedBinding: Awaited<ReturnType<typeof prepareStop>>) =>
+      act(async () => resolveLocalOnboardingHandler("location.stop_sos")!({}, { operationId, preparedBinding }));
+
+    let liveGrants = [sosGrant("grant_alice", "user_b")];
+    recordIncident();
     mockGetState.mockImplementation(async () => ({ ...baseState, ownerGrants: liveGrants }));
     mockStopEmergencySos.mockImplementation(async (_token: string, options?: { grantIds?: string[] }) => {
-      const target = new Set(options?.grantIds ?? liveGrants.map((g) => g.id));
-      const revoked = liveGrants.filter((g) => target.has(g.id)).map((g) => g.id);
-      liveGrants = liveGrants.filter((g) => !target.has(g.id));
-      return {
-        status: "sos_stopped",
-        revokedCount: revoked.length,
-        revokedGrantIds: revoked,
-        notifiedRecipients: revoked.length,
-      };
+      const revokedGrantIds = options?.grantIds ?? liveGrants.map((grant) => grant.id);
+      liveGrants = liveGrants.filter((grant) => !revokedGrantIds.includes(grant.id));
+      return { revokedGrantIds };
     });
 
     render(<OneLocationAgentPage />);
@@ -5175,57 +5148,25 @@ describe("OneLocationAgentPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "SMS — Send your location to emergency contacts." }));
     await screen.findByRole("button", { name: "Stop SMS alert" });
 
-    const prepared = await prepareLocalOnboardingAction("location.stop_sos", {});
-    expect(prepared).toMatchObject({
-      status: "ready",
-      binding: { grantIds: ["grant_alice"] },
-    });
-    if (prepared?.status !== "ready") throw new Error("Missing stop preparation");
+    const aliceOnly = await prepareStop();
+    expect(aliceOnly).toMatchObject({ grantIds: ["grant_alice"] });
+    liveGrants = [...liveGrants, sosGrant("grant_bob", "user_c")];
+    recordIncident(5_000);
 
-    liveGrants = [aliceGrant, bobGrant];
-    saveSosIncident({
-      grantIds: [aliceGrant.id, bobGrant.id],
-      startedAt: new Date(Date.now() + 5_000).toISOString(),
-      ownerUserId: "user_a",
-    });
-
-    await act(async () => {
-      await resolveLocalOnboardingHandler("location.stop_sos")!({}, {
-        operationId: "voice-stop-alice",
-        preparedBinding: prepared.binding,
-      });
-    });
-
-    expect(mockStopEmergencySos).toHaveBeenCalledWith("vault-token", {
-      grantIds: ["grant_alice"],
-    });
-    expect(liveGrants.map((g) => g.id)).toEqual(["grant_bob"]);
-    expect(loadSosIncident("user_a")?.grantIds).toEqual(["grant_bob"]);
+    await confirmStop("voice-stop-alice", aliceOnly);
+    expect(mockStopEmergencySos).toHaveBeenCalledWith("vault-token", { grantIds: ["grant_alice"] });
+    expectOnlyBobLeft();
     expect(screen.getByRole("button", { name: "Stop SMS alert" })).toBeInTheDocument();
 
-    const staleOutcome = await resolveLocalOnboardingHandler("location.stop_sos")!({}, {
-      operationId: "voice-stop-alice-stale",
-      preparedBinding: prepared.binding,
-    });
-    expect(staleOutcome).toMatchObject({ status: "blocked" });
-    expect(liveGrants.map((g) => g.id)).toEqual(["grant_bob"]);
-    expect(loadSosIncident("user_a")?.grantIds).toEqual(["grant_bob"]);
+    expect(await confirmStop("voice-stop-alice-stale", aliceOnly)).toMatchObject({ status: "blocked" });
+    expectOnlyBobLeft();
 
-    const bobPrepared = await prepareLocalOnboardingAction("location.stop_sos", {});
-    if (bobPrepared?.status !== "ready") throw new Error("Missing bob stop preparation");
-    mockStopEmergencySos.mockResolvedValueOnce({
-      status: "sos_stopped",
-      revokedCount: 0,
-      revokedGrantIds: [],
-      notifiedRecipients: 0,
-    });
+    // The server names nothing and the state read fails, so Bob's share stays unresolved.
+    const bobOnly = await prepareStop();
+    mockStopEmergencySos.mockResolvedValueOnce({ revokedGrantIds: [] });
     mockGetState.mockRejectedValueOnce(new Error("Temporary network error"));
-    const unresolvedOutcome = await resolveLocalOnboardingHandler("location.stop_sos")!({}, {
-      operationId: "voice-stop-bob-fail",
-      preparedBinding: bobPrepared.binding,
-    });
-    expect(unresolvedOutcome).toMatchObject({ status: "blocked" });
-    expect(loadSosIncident("user_a")?.grantIds).toEqual(["grant_bob"]);
+    expect(await confirmStop("voice-stop-bob-fail", bobOnly)).toMatchObject({ status: "blocked" });
+    expectOnlyBobLeft();
   });
 
   it("resolves a fresh local emergency number as Save My Soul opens", async () => {

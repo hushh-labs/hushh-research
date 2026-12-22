@@ -828,39 +828,27 @@ describe("runSosPanic", () => {
     expect(result.grantIds).toEqual(["g-stale"]);
   });
 
-  it("keeps merged active grantIds separate from per-send createdGrantIds", async () => {
-    const bob = makeRecipient("bob");
-    createGrantMock.mockResolvedValueOnce(makeGrant("g-bob", "bob"));
-    vi.mocked(saveSosIncident).mockImplementation((incoming) => ({
-      ...incoming,
-      grantIds: ["g-alice", ...incoming.grantIds],
-    }));
-
-    const result = await runSosPanic({
-      vaultOwnerToken: "tok",
-      ownerUserId: "owner",
-      recipients: [bob],
-      point: makePoint(),
-      publish: vi.fn().mockResolvedValue(true),
-    });
-
-    expect(result.grantIds).toEqual(["g-alice", "g-bob"]);
-    expect(result.createdGrantIds).toEqual(["g-bob"]);
-  });
-
-  it("keeps the same separation when no location is available", async () => {
-    createGrantMock.mockResolvedValueOnce(makeGrant("g-bob", "bob"));
-    vi.mocked(saveSosIncident).mockImplementation((incoming) => ({
-      ...incoming,
-      grantIds: ["g-alice", ...incoming.grantIds],
-    }));
-
-    const result = await runSosPanicWithoutLocation({
+  it.each([
+    ["with a location", () => runSosPanic({
       vaultOwnerToken: "tok",
       ownerUserId: "owner",
       recipients: [makeRecipient("bob")],
-    });
+      point: makePoint(),
+      publish: vi.fn().mockResolvedValue(true),
+    })],
+    ["when no location is available", () => runSosPanicWithoutLocation({
+      vaultOwnerToken: "tok",
+      ownerUserId: "owner",
+      recipients: [makeRecipient("bob")],
+    })],
+  ])("keeps merged active grantIds separate from per-send createdGrantIds %s", async (_name, send) => {
+    createGrantMock.mockResolvedValueOnce(makeGrant("g-bob", "bob"));
+    vi.mocked(saveSosIncident).mockImplementation((incoming) => ({
+      ...incoming,
+      grantIds: ["g-alice", ...incoming.grantIds],
+    }));
 
+    const result = await send();
     expect(result.grantIds).toEqual(["g-alice", "g-bob"]);
     expect(result.createdGrantIds).toEqual(["g-bob"]);
   });
