@@ -54,6 +54,7 @@ import {
   dispatchConsentStateChanged,
 } from "@/lib/consent/consent-events";
 import { useAuth } from "@/hooks/use-auth";
+import { useDirectMessageSharedLedger } from "@/components/direct-messages/direct-message-shared-ledger-context";
 import { getAuthSessionGeneration, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -82,6 +83,145 @@ export interface AnswerRequestCardProps {
 
 type RefreshLease = { pending: boolean; current: () => boolean; before: string | null };
 
+type CachedAnswerCardSnapshot = {
+  identity: string;
+  authGeneration: number | null;
+  vaultEpoch: number;
+  savedAt: number;
+  state: AnswerRequestState;
+  pending: PendingAnswerRequest | null;
+  payment: AnswerPaymentView | null;
+  payments: "unknown" | "on" | "off";
+};
+
+const ANSWER_CARD_CACHE_TTL_MS = 3 * 60_000;
+
+function readLedgerAnswerCard(
+  ledger: ReturnType<typeof useDirectMessageSharedLedger>,
+  identity: string,
+  requestId: string,
+): CachedAnswerCardSnapshot | null {
+  const entry = ledger?.answerCards.read(requestId) as CachedAnswerCardSnapshot | null | undefined;
+  if (!entry) return null;
+  if (
+    entry.identity !== identity ||
+    entry.authGeneration !== getAuthSessionGeneration() ||
+    entry.vaultEpoch !== snapshotVaultSessionEpoch() ||
+    Date.now() - entry.savedAt > ANSWER_CARD_CACHE_TTL_MS
+  ) {
+    return null;
+  }
+  return entry;
+}
+
+function writeLedgerAnswerCard(
+  ledger: ReturnType<typeof useDirectMessageSharedLedger>,
+  identity: string,
+  requestId: string,
+  snapshot: Omit<CachedAnswerCardSnapshot, "identity" | "authGeneration" | "vaultEpoch" | "savedAt">,
+) {
+  ledger?.answerCards.write(requestId, {
+    ...snapshot,
+    identity,
+    authGeneration: getAuthSessionGeneration(),
+    vaultEpoch: snapshotVaultSessionEpoch(),
+    savedAt: Date.now(),
+  });
+}
+
+function formatRequestShortDate(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(parsed);
+}
+
+function statusPillMeta(status: string): { label: string; variant: "secondary" | "outline" | "destructive" } {
+  switch (status) {
+    case "awaiting_owner_engagement":
+    case "pending_resolution":
+    case "awaiting_owner":
+      return { label: "Pending", variant: "secondary" };
+    case "approved":
+      return { label: "Approved", variant: "secondary" };
+    case "answering":
+      return { label: "Preparing", variant: "secondary" };
+    case "answered":
+      return { label: "Answered", variant: "secondary" };
+    case "cancelled":
+      return { label: "Cancelled", variant: "outline" };
+    case "declined":
+      return { label: "Declined", variant: "outline" };
+    case "expired":
+      return { label: "Expired", variant: "outline" };
+    case "not_found":
+      return { label: "Not found", variant: "outline" };
+    case "revoked":
+      return { label: "Revoked", variant: "outline" };
+    default:
+      return { label: status.replace(/_/g, " "), variant: "outline" };
+  }
+}
+
+function RequestStatusHeader({
+  state,
+  effectiveStatus,
+}: {
+  state: AnswerRequestState | null;
+  effectiveStatus: string;
+}) {
+  if (!state) return null;
+  const pill = statusPillMeta(effectiveStatus);
+  const kindLabel = state.formatPreference === "pdf" ? "Document request" : "Question request";
+  const counterpart =
+    state.role === "owner"
+      ? state.requesterDisplayName
+        ? `From ${state.requesterDisplayName}`
+        : null
+      : state.ownerDisplayName
+        ? `Asked ${state.ownerDisplayName}`
+        : null;
+  const isTerminal = ["answered", "cancelled", "declined", "expired", "not_found", "revoked"].includes(
+    effectiveStatus,
+  );
+  const created = formatRequestShortDate(state.createdAt);
+  const expires = formatRequestShortDate(state.expiresAt);
+  const terminalStamp =
+    effectiveStatus === "cancelled"
+      ? formatRequestShortDate(state.cancelledAt)
+      : effectiveStatus === "declined"
+        ? formatRequestShortDate(state.declinedAt)
+        : effectiveStatus === "answered"
+          ? formatRequestShortDate(state.answeredAt)
+          : effectiveStatus === "revoked"
+            ? formatRequestShortDate(state.revokedAt)
+            : null;
+  const metaParts = [
+    counterpart,
+    !isTerminal && created ? `Sent ${created}` : null,
+    !isTerminal && expires ? `Expires ${expires}` : null,
+    isTerminal && terminalStamp ? `${pill.label} ${terminalStamp}` : null,
+  ].filter(Boolean);
+
+  return (
+    <div className="space-y-1">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs font-semibold tracking-tight text-muted-foreground">
+          {kindLabel}
+        </span>
+        <Badge variant={pill.variant} data-testid="answer-request-status-pill">
+          {pill.label}
+        </Badge>
+      </div>
+      {metaParts.length > 0 ? (
+        <HelperText as="p" className="text-xs text-muted-foreground">
+          {metaParts.join(" · ")}
+        </HelperText>
+      ) : null}
+    </div>
+  );
+}
+
 function money(cents: number | null): string {
   return cents === null ? "" : `$${(cents / 100).toFixed(0)}`;
 }
@@ -104,25 +244,37 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
   const router = useRouter();
   const { user, userId } = useAuth();
   const { isVaultUnlocked, vaultKey, vaultOwnerToken } = useVault();
+  const sharedLedger = useDirectMessageSharedLedger();
+  const sharedLedgerRef = useRef(sharedLedger);
+  sharedLedgerRef.current = sharedLedger;
   const [escrowQuote, setEscrowQuote] = useState<AnswerEscrowQuote | null>(null);
   const [reqCounterDollars, setReqCounterDollars] = useState<string>("");
   const [reqCounterNote, setReqCounterNote] = useState<string>("");
   const [showReqCounter, setShowReqCounter] = useState(false);
-  const [state, setState] = useState<AnswerRequestState | null>(null);
+  const identity = `${userId ?? ""}:${requestId}`;
+  const initialCached = readLedgerAnswerCard(sharedLedger, identity, requestId);
+  const [state, setState] = useState<AnswerRequestState | null>(() => initialCached?.state ?? null);
   const ownerRef = useRef(userId);
   ownerRef.current = userId;
   const requestRef = useRef(requestId);
   requestRef.current = requestId;
-  const [loadedIdentity, setLoadedIdentity] = useState<string | null>(null);
-  const identity = `${userId ?? ""}:${requestId}`;
+  const [loadedIdentity, setLoadedIdentity] = useState<string | null>(
+    () => (initialCached ? identity : null),
+  );
   const loadSequence = useRef(0);
-  const [pending, setPending] = useState<PendingAnswerRequest | null>(null);
-  const [payment, setPayment] = useState<AnswerPaymentView | null>(null);
+  const [pending, setPending] = useState<PendingAnswerRequest | null>(
+    () => initialCached?.pending ?? null,
+  );
+  const [payment, setPayment] = useState<AnswerPaymentView | null>(
+    () => initialCached?.payment ?? null,
+  );
   // Payments are a separate rollout gate from request intake, so an approved
   // and priced request can exist in a deployment that cannot charge for it.
   // Offering Pay there is a dead control: checkout 503s. Tri-state keeps
   // "paused" distinct from "we could not ask", which need different words.
-  const [payments, setPayments] = useState<"unknown" | "on" | "off">("unknown");
+  const [payments, setPayments] = useState<"unknown" | "on" | "off">(
+    () => initialCached?.payments ?? "unknown",
+  );
   const [answer, setAnswer] = useState<
     | {
         kind: "agent";
@@ -144,7 +296,7 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
   >(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !initialCached);
   const refreshLease = useRef<RefreshLease | null>(null);
   const projection = useRef<string | null>(null);
   const [manualRefresh, setManualRefresh] = useState<{ lease: RefreshLease; pending: boolean; notice: string } | null>(null);
@@ -188,17 +340,23 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
     try {
       const token = await AuthService.getIdToken();
       if (!token) throw new Error("Sign in to open this request.");
-      // The owner's copy and the requester's copy are different endpoints;
-      // whichever answers is the role this person actually holds. `/payment`
-      // is the requester's lane only -- the backend 404s it for the owner by
-      // design, so the owner's device must never poll it at all.
-      const [inbox, requestState, gates] = await Promise.all([
-        AnswerRequestService.inbox(token).catch(() => { inboxFailed = true; return []; }),
+      // Fetch participant state and gates first, then only fetch the owner
+      // inbox when this viewer is actually the owner with an actionable
+      // pending request (eliminates N+1 inbox storms for requesters and
+      // terminal cards).
+      const [requestState, gates] = await Promise.all([
         AnswerRequestService.state(token, requestId),
         // Swallowed on purpose: an unreadable gate must not take down the
         // owner's review of a question, which needs no payment lane at all.
         AnswerRequestService.gates(token).catch(() => null),
       ]);
+      const awaitingOwner = requestState.role === "owner" && [
+        "awaiting_owner_engagement", "pending_resolution", "awaiting_owner",
+      ].includes(requestState.requestStatus);
+      const inbox =
+        requestState.role === "owner"
+          ? await AnswerRequestService.inbox(token).catch(() => { inboxFailed = true; return []; })
+          : [];
       const paid =
         requestState.role === "owner"
           ? null
@@ -219,20 +377,29 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
       }
       projection.current = nextProjection;
       if (requestState.role === "owner") answerStageTiming(requestId, "owner_projection", projectionStarted);
+      const currentIdentity = `${owner ?? ""}:${requestId}`;
+      const nextPending = !awaitingOwner
+        ? null
+        : !messagesLane || !inboxFailed
+          ? inbox.find((entry) => entry.requestId === requestId) ?? null
+          : readLedgerAnswerCard(sharedLedgerRef.current, currentIdentity, requestId)?.pending ?? null;
+      const nextPayments = gates === null ? "unknown" : gates.payments ? "on" : "off";
       setState(requestState);
       setEscrowQuote(quote);
-      setLoadedIdentity(`${owner ?? ""}:${requestId}`);
-      // Canonical state wins over stale inbox data, including after a failed refresh.
-      const awaitingOwner = requestState.role === "owner" && [
-        "awaiting_owner_engagement", "pending_resolution", "awaiting_owner",
-      ].includes(requestState.requestStatus);
+      setLoadedIdentity(currentIdentity);
       if (!awaitingOwner) {
         setPending(null);
       } else if (!messagesLane || !inboxFailed) {
-        setPending(inbox.find((entry) => entry.requestId === requestId) ?? null);
+        setPending(nextPending);
       }
       setPayment(paid);
-      setPayments(gates === null ? "unknown" : gates.payments ? "on" : "off");
+      setPayments(nextPayments);
+      writeLedgerAnswerCard(sharedLedgerRef.current, currentIdentity, requestId, {
+        state: requestState,
+        pending: nextPending,
+        payment: paid,
+        payments: nextPayments,
+      });
       if (requestState.role === "requester" && !paid)
         setError("Payment status could not be checked. Refresh this question to retry.");
       if (messagesLane && requestState.role === "owner" && inboxFailed)
@@ -302,15 +469,16 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
   }, [messagesLane]);
 
   useEffect(() => {
+    const cached = readLedgerAnswerCard(sharedLedgerRef.current, identity, requestId);
     refreshLease.current = null;
-    projection.current = null;
+    projection.current = cached ? JSON.stringify([cached.state, cached.payment]) : null;
     setManualRefresh(null);
-    setLoading(true);
-    setState(null);
-    setPending(null);
-    setPayment(null);
-    setPayments("unknown");
-    setLoadedIdentity(null);
+    setLoading(!cached);
+    setState(cached?.state ?? null);
+    setPending(cached?.pending ?? null);
+    setPayment(cached?.payment ?? null);
+    setPayments(cached?.payments ?? "unknown");
+    setLoadedIdentity(cached ? identity : null);
     setBusy(false);
     setError(null);
     setPendingOpen(null);
@@ -320,7 +488,7 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
     setPrepareOutcome(null);
     setShowReqCounter(false);
     setReqCounterNote("");
-  }, [identity]);
+  }, [identity, requestId]);
 
   useEffect(() => {
     const activeStatus = payment?.requestStatus ?? state?.requestStatus;
@@ -673,6 +841,7 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
         data-embedded={embedded ? "true" : undefined}
         className={`consent-presentation-surface ${embedded ? "space-y-3" : "space-y-4"}`}
       >
+        <RequestStatusHeader state={state} effectiveStatus={state.requestStatus} />
         <BodyText>{state.question}</BodyText>
         {state.requestStatus === "revoked" ? (
           <div
@@ -821,6 +990,7 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
         data-embedded={embedded ? "true" : undefined}
         className={`consent-presentation-surface min-w-0 ${embedded ? "space-y-3" : "space-y-4"}`}
       >
+        <RequestStatusHeader state={state} effectiveStatus={payment.requestStatus} />
         {state?.question ? <BodyText>{state.question}</BodyText> : null}
         {(state?.requesterKeyReady === false || state?.deliveryRecipientKeyId && state.deliveryRecipientKeyActive === false) && ["pending_resolution", "awaiting_owner", "approved", "answering"].includes(payment.requestStatus) ? (
           <div className="space-y-2" role="status">
@@ -1318,10 +1488,29 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
               className="h-9 min-h-9 w-full rounded-full border border-border/80 [@media(pointer:coarse)]:min-h-10"
               disabled={busy}
               onClick={() =>
-                void run((token) => AnswerRequestService.cancel(token, requestId))
+                void run(async (token) => {
+                  const result = await AnswerRequestService.cancel(token, requestId);
+                  const cancelledAt = result?.cancelledAt ?? new Date().toISOString();
+                  setState((prev) =>
+                    prev
+                      ? { ...prev, requestStatus: "cancelled", cancelledAt }
+                      : prev,
+                  );
+                  setPayment((prev) =>
+                    prev ? { ...prev, requestStatus: "cancelled" } : prev,
+                  );
+                  if (state) {
+                    writeLedgerAnswerCard(sharedLedgerRef.current, identity, requestId, {
+                      state: { ...state, requestStatus: "cancelled", cancelledAt },
+                      pending: null,
+                      payment: payment ? { ...payment, requestStatus: "cancelled" } : null,
+                      payments,
+                    });
+                  }
+                })
               }
             >
-              Cancel request
+              {busy ? "Cancelling…" : "Cancel request"}
             </Button>
             {messagesLane ? refreshControl : <Button
               data-consent-role="compact-action"
