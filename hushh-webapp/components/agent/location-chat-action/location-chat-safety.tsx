@@ -16,6 +16,7 @@ import {
 import { resolveCircleRecipientSelection } from "@/lib/one-location/circle-recipient-selection";
 import { readOneLocationControlState, updateOneLocationControlState } from "@/lib/one-location/location-control-state";
 import { subscribeToOneLocationStateChanges } from "@/lib/one-location/one-location-state-events";
+import { LocationBus } from "@/lib/one-location/location-bus";
 import { OneLocationService } from "@/lib/one-location/service";
 import { isSosShareReadyRecipient } from "@/lib/one-location/sos-trigger";
 import { isForeignSmsSystemCircle } from "@/lib/one-location/system-circles";
@@ -439,28 +440,40 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
   useEffect(() => {
     if (action !== "sos_review" || !allowReview || active || delivery || closed) return;
     let mounted = true;
+    const resolvePinLabel = async (point: { latitude: number; longitude: number }) => {
+      let label = `${point.latitude.toFixed(4)}, ${point.longitude.toFixed(4)}`;
+      if (typeof OneLocationService.reverseGeocode === "function") {
+        const geo = await OneLocationService.reverseGeocode({
+          vaultOwnerToken: token,
+          lat: point.latitude,
+          lng: point.longitude,
+        }).catch(() => null);
+        const geoLabel = (geo?.formattedAddress || geo?.name || "").trim();
+        if (mounted && geoLabel) label = geoLabel;
+      }
+      if (mounted) setPreviewLocationLabel(label);
+    };
     void (async () => {
       try {
+        // Seed Current pin immediately from any same-session measured fix so
+        // pre-confirm Save My Soul always displays the pin before tap (Row 14).
+        const warmPoint =
+          typeof LocationBus.getRecentMeasuredFix === "function"
+            ? LocationBus.getRecentMeasuredFix(ownerId, 5 * 60_000)
+            : null;
+        if (warmPoint) {
+          void resolvePinLabel(warmPoint);
+        }
         if (typeof OneLocationService.getPermissionState !== "function") return;
         const perm = await OneLocationService.getPermissionState();
         if (!mounted || perm?.state !== "granted") return;
         if (typeof OneLocationService.captureCurrentPosition !== "function") return;
         const point = await OneLocationService.captureCurrentPosition({
-          maxAgeMs: 25_000,
+          maxAgeMs: 60_000,
           fastNetworkFallback: true,
         });
         if (!mounted || !point) return;
-        let label = `${point.latitude.toFixed(4)}, ${point.longitude.toFixed(4)}`;
-        if (typeof OneLocationService.reverseGeocode === "function") {
-          const geo = await OneLocationService.reverseGeocode({
-            vaultOwnerToken: token,
-            lat: point.latitude,
-            lng: point.longitude,
-          }).catch(() => null);
-          const geoLabel = (geo?.formattedAddress || geo?.name || "").trim();
-          if (mounted && geoLabel) label = geoLabel;
-        }
-        if (mounted) setPreviewLocationLabel(label);
+        await resolvePinLabel(point);
       } catch {
         // Non-prompting preview only; never block alert review.
       }
@@ -468,7 +481,7 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
     return () => {
       mounted = false;
     };
-  }, [action, active, allowReview, closed, delivery, permissionGranted, token]);
+  }, [action, active, allowReview, closed, delivery, ownerId, permissionGranted, token]);
 
   const text = status || (error
     ? permissionIssue === "denied" || permissionIssue === "services-off"

@@ -2425,9 +2425,12 @@ def _sanitize_request_summary(req: dict[str, Any], *, incoming: bool = False) ->
         if incoming
         else str(req.get("ownerDisplayName") or "A connection")
     )
+    created_at = req.get("createdAt")
     return {
         "personName": person_name,
-        "createdAt": req.get("createdAt"),
+        "status": "pending",
+        "sentAt": created_at,
+        "createdAt": created_at,
         "expiresAt": req.get("expiresAt"),
     }
 
@@ -5398,10 +5401,25 @@ async def get_location_circle_members(circle: str, tool_context: ToolContext) ->
             "code": "CIRCLE_FEED_UNAVAILABLE",
             "message": "Could not check who is in that circle right now. Try again in a moment.",
         }
+    extra_matching_circles: list[dict[str, Any]] = []
     if pod_circles_state is not None:
-        needle = " ".join(str(circle or "").strip().lower().split())
+        raw_needle = " ".join(str(circle or "").strip().lower().split())
+        wants_owned = any(
+            token in raw_needle for token in ("i own", "owned by me", "owned ", " my own ")
+        ) or raw_needle.startswith("owned ")
+        wants_joined = any(
+            token in raw_needle for token in ("i joined", "joined by me", "joined ")
+        ) or raw_needle.startswith("joined ")
+        needle = re.sub(
+            r"\b(?:the|my|own|owned|joined|circle|that|which|i|by|me)\b",
+            " ",
+            raw_needle,
+        )
+        needle = " ".join(needle.split()) or raw_needle
         matched = [
-            row for row in all_circles if str(row.get("name") or "").strip().lower() == needle
+            row
+            for row in all_circles
+            if str(row.get("name") or "").strip().lower() in {raw_needle, needle}
         ]
         if not matched and needle:
             matched = [
@@ -5412,12 +5430,45 @@ async def get_location_circle_members(circle: str, tool_context: ToolContext) ->
                 "status": "not_found",
                 "message": f"No circle matching '{circle}' was found.",
             }
+        if len(matched) > 1 and wants_owned:
+            owned_only = [row for row in matched if str(row.get("role") or "") == "owner"]
+            if owned_only:
+                matched = owned_only
+        elif len(matched) > 1 and wants_joined:
+            joined_only = [row for row in matched if str(row.get("role") or "") != "owner"]
+            if joined_only:
+                matched = joined_only
         if len(matched) > 1:
-            names = ", ".join(str(row.get("name") or "Circle") for row in matched[:5])
-            return {
-                "status": "ambiguous",
-                "message": f"Multiple circles match '{circle}': {names}.",
-            }
+            distinct_names = {str(row.get("name") or "").strip().lower() for row in matched}
+            if len(distinct_names) > 1:
+                names = ", ".join(str(row.get("name") or "Circle") for row in matched[:5])
+                return {
+                    "status": "ambiguous",
+                    "message": f"Multiple circles match '{circle}': {names}.",
+                }
+            # Multiple circles share the exact same name (for example an owned
+            # "Trusted" circle and a joined "Trusted" circle). Return the owned
+            # circle as primary and include all matching circles' member lists
+            # clearly separated by role so the owner is never dead-ended.
+            matched.sort(key=lambda row: 0 if str(row.get("role") or "") == "owner" else 1)
+            for row in matched:
+                row_members = list(row.get("members") or [])
+                extra_matching_circles.append(
+                    {
+                        "name": str(row.get("name") or ""),
+                        "role": str(row.get("role") or "member"),
+                        "totalMemberCount": len(row_members),
+                        "memberLabels": [
+                            f"{str(m.get('displayName') or 'Circle member').strip() or 'Circle member'} (You)"
+                            if bool(m.get("isSelf")) or str(m.get("relationship") or "") == "self"
+                            else (
+                                str(m.get("displayName") or "Circle member").strip()
+                                or "Circle member"
+                            )
+                            for m in row_members
+                        ],
+                    }
+                )
         detail = matched[0]
     else:
         circle_service = OneLocationCircleService()
@@ -5502,11 +5553,16 @@ async def get_location_circle_members(circle: str, tool_context: ToolContext) ->
     )
     return {
         "status": "ok",
-        "circle": {"name": str(detail.get("name") or ""), "kind": str(detail.get("kind") or "")},
+        "circle": {
+            "name": str(detail.get("name") or ""),
+            "kind": str(detail.get("kind") or ""),
+            **({"role": str(detail.get("role"))} if detail.get("role") else {}),
+        },
         "totalMemberCount": len(members),
         "otherMemberCount": other_member_count,
         "memberLabels": member_labels,
         "members": members,
+        **({"matchingCircles": extra_matching_circles} if extra_matching_circles else {}),
     }
 
 
