@@ -123,6 +123,8 @@ tests/agents/test_calendar_shared_opening_tools.py
 tests/agents/test_calendar_request_scope.py
 tests/agents/test_calendar_contract_matrix.py
 tests/agents/test_calendar_guest_clarification.py
+tests/agents/test_calendar_guest_review.py
+tests/agents/test_calendar_review_boundary.py
 tests/agents/test_calendar_conversation_compatibility.py
 tests/agents/test_calendar_slot_matrix.py
 tests/services/test_calendar_email_followup_boundaries.py
@@ -1943,3 +1945,8 @@ tests/test_harness_model_agnostic_kernel.py
 tests/test_wave2b_adk_skill_toolset_and_prefix_cache.py
 tests/test_pod_mail_compose.py
 tests/test_history_replay_yields.py
+
+# Typed chat reliability: person statuses, task facts and the 27 journeys on both models.
+tests/test_person_lookup.py
+tests/test_chat_task_state.py
+tests/test_chat_reliability_journeys.py
