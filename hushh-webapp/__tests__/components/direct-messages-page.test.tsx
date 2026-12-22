@@ -497,7 +497,8 @@ describe("DirectMessagesPage", () => {
     const group = await screen.findByRole("group", { name: "Ankit Kumar Singh chat" });
     fireEvent.keyDown(within(group).getByRole("button", { name: "Chat options" }), { key: "Enter" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Mute chat" }));
-    expect(await screen.findByRole("menuitem", { name: "Unmute chat" })).toBeVisible();
+    await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
+    expect(within(group).getByLabelText("Muted chat")).toBeVisible();
     expect(mocks.setChatMuted).toHaveBeenCalledWith(expect.objectContaining({
       idToken: "test-token", conversationId: "conversation-1", muted: true,
     }));
