@@ -48,6 +48,7 @@ from api.routes.one.pod_turn_target import (
     turn_target,
 )
 from hushh_mcp.hushh_adk.events import AdkEventCleanupError, AdkEventTimeoutError
+from hushh_mcp.one_adk.multimodal_attachments import CHAT_MESSAGE_MAX_CHARS
 from hushh_mcp.runtime_settings import pod_mode, pod_turn_enabled
 from hushh_mcp.services.pod_commit_log import PodLogFenced
 from hushh_mcp.services.pod_pkm_resolver import PodPkmOwnerMismatch
@@ -78,7 +79,7 @@ POD_TURN_ROUTE_TIMEOUT_SECONDS = 155.0
 
 
 class PodTurnRequest(BaseModel):
-    message: str = Field(..., min_length=1, max_length=8000)
+    message: str = Field(..., min_length=1, max_length=CHAT_MESSAGE_MAX_CHARS)
     conversation_id: str = Field(default="pod-first-light", alias="conversationId", max_length=128)
     timezone: Optional[str] = Field(default=None, max_length=64)
     # The OWNER'S model credential, supplied per turn. See _resolve_runtime for why
