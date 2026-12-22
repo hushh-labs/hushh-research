@@ -399,6 +399,7 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/actions/calendar/invitation-offer",
         "/api/one/pod/actions/calendar/holds",
         "/api/one/pod/actions/calendar/holds/release",
+        "/api/one/pod/actions/{proposal_id}/cancel",
         "/api/one/pod/actions/{proposal_id}/confirm",
         "/api/one/pod/actions/{proposal_id}/status",
         "/api/one/pod/agent-chat/connectors/{connector_id}/mcp/catalog",
@@ -611,7 +612,7 @@ def _concrete(path: str) -> str:
         "connector_id": "gmail"
         if path.startswith("/api/one/pod/connectors/")
         else "custom_" + "0" * 32,
-        "proposal_id": "gmod_" + "a" * 16,
+        "proposal_id": "gcal_" + "a" * 16,
         "rule_id": "rule_" + "a" * 16,
         "client_message_id": "message_123",
     }

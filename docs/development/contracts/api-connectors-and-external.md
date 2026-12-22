@@ -29,6 +29,7 @@ An incomplete sync keeps the affected mailbox out of automatic discovery.
 | `POST /api/one/pod/actions/gmail/attachments` | Owner app session (`pod.act`). Holds one file for a reply: `{name, mime, content}` with `content` base64 (3 MiB per file, 3 MiB and 10 files per email, a few executable types refused). The file lives only in the agent's memory (never on disk, in Drive or in the sealed log) for at most 6 hours, until the email is sent or the file is discarded, and not across a restart. Returns `{attachment: {id, name, mime, size, sha256}}`. |
 | `POST /api/one/pod/actions/gmail/attachments/discard` | Owner app session (`pod.act`). `{ids}` (up to 10) releases held files the owner removed; unknown ids are not an error. Returns `{discarded}`. |
 | `POST /api/one/pod/actions/{proposal}/confirm` | Claims the sealed reply once. Rechecks the held owner session, credential, source and reviewed envelope before dispatch. |
+| `POST /api/one/pod/actions/{gcal_id}/cancel` | Owner app session (`pod.act`). Expires one pending Calendar change the owner rejected, so no later confirmation can claim it. Returns `{proposalId, kind, status}`; only `expired` means cancelled. |
 | `GET /api/one/pod/actions/{proposal}/status` | Reads the sealed send outcome without dispatching. |
 
 ### Mail receipt amounts

@@ -223,6 +223,7 @@ POST /api/one/calendar/meetings/download
 POST /api/one/calendar/meetings/open
 POST /api/one/calendar/meetings/context
 POST /api/one/calendar/proposals
+DELETE /api/one/calendar/proposals/{proposal_id}
 POST /api/one/calendar/proposals/execute
 POST /api/one/drive/reviewed-actions/execute
 POST /api/one/email/chat

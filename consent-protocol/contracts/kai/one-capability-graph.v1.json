@@ -59599,7 +59599,7 @@
         }
       ],
       "platform": "ios",
-      "projection_digest": "292b75b34c951e4ed6a7b2ab0f7181a0cc8f1c3214e856820bfcc24eaf2d06de",
+      "projection_digest": "c88fac450ef91f7b9939d44eb24f42415ced9affbfa02aee921e4f891c0430f9",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -59618,7 +59618,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
       },
-      "source_revision": "37708c4e8cf769f3",
+      "source_revision": "5d6366146ec3e93b",
       "supported_entrypoints": [
         "typed",
         "voice",
@@ -61136,7 +61136,7 @@
       ]
     },
     "schema_version": "one.capability_platform_projection.v1",
-    "source_revision": "37708c4e8cf769f3",
+    "source_revision": "5d6366146ec3e93b",
     "web": {
       "actions": [
         {
@@ -61179,7 +61179,7 @@
         }
       ],
       "platform": "web",
-      "projection_digest": "d7169fa326f970d3f7c91451711562d52aa8ae76de448b0db700355d9f11b74c",
+      "projection_digest": "0e1f4692a5b45c524d2ac2c8a61a155b093924eba16b8cc0c5e83a9764a571d5",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -61198,7 +61198,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
       },
-      "source_revision": "37708c4e8cf769f3",
+      "source_revision": "5d6366146ec3e93b",
       "supported_entrypoints": [
         "typed",
         "voice"
@@ -62755,7 +62755,7 @@
       "renderer_key": "one_location_workflow_card"
     }
   ],
-  "revision": "37708c4e8cf769f3",
+  "revision": "5d6366146ec3e93b",
   "schema_version": "one.capability_graph.v1",
   "screens": [
     {
@@ -64993,10 +64993,15 @@
   "semantic_diff": {
     "added": [],
     "breaking": [],
-    "changed": [],
-    "compatible": [],
+    "changed": [
+      "services:service.calendar",
+      "workflows:workflow.setup.calendar"
+    ],
+    "compatible": [
+      "workflows:workflow.setup.calendar"
+    ],
     "deprecated": [],
-    "from_revision": null,
+    "from_revision": "37708c4e8cf769f3",
     "migrated": [],
     "removed": []
   },
@@ -65103,6 +65108,16 @@
           "service_id": "calendar"
         },
         {
+          "authorization": "vault_owner",
+          "binding_status": "discovered_unbound",
+          "capability_id": "api.calendar.delete.cancel_proposal",
+          "kind": "backend_api_endpoint",
+          "method": "DELETE",
+          "operation_name": "cancel_proposal",
+          "path": "/api/one/calendar/proposals/{proposal_id}",
+          "service_id": "calendar"
+        },
+        {
           "authorization": "firebase_auth",
           "binding_status": "discovered_unbound",
           "capability_id": "api.calendar.get.calendar_status",
@@ -65123,7 +65138,7 @@
       "executor_hierarchy": [
         {
           "action_ids": [],
-          "discovered_endpoint_count": 10,
+          "discovered_endpoint_count": 11,
           "kind": "backend_api",
           "reason": "Discovered endpoints are intentionally unbound until an audited action adapter registers one.",
           "status": "adapter_required"
@@ -67379,9 +67394,9 @@
     "route_orchestration_index": "554baea374b55c5cce8270b99c1d53c91a9011843f594276310afbff73c165f5",
     "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
   },
-  "source_revision": "37708c4e8cf769f3",
+  "source_revision": "5d6366146ec3e93b",
   "workflow_revision_compatibility": {
-    "current_graph_revision": "37708c4e8cf769f3",
+    "current_graph_revision": "5d6366146ec3e93b",
     "schema_version": "one.workflow_revision_compatibility.v1",
     "workflows": [
       {
@@ -67531,6 +67546,7 @@
           "36dbb730e87dbdd9",
           "36ee41b7c57493f7",
           "3706968e6208dc6d",
+          "37708c4e8cf769f3",
           "37cb394043f0f125",
           "37fb2662f7e7a8fc",
           "382c053f0304a664",
@@ -68152,7 +68168,7 @@
         ],
         "migration_required_graph_revisions": [],
         "rejected_graph_revisions": [],
-        "workflow_digest": "f2bc06f2a6b4b53d52baf91892732c76703b90c36f934c2afe462f28f206ae74",
+        "workflow_digest": "b46cfa995e78588f8af6dcdad4bf385d3a9e41e88b729ddb15440161478bb3d2",
         "workflow_id": "workflow.setup.calendar",
         "workflow_version": 1
       },
@@ -68260,6 +68276,7 @@
           "36dbb730e87dbdd9",
           "36ee41b7c57493f7",
           "3706968e6208dc6d",
+          "37708c4e8cf769f3",
           "37fb2662f7e7a8fc",
           "382c053f0304a664",
           "388f09de2b31b433",
@@ -68751,6 +68768,7 @@
           "36dbb730e87dbdd9",
           "36ee41b7c57493f7",
           "3706968e6208dc6d",
+          "37708c4e8cf769f3",
           "37fb2662f7e7a8fc",
           "382c053f0304a664",
           "388f09de2b31b433",
@@ -69541,6 +69559,7 @@
           "36dbb730e87dbdd9",
           "36ee41b7c57493f7",
           "3706968e6208dc6d",
+          "37708c4e8cf769f3",
           "37fb2662f7e7a8fc",
           "382c053f0304a664",
           "388f09de2b31b433",
@@ -70244,6 +70263,7 @@
           "36dbb730e87dbdd9",
           "36ee41b7c57493f7",
           "3706968e6208dc6d",
+          "37708c4e8cf769f3",
           "37fb2662f7e7a8fc",
           "382c053f0304a664",
           "388f09de2b31b433",
@@ -71091,6 +71111,7 @@
           "36dbb730e87dbdd9",
           "36ee41b7c57493f7",
           "3706968e6208dc6d",
+          "37708c4e8cf769f3",
           "37cb394043f0f125",
           "37fb2662f7e7a8fc",
           "382c053f0304a664",
@@ -71863,6 +71884,7 @@
           "36dbb730e87dbdd9",
           "36ee41b7c57493f7",
           "3706968e6208dc6d",
+          "37708c4e8cf769f3",
           "37cb394043f0f125",
           "37fb2662f7e7a8fc",
           "382c053f0304a664",
@@ -72633,6 +72655,7 @@
           "36dbb730e87dbdd9",
           "36ee41b7c57493f7",
           "3706968e6208dc6d",
+          "37708c4e8cf769f3",
           "37cb394043f0f125",
           "37fb2662f7e7a8fc",
           "382c053f0304a664",
@@ -73365,6 +73388,16 @@
           "service_id": "calendar"
         },
         {
+          "authorization": "vault_owner",
+          "binding_status": "discovered_unbound",
+          "capability_id": "api.calendar.delete.cancel_proposal",
+          "kind": "backend_api_endpoint",
+          "method": "DELETE",
+          "operation_name": "cancel_proposal",
+          "path": "/api/one/calendar/proposals/{proposal_id}",
+          "service_id": "calendar"
+        },
+        {
           "authorization": "firebase_auth",
           "binding_status": "discovered_unbound",
           "capability_id": "api.calendar.get.calendar_status",
@@ -73415,7 +73448,7 @@
         "executor_hierarchy": [
           {
             "action_ids": [],
-            "discovered_endpoint_count": 10,
+            "discovered_endpoint_count": 11,
             "kind": "backend_api",
             "reason": "Discovered endpoints are intentionally unbound until an audited action adapter registers one.",
             "status": "adapter_required"
