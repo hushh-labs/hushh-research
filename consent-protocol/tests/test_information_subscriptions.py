@@ -21,6 +21,7 @@ from typing import Any
 import pytest
 
 from hushh_mcp.consent.subscriptions import (
+    MAX_PRICE_AMOUNT_CENTS,
     Cadence,
     InformationSubscription,
     SubscriptionError,
@@ -99,6 +100,10 @@ class FakeStore:
 
     async def get(self, subscription_id: str):
         return self.rows.get(subscription_id)
+
+    async def lock_for_flow(self, conn: _Tx, subscription_id: str):
+        # The committed row as the flow's transaction sees it.
+        return conn.rows.get(subscription_id)
 
     async def list_for_owner(self, owner_user_id: str):
         return [row for row in self.rows.values() if row.owner_user_id == owner_user_id]
@@ -536,6 +541,116 @@ def test_routes_require_the_vault_owner_and_take_the_owner_from_the_token(store,
 
     listed = client.get("/api/consent/subscriptions").json()["subscriptions"]
     assert len(listed) == 1 and "consent_token" not in listed[0]
+
+    revoked = client.post(f"/api/consent/subscriptions/{listed[0]['subscription_id']}/revoke")
+    assert revoked.status_code == 200, revoked.text
+    assert revoked.json()["backing_grant"]["consent_request_id"] == GRANT_REQUEST
+    assert revoked.json()["backing_grant"]["active"] is True
+
+
+# ---- limits --------------------------------------------------------------------
+
+
+async def test_price_has_an_upper_limit(service, store):
+    await _refused(
+        _create(service, price_amount_cents=MAX_PRICE_AMOUNT_CENTS + 1),
+        "SUBSCRIPTION_PRICE_INVALID",
+    )
+    assert store.rows == {}
+    created = await _create(service, price_amount_cents=MAX_PRICE_AMOUNT_CENTS)
+    assert created.grant.price_amount_cents == MAX_PRICE_AMOUNT_CENTS
+
+
+@pytest.mark.parametrize("cadence", [c.value for c in Cadence])
+async def test_term_has_an_upper_limit_per_cadence(service, store, cadence):
+    limit = Cadence(cadence).max_term
+    await _refused(
+        _create(service, cadence=cadence, term_ends_at=T0 + limit + timedelta(seconds=1)),
+        "SUBSCRIPTION_TERM_TOO_LONG",
+    )
+    assert store.rows == {}
+    created = await _create(service, cadence=cadence, term_ends_at=T0 + limit)
+    assert created.term_ends_at == T0 + limit
+
+
+async def test_a_daily_subscription_cannot_run_for_ten_years(service, store):
+    await _refused(
+        _create(service, cadence="daily", term_ends_at=T0 + timedelta(days=3650)),
+        "SUBSCRIPTION_TERM_TOO_LONG",
+    )
+
+
+async def test_early_renewals_cannot_stack_a_term_past_the_limit(service, store):
+    grant = {**GRANT, "cadence": "daily"}
+    created = await _create(service, **grant, term_ends_at=T0 + Cadence.DAILY.max_term)
+    await _refused(
+        service.renew(OWNER, created.subscription_id, **grant), "SUBSCRIPTION_TERM_TOO_LONG"
+    )
+    assert store.rows[created.subscription_id] == created
+    assert SUBSCRIPTION_RENEWED not in store.actions()
+
+
+# ---- revoke against a flow in progress -----------------------------------------
+
+
+async def test_a_revoke_landing_during_a_flow_check_stops_that_flow(service, store, monkeypatch):
+    created = await _create(service)
+    checked = service._require_live_grant
+
+    async def revoke_mid_check(*args, **kwargs):
+        # The owner's revoke commits after the flow's first checks passed.
+        await checked(*args, **kwargs)
+        await service.revoke(OWNER, created.subscription_id)
+
+    monkeypatch.setattr(service, "_require_live_grant", revoke_mid_check)
+    await _refused(
+        service.authorize_flow(created.subscription_id, created.consent_token),
+        "SUBSCRIPTION_REVOKED",
+    )
+    assert store.actions() == [SUBSCRIPTION_CREATED, SUBSCRIPTION_REVOKED]
+
+
+async def test_a_renewal_landing_during_a_flow_check_refuses_the_old_token(
+    service, store, clock, monkeypatch
+):
+    created = await _create(service)
+    checked = service._require_live_grant
+
+    async def renew_mid_check(*args, **kwargs):
+        await checked(*args, **kwargs)
+        monkeypatch.setattr(service, "_require_live_grant", checked)
+        clock.now += timedelta(seconds=1)
+        await service.renew(OWNER, created.subscription_id, **GRANT)
+
+    monkeypatch.setattr(service, "_require_live_grant", renew_mid_check)
+    await _refused(
+        service.authorize_flow(created.subscription_id, created.consent_token),
+        "SUBSCRIPTION_TOKEN_INVALID",
+    )
+    assert SUBSCRIPTION_FLOW not in store.actions()
+
+
+# ---- the grant behind a revoked subscription -----------------------------------
+
+
+async def test_revoke_tells_the_owner_the_backing_grant_is_still_active(service, store):
+    created = await _create(service)
+    revoked = await service.revoke(OWNER, created.subscription_id)
+
+    backing = await service.backing_grant(revoked)
+    assert backing["consent_request_id"] == GRANT_REQUEST
+    assert backing["active"] is True and "still active" in backing["message"]
+    assert store.ledger[-1]["metadata"]["backing_grant_active"] is True
+
+
+async def test_revoke_reports_a_backing_grant_that_already_ended(service, store):
+    created = await _create(service)
+    store.grant_events.append(_grant_event(action="REVOKED"))
+    revoked = await service.revoke(OWNER, created.subscription_id)
+
+    backing = await service.backing_grant(revoked)
+    assert backing["active"] is False and "no longer active" in backing["message"]
+    assert store.ledger[-1]["metadata"]["backing_grant_active"] is False
 
 
 # ---- migration and release manifest --------------------------------------------

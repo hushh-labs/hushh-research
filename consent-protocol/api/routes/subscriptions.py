@@ -113,7 +113,10 @@ async def revoke_subscription(
         subscription = await service.revoke(token_data["user_id"], subscription_id)
     except SubscriptionError as exc:
         raise _http_error(exc) from exc
-    return {"subscription": subscription.owner_view()}
+    return {
+        "subscription": subscription.owner_view(),
+        "backing_grant": await service.backing_grant(subscription),
+    }
 
 
 @router.get("")

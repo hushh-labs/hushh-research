@@ -40,8 +40,8 @@ CREATE TABLE IF NOT EXISTS public.information_subscriptions (
     CHECK (cadence IN ('once', 'per_second', 'hourly', 'daily', 'weekly', 'monthly')),
   CONSTRAINT information_subscriptions_term_order
     CHECK (term_ends_at > term_starts_at),
-  CONSTRAINT information_subscriptions_price_nonnegative
-    CHECK (price_amount_cents >= 0),
+  CONSTRAINT information_subscriptions_price_range
+    CHECK (price_amount_cents BETWEEN 0 AND 100000000),
   CONSTRAINT information_subscriptions_price_currency_iso
     CHECK (price_currency ~ '^[A-Z]{3}$'),
   CONSTRAINT information_subscriptions_status_check

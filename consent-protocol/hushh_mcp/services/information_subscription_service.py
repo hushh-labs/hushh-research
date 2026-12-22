@@ -82,6 +82,10 @@ class SubscriptionStore(Protocol):
 
     async def get(self, subscription_id: str) -> InformationSubscription | None: ...
 
+    async def lock_for_flow(
+        self, conn: Any, subscription_id: str
+    ) -> InformationSubscription | None: ...
+
     async def list_for_owner(self, owner_user_id: str) -> list[InformationSubscription]: ...
 
     async def list_due_for_expiry(
@@ -166,6 +170,7 @@ class InformationSubscriptionService:
             owner_user_id=owner_user_id,
             subscriber_id=subscriber_id,
             consent_request_id=consent_request_id,
+            cadence=grant.cadence,
             term_starts_at=term_starts_at,
             term_ends_at=term_ends_at,
             now=now,
@@ -252,9 +257,16 @@ class InformationSubscriptionService:
         current = await self._load_owned(owner_user_id, subscription_id)
         now = self._clock()
         revoked = current.revoked(now)
+        backing_active = await self._grant_is_live(
+            current.owner_user_id,
+            current.subscriber_id,
+            current.grant.scope,
+            current.consent_request_id,
+            now,
+        )
         # Fail closed: the token stops in this process before the commit.
         self._revoke(current.consent_token)
-        event = _ledger_event(revoked, SUBSCRIPTION_REVOKED)
+        event = _ledger_event(revoked, SUBSCRIPTION_REVOKED, backing_grant_active=backing_active)
         entry = await self._commit_transition(current, revoked, event)
         await self.ledger.mirror(event, entry)
         return revoked
@@ -328,6 +340,18 @@ class InformationSubscriptionService:
             subscription, SUBSCRIPTION_FLOW, piece_ref=subscription.grant.piece_ref
         )
         async with self.store.transaction() as conn:
+            # Read the row again, share-locked, in the transaction that records
+            # the flow. A revoke, renewal or expiry that committed after the
+            # checks above is seen here; one that starts now waits for this
+            # commit, so no flow is recorded after the owner's stop.
+            locked = await self.store.lock_for_flow(conn, subscription.subscription_id)
+            if locked is None:
+                raise _refused("SUBSCRIPTION_NOT_FOUND")
+            refusal = locked.flow_refusal(self._clock())
+            if refusal:
+                raise _refused(refusal)
+            if locked.consent_token != subscription.consent_token:
+                raise _refused("SUBSCRIPTION_TOKEN_INVALID")
             entry = await self.ledger.append(event, conn)
         await self.ledger.mirror(event, entry)
         return entry
@@ -392,6 +416,47 @@ class InformationSubscriptionService:
                 )
             return await self.ledger.append(event, conn)
 
+    async def backing_grant(self, subscription: InformationSubscription) -> dict[str, Any]:
+        """Whether the consent grant behind a subscription is still live.
+
+        Revoking a subscription stops its own token, not the grant it was
+        issued under: that grant may back other subscriptions and direct
+        access the owner gave separately. The owner is told plainly when it is
+        still live, and ends it through the consent revoke flow.
+        """
+        active = await self._grant_is_live(
+            subscription.owner_user_id,
+            subscription.subscriber_id,
+            subscription.grant.scope,
+            subscription.consent_request_id,
+            self._clock(),
+        )
+        return {
+            "consent_request_id": subscription.consent_request_id,
+            "active": active,
+            "message": (
+                "The consent grant this subscription was issued under is still active. "
+                "Revoke that consent to stop the subscriber's access under it."
+                if active
+                else "The consent grant this subscription was issued under is no longer active."
+            ),
+        }
+
+    async def _grant_is_live(
+        self, owner: str, subscriber: str, scope: str, consent_request_id: str, now: datetime
+    ) -> bool:
+        from hushh_mcp.consent.scope_helpers import scope_matches
+
+        row = await self.store.latest_grant_event(owner, consent_request_id)
+        expires_at = (row or {}).get("expires_at")
+        return (
+            row is not None
+            and row.get("action") == "CONSENT_GRANTED"
+            and str(row.get("agent_id") or "") == subscriber
+            and scope_matches(str(row.get("scope") or ""), scope)
+            and (expires_at is None or int(expires_at) > _ms(now))
+        )
+
     async def _require_live_grant(
         self,
         owner: str,
@@ -402,18 +467,7 @@ class InformationSubscriptionService:
         *,
         status_code: int = 409,
     ) -> None:
-        from hushh_mcp.consent.scope_helpers import scope_matches
-
-        row = await self.store.latest_grant_event(owner, consent_request_id)
-        expires_at = (row or {}).get("expires_at")
-        live = (
-            row is not None
-            and row.get("action") == "CONSENT_GRANTED"
-            and str(row.get("agent_id") or "") == subscriber
-            and scope_matches(str(row.get("scope") or ""), scope)
-            and (expires_at is None or int(expires_at) > _ms(now))
-        )
-        if not live:
+        if not await self._grant_is_live(owner, subscriber, scope, consent_request_id, now):
             raise SubscriptionError(
                 "SUBSCRIPTION_GRANT_NOT_LIVE",
                 "No live consent grant from this owner to this subscriber covers this scope.",
@@ -667,6 +721,17 @@ class PostgresSubscriptionStore:
                 _SELECT_SQL + " WHERE subscription_id = $1",
                 key,
             )
+        return _from_row(row) if row else None
+
+    async def lock_for_flow(
+        self, conn: Any, subscription_id: str
+    ) -> InformationSubscription | None:
+        # FOR SHARE: concurrent flows proceed together; the UPDATE of a revoke,
+        # renewal or expiry waits for them, and they wait for it.
+        row = await conn.fetchrow(
+            _SELECT_SQL + " WHERE subscription_id = $1 FOR SHARE",
+            uuid.UUID(subscription_id),
+        )
         return _from_row(row) if row else None
 
     async def list_for_owner(self, owner_user_id: str) -> list[InformationSubscription]:

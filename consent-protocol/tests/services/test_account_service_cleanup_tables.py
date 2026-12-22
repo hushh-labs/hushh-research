@@ -258,6 +258,7 @@ async def test_full_account_deletion_covers_account_owned_tables(monkeypatch):
     assert result["details"]["fabric_consent_requests"] is True
     assert result["details"]["marketplace_delivery_envelopes"] is True
     assert result["details"]["marketplace_access_requests"] is True
+    assert result["details"]["information_subscriptions"] is True
     assert result["details"]["marketplace_recipient_keys"] is True
     assert result["details"]["pkm_packets"] is True
     assert result["details"]["pkm_packet_orders"] is True
@@ -317,6 +318,7 @@ async def test_full_account_deletion_covers_account_owned_tables(monkeypatch):
         "DELETE FROM pwm_documents",
         "DELETE FROM marketplace_delivery_envelopes",
         "DELETE FROM marketplace_access_requests",
+        "DELETE FROM information_subscriptions",
         "DELETE FROM marketplace_recipient_keys",
         "DELETE FROM pkm_packets",
         "DELETE FROM pkm_packet_orders",
@@ -980,6 +982,7 @@ async def test_reset_account_clears_data_but_keeps_account_spine(monkeypatch):
     assert result["details"]["pwm_documents"] is True
     assert result["details"]["fabric_subscription_grants"] is True
     assert result["details"]["marketplace_access_requests"] is True
+    assert result["details"]["information_subscriptions"] is True
     # A reset keeps vault_keys, so the send ledger's ON DELETE CASCADE never
     # fires: a scheduled email must be deleted here or it sends after the reset.
     assert result["details"]["gmail_owner_send_actions"] is True
@@ -1007,6 +1010,7 @@ async def test_reset_account_clears_data_but_keeps_account_spine(monkeypatch):
         "DELETE FROM pwm_documents",
         "DELETE FROM marketplace_delivery_envelopes",
         "DELETE FROM marketplace_access_requests",
+        "DELETE FROM information_subscriptions",
         "DELETE FROM marketplace_recipient_keys",
         "DELETE FROM pkm_packets",
         "DELETE FROM pkm_packet_orders",
@@ -1896,3 +1900,11 @@ def test_account_reset_erases_pending_connector_reviews_and_hosted_memory_intent
     assert results.get("one_private_text_processing_approvals") is True
     assert results.get("live_memory_hosted_pilot_grants") is True
     assert results.get("live_memory_hosted_source_envelopes") is True
+
+
+def test_information_subscriptions_are_erased_for_owner_and_subscriber():
+    # Both sides of the grant go: what the account granted and what it held.
+    sql = " ".join(
+        str(AccountService()._delete_by_user_queries["information_subscriptions"]).split()
+    )
+    assert "WHERE owner_user_id = :user_id OR subscriber_id = :user_id" in sql

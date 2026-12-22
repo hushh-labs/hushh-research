@@ -25,6 +25,10 @@ from typing import Any
 
 _CURRENCY = re.compile(r"^[A-Z]{3}$")
 
+# The most one grant can be priced at: 1,000,000.00 in its currency. The
+# database enforces the same ceiling (migration 490).
+MAX_PRICE_AMOUNT_CENTS = 100_000_000
+
 
 class SubscriptionError(RuntimeError):
     """A consumer-safe failure: ``message`` may be shown to the owner verbatim."""
@@ -46,6 +50,11 @@ class Cadence(StrEnum):
     WEEKLY = "weekly"
     MONTHLY = "monthly"
 
+    @property
+    def max_term(self) -> timedelta:
+        """How far ahead of now a term of this cadence may end, at issue and on renewal."""
+        return _MAX_TERM[self]
+
     def advance(self, moment: datetime) -> datetime | None:
         """``moment`` plus one period; ``None`` for ``once``, which never renews."""
         fixed = {
@@ -64,6 +73,25 @@ class Cadence(StrEnum):
             day = min(moment.day, calendar.monthrange(year, month)[1])
             return moment.replace(year=year, month=month, day=day)
         return moment + fixed[self]
+
+
+_MAX_TERM = {
+    Cadence.ONCE: timedelta(days=366),
+    Cadence.PER_SECOND: timedelta(days=1),
+    Cadence.HOURLY: timedelta(days=31),
+    Cadence.DAILY: timedelta(days=366),
+    Cadence.WEEKLY: timedelta(days=366),
+    Cadence.MONTHLY: timedelta(days=366),
+}
+
+
+def _within_max_term(cadence: Cadence, ends: datetime, now: datetime) -> None:
+    if ends - now > cadence.max_term:
+        raise SubscriptionError(
+            "SUBSCRIPTION_TERM_TOO_LONG",
+            f"A {cadence.value} subscription's term can end at most "
+            f"{cadence.max_term.days} day(s) from now.",
+        )
 
 
 class SubscriptionStatus(StrEnum):
@@ -120,10 +148,12 @@ class SubscriptionGrant:
             ) from None
         if price_amount_cents is None or isinstance(price_amount_cents, bool):
             raise SubscriptionError("SUBSCRIPTION_GRANT_INCOMPLETE", "The grant requires a price.")
-        if not isinstance(price_amount_cents, int) or price_amount_cents < 0:
+        if not isinstance(price_amount_cents, int) or not (
+            0 <= price_amount_cents <= MAX_PRICE_AMOUNT_CENTS
+        ):
             raise SubscriptionError(
                 "SUBSCRIPTION_PRICE_INVALID",
-                "The price must be a whole number of cents, 0 or more.",
+                f"The price must be a whole number of cents from 0 to {MAX_PRICE_AMOUNT_CENTS}.",
             )
         currency = _required_text(price_currency, "a price currency").upper()
         if not _CURRENCY.match(currency):
@@ -173,6 +203,7 @@ class InformationSubscription:
         owner_user_id: Any,
         subscriber_id: Any,
         consent_request_id: Any,
+        cadence: Cadence,
         term_starts_at: datetime | None,
         term_ends_at: datetime | None,
         now: datetime,
@@ -193,6 +224,7 @@ class InformationSubscription:
             )
         if ends <= now:
             raise SubscriptionError("SUBSCRIPTION_TERM_INVALID", "The term has already ended.")
+        _within_max_term(cadence, ends, now)
         return owner, subscriber, request_id, starts, ends
 
     # ---- flow gate ----------------------------------------------------
@@ -240,6 +272,8 @@ class InformationSubscription:
                 "A once subscription does not renew. Grant a new one instead.",
                 status_code=409,
             )
+        # Early renewals cannot stack a term past the cadence's limit.
+        _within_max_term(self.grant.cadence, ends, now)
         return starts, ends
 
     def renewed(
