@@ -19,6 +19,12 @@ export type TopBarRouteExtensionWidth =
   | "connect"
   | "wide";
 
+export type TopShellFrameBreadcrumbWidth =
+  | "content"
+  | "profile"
+  | "agent"
+  | "mutuals";
+
 const WIDTH_CLASS_BY_PRESET: Record<TopBarRouteExtensionWidth, string> = {
   default: "mx-auto w-full",
   reading: "mx-auto w-full max-w-[54rem]",
@@ -27,11 +33,49 @@ const WIDTH_CLASS_BY_PRESET: Record<TopBarRouteExtensionWidth, string> = {
   wide: "mx-auto w-full",
 };
 
+/**
+ * Shared modular header width contract: binds TopAppBar's outer frame width to
+ * the active TopBarRouteExtension preset and route measure so header titles,
+ * back buttons, attached tabs, search inputs, and body cards share one exact
+ * left/right column axis on every route and viewport.
+ */
+export function resolveTopShellFrameMaxWidth(params: {
+  extensionWidth?: TopBarRouteExtensionWidth | null;
+  breadcrumbWidth?: TopShellFrameBreadcrumbWidth | null;
+  pathname?: string | null;
+}): string {
+  if (params.extensionWidth === "connect" || params.extensionWidth === "agent") {
+    return "var(--app-shell-agent)";
+  }
+  if (params.extensionWidth === "reading") {
+    return "54rem";
+  }
+  if (params.breadcrumbWidth === "agent") {
+    return "var(--app-shell-agent)";
+  }
+  if (params.breadcrumbWidth === "profile") {
+    return "54rem";
+  }
+  if (params.breadcrumbWidth === "mutuals") {
+    return "70rem";
+  }
+  if (params.pathname === "/one") {
+    return "54rem";
+  }
+  return "80rem";
+}
+
 const EXTENSION_HEIGHT_VAR = "--top-shell-extension-h";
 
+type ExtensionOwnerEntry = {
+  id: string;
+  width: TopBarRouteExtensionWidth;
+};
+
 let hostElement: HTMLDivElement | null = null;
-const ownerStack: string[] = [];
+const ownerStack: ExtensionOwnerEntry[] = [];
 const listeners = new Set<() => void>();
+let lastPublishedHeightPx = -1;
 
 function notify() {
   listeners.forEach((listener) => listener());
@@ -48,12 +92,28 @@ function getHostSnapshot() {
   return hostElement;
 }
 
-function getActiveOwnerSnapshot() {
+function getActiveOwnerEntry(): ExtensionOwnerEntry | null {
   return ownerStack.length > 0 ? ownerStack[ownerStack.length - 1] ?? null : null;
+}
+
+function getActiveOwnerSnapshot() {
+  return getActiveOwnerEntry()?.id ?? null;
+}
+
+function getActiveExtensionWidthSnapshot(): TopBarRouteExtensionWidth | null {
+  return getActiveOwnerEntry()?.width ?? null;
 }
 
 function getServerSnapshot() {
   return null;
+}
+
+export function useActiveTopBarRouteExtensionWidth(): TopBarRouteExtensionWidth | null {
+  return useSyncExternalStore(
+    subscribe,
+    getActiveExtensionWidthSnapshot,
+    getServerSnapshot,
+  );
 }
 
 function registerHost(element: HTMLDivElement | null) {
@@ -65,15 +125,21 @@ function registerHost(element: HTMLDivElement | null) {
   notify();
 }
 
-function claimOwner(ownerId: string) {
-  const existing = ownerStack.indexOf(ownerId);
-  if (existing !== -1) ownerStack.splice(existing, 1);
-  ownerStack.push(ownerId);
+function claimOwner(ownerId: string, width: TopBarRouteExtensionWidth) {
+  const existing = ownerStack.findIndex((entry) => entry.id === ownerId);
+  if (existing !== -1) {
+    const current = ownerStack[existing]!;
+    if (existing === ownerStack.length - 1 && current.width === width) {
+      return;
+    }
+    ownerStack.splice(existing, 1);
+  }
+  ownerStack.push({ id: ownerId, width });
   notify();
 }
 
 function releaseOwner(ownerId: string) {
-  const existing = ownerStack.indexOf(ownerId);
+  const existing = ownerStack.findIndex((entry) => entry.id === ownerId);
   if (existing === -1) return;
   ownerStack.splice(existing, 1);
   notify();
@@ -81,8 +147,10 @@ function releaseOwner(ownerId: string) {
 
 function publishExtensionHeight(heightPx: number) {
   if (typeof document === "undefined") return;
-  const root = document.documentElement;
   const rounded = Math.max(0, Math.ceil(heightPx));
+  if (rounded === lastPublishedHeightPx) return;
+  lastPublishedHeightPx = rounded;
+  const root = document.documentElement;
   if (rounded > 0) {
     root.style.setProperty(EXTENSION_HEIGHT_VAR, `${rounded}px`);
     root.dataset.topShellHasExtension = "true";
@@ -92,9 +160,13 @@ function publishExtensionHeight(heightPx: number) {
   }
 }
 
-function remeasureHost() {
+function remeasureHost(observedHeightPx?: number) {
   if (!hostElement || hostElement.childElementCount === 0) {
     publishExtensionHeight(0);
+    return;
+  }
+  if (typeof observedHeightPx === "number" && Number.isFinite(observedHeightPx)) {
+    publishExtensionHeight(observedHeightPx);
     return;
   }
   publishExtensionHeight(hostElement.getBoundingClientRect().height);
@@ -119,18 +191,20 @@ export function TopBarRouteExtensionHost() {
     registerHost(node);
     if (!node) return () => registerHost(null);
 
-    const measure = () => {
+    const measure = (entries?: ResizeObserverEntry[]) => {
       if (node.childElementCount === 0) {
         publishExtensionHeight(0);
         return;
       }
-      publishExtensionHeight(node.getBoundingClientRect().height);
+      const observedHeight = entries?.[0]?.borderBoxSize?.[0]?.blockSize
+        ?? entries?.[0]?.contentRect?.height;
+      remeasureHost(observedHeight);
     };
 
     measure();
     let observer: ResizeObserver | null = null;
     if (typeof ResizeObserver !== "undefined") {
-      observer = new ResizeObserver(measure);
+      observer = new ResizeObserver((entries) => measure(entries));
       observer.observe(node);
     }
 
@@ -203,19 +277,13 @@ export function TopBarRouteExtension({
       releaseOwner(ownerId);
       return;
     }
-    claimOwner(ownerId);
+    claimOwner(ownerId, width);
     remeasureHost();
     return () => {
       releaseOwner(ownerId);
       remeasureHost();
     };
-  }, [isActive, ownerId, target]);
-
-  useLayoutEffect(() => {
-    if (isActive && target && activeOwner === ownerId) {
-      remeasureHost();
-    }
-  });
+  }, [isActive, ownerId, target, width]);
 
   if (!target) {
     return <>{children}</>;
