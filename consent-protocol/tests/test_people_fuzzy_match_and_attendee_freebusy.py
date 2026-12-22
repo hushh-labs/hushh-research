@@ -284,6 +284,27 @@ def test_connections_chat_service_list_my_connections_suggests_close_matches() -
     assert "near_matches" not in res_ian_definite
     assert "suggestion_message" not in res_ian_definite
 
+    # Compound fallback ("Ian and Chrish"): definite Ian Holt has no near-match noise,
+    # Chrish suggests Chris Evans, and total reflects the matched item count (1, not 0).
+    res_compound_fallback = _build_tool(
+        [
+            {"connectionId": "c7", "userId": "u7", "displayName": "Ian Holt"},
+            {"connectionId": "c8", "userId": "u8", "displayName": "Brian Lee"},
+            {"connectionId": "c9", "userId": "u9", "displayName": "Diana Paul"},
+            {"connectionId": "c10", "userId": "u10", "displayName": "Chris Evans"},
+        ]
+    )(query="Ian and Chrish")
+    assert [row["displayName"] for row in res_compound_fallback["items"]] == ["Ian Holt"]
+    assert res_compound_fallback["total"] == 1
+    assert [nm["query"] for nm in res_compound_fallback["near_matches"]] == ["Chrish"]
+    assert [s["displayName"] for s in res_compound_fallback["near_matches"][0]["suggestions"]] == [
+        "Chris Evans"
+    ]
+    assert "Brian Lee" not in res_compound_fallback["suggestion_message"]
+    assert (
+        "Did you mean Chris Evans instead of Chrish?" in res_compound_fallback["suggestion_message"]
+    )
+
 
 @pytest.mark.asyncio
 async def test_search_my_contacts_surfaces_typo_near_matches_without_auto_inviting(
