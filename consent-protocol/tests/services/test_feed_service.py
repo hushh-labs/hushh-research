@@ -1598,3 +1598,36 @@ def test_feed_schema_capability_probes_are_cached_across_service_instances(monke
     second_after_clear._db = shared_db
     second_after_clear._grouped_feed_sql(count=True)
     assert len(executed) == first_count * 2
+
+
+def test_search_sql_collation_falls_back_cleanly_on_postgres_15() -> None:
+    from hushh_mcp.services.feed_search_query import search_sql
+    from hushh_mcp.services.feed_search_reader import _resolve_label_collation
+
+    class _Pg15Db:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def execute_raw(self, _sql: str, _params: dict):
+            self.calls += 1
+            return SimpleNamespace(data=[])
+
+    class _Pg17Db:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def execute_raw(self, _sql: str, _params: dict):
+            self.calls += 1
+            return SimpleNamespace(data=[{"1": 1}])
+
+    pg15 = _Pg15Db()
+    pg17 = _Pg17Db()
+    assert _resolve_label_collation(pg15) is None
+    assert _resolve_label_collation(pg15) is None
+    assert pg15.calls == 1
+    assert _resolve_label_collation(pg17) == "pg_c_utf8"
+    assert pg17.calls == 1
+    assert "COLLATE" not in search_sql("WHERE f.user_id = :user_id", label_collation=None)
+    assert 'COLLATE "pg_c_utf8"' in search_sql(
+        "WHERE f.user_id = :user_id", label_collation="pg_c_utf8"
+    )

@@ -14868,3 +14868,116 @@ input[type="password"]::-ms-clear,
   }
 }
 
+/* ==========================================================================
+   Feed-only typography scale (BUG-FEED-06):
+   16px ultra header, 14px common/detail/section headers, 12px body & CTAs.
+   Scoped strictly to active Feed surfaces, portaled Feed sheets, and
+   AppBottomShell while /one/feed is active so other modules are unaffected.
+   ========================================================================== */
+[data-feed-page],
+[data-feed-surface="true"],
+.feed-surface-sheet {
+  --profile-type-header-size: var(--one-type-title-size);
+  --profile-type-header-line: var(--one-type-title-line);
+  --profile-type-header-weight: var(--one-type-title-weight);
+  --profile-type-header-tracking: var(--one-type-title-tracking);
+  --app-side-pane-section-size: var(--one-type-heading-size);
+  --app-side-pane-section-line: var(--one-type-heading-line);
+  --app-side-pane-section-weight: var(--one-type-heading-weight);
+  --app-side-pane-section-tracking: var(--one-type-heading-tracking);
+  --app-side-pane-row-title-size: var(--one-type-heading-size);
+  --app-side-pane-row-title-line: var(--one-type-heading-line);
+  --profile-type-label-size: var(--one-type-label-size);
+  --profile-type-label-line: var(--one-type-label-line);
+  --profile-type-description-size: var(--one-type-caption-size);
+  --profile-type-description-line: var(--one-type-caption-line);
+  --profile-type-action-size: var(--one-type-action-size);
+  --profile-type-action-line: var(--one-type-action-line);
+  --profile-type-dialog-title-size: var(--one-type-heading-size);
+  --profile-type-dialog-title-line: var(--one-type-heading-line);
+  --profile-type-dialog-description-size: var(--one-type-caption-size);
+  --profile-type-dialog-description-line: var(--one-type-caption-line);
+  --profile-type-dialog-action-size: var(--one-type-action-size);
+}
+
+@layer base {
+  html:has([data-feed-page]:not([data-retained-tab-pane][hidden] *))
+    :is(
+      [data-testid="top-app-bar-breadcrumb-trail"],
+      [data-testid="top-app-bar-title"]
+    ) {
+    font-size: var(--one-type-title-size) !important;
+    line-height: var(--one-type-title-line) !important;
+    font-weight: var(--one-type-title-weight) !important;
+    letter-spacing: var(--one-type-title-tracking) !important;
+  }
+
+  html:has([data-feed-page]:not([data-retained-tab-pane][hidden] *))
+    [data-app-bottom-shell]
+    :is(
+      .agent-bar-voice-launcher,
+      .agent-bar-voice-launcher > span,
+      .kai-bottom-nav-pill [role="radio"] > span:last-of-type
+    ) {
+    font-size: var(--one-type-caption-size) !important;
+    line-height: var(--one-type-caption-line) !important;
+  }
+
+  :is([data-feed-page], [data-feed-surface="true"], .feed-surface-sheet)
+    :is(h1, [data-profile-role="header"]) {
+    font-size: var(--one-type-title-size) !important;
+    line-height: var(--one-type-title-line) !important;
+    font-weight: var(--one-type-title-weight) !important;
+    letter-spacing: var(--one-type-title-tracking) !important;
+  }
+
+  :is([data-feed-page], [data-feed-surface="true"], .feed-surface-sheet)
+    :is(
+      h2,
+      h3,
+      [data-slot="dialog-title"],
+      [data-slot="alert-dialog-title"],
+      [data-slot="sheet-title"],
+      [data-slot="drawer-title"],
+      [data-slot="settings-group-heading"],
+      [data-profile-role="group-label"],
+      [data-profile-role="name"],
+      [data-slot="settings-row-title"],
+      [data-slot="feed-search-title"],
+      [data-slot="select-value"]
+    ) {
+    font-size: var(--one-type-heading-size) !important;
+    line-height: var(--one-type-heading-line) !important;
+  }
+
+  :is([data-feed-page], [data-feed-surface="true"], .feed-surface-sheet)
+    :is(
+      p,
+      li,
+      dt,
+      dd,
+      time,
+      button:not([data-slot="select-trigger"]),
+      [data-profile-role="description"],
+      [data-slot="settings-row-description"],
+      [data-slot="feed-source-label"],
+      [data-slot="feed-event-time"],
+      [data-profile-role="action"],
+      [data-slot="dialog-description"],
+      [data-slot="sheet-description"],
+      [data-slot="drawer-description"]
+    ) {
+    font-size: var(--one-type-caption-size) !important;
+    line-height: var(--one-type-caption-line) !important;
+  }
+
+  /* Keep 16px on <640px mobile viewports to prevent iOS Safari auto-zoom on focus;
+     enforce 12px on >=640px viewports. */
+  @media (min-width: 640px) {
+    :is([data-feed-page], [data-feed-surface="true"], .feed-surface-sheet)
+      input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]) {
+      font-size: var(--one-type-caption-size) !important;
+      line-height: var(--one-type-caption-line) !important;
+    }
+  }
+}
