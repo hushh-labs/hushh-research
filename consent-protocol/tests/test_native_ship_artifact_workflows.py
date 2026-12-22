@@ -116,6 +116,7 @@ def test_android_release_supports_dark_stage_uat_and_production_fail_closed() ->
         "sha",
         "dry_run",
         "changes_not_sent_for_review",
+        "release_status",
         "notes",
     }
     assert inputs["backend_target"]["type"] == "choice"
@@ -126,11 +127,15 @@ def test_android_release_supports_dark_stage_uat_and_production_fail_closed() ->
     assert set(inputs["track"]["options"]) == {"internal", "internalsharing", "production"}
     assert inputs["changes_not_sent_for_review"]["type"] == "boolean"
     assert inputs["changes_not_sent_for_review"]["default"] is False
+    assert inputs["release_status"]["type"] == "choice"
+    assert inputs["release_status"]["default"] == "completed"
+    assert set(inputs["release_status"]["options"]) == {"completed", "draft"}
     assert workflow["permissions"]["checks"] == "read"
     assert workflow["env"]["PROD_GCP_PROJECT_ID"] == "hushh-pda"
     assert workflow["env"]["GCP_PROJECT_ID"] == "hushh-pda-uat"
     assert workflow["env"]["BACKEND_TARGET"] == "${{ inputs.backend_target || 'stage_dark' }}"
     assert workflow["env"]["TARGET_TRACK"] == "${{ inputs.track }}"
+    assert workflow["env"]["RELEASE_STATUS"] == "${{ inputs.release_status || 'completed' }}"
     assert workflow["jobs"]["ship"]["environment"] == {"name": "production", "deployment": False}
 
     steps = _steps(workflow, "ship")
@@ -279,7 +284,7 @@ def test_android_release_supports_dark_stage_uat_and_production_fail_closed() ->
     assert "github.event_name == 'workflow_dispatch'" in upload["if"]
     assert "inputs.dry_run != true" in upload["if"]
     assert upload["with"]["tracks"] == "${{ env.TARGET_TRACK }}"
-    assert upload["with"]["status"] == "completed"
+    assert upload["with"]["status"] == "${{ env.RELEASE_STATUS }}"
     assert upload["with"]["changesNotSentForReview"] == "${{ inputs.changes_not_sent_for_review }}"
     summary = _named(steps, "Publish job summary")
     assert "printf -- '- **Backend Target**: `%s`" in summary["run"]
@@ -328,6 +333,29 @@ def test_android_release_refuses_unsupported_tracks_and_non_prod_public_uploads(
             env={"BACKEND_TARGET": backend, "TARGET_TRACK": track, "DRY_RUN": dry_run},
         )
         assert result.returncode == 0, result.stderr
+    draft_internal = _run_step(
+        step,
+        cwd=tmp_path,
+        env={
+            "BACKEND_TARGET": "uat",
+            "TARGET_TRACK": "internal",
+            "DRY_RUN": "false",
+            "RELEASE_STATUS": "draft",
+        },
+    )
+    assert draft_internal.returncode == 0, draft_internal.stderr
+    draft_prod = _run_step(
+        step,
+        cwd=tmp_path,
+        env={
+            "BACKEND_TARGET": "production",
+            "TARGET_TRACK": "production",
+            "DRY_RUN": "false",
+            "RELEASE_STATUS": "draft",
+        },
+    )
+    assert draft_prod.returncode != 0
+    assert "Refusing draft release_status on public production track." in draft_prod.stderr
     for backend in ("stage_dark", "uat"):
         for dry_run in ("false", "", "TRUE"):
             result = _run_step(

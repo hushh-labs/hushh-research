@@ -142,15 +142,16 @@ jobs:
             internal|internalsharing|production) ;;
             *) echo "Refusing unsupported Google Play track." >&2; exit 1 ;;
           esac
-          case "$RELEASE_STATUS" in
+          EFFECTIVE_RELEASE_STATUS="${RELEASE_STATUS:-completed}"
+          case "$EFFECTIVE_RELEASE_STATUS" in
             completed|draft) ;;
-            *) echo "Refusing unsupported Google Play release_status '${RELEASE_STATUS}'." >&2; exit 1 ;;
+            *) echo "Refusing unsupported Google Play release_status '${EFFECTIVE_RELEASE_STATUS}'." >&2; exit 1 ;;
           esac
           if [ "$TARGET_TRACK" = "production" ] && [ "${DRY_RUN:-false}" != "true" ] && [ "$BACKEND_TARGET" != "production" ]; then
             echo "Public Android upload is blocked unless backend_target=production (got backend_target=${BACKEND_TARGET}). Verify production routing and customer data transition first." >&2
             exit 1
           fi
-          if [ "$TARGET_TRACK" = "production" ] && [ "${DRY_RUN:-false}" != "true" ] && [ "$RELEASE_STATUS" = "draft" ]; then
+          if [ "$TARGET_TRACK" = "production" ] && [ "${DRY_RUN:-false}" != "true" ] && [ "$EFFECTIVE_RELEASE_STATUS" = "draft" ]; then
             echo "Refusing draft release_status on public production track." >&2
             exit 1
           fi
