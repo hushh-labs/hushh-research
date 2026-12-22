@@ -479,11 +479,19 @@ function consentEntryMatchesScope(entry: ConsentCenterEntry, scope: string) {
   );
 }
 
+/**
+ * The grant a Stop names. Two people can hold the same scope, so the scope
+ * stands in only for a grant that carries no request id.
+ */
+function stoppedGrantKey(scope: string, requestId?: string | null) {
+  return requestId?.trim() || scope;
+}
+
 function filterConsentSurfaceEntries(
   source: ConsentCenterEntry[],
   surface: "pending" | "active" | "previous" | "connections",
   locallyHandledRequestIds: Set<string>,
-  locallyRevokedScopes: Set<string>,
+  stoppedGrants: Set<string>,
 ): ConsentCenterEntry[] {
   return source.filter((entry) => {
     // The Connections tab shows active people. Only its selected legacy
@@ -502,9 +510,12 @@ function filterConsentSurfaceEntries(
       return false;
     }
     if (
-      entry.scope &&
-      locallyRevokedScopes.has(entry.scope) &&
-      entry.kind === "active_grant"
+      entry.kind === "active_grant" &&
+      // Never hide by scope a grant that has its own id: it may be someone
+      // else's, and still live.
+      [entry.id, entry.request_id || entry.scope].some(
+        (key) => key && stoppedGrants.has(key),
+      )
     ) {
       return false;
     }
@@ -529,7 +540,9 @@ function applyConsentMutationToList(
     if (
       scope &&
       detail.action === "revoke" &&
-      consentEntryMatchesScope(entry, scope)
+      (requestId
+        ? consentEntryMatchesSelectedId(entry, requestId)
+        : consentEntryMatchesScope(entry, scope))
     ) {
       return false;
     }
@@ -1032,9 +1045,9 @@ function ConsentHistoryLifecycleDetails({
   isScopeBusy,
 }: {
   entry: ConsentCenterEntry;
-  onRevokeScope: (scope: string) => void;
+  onRevokeScope: (scope: string, requestId?: string) => void;
   activeAction: ConsentActionState | null;
-  isScopeBusy: (scope?: string | null) => boolean;
+  isScopeBusy: (scope?: string | null, requestId?: string | null) => boolean;
 }) {
   const trails = sortedConsentTrails(entry);
   if (trails.length === 0) return null;
@@ -1055,7 +1068,13 @@ function ConsentHistoryLifecycleDetails({
             : "Shared information");
         const canRevoke =
           Boolean(trail.scope) && isRevocableConsentStatus(trail.status);
-        const revokeBusy = isScopeBusy(trail.scope);
+        // latest_request_id falls back to a row id; only a real request id
+        // names a grant the server can stop.
+        const requestId =
+          trail.events?.find(
+            (event) => event.request_id === trail.latest_request_id,
+          )?.request_id || undefined;
+        const revokeBusy = isScopeBusy(trail.scope, requestId);
         const trailKey = String(
           trail.id ||
             trail.trail_key ||
@@ -1071,7 +1090,7 @@ function ConsentHistoryLifecycleDetails({
           statusTone: status,
           actions: canRevoke ? (
             <ActionButton type="button" variant="danger" size="action" disabled={revokeBusy}
-              onClick={() => onRevokeScope(String(trail.scope))}
+              onClick={() => onRevokeScope(String(trail.scope), requestId)}
             >
               {revokeBusy && activeAction?.kind === "revoke"
                 ? "Stopping…"
@@ -1229,11 +1248,11 @@ function ConsentEntryDetail({
   ) => void;
   onDeny: (entry: ConsentCenterEntry) => void;
   onRevoke: (entry: ConsentCenterEntry) => void;
-  onRevokeScope: (scope: string) => void;
+  onRevokeScope: (scope: string, requestId?: string) => void;
   onSystemLogsCleared?: () => void;
   activeAction: ConsentActionState | null;
   isRequestBusy: (requestId?: string | null) => boolean;
-  isScopeBusy: (scope?: string | null) => boolean;
+  isScopeBusy: (scope?: string | null, requestId?: string | null) => boolean;
 }) {
   // `expiry_hours` is the key other consent domains use. One Location's
   // contributor writes `requested_duration_hours` (see
@@ -1490,7 +1509,7 @@ function ConsentEntryDetail({
     requestBusy &&
     activeAction?.kind === "deny" &&
     activeAction.requestId === entryRequestId;
-  const revokeBusy = entry.scope ? isScopeBusy(entry.scope) : false;
+  const revokeBusy = isScopeBusy(entry.scope, entry.request_id || entry.id);
   const allowedNextAction = String(entry.allowed_next_action || "").trim();
   const isPendingKind =
     entry.kind === "incoming_request" || isConnectionRequestEntry(entry);
@@ -2403,21 +2422,21 @@ export function ConsentCenterPage() {
   const [locallyHandledRequestIds, setLocallyHandledRequestIds] = useState<
     Set<string>
   >(() => new Set());
-  const [locallyRevokedScopes, setLocallyRevokedScopes] = useState<Set<string>>(
+  const [locallyRevokedGrants, setLocallyRevokedGrants] = useState<Set<string>>(
     () => new Set(),
   );
   // Stop sharing leaves Active on the confirming tap, not when the server
   // answers; a failed stop puts the row back, so the owner is never told
   // sharing stopped when it did not.
-  const [stoppingScopes, setStoppingScopes] = useState<Set<string>>(
+  const [stoppingGrants, setStoppingGrants] = useState<Set<string>>(
     () => new Set(),
   );
-  const hiddenActiveScopes = useMemo(
+  const hiddenActiveGrants = useMemo(
     () =>
-      stoppingScopes.size
-        ? new Set([...locallyRevokedScopes, ...stoppingScopes])
-        : locallyRevokedScopes,
-    [locallyRevokedScopes, stoppingScopes],
+      stoppingGrants.size
+        ? new Set([...locallyRevokedGrants, ...stoppingGrants])
+        : locallyRevokedGrants,
+    [locallyRevokedGrants, stoppingGrants],
   );
   const prevTabRef = useRef(tab);
   useEffect(() => {
@@ -2554,8 +2573,8 @@ export function ConsentCenterPage() {
           next.delete(scope);
           return next;
         };
-        setLocallyRevokedScopes(withoutScope);
-        setStoppingScopes(withoutScope);
+        setLocallyRevokedGrants(withoutScope);
+        setStoppingGrants(withoutScope);
       }
     },
     [],
@@ -2640,10 +2659,10 @@ export function ConsentCenterPage() {
     [isGenericRequestBusy, isLocationRequestBusy, isMarketplaceRequestBusy],
   );
   const isScopeBusy = useCallback(
-    (scope?: string | null) =>
-      isGenericScopeBusy(scope) ||
-      isLocationScopeBusy(scope) ||
-      isMarketplaceScopeBusy(scope),
+    (scope?: string | null, requestId?: string | null) =>
+      isGenericScopeBusy(scope, requestId) ||
+      isLocationScopeBusy(scope, requestId) ||
+      isMarketplaceScopeBusy(scope, requestId),
     [isGenericScopeBusy, isLocationScopeBusy, isMarketplaceScopeBusy],
   );
 
@@ -2980,10 +2999,13 @@ export function ConsentCenterPage() {
       );
       const label = consentEntryInformationLabel(entry);
       const scope = entry.scope;
+      const grantKey = stoppedGrantKey(scope, entry.request_id);
       setLocallyGrantedEntries((current) =>
-        current.filter((row) => row.scope !== scope),
+        current.filter(
+          (row) => stoppedGrantKey(row.scope || "", row.request_id) !== grantKey,
+        ),
       );
-      setStoppingScopes((current) => new Set(current).add(scope));
+      setStoppingGrants((current) => new Set(current).add(grantKey));
       void handleRevoke(scope, entry.request_id || undefined, {
         quiet: true,
         counterpartId: entry.counterpart_id || null,
@@ -2992,9 +3014,9 @@ export function ConsentCenterPage() {
           toast.success(`${name} can no longer see your ${label}.`);
         })
         .catch((error: unknown) => {
-          setStoppingScopes((current) => {
+          setStoppingGrants((current) => {
             const next = new Set(current);
-            next.delete(scope);
+            next.delete(grantKey);
             return next;
           });
           toast.error(
@@ -3278,9 +3300,9 @@ export function ConsentCenterPage() {
         });
       }
       if (action === "revoke" && scope) {
-        setLocallyRevokedScopes((current) => {
+        setLocallyRevokedGrants((current) => {
           const next = new Set(current);
-          next.add(scope);
+          next.add(stoppedGrantKey(scope, requestId));
           return next;
         });
       }
@@ -3383,13 +3405,13 @@ export function ConsentCenterPage() {
         // answered connection request be filtered out of the live pane.
         tab === "connections" ? "connections" : listSurface,
         locallyHandledRequestIds,
-        hiddenActiveScopes,
+        hiddenActiveGrants,
       ),
     [
       listData?.items,
       locallyGrantedEntries,
       locallyHandledRequestIds,
-      hiddenActiveScopes,
+      hiddenActiveGrants,
       listSurface,
       connectionItems,
       showLocalGrants,
@@ -3407,7 +3429,7 @@ export function ConsentCenterPage() {
             pendingResource.data?.items || [],
             "pending",
             locallyHandledRequestIds,
-            hiddenActiveScopes,
+            hiddenActiveGrants,
           )
       ).filter((entry) => !rowDecidedIds.has(entry.id)),
     [
@@ -3415,7 +3437,7 @@ export function ConsentCenterPage() {
       items,
       pendingResource.data,
       locallyHandledRequestIds,
-      hiddenActiveScopes,
+      hiddenActiveGrants,
       rowDecidedIds,
     ],
   );
@@ -3432,7 +3454,7 @@ export function ConsentCenterPage() {
               : activeResource.data?.items || [],
             "active",
             locallyHandledRequestIds,
-            hiddenActiveScopes,
+            hiddenActiveGrants,
           ),
     [
       tab,
@@ -3441,7 +3463,7 @@ export function ConsentCenterPage() {
       locallyGrantedEntries,
       showLocalGrants,
       locallyHandledRequestIds,
-      hiddenActiveScopes,
+      hiddenActiveGrants,
     ],
   );
   const previousItems = useMemo(
@@ -3452,14 +3474,14 @@ export function ConsentCenterPage() {
             previousResource.data?.items || [],
             "previous",
             locallyHandledRequestIds,
-            hiddenActiveScopes,
+            hiddenActiveGrants,
           ),
     [
       tab,
       items,
       previousResource.data,
       locallyHandledRequestIds,
-      hiddenActiveScopes,
+      hiddenActiveGrants,
     ],
   );
   const connectionsSurfaceItems = useMemo(
@@ -3470,9 +3492,9 @@ export function ConsentCenterPage() {
             connectionItems,
             "connections",
             locallyHandledRequestIds,
-            hiddenActiveScopes,
+            hiddenActiveGrants,
           ),
-    [tab, items, connectionItems, locallyHandledRequestIds, hiddenActiveScopes],
+    [tab, items, connectionItems, locallyHandledRequestIds, hiddenActiveGrants],
   );
   const selectedEntryFromList = useMemo(() => {
     if (!items.length) return null;
@@ -4402,8 +4424,13 @@ export function ConsentCenterPage() {
                       isEntryStopBusy={(entry) =>
                         Boolean(
                           (entry.scope &&
-                            (stoppingScopes.has(entry.scope) ||
-                              isScopeBusy(entry.scope))) ||
+                            (stoppingGrants.has(
+                              stoppedGrantKey(entry.scope, entry.request_id),
+                            ) ||
+                              isScopeBusy(
+                                entry.scope,
+                                entry.request_id || entry.id,
+                              ))) ||
                             isRequestBusy(entry.request_id || entry.id),
                         )
                       }
@@ -4662,7 +4689,7 @@ export function ConsentCenterPage() {
                 revokeEntryCalmly(entry);
               }}
 
-              onRevokeScope={(scope) => {
+              onRevokeScope={(scope, requestId) => {
                 const counterpart = selectedEntry
                   ? resolveCounterpartLabel(selectedEntry)
                   : "this person";
@@ -4681,7 +4708,7 @@ export function ConsentCenterPage() {
                     setPendingStopDialog(null);
                     void handleRevoke(
                       scope,
-                      historyTrailRequestId(selectedEntry, scope),
+                      requestId ?? historyTrailRequestId(selectedEntry, scope),
                       { counterpartId: selectedEntry?.counterpart_id || null },
                     );
                   },

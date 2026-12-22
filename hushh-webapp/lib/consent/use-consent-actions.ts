@@ -95,6 +95,22 @@ export interface ConsentActionState {
   scope?: string;
 }
 
+/**
+ * Whether `action` is stopping this grant. Two people can hold the same scope,
+ * so the scope alone decides only when either side has no request id.
+ */
+export function isStoppingGrant(
+  action: ConsentActionState,
+  scope?: string | null,
+  requestId?: string | null,
+): boolean {
+  const wantedScope = String(scope || "").trim();
+  if (action.kind !== "revoke" || !wantedScope) return false;
+  if (action.scope !== wantedScope) return false;
+  const wantedId = String(requestId || "").trim();
+  return !wantedId || !action.requestId || action.requestId === wantedId;
+}
+
 export interface ConsentMutationDetail {
   action: ConsentActionKind;
   requestId?: string;
@@ -327,13 +343,8 @@ export function useConsentActions(options: UseConsentActionsOptions = {}) {
   );
 
   const isScopeBusy = useCallback(
-    (scope?: string | null) => {
-      const normalized = String(scope || "").trim();
-      if (!normalized) return false;
-      return activeActions.some(
-        (action) => action.kind === "revoke" && action.scope === normalized
-      );
-    },
+    (scope?: string | null, requestId?: string | null) =>
+      activeActions.some((action) => isStoppingGrant(action, scope, requestId)),
     [activeActions]
   );
 
@@ -1006,7 +1017,12 @@ export function useConsentActions(options: UseConsentActionsOptions = {}) {
       // Two people can hold the same scope; the lock is per grant, not per scope.
       const actionKey = `revoke:${normalizedScope}:${normalizedRequestId ?? ""}`;
       return runWithActionLock(
-        { key: actionKey, kind: "revoke", scope: normalizedScope },
+        {
+          key: actionKey,
+          kind: "revoke",
+          scope: normalizedScope,
+          requestId: normalizedRequestId,
+        },
         async () => {
       if (!userId) return;
 
@@ -1083,7 +1099,11 @@ export function useConsentActions(options: UseConsentActionsOptions = {}) {
           });
         }
         
-        emitSuccessfulMutation({ action: "revoke", scope: normalizedScope });
+        emitSuccessfulMutation({
+          action: "revoke",
+          scope: normalizedScope,
+          requestId: normalizedRequestId,
+        });
       } catch (err) {
         console.error("Error revoking consent:", err);
         // Quiet callers own the reporting, so they have to be told. Without
