@@ -275,7 +275,7 @@ def test_a_refused_pod_turn_never_discloses_response_body(monkeypatch):
 
     monkeypatch.setattr(requests, "post", lambda *a, **k: _Resp())
 
-    fleet = drill.GcpFleet(project="p", region="r", consent_token="grant")  # noqa: S106
+    fleet = drill.GcpFleet(project="p", region="r", consent_token="grant")
     with pytest.raises(RuntimeError, match="pod turn HTTP 403") as failure:
         fleet._turn("https://pod.example", "hello")
     assert "consent refused" not in str(failure.value)

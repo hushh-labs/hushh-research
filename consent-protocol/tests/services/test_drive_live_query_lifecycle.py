@@ -330,7 +330,7 @@ async def test_allowing_a_question_never_runs_the_permission_executor(cancellabl
     assert not grant.called and not reconcile.called
     with cancellable.db.engine.connect() as connection:
         for table in ("drive_share_permission_operations", "drive_share_requests"):
-            assert connection.execute(text(f"SELECT count(*) FROM {table}")).scalar_one() == 0  # noqa: S608
+            assert connection.execute(text(f"SELECT count(*) FROM {table}")).scalar_one() == 0
 
 
 async def test_a_second_question_needs_its_own_allow(cancellable, monkeypatch):

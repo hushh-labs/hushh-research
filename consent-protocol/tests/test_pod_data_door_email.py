@@ -22,7 +22,7 @@ import pytest
 
 from hushh_mcp.services import pod_data_door as door
 
-# ruff: noqa: S105,S106 -- fixture strings, not credentials
+# ruff: noqa: S106 -- fixture strings, not credentials
 
 
 def _nudge(**overrides):

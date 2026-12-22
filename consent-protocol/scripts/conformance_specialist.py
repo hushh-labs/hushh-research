@@ -53,34 +53,34 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import yaml  # noqa: E402
-from google.adk.agents.llm_agent import LlmAgent  # noqa: E402
-from google.adk.agents.run_config import StreamingMode  # noqa: E402
-from google.adk.apps.app import App  # noqa: E402
-from google.adk.cli.conformance._conformance_test_google_llm import (  # noqa: E402
+import yaml
+from google.adk.agents.llm_agent import LlmAgent
+from google.adk.agents.run_config import StreamingMode
+from google.adk.apps.app import App
+from google.adk.cli.conformance._conformance_test_google_llm import (
     ReplayVerificationError as _ModelReplayVerificationError,
 )
-from google.adk.cli.conformance._generated_file_utils import (  # noqa: E402
+from google.adk.cli.conformance._generated_file_utils import (
     load_recorded_session,
     load_test_case,
 )
-from google.adk.cli.conformance._replay_validators import (  # noqa: E402
+from google.adk.cli.conformance._replay_validators import (
     compare_events,
     compare_session,
 )
-from google.adk.cli.conformance.test_case import TestSpec, UserMessage  # noqa: E402
-from google.adk.cli.plugins.recordings_plugin import RecordingsPlugin  # noqa: E402
-from google.adk.cli.plugins.replay_plugin import (  # noqa: E402
+from google.adk.cli.conformance.test_case import TestSpec, UserMessage
+from google.adk.cli.plugins.recordings_plugin import RecordingsPlugin
+from google.adk.cli.plugins.replay_plugin import (
     ReplayConfigError,
     ReplayPlugin,
     ReplayVerificationError,
 )
-from google.adk.events.event import Event  # noqa: E402
-from google.adk.plugins.base_plugin import BasePlugin  # noqa: E402
-from google.adk.runners import Runner  # noqa: E402
-from google.adk.sessions.in_memory_session_service import InMemorySessionService  # noqa: E402
-from google.adk.utils.yaml_utils import dump_pydantic_to_yaml  # noqa: E402
-from google.genai import types as genai_types  # noqa: E402
+from google.adk.events.event import Event
+from google.adk.plugins.base_plugin import BasePlugin
+from google.adk.runners import Runner
+from google.adk.sessions.in_memory_session_service import InMemorySessionService
+from google.adk.utils.yaml_utils import dump_pydantic_to_yaml
+from google.genai import types as genai_types
 
 # ---------------------------------------------------------------------------
 # Contract constants (mirrors of what the ADK plugins read; keep verbatim).

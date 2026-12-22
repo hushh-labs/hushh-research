@@ -16,16 +16,16 @@ from fastapi import HTTPException
 os.environ.setdefault("APP_SIGNING_KEY", "test_secret_key_for_ci_only_32chars_min")
 os.environ.setdefault("VAULT_DATA_KEY", "0" * 64)
 
-from api.routes.one import pod_migration  # noqa: E402
-from hushh_mcp.services.pod_azure_blob_store import AzureBlobObjectStore  # noqa: E402
-from hushh_mcp.services.pod_commit_log import PodCommitLog, PodLogFenced  # noqa: E402
-from hushh_mcp.services.pod_platform import (  # noqa: E402
+from api.routes.one import pod_migration
+from hushh_mcp.services.pod_azure_blob_store import AzureBlobObjectStore
+from hushh_mcp.services.pod_commit_log import PodCommitLog, PodLogFenced
+from hushh_mcp.services.pod_platform import (
     pod_revision_name,
     pod_service_name,
     workload_platform,
 )
-from hushh_mcp.services.pod_upgrade_admission import pod_incarnation  # noqa: E402
-from tests.pod_azure_fakes import CONTAINER_URL, FakeBlobService  # noqa: E402
+from hushh_mcp.services.pod_upgrade_admission import pod_incarnation
+from tests.pod_azure_fakes import CONTAINER_URL, FakeBlobService
 
 _PLATFORM = ("K_SERVICE", "K_REVISION", "CONTAINER_APP_NAME", "CONTAINER_APP_REVISION")
 

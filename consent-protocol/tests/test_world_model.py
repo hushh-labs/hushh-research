@@ -388,7 +388,7 @@ async def test_azure_pwm_is_restricted_to_federated_uat_runtime(monkeypatch, sha
     )
     monkeypatch.setattr(service, "owner_identity", owner_identity)
 
-    result, binding = await service.admission("owner", "synthetic-owner-token")  # noqa: S106
+    result, binding = await service.admission("owner", "synthetic-owner-token")
     assert result == {"status": "disabled", "pkm_written": False}
     assert binding == ""
     owner_identity.assert_not_awaited()
@@ -418,7 +418,7 @@ async def test_azure_pwm_requires_new_owner_opt_in(monkeypatch, shared_pwm_owner
     setup = AsyncMock(return_value=False)
     monkeypatch.setattr(service, "owner_setup_resolved", setup)
 
-    result, binding = await service.admission("owner", "synthetic-owner-token")  # noqa: S106
+    result, binding = await service.admission("owner", "synthetic-owner-token")
     assert result == {"status": "consent_required", "pkm_written": False}
     assert binding == ""
     setup.assert_not_awaited()
@@ -459,7 +459,7 @@ async def test_azure_preferences_reject_legacy_client_consent_before_database_ac
     with pytest.raises(ValueError, match="disclosure version"):
         await preferences.update_preferences(
             "owner",
-            "synthetic-owner-token",  # noqa: S106
+            "synthetic-owner-token",
             enabled=True,
             email_enabled=True,
             consent_version="pwm-native-v1",

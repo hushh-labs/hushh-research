@@ -26,8 +26,8 @@ os.environ.setdefault("DB_USER", "test-user")
 os.environ.setdefault("DB_PASSWORD", "test-password")
 os.environ.setdefault("DB_HOST", "127.0.0.1")
 
-from db import migrate  # noqa: E402
-from db.migration_authority import build_manifest_entries  # noqa: E402
+from db import migrate
+from db.migration_authority import build_manifest_entries
 
 DB_DIR = Path(migrate.__file__).resolve().parent
 MIGRATIONS_DIR = DB_DIR / "migrations"

@@ -136,7 +136,7 @@ def test_the_local_gate_activates_the_tracked_hooks(tmp_path: Path) -> None:
     # An unknown stage exits non-zero AFTER activation, which is the cheapest way
     # to reach it without running a whole CI lane.
     env = {k: v for k, v in os.environ.items() if k not in ("CI", "GITHUB_ACTIONS")}
-    subprocess.run(  # noqa: S603
+    subprocess.run(
         ["bash", "scripts/ci/orchestrate.sh", "__probe__"],
         cwd=root,
         check=False,
@@ -163,7 +163,7 @@ def test_the_local_gate_leaves_ci_alone(tmp_path: Path) -> None:
     (root / "scripts" / "ci").mkdir(parents=True)
     shutil.copy(_ORCHESTRATE, root / "scripts" / "ci" / "orchestrate.sh")
 
-    subprocess.run(  # noqa: S603
+    subprocess.run(
         ["bash", "scripts/ci/orchestrate.sh", "__probe__"],
         cwd=root,
         check=False,
@@ -184,21 +184,21 @@ def test_the_dco_check_actually_fails_on_an_unsigned_commit(tmp_path: Path) -> N
     env = {**os.environ, "GIT_CONFIG_GLOBAL": str(root / ".gitconfig"), "HOME": str(root)}
 
     (root / "a.txt").write_text("one\n")
-    subprocess.run(["git", "add", "."], cwd=root, check=True, capture_output=True, env=env)  # noqa: S603
-    subprocess.run(  # noqa: S603
+    subprocess.run(["git", "add", "."], cwd=root, check=True, capture_output=True, env=env)
+    subprocess.run(
         ["git", "commit", "--quiet", "-m", "base"],
         cwd=root,
         check=True,
         capture_output=True,
         env=env,
     )
-    base = subprocess.run(  # noqa: S603
+    base = subprocess.run(
         ["git", "rev-parse", "HEAD"], cwd=root, check=True, capture_output=True, text=True, env=env
     ).stdout.strip()
 
     (root / "a.txt").write_text("two\n")
-    subprocess.run(["git", "add", "."], cwd=root, check=True, capture_output=True, env=env)  # noqa: S603
-    subprocess.run(  # noqa: S603
+    subprocess.run(["git", "add", "."], cwd=root, check=True, capture_output=True, env=env)
+    subprocess.run(
         ["git", "commit", "--quiet", "-m", "no signoff here"],
         cwd=root,
         check=True,
@@ -213,7 +213,7 @@ def test_the_dco_check_actually_fails_on_an_unsigned_commit(tmp_path: Path) -> N
         "the DCO check passed a commit with no signoff — every gate above it is decorative"
     )
 
-    subprocess.run(  # noqa: S603
+    subprocess.run(
         ["git", "commit", "--quiet", "--amend", "-s", "--no-edit"],
         cwd=root,
         check=True,

@@ -254,19 +254,19 @@ class TestRateLimitKeyTrustBoundary:
 
 class TestRateLimitConstants:
     def test_consent_request_limit(self):
-        assert RateLimits.CONSENT_REQUEST == "10/minute"  # noqa: S105
+        assert RateLimits.CONSENT_REQUEST == "10/minute"
 
     def test_consent_action_limit(self):
-        assert RateLimits.CONSENT_ACTION == "20/minute"  # noqa: S105
+        assert RateLimits.CONSENT_ACTION == "20/minute"
 
     def test_token_validation_limit(self):
-        assert RateLimits.TOKEN_VALIDATION == "60/minute"  # noqa: S105
+        assert RateLimits.TOKEN_VALIDATION == "60/minute"
 
     def test_agent_chat_limit(self):
-        assert RateLimits.AGENT_CHAT == "30/minute"  # noqa: S105
+        assert RateLimits.AGENT_CHAT == "30/minute"
 
     def test_global_limit(self):
-        assert RateLimits.GLOBAL_PER_IP == "100/minute"  # noqa: S105
+        assert RateLimits.GLOBAL_PER_IP == "100/minute"
 
 
 class TestRateLimitEnforcement:

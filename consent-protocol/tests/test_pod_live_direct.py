@@ -152,6 +152,6 @@ async def test_hosted_live_session_requires_consent_token_and_binds_grants(monke
     )
     record = pod_live_direct.consume_pod_live_ticket(minted.ticket)
     assert record is not None
-    assert record.consent_token == "synthetic-pkm-read"  # noqa: S105
+    assert record.consent_token == "synthetic-pkm-read"
     assert record.data_door_grants == {"invoke": "synthetic-invoke"}
     assert record.local_floci_direct is False

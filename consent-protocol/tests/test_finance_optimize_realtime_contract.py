@@ -53,7 +53,7 @@ async def test_build_optimization_context_includes_realtime_payload(monkeypatch)
     async def _fake_fetch_market_data(ticker: str, user_id: str, consent_token: str):
         assert ticker == "AAPL"
         assert user_id == "user_1"
-        assert consent_token == "vault_owner_token"  # noqa: S105 - Test fixture token only.
+        assert consent_token == "vault_owner_token"  # Test fixture token only.
         return {
             "provider": "unit_test_quote",
             "fetched_at": "2026-02-20T00:00:00Z",

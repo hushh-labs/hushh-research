@@ -41,7 +41,7 @@ from tests.test_user_azure_backend import (  # noqa: F401 - shared fixtures and 
 
 _RELEASE = "us-central1-docker.pkg.dev/hushh-pda-dev/one-pod-release/consent-protocol-pod"
 _APPROVED = f"gcr.io/hushh-pda-dev/consent-protocol-pod@{_NEW}"
-_READER_TOKEN = "reader-token-900s"  # noqa: S105 - fake, authenticates nothing
+_READER_TOKEN = "reader-token-900s"  # fake, authenticates nothing
 
 
 @pytest.fixture

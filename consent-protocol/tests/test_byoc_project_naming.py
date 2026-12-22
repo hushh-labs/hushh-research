@@ -16,7 +16,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from hushh_mcp.services.user_gcp_project import (  # noqa: E402
+from hushh_mcp.services.user_gcp_project import (
     CREATION_DELEGATED,
     CREATION_GUIDED,
     check_project_id,
@@ -29,7 +29,7 @@ from hushh_mcp.services.user_gcp_project import (  # noqa: E402
 
 OWNER = "HA1PROJECT000001"
 OTHER = "HA1PROJECT000002"
-FAKE_BEARER = "fake-bearer-for-tests"  # noqa: S105 - no service exists to authenticate to
+FAKE_BEARER = "fake-bearer-for-tests"  # no service exists to authenticate to
 
 
 class _Response:

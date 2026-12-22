@@ -139,7 +139,7 @@ def test_spoken_yes_needs_a_verified_proof_and_leaves_the_card_pending(token, ex
     assert row.status == "pending"
 
     # A fresh, matching proof (what a tap carries) lets the same row execute.
-    ctx.firebase_id_token = "good"  # noqa: S105
+    ctx.firebase_id_token = "good"
     done = asyncio.run(
         executor.call(ctx, "confirm_pending_action", {"pending_action_id": pending.id})
     )

@@ -12,7 +12,7 @@ import pytest
 from api.routes.one import pod_relay
 
 # A fake bearer for scripted HTTP; nothing here talks to a real API.
-_TOKEN = "t"  # noqa: S105
+_TOKEN = "t"
 
 
 # The production entrypoint sets pod mode on import. Collection must not

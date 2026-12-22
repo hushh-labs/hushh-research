@@ -24,8 +24,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from api.routes.one import pod_identity_auth as pia  # noqa: E402
-from hushh_mcp.services.compute_backend import PodSpec  # noqa: E402
+from api.routes.one import pod_identity_auth as pia
+from hushh_mcp.services.compute_backend import PodSpec
 
 FLEET_SA = "hussh-one-pod@hushh-pda-dev.iam.gserviceaccount.com"
 OWNER_SA = "one-pod-ha1owner@owner-project.iam.gserviceaccount.com"

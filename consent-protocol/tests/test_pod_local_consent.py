@@ -19,13 +19,13 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from hushh_mcp.consent import token_signing  # noqa: E402
-from hushh_mcp.services import pod_consent_revocation as revocation  # noqa: E402
-from hushh_mcp.services.pod_consent_client import (  # noqa: E402
+from hushh_mcp.consent import token_signing
+from hushh_mcp.services import pod_consent_revocation as revocation
+from hushh_mcp.services.pod_consent_client import (
     require_owner_scope,
     verify_consent,
 )
-from hushh_mcp.services.pod_local_consent import ALLOW_LOCAL_SNAPSHOT_ENV  # noqa: E402
+from hushh_mcp.services.pod_local_consent import ALLOW_LOCAL_SNAPSHOT_ENV
 
 OWNER = "owner-uid"
 POD = "ha1_owner_pod"

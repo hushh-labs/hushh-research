@@ -88,12 +88,12 @@ def prewarm_runtime_imports() -> None:
     import anthropic  # noqa: F401,PLC0415
     import cryptography.hazmat.primitives.asymmetric.ed25519  # noqa: F401,PLC0415
     import fastapi  # noqa: F401,PLC0415
-    import google.adk  # noqa: F401,PLC0415
-    import google.adk.agents  # noqa: F401,PLC0415
-    import google.adk.apps  # noqa: F401,PLC0415
-    import google.adk.models  # noqa: F401,PLC0415
-    import google.adk.runners  # noqa: F401,PLC0415
-    import google.adk.sessions.in_memory_session_service  # noqa: F401,PLC0415
+    import google.adk  # noqa: PLC0415
+    import google.adk.agents  # noqa: PLC0415
+    import google.adk.apps  # noqa: PLC0415
+    import google.adk.models  # noqa: PLC0415
+    import google.adk.runners  # noqa: PLC0415
+    import google.adk.sessions.in_memory_session_service  # noqa: PLC0415
     import google.genai  # noqa: F401,PLC0415
     import httpx  # noqa: F401,PLC0415
     import openai  # noqa: F401,PLC0415

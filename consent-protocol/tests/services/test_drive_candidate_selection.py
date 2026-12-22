@@ -182,7 +182,7 @@ async def test_selector_gene_is_toolless_single_turn_and_decodes_refs():
         agent,
         prompt_parts='{"document_request":{"purpose":"statement"}}',
         user_id="owner",
-        consent_token="",  # noqa: S106
+        consent_token="",
         timeout_seconds=20,
     )
     assert result == CandidateSelection(selected=["c2"])

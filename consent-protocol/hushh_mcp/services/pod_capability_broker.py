@@ -283,7 +283,7 @@ def _resolve_hub_gcp_kms_token(gcp_token: Optional[str]) -> str:
     except PodEmulatorEndpointError:
         raise PodCapabilityBrokerUnavailable("GCP KMS endpoint is misconfigured") from None
     if is_emulator:
-        return "floci-gcp-emulator-token"  # noqa: S105
+        return "floci-gcp-emulator-token"
     try:
         import google.auth  # noqa: PLC0415
         import google.auth.transport.requests  # noqa: PLC0415

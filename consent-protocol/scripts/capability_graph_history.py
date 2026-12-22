@@ -22,14 +22,14 @@ def read_workflow_predecessor(
     """Read published history; only reviewed ledger pins may cross histories."""
 
     resolved = subprocess.run(  # noqa: S603 - fixed git executable/arguments
-        ["git", "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}"],  # noqa: S607
+        ["git", "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}"],
         cwd=repo_root,
         check=True,
         capture_output=True,
         text=True,
     ).stdout.strip()
     ancestry = subprocess.run(  # noqa: S603 - fixed git executable/arguments
-        ["git", "merge-base", "--is-ancestor", resolved, "HEAD"],  # noqa: S607
+        ["git", "merge-base", "--is-ancestor", resolved, "HEAD"],
         cwd=repo_root,
         check=False,
         capture_output=True,
@@ -37,8 +37,8 @@ def read_workflow_predecessor(
     if ancestry.returncode:
         if ancestry.returncode != 1 or not declared_divergent:
             ancestry.check_returncode()
-        shallow = subprocess.run(  # noqa: S603 - fixed git executable/arguments
-            ["git", "rev-parse", "--is-shallow-repository"],  # noqa: S607
+        shallow = subprocess.run(  # fixed git executable/arguments
+            ["git", "rev-parse", "--is-shallow-repository"],
             cwd=repo_root,
             check=True,
             capture_output=True,
@@ -51,7 +51,7 @@ def read_workflow_predecessor(
     relative = outputs[0].relative_to(repo_root).as_posix()
     try:
         completed = subprocess.run(  # noqa: S603 - fixed git executable/arguments
-            ["git", "show", f"{resolved}:{relative}"],  # noqa: S607
+            ["git", "show", f"{resolved}:{relative}"],
             cwd=repo_root,
             check=True,
             capture_output=True,
@@ -64,7 +64,7 @@ def read_workflow_predecessor(
 
         def query(*arguments: str) -> str:
             return subprocess.run(  # noqa: S603 - fixed git verbs and committed paths
-                ["git", *arguments],  # noqa: S607
+                ["git", *arguments],
                 cwd=repo_root,
                 check=True,
                 capture_output=True,
@@ -102,7 +102,7 @@ def merged_workflow_predecessor_refs(repo_root: Path, base_commit: str | None) -
     if not base_commit:
         return ()
     history = subprocess.run(  # noqa: S603 - fixed git executable/arguments
-        ["git", "rev-list", "--ancestry-path", "--parents", f"{base_commit}..HEAD"],  # noqa: S607
+        ["git", "rev-list", "--ancestry-path", "--parents", f"{base_commit}..HEAD"],
         cwd=repo_root,
         check=True,
         capture_output=True,

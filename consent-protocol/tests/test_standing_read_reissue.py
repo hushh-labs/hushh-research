@@ -15,7 +15,7 @@ grant is never handed back.
 
 from __future__ import annotations
 
-# ruff: noqa: S105, S106, S107 -- `token_id="tok"` and friends are fixtures for arguments
+# ruff: noqa: S107 -- `token_id="tok"` and friends are fixtures for arguments
 # genuinely named token; no real credential appears in this file.
 import time
 

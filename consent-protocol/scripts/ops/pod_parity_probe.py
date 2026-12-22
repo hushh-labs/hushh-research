@@ -206,7 +206,7 @@ def build_receipt(
         relative: hashlib.sha256((repo_root / relative).read_bytes()).hexdigest()
         for relative in source_paths
     }
-    revision = subprocess.run(  # noqa: S603 - fixed argv, repository-owned working directory
+    revision = subprocess.run(  # fixed argv, repository-owned working directory
         ["git", "rev-parse", "HEAD"],
         cwd=str(repo_root),
         capture_output=True,

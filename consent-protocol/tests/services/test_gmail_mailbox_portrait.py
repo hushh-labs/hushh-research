@@ -8,7 +8,7 @@ from hushh_mcp.services.gmail_mailbox_portrait import get_mailbox_portrait
 from hushh_mcp.services.gmail_receipts_service import GmailApiError
 
 OWNER = "fixture-owner"
-CREDENTIAL = "fixture-token"  # noqa: S105 - synthetic test token
+CREDENTIAL = "fixture-token"  # synthetic test token
 ACCOUNT = "fixture-google-sub"
 ADDRESS = "receiver@example.test"
 PHOTO = "https://lh3.googleusercontent.com/a-/fixture"

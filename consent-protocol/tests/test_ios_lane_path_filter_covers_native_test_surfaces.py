@@ -404,7 +404,7 @@ def test_failed_web_export_fails_the_mac_job_instead_of_skipping_it(result, expe
     assert step["name"] == "Require the native web export"
     assert step["env"] == {"WEB_EXPORT": "${{ needs['ios-web-export'].result }}"}
     completed = subprocess.run(  # noqa: S603 - executes the repository's own workflow step
-        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],  # noqa: S607
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],
         env={**os.environ, "WEB_EXPORT": result},
         capture_output=True,
         text=True,
@@ -426,7 +426,7 @@ def test_export_archive_round_trips_between_the_two_jobs(tmp_path) -> None:
 
     def run(script: str, cwd: Path) -> int:
         return subprocess.run(  # noqa: S603 - executes the repository's own workflow step
-            ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],  # noqa: S607
+            ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
             cwd=cwd,
             env={**os.environ, "RUNNER_TEMP": str(temp), "NEXT_DIST_DIR": ".next-native-ci"},
             capture_output=True,

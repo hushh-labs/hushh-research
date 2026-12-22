@@ -451,7 +451,7 @@ def test_the_index_defaults_to_a_disposable_path(monkeypatch):
     survive a restart and its bytes count against the memory limit. That is the
     design: the log is the truth and the index is derived."""
     monkeypatch.delenv("POD_PKM_SQLITE_PATH", raising=False)
-    # noqa justification: asserting the path IS the tmpfs default is the point.
+
     assert sqlite_path().startswith("/tmp/")  # noqa: S108
 
 

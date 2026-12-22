@@ -573,7 +573,7 @@ async def test_s3_and_prefix_token_object_stores_preserve_commit_log_cas() -> No
             self.objects.pop(url)
             return self._resp(204)
 
-    synthetic_auth_value = "cell-token-1"  # noqa: S105 - synthetic test fixture
+    synthetic_auth_value = "cell-token-1"  # synthetic test fixture
     ace_store = PrefixTokenObjectStore(
         "https://storage-cell.internal.hushh.ai/v1/cells/dev/pods/HA1ACE1",
         bearer_token=synthetic_auth_value,

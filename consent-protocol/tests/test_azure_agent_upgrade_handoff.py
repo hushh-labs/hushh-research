@@ -260,7 +260,7 @@ async def test_files_update_uses_exact_approval_and_checkpoints_even_on_same_ima
     monkeypatch,
     reconciled_prefix,
     scaler_rules,
-):  # noqa: F811
+):
     from copy import deepcopy
 
     from hushh_mcp.services.pod_files.azure_checkpoint import AzureFilesUpgradeCheckpoint

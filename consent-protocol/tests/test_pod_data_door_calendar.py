@@ -28,7 +28,7 @@ from hushh_mcp.one_adk import pod_data_door_specialist as pod_side
 from hushh_mcp.services import pod_data_door as door
 from hushh_mcp.services.google_connection_service import GoogleConnectionError
 
-# ruff: noqa: S105,S106 -- fixture strings, not credentials
+# fixture strings, not credentials
 
 
 def _event(**overrides):

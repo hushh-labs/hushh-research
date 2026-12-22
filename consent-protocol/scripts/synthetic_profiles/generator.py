@@ -65,7 +65,6 @@ def generate(seed: int) -> dict[str, Any]:
     if not 0 <= seed < ADDRESS_SPACE:
         raise ValueError(f"seed must be in [0, {ADDRESS_SPACE})")
 
-    # noqa on S311: deterministic simulation, not cryptography — the whole design
     # is a reproducible pseudo-random stream keyed by (marginals_version, seed).
     rng = random.Random(hashlib.sha256(f"{M.MARGINALS_VERSION}:{seed}".encode()).digest())  # noqa: S311
     pid = profile_id_for_seed(seed)

@@ -217,7 +217,7 @@ def test_release_gates_survive_checkout_of_older_uat_sha() -> None:
 
 def _git(repo: Path, *args: str) -> str:
     return subprocess.run(  # noqa: S603 - fixed git arguments in a pytest scratch repo
-        ["git", *args],  # noqa: S607 - git from PATH, as the workflow runner uses it
+        ["git", *args],  # git from PATH, as the workflow runner uses it
         cwd=repo,
         check=True,
         capture_output=True,

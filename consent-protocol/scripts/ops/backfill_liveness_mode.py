@@ -61,7 +61,7 @@ from typing import Any, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from hushh_mcp.services.gcp_backend import _liveness_mode, _rendered_min_scale  # noqa: E402
+from hushh_mcp.services.gcp_backend import _liveness_mode, _rendered_min_scale
 
 _VALID = ("warm", "economy")
 

@@ -20,10 +20,10 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 os.environ.setdefault("APP_SIGNING_KEY", "test_secret_key_for_ci_only_32chars_min")
 os.environ.setdefault("VAULT_DATA_KEY", "0" * 64)
 
-from api.middlewares.pod_role_guard import PodRoleGuard  # noqa: E402
-from hushh_mcp.services import pod_role, pod_sync_proof  # noqa: E402
-from hushh_mcp.services.pod_commit_log import LocalObjectStore  # noqa: E402
-from hushh_mcp.services.pod_role import (  # noqa: E402
+from api.middlewares.pod_role_guard import PodRoleGuard
+from hushh_mcp.services import pod_role, pod_sync_proof
+from hushh_mcp.services.pod_commit_log import LocalObjectStore
+from hushh_mcp.services.pod_role import (
     CODE_STANDBY,
     CODE_UNREADABLE,
     PRIMARY_AT_ZERO,
@@ -39,7 +39,7 @@ from hushh_mcp.services.pod_role import (  # noqa: E402
     store_role,
     sync_import_scope,
 )
-from hushh_mcp.services.pod_role_log import RoleAwareCommitLog  # noqa: E402
+from hushh_mcp.services.pod_role_log import RoleAwareCommitLog
 
 LOG_KEY = b"K" * 32
 OWNER = "ha1_owner"

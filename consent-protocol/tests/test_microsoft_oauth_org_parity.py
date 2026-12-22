@@ -34,7 +34,7 @@ def test_cloud_connect_client_id_matches_hushone_org_app():
 
 def test_firebase_microsoft_idp_verify_and_redaction(capsys):
     mod = _load("sync_firebase_microsoft_idp", _FIREBASE_SYNC_PATH)
-    secret_sentinel = "super-secret-do-not-print"  # noqa: S105
+    secret_sentinel = "super-secret-do-not-print"
     expected_cid = "da24bfba-1f80-47af-8444-7cee96efef18"
 
     def fake_secret(project: str, name: str) -> str:

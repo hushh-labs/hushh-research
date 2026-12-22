@@ -106,7 +106,7 @@ def test_uat_worker_setup_resumes_a_paused_suggestions_job(tmp_path: Path, resum
             "MOCK_RESUME_DRIFT": resume_drift,
         }
     )
-    result = subprocess.run(  # noqa: S603 - fixed repository-owned release helper
+    result = subprocess.run(  # fixed repository-owned release helper
         ["/bin/bash", "deploy/drive/setup_work_drain_scheduler.sh"],
         cwd=ROOT,
         env=environment,

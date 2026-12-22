@@ -17,7 +17,7 @@ from typing import Any
 if __name__ == "__main__" and str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts import eval_one_first_tool as original  # noqa: E402
+from scripts import eval_one_first_tool as original
 
 _FIELDS = frozenset(
     "schema case_id attempt model image_tag revision case_inputs_sha256 roster_sha256 "

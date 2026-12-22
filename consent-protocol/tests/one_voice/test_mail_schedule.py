@@ -103,7 +103,7 @@ def h(monkeypatch):
     connections = ConnectionsDouble()
     ctx, _, _ = make_ctx(connections=connections)
     ctx.timezone = "Asia/Kolkata"
-    ctx.firebase_id_token = "verified-schedule-owner"  # noqa: S105
+    ctx.firebase_id_token = "verified-schedule-owner"
 
     async def prove_owner(token: str | None, user_id: str) -> ProofOutcome:
         if not token:
@@ -187,7 +187,7 @@ async def test_scheduling_requires_current_owner_proof_before_arming_delivery(h,
     assert h.ledger.rows == {}
     assert proposed.pending.status == "pending"
     # A fresh proof confirms the same card, without requiring a new dictation.
-    h.ctx.firebase_id_token = "verified-schedule-owner"  # noqa: S105
+    h.ctx.firebase_id_token = "verified-schedule-owner"
     done = await _confirm(h, proposed.pending.id)
     assert done.result.status == "scheduled"
     assert len(h.ledger.rows) == 1

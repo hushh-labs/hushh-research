@@ -207,7 +207,7 @@ def test_user_scopes_accepts_authorization_bearer_header(monkeypatch):
     )
 
     assert response.status_code == 200
-    assert captured["raw_token"] == "hdk_demo"  # noqa: S105
+    assert captured["raw_token"] == "hdk_demo"
     assert response.json()["app_id"] == "app_demo_123"
 
 
@@ -256,7 +256,7 @@ def test_user_scopes_authorization_bearer_takes_precedence_over_query(monkeypatc
     )
 
     assert response.status_code == 200
-    assert captured["raw_token"] == "from_header"  # noqa: S105
+    assert captured["raw_token"] == "from_header"
 
 
 def test_user_scopes_rejects_query_token_authentication(monkeypatch):
@@ -1762,7 +1762,7 @@ def test_get_consent_status_uses_covering_active_token(monkeypatch):
             ]
 
         async def get_consent_export_metadata(self, token_id: str):
-            assert token_id == "token_existing"  # noqa: S105 - test fixture token id
+            assert token_id == "token_existing"  # test fixture token id
             return {
                 "is_strict_zero_knowledge": True,
                 "export_revision": 5,
@@ -2321,7 +2321,7 @@ def test_public_profile_export_returns_safe_projection_and_audits(monkeypatch):
 
 
 def test_scoped_export_returns_envelope_metadata_and_inline_ciphertext(monkeypatch):
-    consent_token = "token_existing_1234"  # noqa: S105 - test fixture token id
+    consent_token = "token_existing_1234"  # test fixture token id
     audit_events: list[dict[str, object]] = []
 
     class _FakeConsentDBService:
@@ -2421,7 +2421,7 @@ def test_scoped_export_returns_envelope_metadata_and_inline_ciphertext(monkeypat
 
 
 def test_scoped_export_fails_closed_when_read_audit_is_unavailable(monkeypatch):
-    consent_token = "token_existing_1234"  # noqa: S105 - test fixture token id
+    consent_token = "token_existing_1234"  # test fixture token id
 
     class _FakeConsentDBService:
         async def get_consent_export(self, _token_id: str):
@@ -2478,7 +2478,7 @@ def test_scoped_export_fails_closed_when_read_audit_is_unavailable(monkeypatch):
 
 def test_scoped_export_invalidates_legacy_export(monkeypatch):
     invalidated = {"called": False}
-    consent_token = "legacy_token_12345"  # noqa: S105 - test fixture token id
+    consent_token = "legacy_token_12345"  # test fixture token id
 
     class _FakeConsentDBService:
         async def get_consent_export(self, token_id: str):
@@ -2689,7 +2689,7 @@ def test_enable_access_is_idempotent(monkeypatch):
     )
 
     assert first.status_code == 200
-    assert first.json()["raw_token"] == "hdk_demo_secret"  # noqa: S105
+    assert first.json()["raw_token"] == "hdk_demo_secret"
     assert second.status_code == 200
     assert second.json()["raw_token"] is None
     assert calls["count"] == 2
@@ -2755,7 +2755,7 @@ def test_update_access_profile_updates_visible_identity(monkeypatch):
     assert response.status_code == 200
     payload = response.json()
     assert payload["app"]["display_name"] == "External Agent"
-    assert payload["active_token"]["token_prefix"] == "hdk_demo"  # noqa: S105
+    assert payload["active_token"]["token_prefix"] == "hdk_demo"
 
 
 def test_rotate_access_token_returns_new_raw_token(monkeypatch):
@@ -2810,8 +2810,8 @@ def test_rotate_access_token_returns_new_raw_token(monkeypatch):
 
     assert response.status_code == 200
     payload = response.json()
-    assert payload["raw_token"] == "hdk_rotated_secret"  # noqa: S105
-    assert payload["active_token"]["token_prefix"] == "hdk_rotated"  # noqa: S105
+    assert payload["raw_token"] == "hdk_rotated_secret"
+    assert payload["active_token"]["token_prefix"] == "hdk_rotated"
 
 
 # ===========================================================================

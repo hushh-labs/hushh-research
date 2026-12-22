@@ -778,7 +778,7 @@ def test_appstore_upload_receipt_keeps_source_with_effective_packaging_version(
     )
     assert result.returncode == 0, result.stderr
     receipt = json.loads((tmp_path / "testflight-upload-receipt.json").read_text())
-    source = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()  # noqa: S603
+    source = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     assert receipt == {
         "source_sha": source,
         "build_number": "144",

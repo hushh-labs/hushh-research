@@ -56,7 +56,7 @@ _fake_rate_limit_module.RateLimits = _real_rate_limit_module.RateLimits  # type:
 # this afterward -- that binding happened by value, at the line below.
 sys.modules["api.middlewares.rate_limit"] = _fake_rate_limit_module
 try:
-    from api.routes import ria as ria_module  # noqa: E402
+    from api.routes import ria as ria_module
 finally:
     sys.modules["api.middlewares.rate_limit"] = _real_rate_limit_module
 

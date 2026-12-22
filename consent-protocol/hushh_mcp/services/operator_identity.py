@@ -88,7 +88,7 @@ def mint_operator_id_token(audience: str) -> str:
         import subprocess  # noqa: PLC0415
 
         completed = subprocess.run(  # noqa: S603
-            ["gcloud", "auth", "print-identity-token", "--audiences", audience],  # noqa: S607
+            ["gcloud", "auth", "print-identity-token", "--audiences", audience],
             capture_output=True,
             text=True,
             timeout=_GCLOUD_TIMEOUT_SECONDS,

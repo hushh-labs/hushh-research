@@ -52,7 +52,7 @@ from hushh_mcp.services.feed_attention_push import (
 )
 
 OWNER = "owner-uid"
-OWNER_TOKEN = "vault-owner-token"  # noqa: S105 - a fixture label, not a credential
+OWNER_TOKEN = "vault-owner-token"  # a fixture label, not a credential
 ITEM_TEXT = "Private detail Alex Rivera mentioned"
 
 # --- The picked-up card -------------------------------------------------------

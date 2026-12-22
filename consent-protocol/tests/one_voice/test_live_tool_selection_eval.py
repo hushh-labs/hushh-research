@@ -269,7 +269,7 @@ def _is_transient(exc: BaseException) -> bool:
 
 def _git_sha() -> str:
     try:
-        completed = subprocess.run(  # noqa: S603
+        completed = subprocess.run(
             ["git", "rev-parse", "HEAD"],
             cwd=CONSENT_PROTOCOL_ROOT,
             capture_output=True,

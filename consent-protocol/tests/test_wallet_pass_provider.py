@@ -15,7 +15,7 @@ from hushh_mcp.runtime_settings import get_wallet_pass_settings
 from hushh_mcp.services import wallet_pass_provider as provider
 from hushh_mcp.services.apple_wallet_pass_service import WalletPassContent
 
-PASS_SERIAL = "6f2f0e6a-6d5e-4b0a-9f0a-0d1c2b3a4e5f"  # noqa: S105 — fixture id, not a credential
+PASS_SERIAL = "6f2f0e6a-6d5e-4b0a-9f0a-0d1c2b3a4e5f"  # fixture id, not a credential
 PROVIDER_ENV = "WALLET_PASS_PROVIDER"
 KEY_ENV = "WALLET_API_KEY"
 URL_ENV = "WALLET_API_BASE_URL"

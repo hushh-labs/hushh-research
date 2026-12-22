@@ -39,19 +39,19 @@ def _healthy_secrets_for(project: str) -> dict[str, str | None]:
         "SUPPORT_EMAIL_TEST_TO": None if project == "hushh-pda" else "one@hushh.ai",
         "APP_FRONTEND_ORIGIN": origin,
         "GMAIL_OAUTH_CLIENT_ID": "1006304528804-client.apps.googleusercontent.com",
-        "GMAIL_OAUTH_CLIENT_SECRET": "SECRET_GMAIL_DO_NOT_LEAK",  # noqa: S105
+        "GMAIL_OAUTH_CLIENT_SECRET": "SECRET_GMAIL_DO_NOT_LEAK",
         "GMAIL_OAUTH_REDIRECT_URI": f"{origin}/one/profile/gmail/oauth/return",
         "GOOGLE_OAUTH_CLIENT_ID": "1006304528804-client.apps.googleusercontent.com",
-        "GOOGLE_OAUTH_CLIENT_SECRET": "SECRET_GOOGLE_DO_NOT_LEAK",  # noqa: S105
+        "GOOGLE_OAUTH_CLIENT_SECRET": "SECRET_GOOGLE_DO_NOT_LEAK",
         "GOOGLE_OAUTH_REDIRECT_URI": f"{origin}/one/profile/google/oauth/return",
         "GOOGLE_DRIVE_OAUTH_CLIENT_ID": (
             None if project == "hushh-pda-dev" else "731669910993-drive.apps.googleusercontent.com"
         ),
         "GOOGLE_DRIVE_OAUTH_CLIENT_SECRET": (
-            None if project == "hushh-pda-dev" else "SECRET_DRIVE_DO_NOT_LEAK"  # noqa: S105
+            None if project == "hushh-pda-dev" else "SECRET_DRIVE_DO_NOT_LEAK"
         ),
         "MICROSOFT_FIREBASE_CLIENT_ID": "da24bfba-1f80-47af-8444-7cee96efef18",
-        "MICROSOFT_FIREBASE_CLIENT_SECRET": "SECRET_MS_DO_NOT_LEAK",  # noqa: S105
+        "MICROSOFT_FIREBASE_CLIENT_SECRET": "SECRET_MS_DO_NOT_LEAK",
     }
     return base
 

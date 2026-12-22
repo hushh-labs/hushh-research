@@ -60,11 +60,11 @@ import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from hushh_mcp.services.gcp_run_client import load_operator_credentials  # noqa: E402
+from hushh_mcp.services.gcp_run_client import load_operator_credentials
 
 _ADMIN = "https://run.googleapis.com/apis/serving.knative.dev/v1"
 
-# noqa on the next line: S105 matches the NAME `PASS` as a possible hardcoded
+
 # password. It is a stage verdict. Renaming it to satisfy the lint would make the
 # output worse to read, so the false positive is silenced where it occurs.
 PASS = "PASS"  # noqa: S105

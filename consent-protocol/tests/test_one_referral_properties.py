@@ -44,7 +44,7 @@ _ALPHABET = string.ascii_letters + string.digits + " -_.@!#áéîöü😀\t\n/\\
 
 def _rng(tag: str) -> random.Random:
     # Per-test stream, so adding a test never shifts another test's inputs.
-    # noqa: S311 -- deliberately NOT a cryptographic generator. These are test
+    # deliberately NOT a cryptographic generator. These are test
     # inputs, and reproducibility from a fixed seed is the entire point;
     # secrets.SystemRandom would make a counterexample impossible to replay.
     return random.Random(f"{SEED}:{tag}")  # noqa: S311

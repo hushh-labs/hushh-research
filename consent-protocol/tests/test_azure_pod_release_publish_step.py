@@ -221,7 +221,7 @@ def _run(
     )
     assert "${_" not in expanded, "a Cloud Build substitution the test does not model"
     result = subprocess.run(  # noqa: S603 - fixed argv, repository-owned script
-        ["bash", "-c", expanded],  # noqa: S607 - bash is resolved from PATH by design
+        ["bash", "-c", expanded],  # bash is resolved from PATH by design
         env={
             "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
             "FAKE_GCLOUD_LOG": str(log),

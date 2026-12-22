@@ -3992,7 +3992,7 @@ async def test_tap_on_a_firebase_plane_card_verifies_the_proof_before_confirming
             f for f in transport.frames("pending_action.resolved") if f["status"] == "executed"
         ]
         assert resolved and resolved[-1]["pending_action_id"] == row_id
-        assert session.ctx.firebase_id_token == "fresh"  # noqa: S105
+        assert session.ctx.firebase_id_token == "fresh"
         await _finish(transport, task)
     finally:
         mp.undo()

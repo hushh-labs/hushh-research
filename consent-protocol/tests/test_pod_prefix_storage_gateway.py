@@ -93,7 +93,7 @@ class _TestClientRequestsAdapter:
 async def test_prefix_storage_gateway_roundtrip_commit_log_and_fences(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    secret = "prefix_gateway_test_secret_material_32b"  # noqa: S105
+    secret = "prefix_gateway_test_secret_material_32b"
     monkeypatch.setenv("ENVIRONMENT", "test")
     monkeypatch.setenv("PERSONAL_AGENT_ENABLED", "1")
     monkeypatch.setenv(BROKER_SEAL_SECRET_ENV, secret)
@@ -195,7 +195,7 @@ async def test_files_prefix_store_supports_subprefix_workspace_and_hub_broker_cu
     from hushh_mcp.services.pod_files.library import FilesRefused
     from hushh_mcp.services.pod_files.storage import FilesPrefixStore
 
-    secret = "prefix_gateway_test_secret_material_32b"  # noqa: S105
+    secret = "prefix_gateway_test_secret_material_32b"
     base_url = "http://127.0.0.1:8080/api/one/pod/storage-gateway/pods/ha1_ws_01"
     monkeypatch.setenv("ENVIRONMENT", "test")
     monkeypatch.setenv("PERSONAL_AGENT_ENABLED", "1")
@@ -503,7 +503,7 @@ async def test_prefix_gateway_gcs_start_offset_and_parallel_cold_projection_wire
     from hushh_mcp.services.pod_recovery_projection import OwnerRecoveryProjection
     from tests.floci_wire_harness import floci_gcp_wire_environment
 
-    secret = "prefix_gateway_gcs_wire_secret_material_32b"  # noqa: S105
+    secret = "prefix_gateway_gcs_wire_secret_material_32b"
     monkeypatch.setenv("ENVIRONMENT", "test")
     monkeypatch.setenv("PERSONAL_AGENT_ENABLED", "1")
     monkeypatch.setenv(BROKER_SEAL_SECRET_ENV, secret)
@@ -725,7 +725,7 @@ def test_prefix_storage_gateway_read_admission_rejects_immediately_after_revoke_
     import api.routes.one.pod_prefix_storage_gateway as gw
 
     assert gw._READ_ADMISSION_TTL_S == 0.0
-    secret = "prefix_gateway_zero_lag_secret_material_32b"  # noqa: S105
+    secret = "prefix_gateway_zero_lag_secret_material_32b"
     monkeypatch.setenv("ENVIRONMENT", "test")
     monkeypatch.setenv("PERSONAL_AGENT_ENABLED", "1")
     monkeypatch.setenv(BROKER_SEAL_SECRET_ENV, secret)

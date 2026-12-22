@@ -29,9 +29,9 @@ from hushh_mcp.services.apple_wallet_pass_service import (
     WalletPassSigningUnavailableError,
 )
 
-PASS_SERIAL = "6f2f0e6a-6d5e-4b0a-9f0a-0d1c2b3a4e5f"  # noqa: S105 — fixture id, not a credential
+PASS_SERIAL = "6f2f0e6a-6d5e-4b0a-9f0a-0d1c2b3a4e5f"  # fixture id, not a credential
 BASE_URL = "https://wallet.example.invalid"
-API_KEY = "test-key-not-a-real-secret"  # noqa: S105
+API_KEY = "test-key-not-a-real-secret"
 
 CARD_PAYLOAD = {
     "full_name": "Ada Lovelace",

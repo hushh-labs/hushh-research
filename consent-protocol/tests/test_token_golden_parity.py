@@ -36,7 +36,7 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[1]
 EMITTER_PATH = REPO_ROOT / "scripts" / "emit_hct_golden_vectors.py"
 GOLDEN_JSON_PATH = REPO_ROOT / "tests" / "fixtures" / "hct_golden_vectors.json"
-CONSENT_TOKEN_PREFIX = "HCT"  # noqa: S105 - Hushh Consent Token prefix, not a credential
+CONSENT_TOKEN_PREFIX = "HCT"  # Hushh Consent Token prefix, not a credential
 
 
 def _load_golden_payload() -> dict[str, Any]:

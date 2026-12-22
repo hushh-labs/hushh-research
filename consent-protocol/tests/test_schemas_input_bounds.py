@@ -64,7 +64,7 @@ class TestChatRequestBounds:
 class TestValidateTokenRequestBounds:
     def test_valid_token_accepted(self):
         req = ValidateTokenRequest(token="tok_abc123")  # noqa: S106
-        assert req.token == "tok_abc123"  # noqa: S105
+        assert req.token == "tok_abc123"
 
     def test_empty_token_rejected(self):
         with pytest.raises(ValidationError):

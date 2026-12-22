@@ -14,7 +14,7 @@ def _build_app(user_id: str = "user_123") -> TestClient:
     app.dependency_overrides[location_chat.require_vault_owner_token] = lambda: {
         "user_id": user_id,
         "scope": "vault.owner",
-        "token": "vault-token",  # noqa: S106
+        "token": "vault-token",
     }
     return TestClient(app)
 

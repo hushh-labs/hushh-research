@@ -755,7 +755,7 @@ async def test_queue_refresh_jobs_targets_matching_strict_grants(monkeypatch):
             ]
 
         async def get_consent_export_metadata(self, token_id: str):
-            if token_id == "token_legacy":  # noqa: S105 - test fixture token id
+            if token_id == "token_legacy":  # test fixture token id
                 return {"is_strict_zero_knowledge": False}
             return {
                 "is_strict_zero_knowledge": True,

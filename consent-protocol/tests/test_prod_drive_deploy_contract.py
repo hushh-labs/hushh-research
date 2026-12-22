@@ -575,7 +575,7 @@ def test_older_target_keeps_release_tooling_but_cannot_enable_drive(
             continue
         assert (repo / path).read_text() == (ROOT / path).read_text()
     # Import the restored policies without cloud access.
-    subprocess.run(  # noqa: S603 - pure restored policy helpers, synthetic checkout
+    subprocess.run(  # pure restored policy helpers, synthetic checkout
         [
             sys.executable,
             "-c",
@@ -624,7 +624,7 @@ def test_older_target_keeps_release_tooling_but_cannot_enable_drive(
     assert upload_filter.match_file(".env"), "Keep secret-file upload exclusion intact"
 
     # Current tooling on an older app SHA must keep production email OTP disabled.
-    subprocess.run(  # noqa: S603 - fixed authored shell helper in the synthetic checkout
+    subprocess.run(  # fixed authored shell helper in the synthetic checkout
         [
             "bash",
             "-c",

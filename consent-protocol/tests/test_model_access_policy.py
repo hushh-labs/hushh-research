@@ -9,11 +9,11 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from hushh_mcp.services.compute_backend import (  # noqa: E402
+from hushh_mcp.services.compute_backend import (
     BACKEND_GCP,
     BACKEND_USER_GCP,
 )
-from hushh_mcp.services.model_access_policy import (  # noqa: E402
+from hushh_mcp.services.model_access_policy import (
     ACTIVATION_BYOK_PER_TURN,
     ACTIVATION_FLEET_ADC,
     ACTIVATION_USER_ADC,
@@ -24,7 +24,7 @@ from hushh_mcp.services.model_access_policy import (  # noqa: E402
 )
 
 BYOK = "gemini"
-FAKE_BEARER = "fake-bearer-for-tests"  # noqa: S105 - no service exists to authenticate to
+FAKE_BEARER = "fake-bearer-for-tests"  # no service exists to authenticate to
 
 
 class _Response:

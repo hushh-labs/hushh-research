@@ -217,7 +217,9 @@ async def test_binding_guard_install_and_rollback_preserve_historical_accounts(p
         await connection.execute(_binding_insert("scope"), "owner", "acct_historical", "test")
         await connection.execute(_binding_insert("document"), "owner", "acct_historical", "test")
         tables = ("scope_commerce_seller_accounts", "stripe_owner_payout_accounts")
-        before = [await connection.fetch(f"SELECT * FROM {table}") for table in tables]  # noqa: S608 -- Authored table constants only.
+        before = [
+            await connection.fetch(f"SELECT * FROM {table}") for table in tables
+        ]  # Authored table constants only.
         await connection.execute((MIGRATIONS / "406_stripe_payout_source_binding.sql").read_text())
         await connection.execute((MIGRATIONS / "406_stripe_payout_source_binding.sql").read_text())
         # Erasure archives existing routing before detaching its owner binding.
@@ -232,11 +234,15 @@ async def test_binding_guard_install_and_rollback_preserve_historical_accounts(p
         # Restore only this synthetic test binding to compare rollback preservation.
         await connection.execute("DELETE FROM scope_commerce_sellers")
         await connection.execute(_binding_insert("scope"), "other", "acct_rollback", "test")
-        before = [await connection.fetch(f"SELECT * FROM {table}") for table in tables]  # noqa: S608 -- Authored table constants only.
+        before = [
+            await connection.fetch(f"SELECT * FROM {table}") for table in tables
+        ]  # Authored table constants only.
         await connection.execute(
             (MIGRATIONS / "rollback/406_stripe_payout_source_binding.rollback.sql").read_text()
         )
-        after = [await connection.fetch(f"SELECT * FROM {table}") for table in tables]  # noqa: S608 -- Authored table constants only.
+        after = [
+            await connection.fetch(f"SELECT * FROM {table}") for table in tables
+        ]  # Authored table constants only.
         assert after == before
 
 
@@ -279,13 +285,17 @@ async def test_policy_filtered_binding_reads_and_writes_fail_closed(provider_pos
         await connection.execute(
             "ALTER TABLE stripe_owner_payout_accounts ENABLE ROW LEVEL SECURITY"
         )
-        await connection.execute(f'CREATE ROLE "{role}"')  # noqa: S608 -- Generated identifier, never owner input.
+        await connection.execute(
+            f'CREATE ROLE "{role}"'
+        )  # Generated identifier, never owner input.
         try:
-            await connection.execute(f'GRANT USAGE ON SCHEMA "{schema}" TO "{role}"')  # noqa: S608 -- Test-generated identifiers.
+            await connection.execute(
+                f'GRANT USAGE ON SCHEMA "{schema}" TO "{role}"'
+            )  # Test-generated identifiers.
             await connection.execute(
                 f'GRANT SELECT,INSERT ON ALL TABLES IN SCHEMA "{schema}" TO "{role}"'
-            )  # noqa: S608 -- Test-generated identifiers.
-            await connection.execute(f'SET ROLE "{role}"')  # noqa: S608 -- Test-generated identifier.
+            )  # Test-generated identifiers.
+            await connection.execute(f'SET ROLE "{role}"')  # Test-generated identifier.
             assert (
                 await connection.fetchval("SELECT count(*) FROM stripe_owner_payout_accounts") == 0
             )
@@ -295,13 +305,13 @@ async def test_policy_filtered_binding_reads_and_writes_fail_closed(provider_pos
             await connection.execute(
                 "ALTER TABLE scope_commerce_seller_accounts ENABLE ROW LEVEL SECURITY"
             )
-            await connection.execute(f'SET ROLE "{role}"')  # noqa: S608 -- Test-generated identifier.
+            await connection.execute(f'SET ROLE "{role}"')  # Test-generated identifier.
             with pytest.raises(asyncpg.InsufficientPrivilegeError):
                 await connection.fetchval(
                     "SELECT scope_commerce_payout_account_claims_v1('owner',false,'acct_hidden')"
                 )
         finally:
             await connection.execute("RESET ROLE")
-            await connection.execute(f'DROP OWNED BY "{role}"')  # noqa: S608 -- Test-generated identifier.
-            await connection.execute(f'DROP ROLE "{role}"')  # noqa: S608 -- Test-generated identifier.
+            await connection.execute(f'DROP OWNED BY "{role}"')  # Test-generated identifier.
+            await connection.execute(f'DROP ROLE "{role}"')  # Test-generated identifier.
         assert await connection.fetchval("SELECT count(*) FROM scope_commerce_seller_accounts") == 0

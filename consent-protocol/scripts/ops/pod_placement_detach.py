@@ -24,12 +24,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from hushh_mcp.services.personal_agent_placement_detach import (  # noqa: E402
+from hushh_mcp.services.personal_agent_placement_detach import (
     detach_placement,
     plan_as_json,
     plan_detach,
 )
-from hushh_mcp.services.personal_agent_registry_repo import (  # noqa: E402
+from hushh_mcp.services.personal_agent_registry_repo import (
     PersonalAgentRegistryRepo,
 )
 

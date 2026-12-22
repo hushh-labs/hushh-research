@@ -62,7 +62,7 @@ KMS_KEY = "projects/hushh-pda-test/locations/us-central1/keyRings/hussh-hub-cust
 SEAL = "hub_custody_seal_key_material_for_tests_32b"
 LEGACY = "legacy_app_signing_key_material_for_tests_32"
 DEK = bytes(range(32))
-FAKE_TOKEN = "fake-kms-bearer"  # noqa: S105 - an in-process fake KMS accepts anything
+FAKE_TOKEN = "fake-kms-bearer"  # an in-process fake KMS accepts anything
 
 
 @pytest.fixture(autouse=True)
@@ -218,7 +218,7 @@ def test_new_wraps_use_gcp_kms_with_the_hub_runtime_credential(
     fake = _FakeKms()
 
     class _Creds:
-        token = "hub-runtime-sa-token"  # noqa: S105
+        token = "hub-runtime-sa-token"
 
         def refresh(self, _request: Any) -> None:
             return None

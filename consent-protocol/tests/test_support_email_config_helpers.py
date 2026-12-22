@@ -159,7 +159,7 @@ class TestLoadServiceAccountJson:
         sa = {k: v for k, v in _VALID_SA.items() if k != "token_uri"}
         result = _load_service_account_json(json.dumps(sa))
         assert result is not None
-        assert result["token_uri"] == "https://oauth2.googleapis.com/token"  # noqa: S105
+        assert result["token_uri"] == "https://oauth2.googleapis.com/token"
 
     def test_whitespace_json_returns_none(self):
         assert _load_service_account_json("   ") is None

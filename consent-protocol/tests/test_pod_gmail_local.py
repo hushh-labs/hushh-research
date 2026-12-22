@@ -25,7 +25,7 @@ from hushh_mcp.services.pod_specialist_runtime import (
 )
 from tests import pod_connector_harness as h
 
-# ruff: noqa: S106 -- token-shaped strings below name test fixtures, not credentials.
+# token-shaped strings below name test fixtures, not credentials.
 
 
 async def _local_verifier(*_a, **_k):  # the pod session authority's verifier stand-in
