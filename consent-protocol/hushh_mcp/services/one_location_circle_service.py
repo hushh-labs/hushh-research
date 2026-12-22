@@ -809,10 +809,12 @@ class OneLocationCircleService:
         # email handle is a name about someone they chose. "Connection" was
         # the placeholder that hid it.
         display_name = label_from_identity_row(row, fallback="")
+        email = str(row.get("email") or "").strip() or None
         return {
             "connectionId": str(row.get("connection_id") or ""),
             "userId": str(row.get("user_id") or ""),
             "displayName": display_name or "Connection",
+            "email": email,
             "photoUrl": str(row.get("custom_photo_url") or row.get("photo_url") or "") or None,
             "connectedAt": _iso(row.get("connected_at")),
             "connectedFromContacts": bool(row.get("connected_from_contacts")),
@@ -3418,6 +3420,35 @@ class OneLocationCircleService:
                       digest(BTRIM(circle.owner_user_id), 'sha256'), 'hex')
                   )
                   AND identity.user_id = ANY(CAST(:active_account_ids AS TEXT[]))
+                  AND identity.user_id <> :actor_user_id
+                  AND NOT EXISTS (
+                    SELECT 1
+                    FROM actor_identity_cache viewer_identity
+                    WHERE viewer_identity.user_id = :actor_user_id
+                      AND (
+                        (
+                          viewer_identity.email_verified = TRUE
+                          AND identity.email_verified = TRUE
+                          AND NULLIF(LOWER(BTRIM(viewer_identity.email)), '') IS NOT NULL
+                          AND LOWER(BTRIM(viewer_identity.email)) = LOWER(BTRIM(identity.email))
+                        )
+                        OR (
+                          viewer_identity.phone_verified = TRUE
+                          AND identity.phone_verified = TRUE
+                          AND NULLIF(REGEXP_REPLACE(COALESCE(viewer_identity.phone_number, ''), '[^0-9]', '', 'g'), '') IS NOT NULL
+                          AND (
+                            REGEXP_REPLACE(COALESCE(viewer_identity.phone_number, ''), '[^0-9]', '', 'g')
+                              = REGEXP_REPLACE(COALESCE(identity.phone_number, ''), '[^0-9]', '', 'g')
+                            OR (
+                              LENGTH(REGEXP_REPLACE(COALESCE(viewer_identity.phone_number, ''), '[^0-9]', '', 'g')) >= 10
+                              AND LENGTH(REGEXP_REPLACE(COALESCE(identity.phone_number, ''), '[^0-9]', '', 'g')) >= 10
+                              AND RIGHT(REGEXP_REPLACE(COALESCE(viewer_identity.phone_number, ''), '[^0-9]', '', 'g'), 10)
+                                = RIGHT(REGEXP_REPLACE(COALESCE(identity.phone_number, ''), '[^0-9]', '', 'g'), 10)
+                            )
+                          )
+                        )
+                      )
+                  )
                   AND NOT EXISTS (
                     SELECT 1 FROM public.account_deletion_tombstones tombstone
                     WHERE tombstone.user_id_hash = 'sha256:' || encode(digest(
@@ -3549,6 +3580,35 @@ class OneLocationCircleService:
                                                THEN connection.user_b_id
                                                ELSE connection.user_a_id END
                   WHERE identity.user_id = ANY(CAST(:active_account_ids AS TEXT[]))
+                    AND identity.user_id <> :actor_user_id
+                    AND NOT EXISTS (
+                      SELECT 1
+                      FROM actor_identity_cache viewer_identity
+                      WHERE viewer_identity.user_id = :actor_user_id
+                        AND (
+                          (
+                            viewer_identity.email_verified = TRUE
+                            AND identity.email_verified = TRUE
+                            AND NULLIF(LOWER(BTRIM(viewer_identity.email)), '') IS NOT NULL
+                            AND LOWER(BTRIM(viewer_identity.email)) = LOWER(BTRIM(identity.email))
+                          )
+                          OR (
+                            viewer_identity.phone_verified = TRUE
+                            AND identity.phone_verified = TRUE
+                            AND NULLIF(REGEXP_REPLACE(COALESCE(viewer_identity.phone_number, ''), '[^0-9]', '', 'g'), '') IS NOT NULL
+                            AND (
+                              REGEXP_REPLACE(COALESCE(viewer_identity.phone_number, ''), '[^0-9]', '', 'g')
+                                = REGEXP_REPLACE(COALESCE(identity.phone_number, ''), '[^0-9]', '', 'g')
+                              OR (
+                                LENGTH(REGEXP_REPLACE(COALESCE(viewer_identity.phone_number, ''), '[^0-9]', '', 'g')) >= 10
+                                AND LENGTH(REGEXP_REPLACE(COALESCE(identity.phone_number, ''), '[^0-9]', '', 'g')) >= 10
+                                AND RIGHT(REGEXP_REPLACE(COALESCE(viewer_identity.phone_number, ''), '[^0-9]', '', 'g'), 10)
+                                  = RIGHT(REGEXP_REPLACE(COALESCE(identity.phone_number, ''), '[^0-9]', '', 'g'), 10)
+                              )
+                            )
+                          )
+                        )
+                    )
                     AND NOT EXISTS (
                     SELECT 1 FROM one_location_circle_memberships membership
                     WHERE membership.circle_id = circle.id
