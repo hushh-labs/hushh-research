@@ -93,7 +93,7 @@ def test_three_layer_prompt_kernel_is_byte_stable_lean_and_hygiene_clean(
 
     # Layer 1 (stable / static_instruction) is 100% byte-identical across turns and within budget.
     assert blocks_a.stable == blocks_b.stable == blocks_a.static_instruction
-    assert 8_192 <= len(blocks_a.stable) <= 12_000
+    assert 8_192 <= len(blocks_a.stable) <= 13_000
 
     # Layer 1 contains all model-agnostic harness execution invariants.
     for phrase in (
@@ -109,6 +109,12 @@ def test_three_layer_prompt_kernel_is_byte_stable_lean_and_hygiene_clean(
         "explicit local timezone and duration",
         "never redirect to another tab",
         "pluggable connectors",
+        "# Rich text and A2UI formatting",
+        "aligned GFM tables",
+        ":::details Summary",
+        "```mermaid",
+        "A2UI efficiency:",
+        "unsupported raw HTML",
     ):
         assert phrase in blocks_a.stable, f"Missing Layer 1 invariant: {phrase}"
 
