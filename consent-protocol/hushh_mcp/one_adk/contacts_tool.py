@@ -126,6 +126,56 @@ async def resolve_calendar_contact_attendees(
     return emails, offer.grant_binding
 
 
+def _near_match_prefix(name: str) -> str | None:
+    """Short prefix of the first name token for bounded typo fallback against People API."""
+    cleaned = name.strip()
+    if not cleaned or "@" in cleaned:
+        return None
+    from hushh_mcp.services.spoken_name_resolver import normalize_spoken_name
+
+    normalized = normalize_spoken_name(cleaned)
+    tokens = [tok for tok in normalized.split(" ") if tok]
+    if not tokens or len(tokens[0]) < 3:
+        return None
+    first = tokens[0]
+    prefix_len = max(3, min(len(first) - 1, 4))
+    prefix = first[:prefix_len]
+    return prefix if prefix and prefix != normalized else None
+
+
+async def _find_contact_near_matches(
+    google_people: Any,
+    name: str,
+    *,
+    limit: int,
+    emails_only: bool,
+    read_other: bool,
+) -> list[dict[str, Any]]:
+    """Bounded phonetic/spelling near-matches from the owner's own Contacts when exact search is empty."""
+    prefix = _near_match_prefix(name)
+    if not prefix:
+        return []
+    from hushh_mcp.services.phonetic_person_matcher import rank_candidates
+
+    fetch_limit = max(limit, 15)
+    pool = await google_people.search_contacts(prefix, limit=fetch_limit, emails_only=emails_only)
+    if not pool and read_other:
+        pool = await google_people.search_contacts(
+            prefix, limit=fetch_limit, emails_only=emails_only, other=True
+        )
+    if not pool:
+        return []
+    wrapped = [
+        {**person, "displayName": str(person.get("name") or "").strip()}
+        for person in pool
+        if isinstance(person, dict) and str(person.get("name") or "").strip()
+    ]
+    ranked = rank_candidates(name, wrapped, limit=5)
+    return [
+        {key: val for key, val in item.candidate.items() if key != "displayName"} for item in ranked
+    ]
+
+
 async def search_my_contacts(
     tool_context: ToolContext,
     query: str = "",
@@ -205,6 +255,30 @@ async def search_my_contacts(
         binding = google_people.contacts_grant_binding() if for_calendar else None
         if binding is None:
             people = await google_people.search_contacts(query, limit=limit)
+            if not people and query.strip():
+                near_people = await _find_contact_near_matches(
+                    google_people,
+                    query.strip(),
+                    limit=limit,
+                    emails_only=False,
+                    read_other=False,
+                )
+                if near_people:
+                    from hushh_mcp.services.spoken_name_resolver import join_names_for_speech
+
+                    suggested_names = join_names_for_speech(
+                        [str(p.get("name") or "").strip() for p in near_people]
+                    )
+                    return {
+                        "status": "ok",
+                        "source": "google_contacts",
+                        "people": [],
+                        "near_matches": near_people,
+                        "message": (
+                            f"No exact contact matched {query.strip()}. "
+                            f"Did you mean {suggested_names}? Confirm before assuming."
+                        ),
+                    }
             return {"status": "ok", "source": "google_contacts", "people": people}
         try:
             google_people.contacts_grant_binding("read_other")
@@ -250,16 +324,55 @@ async def search_my_contacts(
             }
         return {"status": "unavailable", "message": "Contacts could not be read right now."}
     if not all(grouped):
-        return {
+        unresolved = [name for name, choices in zip(names, grouped, strict=True) if not choices]
+        near_matches: list[dict[str, Any]] = []
+        prompt_parts: list[str] = []
+        try:
+            from hushh_mcp.pod_connectors import google_people
+            from hushh_mcp.services.spoken_name_resolver import join_names_for_speech
+
+            async with asyncio.timeout(10):
+                for missing_name in unresolved:
+                    near_people = await _find_contact_near_matches(
+                        google_people,
+                        missing_name,
+                        limit=5,
+                        emails_only=True,
+                        read_other=read_other,
+                    )
+                    near_choices = calendar_guest_choices(near_people)[:5]
+                    if near_choices:
+                        suggestions = [
+                            {
+                                "name": choice["name"],
+                                "mailbox_hint": choice["mailbox_hint"],
+                            }
+                            for choice in near_choices
+                        ]
+                        near_matches.append({"query": missing_name, "suggestions": suggestions})
+                        labels = join_names_for_speech(
+                            [s["name"] or s["mailbox_hint"] for s in suggestions]
+                        )
+                        prompt_parts.append(f"Did you mean {labels} instead of {missing_name}?")
+        except Exception:  # noqa: BLE001 - near-match hint is strictly best-effort
+            near_matches = []
+            prompt_parts = []
+        payload: dict[str, Any] = {
             "status": "ok",
             "source": "google_contacts",
             "attendee_choices": [],
-            "unresolved_queries": [
-                name for name, choices in zip(names, grouped, strict=True) if not choices
-            ],
+            "unresolved_queries": unresolved,
             "other_contacts_available": read_other,
-            "message": "Some guests could not be resolved. Ask for their exact addresses.",
+            "message": (
+                " ".join(prompt_parts)
+                + " Ask the owner to confirm before choosing a guest, or ask for their exact address."
+                if prompt_parts
+                else "Some guests could not be resolved. Ask for their exact addresses."
+            ),
         }
+        if near_matches:
+            payload["near_matches"] = near_matches
+        return payload
     choices: list[dict[str, Any]] = []
     groups: list[tuple[int, int]] = []
     for name, group in zip(names, grouped, strict=True):
