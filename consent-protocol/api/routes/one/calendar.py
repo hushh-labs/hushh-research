@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
 from pydantic import BaseModel, Field, StrictBool, StrictInt
 
 from api.middleware import require_firebase_auth, verify_user_id_match
@@ -344,6 +344,21 @@ async def proposal(payload: CalendarProposal, token: dict = Depends(hub_content_
         return review
     except Exception as exc:
         raise _http(exc) from exc
+
+
+@router.delete("/proposals/{proposal_id}")
+async def cancel_proposal(
+    proposal_id: str = Path(min_length=8, max_length=256),
+    token: dict = Depends(hub_content_owner),
+):
+    """Expire a prepared change the owner rejected. Only ``expired`` means cancelled."""
+    try:
+        status = await get_google_calendar_service().proposals.supersede(
+            user_id=token["user_id"], proposal_id=proposal_id
+        )
+    except Exception as exc:
+        raise _http(exc) from exc
+    return {"proposal_id": proposal_id, "status": status or "unknown"}
 
 
 @router.post("/proposals/execute")

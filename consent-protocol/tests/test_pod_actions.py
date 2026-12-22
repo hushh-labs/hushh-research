@@ -253,6 +253,38 @@ async def _propose_lunch() -> str:
     return str(result["proposal_id"])
 
 
+async def test_a_cancelled_calendar_review_can_never_be_confirmed(agent):
+    _log, _tokens, google = agent
+    proposal_id = await _propose_lunch()
+    client = _client()
+    door = f"/api/one/pod/actions/{proposal_id}"
+    assert client.post(f"{door}/cancel").status_code in {401, 403}
+    for _ in range(2):  # Asking twice is the same answer.
+        cancelled = client.post(f"{door}/cancel", headers=OWNER_SESSION)
+        assert cancelled.status_code == 200
+        assert cancelled.json() == {
+            "proposalId": proposal_id,
+            "kind": "calendar",
+            "status": "expired",
+        }
+    assert client.post(f"{door}/confirm", headers=OWNER_SESSION).status_code == 409
+    assert google.calls("POST", EVENTS) == []
+    for unknown in (f"gcal_{'x' * 24}", f"gmod_{'x' * 24}"):
+        refused = client.post(f"/api/one/pod/actions/{unknown}/cancel", headers=OWNER_SESSION)
+        assert refused.status_code == 404
+
+
+async def test_cancelling_a_finished_change_says_it_already_happened(agent):
+    _log, _tokens, google = agent
+    proposal_id = await _propose_lunch()
+    client = _client()
+    door = f"/api/one/pod/actions/{proposal_id}"
+    assert client.post(f"{door}/confirm", headers=OWNER_SESSION).status_code == 200
+    late = client.post(f"{door}/cancel", headers=OWNER_SESSION)
+    assert late.status_code == 200 and late.json()["status"] == "executed"
+    assert len(google.calls("POST", EVENTS)) == 1
+
+
 async def test_a_calendar_change_runs_once_on_the_owners_own_confirmation(agent):
     _log, tokens, google = agent
     proposal_id = await _propose_lunch()
