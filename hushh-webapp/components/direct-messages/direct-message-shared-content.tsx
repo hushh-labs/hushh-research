@@ -17,6 +17,7 @@ import {
   locationShareReference,
 } from "@/lib/direct-messages/shared-content-contract";
 import { AnswerRequestCard } from "@/components/consent/answer-request-card";
+import type { DirectMessageAnswerRequestPresentation } from "@/lib/services/direct-messages-service";
 import { DirectMessageInfoRequestCard } from "./direct-message-info-request-card";
 import { DirectMessageLocationShareCard } from "./direct-message-location-share-card";
 import { DirectMessageCardRequestCard } from "./direct-message-card-request-card";
@@ -92,6 +93,7 @@ export function DirectMessageSharedContent({
   onRequestAnother,
   onShareAgain,
   onSearchTextChange,
+  requestPresentation,
 }: {
   messageId?: string;
   content: string;
@@ -103,6 +105,7 @@ export function DirectMessageSharedContent({
   onRequestAnother?: () => void;
   onShareAgain?: () => void;
   onSearchTextChange?: (messageId: string, text: string | null) => void;
+  requestPresentation?: DirectMessageAnswerRequestPresentation | null;
 }) {
   const reportSearchText = useCallback(
     (text: string | null) => {
@@ -124,6 +127,7 @@ export function DirectMessageSharedContent({
             requestId={answerRequest}
             embedded
             messagesLane
+            initialPresentation={requestPresentation}
             onSearchTextChange={messageId && onSearchTextChange ? reportSearchText : undefined}
           />
         </div>

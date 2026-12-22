@@ -413,6 +413,19 @@ function conversationPreview(conversation: InboxConversation): string {
   const latest = conversation.latestMessage;
   if (!latest) return "Start a conversation";
   if (latest.deletedForEveryoneAt) return "Message deleted";
+  const requestStatus = latest.requestPresentation?.requestStatus;
+  if (requestStatus === "cancelled") {
+    return latest.senderIsViewer ? "You cancelled the request" : "Request cancelled";
+  }
+  if (requestStatus === "expired") {
+    return "Request expired";
+  }
+  if (requestStatus === "declined") {
+    return latest.senderIsViewer ? "Request declined" : "You declined the request";
+  }
+  if (requestStatus === "answered") {
+    return "Answered request";
+  }
   const prefix = latest.senderIsViewer ? "You: " : "";
   const preview = `${prefix}${walletMessagePreview(latest.content) || (latest.attachment ? latest.attachment.kind[0]!.toUpperCase() + latest.attachment.kind.slice(1) : "")}`.replace(/\s+/g, " ").trim();
   const maxLength = 88;
@@ -1782,6 +1795,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
             directMessagePlainText(message.content),
             sharedCardSearchTextRef.current.get(message.id) ?? null,
             message.attachment?.name ?? null,
+            message.requestPresentation?.question ?? null,
             message.replyTo && !message.replyTo.deletedForEveryoneAt
               ? directMessagePlainText(message.replyTo.content) : null,
           ]
@@ -3568,6 +3582,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                       </button>
                                     ) : null}
                                     <DirectMessageSharedContent key={`${message.id}:${message.conversationId}`} messageId={message.id} content={message.content} senderIsViewer={message.senderIsViewer} peerPersonRef={thread.peerPersonRef} textClassName={styles.messageText}
+                                      requestPresentation={message.requestPresentation}
                                       onRequestAnother={cardActionScope.current.enabled ? () => reviewAnother("question") : undefined}
                                       onShareAgain={cardActionScope.current.enabled ? () => reviewAnother("location") : undefined}
                                       onSearchTextChange={registerSharedCardSearchText}
