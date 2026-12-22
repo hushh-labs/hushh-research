@@ -3683,7 +3683,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                     key={opening?.sequence ?? 0}
                                     side="top"
                                     align={message.senderIsViewer ? "end" : "start"}
-                                    collisionPadding={12}
+                                    collisionPadding={{ top: 16, right: 12, bottom: 132, left: 12 }}
                                     className={styles.messageMenu}
                                     onCloseAutoFocus={(event) => {
                                       // Settle the menu before handing focus to another surface.
