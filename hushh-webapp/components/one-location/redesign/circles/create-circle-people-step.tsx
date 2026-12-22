@@ -217,7 +217,7 @@ export function CreateCirclePeopleBody({
         >
           Add people
         </h2>
-        <p data-profile-role="description" className="text-[15px] text-muted-foreground">
+        <p data-profile-role="description" className="text-[12px] text-muted-foreground">
           Step 2 of 2 · Choose people for {circleName}, or add them later.
         </p>
       </Header>
@@ -227,7 +227,7 @@ export function CreateCirclePeopleBody({
         onChange={changeQuery}
         placeholder="Search people"
       />) }
-      <p data-profile-role="description" role="status" className="shrink-0 text-sm text-muted-foreground">
+      <p data-profile-role="description" role="status" className="shrink-0 text-[12px] text-muted-foreground">
         {selected.length} selected
         {limit > 0
           ? ` · Choose up to ${limit} people`
@@ -240,7 +240,7 @@ export function CreateCirclePeopleBody({
       {loading && page === 1 ? (
         <p data-profile-role="description"
           role="status"
-          className="py-8 text-center text-sm text-muted-foreground"
+          className="py-8 text-center text-[12px] text-muted-foreground"
         >
           Loading contacts…
         </p>
