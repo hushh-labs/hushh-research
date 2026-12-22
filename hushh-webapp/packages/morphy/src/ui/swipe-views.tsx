@@ -648,11 +648,9 @@ export function SwipeViews({
 
     let frame = 0;
     const measure = () => {
-      if (isDraggingRef.current || isAnimatingRef.current) return;
       if (frame) window.cancelAnimationFrame(frame);
       frame = window.requestAnimationFrame(() => {
         frame = 0;
-        if (isDraggingRef.current || isAnimatingRef.current) return;
         const measured = Math.ceil(activeNode.scrollHeight);
         const floor = heightFloorRef.current;
         const nextHeight =
@@ -663,18 +661,22 @@ export function SwipeViews({
         );
       });
     };
+    const onResize = () => {
+      if (isDraggingRef.current || isAnimatingRef.current) return;
+      measure();
+    };
 
     measure();
 
     if (typeof ResizeObserver === "undefined") {
-      window.addEventListener("resize", measure, { passive: true });
+      window.addEventListener("resize", onResize, { passive: true });
       return () => {
         if (frame) window.cancelAnimationFrame(frame);
-        window.removeEventListener("resize", measure);
+        window.removeEventListener("resize", onResize);
       };
     }
 
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(onResize);
     observer.observe(activeNode);
     return () => {
       if (frame) window.cancelAnimationFrame(frame);
