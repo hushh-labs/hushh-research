@@ -199,8 +199,12 @@ def _prepared_proposals_instruction(state_getter: Any) -> str:
         return ""
     valid_ids = [
         pid.strip()
-        for pid in raw_map
-        if isinstance(pid, str) and _PROPOSAL_ID_RE.fullmatch(pid.strip())
+        for pid, entry in raw_map.items()
+        if isinstance(pid, str)
+        and _PROPOSAL_ID_RE.fullmatch(pid.strip())
+        # A draft written on a card is sent only while that card is there to compare.
+        and isinstance(entry, dict)
+        and entry.get("draft_id")
     ]
     if not valid_ids:
         return ""
@@ -218,9 +222,15 @@ def _prepared_proposals_instruction(state_getter: Any) -> str:
     )
 
 
-def screen_draft_digest(state_getter: Any) -> str:
-    """Digest of the draft card on screen this turn, or "" when there is none to compare."""
+def screen_draft_digest(state_getter: Any) -> str | None:
+    """Digest of the draft card on screen this turn.
+
+    ``None`` when no card was reported. "" when a card is there but cannot be compared: a half
+    typed address, an attached Drive file, a source-bound reply, or a reference that expired.
+    """
     raw = state_getter(STATE_PENDING_EMAIL_DRAFT) if callable(state_getter) else None
+    if not raw:
+        return None
     match = _SCREEN_DIGEST_RE.search(str(resolve_request_secret(raw) or "").split("\nBody:\n")[0])
     return match.group(1) if match else ""
 

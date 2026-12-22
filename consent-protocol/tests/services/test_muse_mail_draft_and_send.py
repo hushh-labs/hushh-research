@@ -786,6 +786,15 @@ async def test_open_gmail_email_draft_seals_proposal_for_prose_confirm_and_send(
     assert sent_calls == []
 
     # Follow-up turn: explicit owner prose "Confirm and send" sends the sealed envelope
+    ctx.state[STATE_PENDING_EMAIL_DRAFT] = admit_pending_email_draft(
+        {
+            "pendingEmailDraft": {
+                "to": "alex@example.com",
+                "subject": "Dev E2E Check",
+                "body": "Draft body ready for explicit confirmation.",
+            }
+        }
+    )
     sent = await workspace_tools.gmail_manage_drafts(
         ctx,
         action="send_prepared",
@@ -829,7 +838,14 @@ def _open_draft_harness(monkeypatch, gmail_answers):
         }
     )
 
+    def show(**card: Any) -> None:
+        """What the app reports beside the next message: the card as it is on screen."""
+        ctx.state[STATE_PENDING_EMAIL_DRAFT] = admit_pending_email_draft(
+            {"pendingEmailDraft": card}
+        )
+
     async def open_draft(body: str = "Friday at 7?") -> dict[str, Any]:
+        show(to="alex@example.com", subject="Dinner", body=body)
         return await agent_tree.open_gmail_email_draft(
             request="Draft to alex@example.com",
             tool_context=ctx,
@@ -860,7 +876,13 @@ def _open_draft_harness(monkeypatch, gmail_answers):
         return str(result["status"])
 
     return SimpleNamespace(
-        accepted=accepted, open=open_draft, card=card, typed=typed, store=store, ctx=ctx
+        accepted=accepted,
+        open=open_draft,
+        card=card,
+        typed=typed,
+        store=store,
+        ctx=ctx,
+        show=show,
     )
 
 
@@ -943,16 +965,35 @@ async def test_what_one_says_beside_a_draft_stays_true_after_it_is_sent(monkeypa
 async def test_typing_never_sends_words_the_owner_edited_away(
     monkeypatch, on_screen, expected
 ) -> None:
-    from hushh_mcp.one_adk.pending_email_draft import (
-        STATE_PENDING_EMAIL_DRAFT,
-        admit_pending_email_draft,
-    )
-
     draft = _open_draft_harness(monkeypatch, ())
     key = (await draft.open())["proposal_id"]
-    card = {"to": "alex@example.com", "subject": "Dinner", "body": on_screen}
-    draft.ctx.state[STATE_PENDING_EMAIL_DRAFT] = admit_pending_email_draft(
-        {"pendingEmailDraft": card}
-    )
+    draft.show(to="alex@example.com", subject="Dinner", body=on_screen)
     assert await draft.typed(key) == expected
     assert len(draft.accepted) == (expected == "sent")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "card",
+    [
+        pytest.param({"to": "alex@exam"}, id="half typed address"),
+        pytest.param({"to": ""}, id="address removed"),
+        pytest.param({"driveFileId": "drive-file-1"}, id="file added"),
+        pytest.param({"sourceBound": True}, id="another reply on screen"),
+        pytest.param({"body": "x" * 12_001}, id="too long to carry"),
+        pytest.param(None, id="card closed"),
+    ],
+)
+async def test_typing_never_sends_a_card_that_cannot_be_compared(monkeypatch, card) -> None:
+    draft = _open_draft_harness(monkeypatch, ())
+    key = (await draft.open())["proposal_id"]
+    shown = {"to": "alex@example.com", "subject": "Dinner", "body": "Friday at 7?"}
+    draft.show(**({**shown, **card} if card else {}))
+    result = await workspace_tools.gmail_manage_drafts(
+        draft.ctx, action="send_prepared", proposal_id=key
+    )
+    assert draft.accepted == []
+    assert (result["status"], result["code"]) == ("failed", "EMAIL_DRAFT_CHANGED")
+    assert "card" in result["message"]
+    # The owner's own tap still sends what they see.
+    assert await draft.card(key) == "sent"
