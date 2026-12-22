@@ -40,7 +40,7 @@ export function CircleMembershipEventPill({ events, showDay = false }: { events:
   return <li data-circle-membership-event={event.id} className="my-4 flex flex-col items-center px-2">
     {showDay ? <div className="w-full pb-3 pt-1"><OneChatTimeSeparator dateTime={event.createdAt} label={conversationDayLabel(event.createdAt)} /></div> : null}
     <time dateTime={event.createdAt} title={new Date(event.createdAt).toLocaleString()} dir="auto"
-      className="max-w-full rounded-full bg-[color:var(--chat-incoming,var(--card))] px-3 py-1 text-center text-[11px] leading-4 text-[color:var(--chat-muted,var(--muted-foreground))]">
+      className="max-w-full rounded-full bg-[color:var(--chat-incoming,var(--card))] px-3 py-1 text-center text-[12px] leading-4 text-[color:var(--chat-muted,var(--muted-foreground))]">
       {label}
     </time>
   </li>;

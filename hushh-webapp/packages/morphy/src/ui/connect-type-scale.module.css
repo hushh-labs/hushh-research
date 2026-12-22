@@ -1,7 +1,7 @@
 /* Connect v14 type scale. Geometry remains with the consuming workspace. */
 .scale {
-  --connect-display-size: 28px;
-  --connect-display-line: 36px;
+  --connect-display-size: 16px;
+  --connect-display-line: 22px;
   --connect-display-weight: 600;
   --type-row-label-size: 14px;
   --type-row-label-weight: 550;
@@ -17,9 +17,9 @@
   --type-section-label-size: 14px;
   --type-section-label-weight: 600;
   --type-section-label-line: 22px;
-  --type-form-label-size: 15px;
+  --type-form-label-size: 14px;
   --type-form-label-weight: 550;
-  --type-form-label-line: 22px;
+  --type-form-label-line: 21px;
   --type-input-value-size: 14px;
   --type-input-value-line: 22px;
   --type-compact-button-label-size: 12px;
@@ -61,8 +61,8 @@
   --type-section-label-compact-size: 14px !important;
   --type-section-label-compact-line: 22px !important;
   --type-section-label-compact-weight: 600 !important;
-  --type-form-label-size: 15px !important;
-  --type-form-label-line: 22px !important;
+  --type-form-label-size: 14px !important;
+  --type-form-label-line: 21px !important;
   --type-form-label-weight: 550 !important;
   --type-input-value-size: var(--connect-input-size) !important;
   --type-input-value-line: 22px !important;
@@ -82,8 +82,8 @@
   --profile-type-action-size: 12px !important;
   --profile-type-action-line: 18px !important;
   --profile-type-action-weight: 550 !important;
-  --profile-type-dialog-title-size: 20px !important;
-  --profile-type-dialog-title-line: 28px !important;
+  --profile-type-dialog-title-size: 16px !important;
+  --profile-type-dialog-title-line: 22px !important;
   --profile-type-dialog-title-weight: 600 !important;
   --profile-type-dialog-description-size: 12px !important;
   --profile-type-dialog-description-line: 18px !important;
@@ -101,8 +101,8 @@
 @layer base {
   .surface.surface.surface :is([data-slot="dialog-title"], [data-slot="alert-dialog-title"], [data-slot="sheet-title"], [data-slot="drawer-title"], [data-location-type-role="task-title"], [data-location-type-role="overlay-title"]) {
     font-family: var(--font-app-body) !important;
-    font-size: 20px !important;
-    line-height: 28px !important;
+    font-size: 16px !important;
+    line-height: 22px !important;
     font-weight: 600 !important;
   }
 
@@ -137,8 +137,8 @@
   }
 
   .surface.surface.surface :is(:global(.ui-text-form-label), [data-connect-role="form-label"], [data-location-type-role="form-label"]) {
-    font-size: 15px !important;
-    line-height: 22px !important;
+    font-size: 14px !important;
+    line-height: 21px !important;
     font-weight: 550 !important;
   }
 

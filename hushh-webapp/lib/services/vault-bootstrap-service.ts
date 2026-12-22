@@ -67,6 +67,7 @@ export type GeneratedVaultUnlockInput = {
   wrapperId?: string | null;
   requestId?: string;
   signal?: AbortSignal;
+  timeoutMs?: number;
   encryptedVaultKey: string;
   salt: string;
   iv: string;
@@ -501,11 +502,16 @@ export class VaultBootstrapService {
       throw new Error("Passkey metadata missing for generated default vault.");
     }
 
+    const prfOptions =
+      input.signal !== undefined || input.timeoutMs !== undefined
+        ? { signal: input.signal, timeoutMs: input.timeoutMs }
+        : undefined;
     const auth = await authenticateWithPrf(
       input.userId,
       input.passkeyPrfSalt,
       input.passkeyCredentialId ?? undefined,
       input.passkeyRpId ?? undefined,
+      ...(prfOptions ? [prfOptions] : []),
     );
     input.signal?.throwIfAborted();
 
