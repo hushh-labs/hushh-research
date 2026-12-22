@@ -2976,9 +2976,10 @@ export function CircleDetailFlow({
                     secondary={
                       <Button
                         type="button"
-                        variant="text"
+                        variant="plain"
                         size="standard"
                         disabled={savingName}
+                        className="text-muted-foreground hover:text-foreground"
                         onClick={() => {
                           setRenameSheetOpen(false);
                           setCircleName(circle.name);
@@ -2994,7 +2995,6 @@ export function CircleDetailFlow({
                         disabled={!canSaveCircleName}
                         isLoading={savingName}
                         onClick={() => void renameCircle()}
-                        className={BLOCKED_CTA}
                         data-testid="one-location-circle-name-save"
                       >
                         Save
