@@ -53,23 +53,14 @@ const PRIMARY_TAB_ROOT_PATHS: ReadonlySet<string> = new Set([
   ROUTES.ONE_FEED,
 ]);
 
-/**
- * Whether the top bar draws its back arrow.
- *
- * A tab root has none. Its declared parent is another tab (Connect and Feed
- * name Dashboard), which is a peer in the bottom tab bar, so an arrow there
- * pointed sideways. The parent itself is kept for system Back and gestures;
- * only the visible arrow goes. A nested state inside a tab (a Circle,
- * mutuals, a Feed record) climbs within the same screen and keeps its arrow,
- * and so does a tab opened from a real origin (`?from=/one/profile`).
- */
+/** Keep system Back and the visible control on the same route policy. */
 export function showsTopShellBackArrow(
   pathname: string,
   breadcrumb: Pick<TopShellBreadcrumbConfig, "backHref" | "hideBack"> | null | undefined,
 ): boolean {
   if (!breadcrumb || breadcrumb.hideBack) return false;
   const here = normalizeBreadcrumbPathname(pathname);
-  if (!PRIMARY_TAB_ROOT_PATHS.has(here)) return true;
+  if (here === ROUTES.CONNECT || here === ROUTES.ONE_FEED || !PRIMARY_TAB_ROOT_PATHS.has(here)) return true;
   const parent = normalizeBreadcrumbPathname(breadcrumb.backHref);
   return parent === here || !PRIMARY_TAB_ROOT_PATHS.has(parent);
 }

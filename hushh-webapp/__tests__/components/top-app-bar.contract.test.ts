@@ -213,7 +213,7 @@ describe("Top app bar responsive contract", () => {
     expect(source).not.toContain("AgentSectionDropdown");
   });
 
-  it("draws no back arrow on a tab root", () => {
+  it("uses the shared Back visibility policy", () => {
     const source = read("components/app-ui/top-app-bar.tsx");
 
     expect(source).toContain("showsTopShellBackArrow(normalizedPathname, topShellBreadcrumb)");

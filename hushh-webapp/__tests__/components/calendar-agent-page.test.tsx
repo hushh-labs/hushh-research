@@ -537,6 +537,7 @@ describe("CalendarAgentPage", () => {
     mocks.status.mockResolvedValue({ configured: true, connected: false, status: "disconnected", scope_csv: "" });
     render(<CalendarAgentPage journeyVariant={journeyVariant} />);
     const connect = await waitForConnectButton();
+    expect(connect).toHaveClass("max-w-[244px]", "rounded-[9px]", "px-5");
     expect(screen.getByTestId("calendar-connect-hero")).toBeTruthy();
     expect(screen.queryByRole("checkbox")).toBeNull();
     expect(screen.queryByText(/Optional\. Setup asks/)).toBeNull();
