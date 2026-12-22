@@ -573,13 +573,21 @@ async def gmail_manage_drafts(
             from hushh_mcp.one_adk.pending_email_draft import screen_draft_digest  # noqa: PLC0415
 
             on_screen = screen_draft_digest(tool_context.state.get)
-            if on_screen and expected_digest and on_screen != expected_digest:
+            # A draft saved in Gmail has no card, so with nothing on screen there is nothing the
+            # owner could have edited. Any other draft must match its card exactly.
+            entry = prepared_entries.get(raw_pid)
+            saved_in_gmail = isinstance(entry, dict) and bool(entry.get("draft_id"))
+            if not (on_screen is None and saved_in_gmail) and (
+                not on_screen or on_screen != expected_digest
+            ):
                 return {
                     "status": "failed",
                     "code": "EMAIL_DRAFT_CHANGED",
                     "message": (
-                        "The owner edited the draft on screen, so nothing was sent. Ask them to "
-                        "tap Send on the card, which sends exactly what they see."
+                        "Nothing was sent now, because the draft on screen is not the one that "
+                        "was prepared, or cannot be checked. Ask the owner to look at the card "
+                        "and tap Send, which sends exactly what they see. If the card is gone, "
+                        "ask them to check Sent in Gmail, then offer to open the draft again."
                     ),
                 }
             pod_actions = pod_mailbox_actions()
