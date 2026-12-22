@@ -50,6 +50,15 @@ const PREWARM_ORDER: readonly PrimaryRetainedTabSlot[] = [
   "feed",
 ];
 
+const RETAINED_SLOT_INDEX: Readonly<Record<PrimaryRetainedTabSlot, number>> = {
+  chat: 0,
+  dashboard: 1,
+  connect: 2,
+  feed: 3,
+};
+
+const PEER_TAB_GLIDE_SETTLE_MS = 160;
+
 const INITIAL_PREWARM_QUIET_MS = 450;
 const INTER_SLOT_PREWARM_MS = 220;
 
@@ -166,6 +175,7 @@ const SLOT_SURFACE_LABELS: Record<PrimaryRetainedTabSlot, string> = {
 function RetainedTabSlotPane({
   paneId,
   active,
+  glideDirection,
   baseStyle,
   scrollMode,
   scrollClassName,
@@ -175,6 +185,7 @@ function RetainedTabSlotPane({
 }: {
   paneId: PrimaryRetainedTabSlot;
   active: boolean;
+  glideDirection: "forward" | "back" | null;
   baseStyle: CSSProperties;
   scrollMode: "fullscreen-flow" | "standard";
   scrollClassName: string;
@@ -183,8 +194,11 @@ function RetainedTabSlotPane({
   children: ReactNode;
 }) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
   const savedScrollTopRef = useRef(0);
   const wasActiveRef = useRef(active);
+  const hasMountedRef = useRef(false);
+  const glideCleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     const scroller = scrollRef.current;
@@ -198,13 +212,57 @@ function RetainedTabSlotPane({
     return () => scroller.removeEventListener("scroll", onScroll);
   }, [scrollMode]);
 
+  useEffect(() => {
+    return () => {
+      glideCleanupRef.current?.();
+      glideCleanupRef.current = null;
+    };
+  }, []);
+
   useLayoutEffect(() => {
+    const firstMount = !hasMountedRef.current;
+    hasMountedRef.current = true;
     const becameActive = !wasActiveRef.current && active;
     wasActiveRef.current = active;
     if (becameActive && scrollMode === "standard" && scrollRef.current) {
       scrollRef.current.scrollTop = savedScrollTopRef.current;
     }
-  }, [active, scrollMode]);
+
+    const content = contentRef.current;
+    if (!content) return;
+    if (!active) {
+      glideCleanupRef.current?.();
+      glideCleanupRef.current = null;
+      delete content.dataset.retainedTabGlide;
+      return;
+    }
+    if (!glideDirection || (!becameActive && !firstMount)) return;
+
+    const reduced =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced) {
+      glideCleanupRef.current?.();
+      glideCleanupRef.current = null;
+      delete content.dataset.retainedTabGlide;
+      return;
+    }
+
+    glideCleanupRef.current?.();
+    content.dataset.retainedTabGlide = glideDirection;
+    const clearGlide = () => {
+      window.clearTimeout(timer);
+      content.removeEventListener("animationend", clearGlide);
+      delete content.dataset.retainedTabGlide;
+      if (glideCleanupRef.current === clearGlide) {
+        glideCleanupRef.current = null;
+      }
+    };
+    const timer = window.setTimeout(clearGlide, PEER_TAB_GLIDE_SETTLE_MS);
+    content.addEventListener("animationend", clearGlide, { once: true });
+    glideCleanupRef.current = clearGlide;
+  }, [active, glideDirection, scrollMode]);
 
   const combinedStyle = useMemo<CSSProperties>(
     () => ({
@@ -237,6 +295,7 @@ function RetainedTabSlotPane({
             <div data-app-shell-top-spacer="true" aria-hidden />
           ) : null}
           <div
+            ref={contentRef}
             data-app-shell-content={active ? "true" : undefined}
             className={contentClassName}
           >
@@ -386,6 +445,21 @@ export const RetainedPrimaryTabDeck = memo(function RetainedPrimaryTabDeck({
   showNotificationPermissionDialog,
 }: RetainedPrimaryTabDeckProps) {
   useRedeemReferralAttribution();
+  const previousActiveSlotRef = useRef<PrimaryRetainedTabSlot | null>(activeSlot);
+  const peerGlideDirection: "forward" | "back" | null =
+    activeSlot !== null &&
+    previousActiveSlotRef.current !== null &&
+    activeSlot !== previousActiveSlotRef.current
+      ? RETAINED_SLOT_INDEX[activeSlot] >
+        RETAINED_SLOT_INDEX[previousActiveSlotRef.current]
+        ? "forward"
+        : "back"
+      : null;
+
+  useLayoutEffect(() => {
+    previousActiveSlotRef.current = activeSlot;
+  }, [activeSlot]);
+
   const [prewarmEpoch, setPrewarmEpoch] = useState(0);
   const [warmed, setWarmed] = useState<Record<PrimaryRetainedTabSlot, boolean>>(
     () => ({
@@ -532,6 +606,7 @@ export const RetainedPrimaryTabDeck = memo(function RetainedPrimaryTabDeck({
         <RetainedTabSlotPane
           paneId="chat"
           active={activeSlot === "chat"}
+          glideDirection={activeSlot === "chat" ? peerGlideDirection : null}
           baseStyle={CHAT_SLOT_CONTAIN_STYLE}
           scrollMode="fullscreen-flow"
           scrollClassName="flex-1 overflow-hidden relative z-10 min-h-0 flex flex-col h-full"
@@ -549,6 +624,7 @@ export const RetainedPrimaryTabDeck = memo(function RetainedPrimaryTabDeck({
         <RetainedTabSlotPane
           paneId="dashboard"
           active={activeSlot === "dashboard"}
+          glideDirection={activeSlot === "dashboard" ? peerGlideDirection : null}
           baseStyle={STANDARD_ONE_SLOT_STYLE}
           scrollMode="standard"
           scrollClassName="flex-1 overflow-y-auto overflow-x-hidden overscroll-x-none touch-pan-y pb-[var(--app-scroll-bottom-pad,var(--app-bottom-content-clearance))] relative z-10 min-h-0"
@@ -567,6 +643,7 @@ export const RetainedPrimaryTabDeck = memo(function RetainedPrimaryTabDeck({
         <RetainedTabSlotPane
           paneId="connect"
           active={activeSlot === "connect"}
+          glideDirection={activeSlot === "connect" ? peerGlideDirection : null}
           baseStyle={STANDARD_ONE_SLOT_STYLE}
           scrollMode="standard"
           scrollClassName="flex-1 overflow-y-auto overflow-x-hidden overscroll-x-none touch-pan-y pb-[var(--app-scroll-bottom-pad,var(--app-bottom-content-clearance))] relative z-10 min-h-0"
@@ -585,6 +662,7 @@ export const RetainedPrimaryTabDeck = memo(function RetainedPrimaryTabDeck({
         <RetainedTabSlotPane
           paneId="feed"
           active={activeSlot === "feed"}
+          glideDirection={activeSlot === "feed" ? peerGlideDirection : null}
           baseStyle={STANDARD_ONE_SLOT_STYLE}
           scrollMode="standard"
           scrollClassName="flex-1 overflow-y-auto overflow-x-hidden overscroll-x-none touch-pan-y pb-[var(--app-scroll-bottom-pad,var(--app-bottom-content-clearance))] relative z-10 min-h-0"

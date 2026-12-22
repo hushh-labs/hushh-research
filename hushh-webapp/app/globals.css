@@ -1270,16 +1270,22 @@ html.native-keyboard-inset.kb-open
   --app-scrim-color: rgb(0 0 0 / 0.24);
   --app-scrim-filter: blur(4px);
 
-  /* Route transition motion tokens: realtime ease-out curve with
-   * simultaneous GPU View Transitions (150-170ms) and directional CSS fallback. */
-  --motion-route-exit-duration: 60ms;
-  --motion-route-enter-duration: 160ms;
-  --motion-route-tab-duration: 150ms;
-  --motion-route-push-duration: 170ms;
-  --motion-route-pop-duration: 160ms;
-  --motion-route-exit-ease: cubic-bezier(0.23, 1, 0.32, 1);
-  --motion-route-enter-ease: cubic-bezier(0.23, 1, 0.32, 1);
-  --motion-route-spring-ease: cubic-bezier(0.23, 1, 0.32, 1);
+  /* Route transition motion tokens: unified critically damped closed-form
+   * Morphy spring curves (zero raw cubic-bezier forks, zero exit blanking). */
+  --motion-route-exit-duration: 0ms;
+  --motion-route-enter-duration: var(--morphy-spring-route-pop-duration);
+  --motion-route-tab-duration: 140ms;
+  --motion-route-push-duration: var(--morphy-spring-route-push-duration);
+  --motion-route-pop-duration: var(--morphy-spring-route-pop-duration);
+  --motion-route-modal-duration: var(--morphy-spring-route-modal-duration);
+  --motion-route-exit-ease: var(--morphy-spring-route-pop-ease);
+  --motion-route-enter-ease: var(--morphy-spring-route-pop-ease);
+  --motion-route-push-ease: var(--morphy-spring-route-push-ease);
+  --motion-route-pop-ease: var(--morphy-spring-route-pop-ease);
+  --motion-route-modal-ease: var(--morphy-spring-route-modal-ease);
+  --motion-route-spring-ease: var(--morphy-spring-route-push-ease);
+  --route-push-enter-x: 28%;
+  --route-pop-enter-x: -18%;
 
   --motion-deck-scale-active: 1.14;
   --motion-deck-scale-adjacent: 0.9;
@@ -10287,192 +10293,24 @@ html.native-android [data-app-pane-material="profile"] {
   view-transition-name: none;
 }
 
-:root[data-view-transition-active="true"] [data-app-shell-content="true"] {
-  view-transition-name: app-route-content;
-}
-
-::view-transition-group(app-route-content) {
-  overflow: clip;
-}
-
-/* Snapshots present motion; live shell controls continue to own input. */
-::view-transition,
-::view-transition-group(*),
-::view-transition-image-pair(*),
-::view-transition-old(*),
-::view-transition-new(*) {
-  pointer-events: none;
-}
-
-::view-transition-old(app-route-content),
-::view-transition-new(app-route-content) {
-  animation-duration: var(--motion-route-tab-duration);
-  animation-timing-function: var(--motion-route-spring-ease);
-  animation-fill-mode: both;
-  mix-blend-mode: normal;
-}
-
-:root[data-route-direction="crossfade"]::view-transition-old(app-route-content) {
-  animation-name: app-vt-fade-out;
-}
-
-:root[data-route-direction="crossfade"]::view-transition-new(app-route-content) {
-  animation-name: app-vt-fade-in;
-}
-
-:root[data-route-direction="tab-forward"]::view-transition-old(app-route-content) {
-  animation-name: app-vt-tab-forward-out;
-  animation-duration: var(--motion-route-tab-duration);
-}
-
-:root[data-route-direction="tab-forward"]::view-transition-new(app-route-content) {
-  animation-name: app-vt-tab-forward-in;
-  animation-duration: var(--motion-route-tab-duration);
-}
-
-:root[data-route-direction="tab-back"]::view-transition-old(app-route-content) {
-  animation-name: app-vt-tab-back-out;
-  animation-duration: var(--motion-route-tab-duration);
-}
-
-:root[data-route-direction="tab-back"]::view-transition-new(app-route-content) {
-  animation-name: app-vt-tab-back-in;
-  animation-duration: var(--motion-route-tab-duration);
-}
-
-:root[data-route-direction="push"]::view-transition-old(app-route-content) {
-  animation-name: app-vt-push-out;
-  animation-duration: var(--motion-route-push-duration);
-}
-
-:root[data-route-direction="push"]::view-transition-new(app-route-content) {
-  animation-name: app-vt-push-in;
-  animation-duration: var(--motion-route-push-duration);
-}
-
-:root[data-route-direction="pop"]::view-transition-old(app-route-content) {
-  animation-name: app-vt-pop-out;
-  animation-duration: var(--motion-route-pop-duration);
-  z-index: 2;
-}
-
-:root[data-route-direction="pop"]::view-transition-new(app-route-content) {
-  animation-name: app-vt-pop-in;
-  animation-duration: var(--motion-route-pop-duration);
-  z-index: 1;
-}
-
-@keyframes app-vt-fade-out {
-  from {
-    opacity: 1;
-  }
-  to {
-    opacity: 0;
+@media (min-width: 768px) {
+  :root {
+    --route-push-enter-x: 24px;
+    --route-pop-enter-x: -20px;
   }
 }
 
-@keyframes app-vt-fade-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes app-vt-tab-forward-out {
-  from {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-  to {
-    opacity: 0;
-    transform: translate3d(-8px, 0, 0);
-  }
-}
-
-@keyframes app-vt-tab-forward-in {
-  from {
-    opacity: 0;
-    transform: translate3d(8px, 0, 0);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-}
-
-@keyframes app-vt-tab-back-out {
-  from {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-  to {
-    opacity: 0;
-    transform: translate3d(8px, 0, 0);
-  }
-}
-
-@keyframes app-vt-tab-back-in {
-  from {
-    opacity: 0;
-    transform: translate3d(-8px, 0, 0);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-}
-
-@keyframes app-vt-push-out {
-  from {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-  to {
-    opacity: 0.88;
-    transform: translate3d(-6px, 0, 0);
-  }
-}
-
-@keyframes app-vt-push-in {
-  from {
-    opacity: 0;
-    transform: translate3d(12px, 0, 0);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-}
-
-@keyframes app-vt-pop-out {
-  from {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-  to {
-    opacity: 0;
-    transform: translate3d(12px, 0, 0);
-  }
-}
-
-@keyframes app-vt-pop-in {
-  from {
-    opacity: 0.88;
-    transform: translate3d(-8px, 0, 0);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-}
-
-:root[data-route-transition="pending"]:not([data-view-transition-active="true"])
-  [data-app-shell-content="true"] {
-  opacity: 0.98;
-  transition: opacity var(--motion-route-exit-duration)
-    var(--motion-route-exit-ease) 0ms;
+/* ==========================================================================
+ * UNIFORM ROUTE TRANSITION — 4-Class Commit-Synced Compositor Springs
+ *   1. tab-swap: subtle 140ms directional glide (10px -> 0, opacity 0.94 -> 1)
+ *   2. stack-push / stack-pop: responsive lateral spring slide (28%/-18% mobile, 24px/-20px desktop)
+ *   3. contextual-glide: 0ms in-place commit
+ *   4. modal-present / modal-dismiss: crisp vertical spring rise/settle
+ * Zero opacity:0 pending blanking, zero OLD->OLD sync View Transitions, and
+ * zero double .motion-step-enter diagonal wobble.
+ * ========================================================================== */
+:root[data-route-transition="pending"] [data-app-shell-content="true"] {
+  opacity: 1;
 }
 
 [data-review-pulse="true"] {
@@ -10487,36 +10325,128 @@ html.native-android [data-app-pane-material="profile"] {
 }
 
 :root[data-route-transition="entering"][data-route-direction="tab-forward"]
-  [data-app-shell-content="true"] {
-  animation-name: app-vt-tab-forward-in;
-  animation-duration: var(--motion-route-tab-duration);
+  [data-app-shell-content="true"],
+[data-retained-tab-glide="forward"] {
+  animation: app-route-tab-forward-in var(--motion-route-tab-duration)
+    var(--motion-route-pop-ease) both;
+  will-change: opacity, transform;
 }
 
 :root[data-route-transition="entering"][data-route-direction="tab-back"]
-  [data-app-shell-content="true"] {
-  animation-name: app-vt-tab-back-in;
-  animation-duration: var(--motion-route-tab-duration);
+  [data-app-shell-content="true"],
+[data-retained-tab-glide="back"] {
+  animation: app-route-tab-back-in var(--motion-route-tab-duration)
+    var(--motion-route-pop-ease) both;
+  will-change: opacity, transform;
 }
 
 :root[data-route-transition="entering"][data-route-direction="push"]
   [data-app-shell-content="true"] {
-  animation-name: app-vt-push-in;
-  animation-duration: var(--motion-route-push-duration);
+  animation: app-route-push-in var(--motion-route-push-duration)
+    var(--motion-route-push-ease) both;
+  will-change: opacity, transform;
 }
 
 :root[data-route-transition="entering"][data-route-direction="pop"]
   [data-app-shell-content="true"] {
-  animation-name: app-vt-pop-in;
-  animation-duration: var(--motion-route-pop-duration);
+  animation: app-route-pop-in var(--motion-route-pop-duration)
+    var(--motion-route-pop-ease) both;
+  will-change: opacity, transform;
+}
+
+:root[data-route-transition="entering"][data-route-direction="modal-present"]
+  [data-app-shell-content="true"] {
+  animation: app-route-modal-present-in var(--motion-route-modal-duration)
+    var(--motion-route-modal-ease) both;
+  will-change: opacity, transform;
+}
+
+:root[data-route-transition="entering"][data-route-direction="modal-dismiss"]
+  [data-app-shell-content="true"] {
+  animation: app-route-modal-dismiss-in var(--motion-route-pop-duration)
+    var(--motion-route-pop-ease) both;
+  will-change: opacity, transform;
 }
 
 @keyframes app-route-enter {
   from {
-    opacity: 0;
+    opacity: 0.92;
   }
   to {
     opacity: 1;
   }
+}
+
+@keyframes app-route-tab-forward-in {
+  from {
+    opacity: 0.94;
+    transform: translate3d(10px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes app-route-tab-back-in {
+  from {
+    opacity: 0.94;
+    transform: translate3d(-10px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes app-route-push-in {
+  from {
+    opacity: 0.94;
+    transform: translate3d(var(--route-push-enter-x), 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes app-route-pop-in {
+  from {
+    opacity: 0.92;
+    transform: translate3d(var(--route-pop-enter-x), 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes app-route-modal-present-in {
+  from {
+    opacity: 0.92;
+    transform: translate3d(0, 18px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes app-route-modal-dismiss-in {
+  from {
+    opacity: 0.94;
+    transform: translate3d(0, -10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* Suppress inner page .motion-step-enter while a route enter spring owns
+ * the viewport so nested cards never stack a diagonal wobble. */
+:root[data-route-transition="entering"] .motion-step-enter {
+  animation: none !important;
 }
 
 /* Entrance for new content and explicit wizard steps. Retained tab panels and
@@ -10541,14 +10471,10 @@ html.native-android [data-app-pane-material="profile"] {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  ::view-transition-group(*),
-  ::view-transition-old(*),
-  ::view-transition-new(*) {
-    animation: none !important;
-  }
-
   :root[data-route-transition="pending"] [data-app-shell-content="true"],
-  :root[data-route-transition="entering"] [data-app-shell-content="true"] {
+  :root[data-route-transition="entering"] [data-app-shell-content="true"],
+  [data-retained-tab-glide="forward"],
+  [data-retained-tab-glide="back"] {
     opacity: 1 !important;
     transform: none !important;
     transition: none !important;
