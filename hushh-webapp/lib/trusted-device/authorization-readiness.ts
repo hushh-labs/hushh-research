@@ -10,7 +10,6 @@ export type DevicePrerequisite = "login_required" | "account_setup_required";
 /** `phone_required` is page guidance only; Puppy One is still told `account_setup_required`. */
 type Readiness = DevicePrerequisite | "phone_required" | "checking" | "unavailable" | "ready";
 
-/** What the person does next, by the step that is missing. */
 export const DEVICE_PREREQUISITE_STEPS = {
   login_required: {
     title: "Sign in to connect",
