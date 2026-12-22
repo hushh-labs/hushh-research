@@ -1654,6 +1654,18 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     return () => { removeLifecycle(); removeLayers(); window.removeEventListener("focus", onFocus); document.removeEventListener("visibilitychange", onFocus); };
   }, [isCurrentRead, routeSelection, activeConversationId, loadingThread, messages, readRevision, thread.conversation?.unreadCount, user, userId, blockingLayer, messageSearchQuery, bottomIsUncovered, selectionGeneration, inboxFilter, filteredItems, forgetFilteredInbox]);
 
+  const acknowledging = useRef<Set<string>>(new Set());
+  const mountedDeliveryRef = useRef(true);
+  useEffect(() => {
+    mountedDeliveryRef.current = true;
+    return () => {
+      mountedDeliveryRef.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    acknowledging.current.clear();
+  }, [userId]);
+
   useEffect(() => {
     if (!user || !userId) return;
     // An inbox preview contains the received body too. A push hint alone never
@@ -1663,30 +1675,55 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       ...(!loadingThread && activeConversationId ? messages : [])];
     const batches = new Map<string, Set<string>>();
     for (const message of received) {
-      if (message.senderIsViewer || message.deliveredAt || message.readAt || message.deletedForEveryoneAt || acknowledged.current.has(message.id)) continue;
+      if (
+        message.senderIsViewer ||
+        message.deliveredAt ||
+        message.readAt ||
+        message.deletedForEveryoneAt ||
+        acknowledged.current.has(message.id) ||
+        acknowledging.current.has(message.id)
+      ) continue;
       const batch = batches.get(message.conversationId) ?? new Set<string>();
       if (batch.size < 100) batch.add(message.id);
       batches.set(message.conversationId, batch);
     }
     if (!batches.size) return;
-    const generation = selectionGeneration.current;
-    let cancelled = false;
-    const current = () => !cancelled && generation === selectionGeneration.current && ownerRef.current === userId;
+    const owner = userId;
+    const current = () => mountedDeliveryRef.current && ownerRef.current === owner;
+    const queuedIds: string[] = [];
+    for (const batch of batches.values()) {
+      for (const id of batch) {
+        acknowledging.current.add(id);
+        queuedIds.push(id);
+      }
+    }
     void (async () => {
+      let anySucceeded = false;
       try {
         const idToken = await user.getIdToken();
         if (!current()) return;
         for (const [conversationId, batch] of batches) {
           if (!current()) return;
           const messageIds = [...batch];
-          await DirectMessagesService.acknowledgeDelivery({ idToken, conversationId, messageIds, isEffectCurrent: current });
-          if (!current()) return;
-          messageIds.forEach(id => acknowledged.current.add(id));
+          try {
+            await DirectMessagesService.acknowledgeDelivery({ idToken, conversationId, messageIds, isEffectCurrent: current });
+            if (!current()) return;
+            messageIds.forEach(id => acknowledged.current.add(id));
+            anySucceeded = true;
+          } catch {
+            // Isolate failures per conversation so one stale batch never blocks
+            // delivery receipts for other conversations.
+          } finally {
+            messageIds.forEach(id => acknowledging.current.delete(id));
+          }
         }
-        setDeliveryRevision(value => value + 1);
-      } catch { /* A later history refresh retries; never invent a delivered state. */ }
+        if (anySucceeded && current()) {
+          setDeliveryRevision(value => value + 1);
+        }
+      } catch {
+        queuedIds.forEach(id => acknowledging.current.delete(id));
+      }
     })();
-    return () => { cancelled = true; };
   }, [activeConversationId, loadingThread, messages, inboxItems, isFilteredInbox, filteredItems, user, userId, deliveryRevision, selectionGeneration]);
 
   const selectedInboxItem = !threadError ? inboxItems.find((item) => requestedConversationId
@@ -3544,7 +3581,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                         {formatMessageTime(message.createdAt)}
                                       </time>
                                     </span>
-                                    {message.senderIsViewer ? (
+                                    {message.senderIsViewer && !message.deletedForEveryoneAt ? (
                                       <MessageDeliveryStatus message={message} className={styles.messageDeliveryState} />
                                     ) : null}
                                   </div>

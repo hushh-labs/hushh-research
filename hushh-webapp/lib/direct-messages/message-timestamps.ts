@@ -4,7 +4,7 @@ export function formatMessageTime(value: string | null | undefined): string {
   if (!value) return "";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: true });
 }
 
 export function formatMessageFeedMarker(value: string | null | undefined): string {
@@ -29,7 +29,7 @@ export function formatConversationTime(value: string | null | undefined): string
   if (Number.isNaN(date.getTime())) return "";
   const now = new Date();
   if (date.toDateString() === now.toDateString()) {
-    return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: true });
   }
   const yesterday = new Date(now);
   yesterday.setDate(now.getDate() - 1);
