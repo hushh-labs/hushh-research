@@ -59,7 +59,7 @@ const Toaster = ({ style: suppliedStyle, ...props }: ToasterProps) => {
             "line-clamp-1 text-[12px] leading-5 text-muted-foreground text-center sm:text-left",
           content: "min-w-0 flex-1 gap-1.5 pr-1 text-center sm:text-left",
           closeButton:
-            "left-auto right-1.5 top-1/2 h-10 w-10 min-h-10 min-w-10 -translate-y-1/2 border-0 bg-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+            "left-auto right-1.5 top-1/2 h-10 w-10 min-h-10 min-w-10 border-0 bg-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground",
         },
       }}
       style={

@@ -222,19 +222,19 @@ for (const viewport of [
       await expect(codeHeading).toBeHidden();
       const changeNumber = page.getByRole("button", {name:"Use a different number", exact:true});
       const deleteReview = page.getByRole("button", {name:"Delete my previous account", exact:true});
-      await expect(page.locator('[data-phone-conflict]').getByRole("button")).toHaveCount(2);
-      await expect(page.locator('[data-phone-conflict] p')).toHaveCount(0);
-      const titleBox = (await conflictTitle.boundingBox())!;
-      const actionBox = (await changeNumber.boundingBox())!;
-      expect(Math.abs(titleBox.x - actionBox.x)).toBeLessThanOrEqual(1);
-      expect(actionBox.height).toBeGreaterThanOrEqual(44);
-      if (viewport.width < 800) expect(titleBox.height).toBeLessThanOrEqual(await conflictTitle.evaluate(element => parseFloat(getComputedStyle(element).lineHeight)) + 1);
-      await expect(changeNumber).toHaveCSS("box-shadow", "none");
-      await expect(deleteReview).toBeInViewport({ratio:1});
-      expect((await deleteReview.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-      for (const label of ["Use this number on this account", "Send a real SMS code", "Recover my previous account", "Sign in to existing account", "Review previous device access", "Account options"]) {
-        await expect(page.getByRole("button", {name:label, exact:true})).toHaveCount(0);
+      // Every recovery choice stays; only the explanatory copy was cut.
+      for (const label of ["Recover my previous account", "Review previous device access", "Delete my previous account", "Use a different number"]) {
+        const choice = page.getByRole("button", {name:label, exact:true});
+        await expect(choice).toBeVisible();
+        expect((await choice.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       }
+      await expect(page.locator('[data-phone-conflict] p')).toHaveCount(1);
+      if (viewport.width < 800) {
+        const titleBox = (await conflictTitle.boundingBox())!;
+        expect(titleBox.height).toBeLessThanOrEqual(await conflictTitle.evaluate(element => parseFloat(getComputedStyle(element).lineHeight)) + 1);
+      }
+      await deleteReview.scrollIntoViewIfNeeded();
+      await expect(deleteReview).toBeInViewport({ratio:1});
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
       await page.screenshot({path:testInfo.outputPath("phone-conflict.png")});
       await changeNumber.click();

@@ -259,6 +259,13 @@ function VaultFlowHeader({
   // Presentation only: the current authenticated owner supplies the identity.
   // Email/provider presence never authorizes unlock or infers a vault method.
   const providerId = user.providerData?.[0]?.providerId;
+  // Unlock names the account first, then asks for the password.
+  const identityFirst = title === "Unlock One";
+  const prompt = (
+    <p className={cn("type-subhead text-muted-foreground", identityFirst ? "mt-3" : "mt-1")}>
+      {description}
+    </p>
+  );
   return (
     <div data-vault-flow-header className="text-center">
       <div
@@ -280,7 +287,7 @@ function VaultFlowHeader({
       >
         {title}
       </div>
-      <p className="mt-1 type-subhead text-muted-foreground">{description}</p>
+      {identityFirst ? null : prompt}
       <div
         data-vault-account-identity
         className="mx-auto mt-3 flex max-w-[21rem] items-center justify-center gap-1 type-footnote text-muted-foreground"
@@ -290,6 +297,7 @@ function VaultFlowHeader({
           {user.email || user.phoneNumber || user.displayName || "Signed-in account"}
         </span>
       </div>
+      {identityFirst ? prompt : null}
     </div>
   );
 }
@@ -2364,12 +2372,6 @@ function OwnerVaultFlow({
               ) : null}
               {shouldShowPassphraseUnlock && (
                 <div className={VAULT_FIELD_STACK_CLASS}>
-                  <Label
-                    htmlFor="unlock-passphrase"
-                    className="type-footnote font-medium text-muted-foreground"
-                  >
-                    Password
-                  </Label>
                   <div
                     className={cn(
                       VAULT_INPUT_SHELL_CLASS,
@@ -2380,7 +2382,7 @@ function OwnerVaultFlow({
                     <Input
                       id="unlock-passphrase"
                       type={showPassphrase ? "text" : "password"}
-                      placeholder="Enter password"
+                      placeholder="Your password"
                       aria-label="Vault password"
                       value={passphrase}
                       onChange={(e) => setPassphrase(e.target.value)}
