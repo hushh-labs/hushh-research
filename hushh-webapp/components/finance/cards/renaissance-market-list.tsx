@@ -431,6 +431,34 @@ export function RiaPicksList({
     sharedQuotesBySymbol,
   ]);
   const sessionLive = Boolean(loadQuote?.live) && isMarketSessionOpen("US");
+  const reconciledClosedSymbolsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!loadQuote?.live || sessionLive || baseSelectedRow || !visibleSymbolsKey) return;
+    const unreconciled = visibleSymbolsKey
+      .split(",")
+      .map((sym) => sym.trim().toUpperCase())
+      .filter((sym) => Boolean(sym) && !reconciledClosedSymbolsRef.current.has(sym))
+      .slice(0, PICKS_BATCH_SIZE);
+    if (unreconciled.length === 0) return;
+    const controller = new AbortController();
+    let completed = false;
+    void loadPublicStockQuotesBatch(unreconciled, controller.signal, false)
+      .then((batch) => {
+        if (controller.signal.aborted) return;
+        if (Object.keys(batch).length > 0) {
+          completed = true;
+          for (const sym of unreconciled) {
+            reconciledClosedSymbolsRef.current.add(sym);
+          }
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      if (!completed) {
+        controller.abort();
+      }
+    };
+  }, [baseSelectedRow, loadQuote, sessionLive, visibleSymbolsKey]);
   const missingSearchedSymbolsKey = missingSearchedSymbols.join(",");
   useEffect(() => {
     if (!missingSearchedSymbolsKey) return;
