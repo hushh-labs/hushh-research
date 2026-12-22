@@ -233,6 +233,7 @@ def _without_addresses(value: Any, limit: int) -> str | None:
     cleaned = _ENCLOSED_ADDRESS.sub(_scrub_enclosed_address, value)
     cleaned = _UNCLOSED_TRAILING_PAREN_ADDRESS.sub("", cleaned)
     cleaned = _EMAIL_TOKEN.sub(_replace_bare_address, cleaned)
+    cleaned = _ADDRESS.sub(_ADDRESS_STAND_IN, cleaned)
     cleaned = _SPACE_BEFORE_PUNCT.sub(r"\1", cleaned)
     cleaned = " ".join(cleaned.split())
     return cleaned[:limit] or None
