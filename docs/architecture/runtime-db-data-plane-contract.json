@@ -2657,7 +2657,9 @@
       "exact_tables": [
         "feed_attention_activations",
         "feed_attention_case_state",
-        "feed_attention_preferences"
+        "feed_attention_favourites",
+        "feed_attention_preferences",
+        "feed_attention_settings"
       ],
       "primary_access_path": "Opt-in owner-authenticated Feed attention read and explicit presentation feedback; never source action authority.",
       "retention_policy": "One current revision per owner/case and explicit preference key while the account exists. No source contents or historical telemetry.",
