@@ -163,6 +163,12 @@ def _source(conn, event: dict) -> dict | None:
             {**params, "account_id": account_id},
         ).first():
             return None
+        else:
+            # The selected Calendar may use this owner's same-subject Mail.
+            # A dedicated additional grant works even without a primary row.
+            conn.execute(
+                text("SELECT 1 FROM kai_gmail_connections WHERE user_id=:user FOR SHARE"), params
+            )
         sql = """SELECT r.* FROM calendar_email_followup_requests r
             JOIN calendar_email_followup_monitors m
               ON m.user_id=r.user_id AND m.account_id=r.account_id

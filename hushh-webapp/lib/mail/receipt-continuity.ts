@@ -1,3 +1,4 @@
+import { sourceSettlement } from "./receipt-settlement";
 import { receiptGroupingDetail } from "@/lib/profile/gmail-receipt-presentation";
 import { resolveReceiptIconHint } from "./receipt-category-contract";
 import { resolveSavedReceiptMerchantBrand } from "./receipt-merchant-registry";
@@ -12,6 +13,7 @@ function normalizedInput(record: ReceiptSyncRecord, index: number): ReceiptListI
   return { id: index, source_id: event.ref, event_id: event.ref, receipt_key: event.ref, gmail_message_id: "", source_kind: "gmail_device",
     merchant_name: row.display_kind === "merchant" ? row.merchant : null, merchant_domain: brand?.logoDomain ?? null,
     category: row.category, category_confidence: row.category ? 1 : null, classification_confidence: row.confidence ?? undefined,
+    owner_settlement: event.owner_settlement,
     status: row.status, recurrence: row.recurrence, attention_state: row.attention_state, attention_reason: row.attention_reason,
     attention_is_prediction: row.attention_is_prediction, attention_date: row.attention_date, transaction_date: row.transaction_date,
     gmail_internal_date: record.source_time, identifiers: row.identifiers, document_kind: row.document_kind,
@@ -95,7 +97,8 @@ function preserveDeepResolvedFields(
     item.extraction_tier === "tier0_structured" &&
     item.status === "paid" &&
     Boolean((item.amount_decimal || typeof item.amount === "number") && item.currency);
-  if (incomingIsDeep || incomingHasAuthoritativePayment) return incoming;
+  const proof = sourceSettlement(item);
+  if (incomingIsDeep || incomingHasAuthoritativePayment || proof === "paid" || proof === "refunded") return incoming;
   const existingEvent = existingRow.events[0];
   const resolvedAmount = existingRow.amount ?? existingEvent?.amount ?? null;
   const resolvedCurrency = existingRow.currency ?? existingEvent?.currency ?? null;
@@ -103,6 +106,10 @@ function preserveDeepResolvedFields(
     item.attention_state === "needs_review" && existingRow.attention_state !== "needs_review";
   return {
     ...incoming,
+    // A new status or a different amount cannot inherit an old payment.
+    owner_settlement: existingEvent?.status === item.status && existingEvent?.owner_settlement &&
+      (!incoming.amount_decimal || incoming.amount_decimal === resolvedAmount) &&
+      (!incoming.currency || incoming.currency === resolvedCurrency) ? existingEvent.owner_settlement : null,
     amount: resolvedAmount !== null ? Number(resolvedAmount) : incoming.amount,
     amount_decimal: resolvedAmount ?? incoming.amount_decimal,
     currency: resolvedCurrency ?? incoming.currency,
@@ -163,12 +170,13 @@ export async function mergeReceiptSnapshot(previous: ReceiptSnapshot | null, ite
   const knownRefs = new Set(rows.flatMap(row => row.events.map(event => event.ref)));
   unavailable.forEach(ref => { if (knownRefs.has(ref)) missing.add(ref); });
   items.forEach(item => { if (item.event_id) missing.delete(item.event_id); });
+  const previousCheckpoint = previous?.sync?.settlement_version === 1 ? previous.sync.checkpoint : null;
   return validateReceiptSnapshot({ schema: "mail_receipt_snapshot.v3", account_binding, rows,
     freshness: complete ? incomingFreshness : previous?.freshness ?? incomingFreshness,
     coverage: { ...coverage, source_count: new Set([...records.keys(), ...archive.flatMap(row => row.events.map(event => event.ref))]).size,
       partial: !complete || priorPartial || archive.length > 0,
       truncated: response.coverage.reached_limit || Boolean(previous?.coverage.truncated) },
-    sync: { checkpoint: complete ? response.checkpoint ?? null : previous?.sync?.checkpoint ?? null,
+    sync: { settlement_version: 1, checkpoint: complete ? response.checkpoint ?? null : previousCheckpoint,
       aliases, unavailable: [...missing], archive_refs: archiveRefs, records: [...records.values()], pending } });
 }
 

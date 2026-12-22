@@ -46,7 +46,7 @@ import styles from "./mail-brief.module.css";
 import mailStyles from "./mail-workspace.module.css";
 import { MailCardAvatars } from "./mail-card-avatars";
 import { MailOverviewBanner, type OverviewBannerProps } from "./mail-overview-banner";
-import { MailQuickActions } from "./mail-quick-actions";
+import { MailQuickActions, type ShortcutMailbox } from "./mail-quick-actions";
 import { MailReviewDialog } from "./mail-review-dialog";
 import { MailDraftGuidance } from "./mail-draft-guidance";
 import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
@@ -567,7 +567,7 @@ export type MailBriefSectionsProps = {
   inlineSuggestions?: boolean;
   banner?: OverviewBannerProps;
   verifiedMailbox?: FollowupMailbox;
-  mailboxes?: readonly FollowupMailbox[];
+  mailboxes?: readonly ShortcutMailbox[];
   onCompose?: () => void;
   brief: BriefPart<MailBrief>;
   receiptUpdates: ReceiptPriceUpdate[];

@@ -174,6 +174,34 @@ def _quote_row(symbol: str, payload: Any) -> dict[str, Any] | None:
 
 
 async def _fetch_quote(symbol: str) -> dict[str, Any] | None:
+    if fetch_market_data.__module__ == "hushh_mcp.operons.finance.fetchers":
+        # Prefer the single-source-of-truth public /api/market/quotes resolver so
+        # open and closed markets match Finance Stocks List, Quick View, and Analysis
+        # Header to the exact penny (N5 single-price parity).
+        try:
+            if pod_mode():
+                hub_payload = await asyncio.wait_for(
+                    _fetch_hub_public_quotes([symbol]),
+                    timeout=_FETCH_TIMEOUT_SECONDS,
+                )
+                parsed_hub = _quote_row(
+                    symbol,
+                    (hub_payload or {}).get(symbol) if isinstance(hub_payload, dict) else None,
+                )
+                if parsed_hub is not None:
+                    return parsed_hub
+            else:
+                from api.routes.market_quotes import resolve_public_market_quote
+
+                public_row = await asyncio.wait_for(
+                    resolve_public_market_quote(symbol, live=True),
+                    timeout=_FETCH_TIMEOUT_SECONDS,
+                )
+                parsed_public = _quote_row(symbol, public_row)
+                if parsed_public is not None:
+                    return parsed_public
+        except Exception:  # noqa: BLE001 - fall through to direct provider lookup
+            pass
     try:
         payload = await asyncio.wait_for(
             fetch_market_data(symbol, PUBLIC_MARKET_AUDIENCE, None, allow_slow_fallbacks=False),
@@ -721,15 +749,16 @@ def _build_preliminary_decision(
         stance = "BUY"
         if change_pct is not None and change_pct >= 2.5 and staged_pullback_level is not None:
             headline = (
-                f"Buy {symbol}. The business is strong; consider buying gradually or near "
-                f"${staged_pullback_level:,.2f} after today's {change_pct:+.2f}% move."
+                f"Buy {symbol}. Strong business and cash-flow profile; consider buying gradually "
+                f"or near ${staged_pullback_level:,.2f} after today's {change_pct:+.2f}% move."
             )
         elif staged_pullback_level is None:
-            headline = (
-                f"Buy {symbol}, a little at a time. The business and its price target support it."
-            )
+            headline = f"Buy {symbol}. Strong business and cash-flow profile supported by its target price."
         else:
-            headline = f"Buy {symbol}. The business is strong; a better price to buy at is near ${staged_pullback_level:,.2f}."
+            headline = (
+                f"Buy {symbol}. Strong business and cash-flow profile; if it dips near "
+                f"${staged_pullback_level:,.2f}, that is an even better entry price."
+            )
     else:
         stance = "HOLD"
         if change_pct is not None and change_pct >= 2.5 and staged_pullback_level is not None:
@@ -756,6 +785,8 @@ def _build_preliminary_decision(
         "key_risks": risks[:3],
         "basis": "preliminary_public_research",
         "plain_wording_rule": (
+            "Lead directly with the exact stance matching preliminary_decision.stance (Buy, Hold, "
+            "or Sell). When stance is BUY, lead with Buy (never hedge with 'Hold (or Buy...)'). "
             "Explain the view using only plain Buy, Hold, or Sell language and a plain pullback "
             "price to watch. Never use phrases like staged adds, staged entry level, staged level, "
             "Reduce, Trimming, conviction, or internal ACE/KING/QUEEN/JACK/CAUTION tier names."

@@ -37,7 +37,7 @@ from email.utils import getaddresses, parseaddr
 from typing import Any, Awaitable, Callable
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from hushh_mcp.services import mail_roles
 from hushh_mcp.services.mail_card_copy import has_next_step
@@ -472,8 +472,12 @@ async def write_directions(prompt: dict[str, Any], write: Writer) -> list[str]:
 
 def _complete_reply(answer: dict[str, Any], prompt: dict[str, Any]) -> tuple[str, bool]:
     """Keep writing instructions out of the two recipient-facing paragraphs."""
-    opening = answer["body"].strip() if isinstance(answer.get("body"), str) else ""
-    step = answer["next_step"].strip() if isinstance(answer.get("next_step"), str) else ""
+
+    def paragraph(key: str) -> str:
+        value = answer.get(key)
+        return " ".join(value.split()) if isinstance(value, str) else ""
+
+    opening, step = paragraph("body"), paragraph("next_step")
     paragraphs = {_normalized(opening), _normalized(step)}
     note = _normalized(prompt.get("owner_note") or "")
     body = assemble("", opening, step)
@@ -704,6 +708,9 @@ async def write_reply(
                 return {**result, "greeting": f"Hi {signed},"}
             if not greet:
                 return {**result, "greeting": "Hello,"}
+            if prompt.get("tone"):
+                # A matching first word does not verify an extra surname or a second greeting line.
+                return {**result, "greeting": f"Hi {greet},"}
             named = mail_roles.greeting_name(str(result.get("greeting") or ""))
             if named is None or named.split()[0].casefold() != greet.casefold():
                 result = {**result, "greeting": f"Hi {greet},"}
@@ -721,7 +728,14 @@ async def write_reply(
         if prompt.get("tone"):
             body, complete = _complete_reply(answer, prompt)
             answer = {**answer, "body": body, "suggestions": []}
-        parts = reply_parts(answer, name=name, known=known, answers_a_request=asks)
+        try:
+            parts = reply_parts(answer, name=name, known=known, answers_a_request=asks)
+        except ValidationError:
+            if not prompt.get("tone"):
+                raise
+            # Missing paragraphs or malformed fields get the same single repair as an echo.
+            # Never use raw invalid output as either a recipient address or a draft.
+            return {"body": "", "problems": ["incomplete_email"]}
         if not complete:
             parts["problems"].append("incomplete_email")
         if prompt.get("tone") and not name:

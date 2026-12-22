@@ -24,11 +24,13 @@ import { useAuth } from "@/lib/firebase/auth-context";
 import {
   buildOneSetupCloudRoute,
   buildOneSetupRoute,
+  buildWelcomeRoute,
   normalizeStaticExportPathname,
   normalizeInvitationReturnTo,
   KAI_MARKET_PATH,
   ROUTES,
 } from "@/lib/navigation/routes";
+import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 import { isByocSelectableOnBuild, isPooledSandboxSwitchAvailable } from "@/lib/one/owner-cloud";
 import { AccountIdentityService } from "@/lib/services/account-identity-service";
 import { ApiService } from "@/lib/services/api-service";
@@ -382,7 +384,16 @@ export function PhoneMandatePageContent() {
       <button
         type="button"
         aria-label="Go back"
-        onClick={() => { if (!returnFromCode()) router.back(); }}
+        onClick={() => {
+          if (returnFromCode()) return;
+          requestInternalAppNavigation({
+            href: buildWelcomeRoute(redirectPath),
+            scroll: false,
+            source: "back",
+            transitionMode: "full",
+            feedback: "light",
+          });
+        }}
         className={styles.backButton}
       >
         <ChevronLeft className="h-[18px] w-[18px]" weight="bold" />

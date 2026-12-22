@@ -250,6 +250,189 @@ function PuppyTypography() {
   );
 }
 
+export const AGENT_MARKDOWN_SHOWCASE_MESSAGES: Array<{
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+}> = [
+  {
+    id: "showcase-ask",
+    role: "user",
+    text: "Prepare a complete Q4 portfolio and architecture brief with formulas, code, callouts, and workflow diagram.",
+  },
+  {
+    id: "showcase-full",
+    role: "assistant",
+    text: [
+      "# Q4 Portfolio & Architecture Brief",
+      "",
+      "## Executive Summary",
+      "",
+      "Here is your live synthesis across **core equities**, *treasury liquidity*, ***hedged positions***, and ~~legacy sweeps~~. Use `one.sync()` for instant updates or open [hussh One](https://one.hussh.si).",
+      "Line two continues smoothly via a soft line break while currency values like **$842.60** and $796.10 stay plain prose.",
+      "",
+      "## Multi-Account Rebalancing Strategy, Tax-Loss Harvesting Guardrails, and Custody Verification",
+      "",
+      "Every rebalance action stages an inline approval card before touching external brokerage accounts.",
+      "",
+      "### Key Highlights",
+      "",
+      "- **Primary Custody:** Private Pod with owner-held vault keys",
+      "- **Risk Budget:** Target annualized volatility under 14%",
+      "  - Equities sleeve balanced across US and Global indexes",
+      "    - Quarterly automatic rebalance guardrails",
+      "- **Liquidity Runway:** 18 months in short-duration treasuries",
+      "",
+      "#### Execution Sequence",
+      "",
+      "1. Verify latest brokerage holdings snapshot",
+      "2. Reconcile cash sweep balances",
+      "   1. Confirm settled dividend credits",
+      "   2. Flag pending wire transfers",
+      "3. Review tax-loss harvesting candidates",
+      "",
+      "##### Pre-Flight Checklist",
+      "",
+      "- [x] Vault unlocked and verified",
+      "- [x] Market quotes refreshed",
+      "- [ ] Approve rebalance ticket",
+      "",
+      "###### Appendix Metadata",
+      "",
+      "| Asset Class | Allocation | Target Delta | Value |",
+      "|:---|:---:|---:|---:|",
+      "| US Core Equities | 52% | +1.4% | $148,200 |",
+      "| Short Treasuries | 28% | -0.8% | $79,800 |",
+      "| International Developed | 14% | -0.4% | $39,900 |",
+      "| Cash Reserve | 6% | -0.2% | $17,100 |",
+      "",
+      "> Disciplined rebalancing compounds quietly when volatility spikes.",
+      "",
+      "> [!NOTE]",
+      "> All figures reflect your private pod ledger with zero third-party telemetry.",
+      "",
+      "> [!TIP]",
+      "> Collapse long verification logs inside details blocks so executive briefs stay scannable.",
+      "",
+      "> [!WARNING]",
+      "> Market prices move continuously; confirm final limit prices before submitting orders.",
+      "",
+      "### Quantitative Model",
+      "",
+      "The portfolio variance scales with weight vector $w$ and covariance $\\Sigma$, yielding Sharpe ratio $S = \\frac{\\mu - r_f}{\\sigma}$:",
+      "",
+      "$$",
+      "\\sigma_p = \\sqrt{\\sum_{i=1}^{n} \\sum_{j=1}^{n} w_i w_j \\sigma_{ij}}",
+      "$$",
+      "",
+      "### Automation Snippet",
+      "",
+      `${FENCE}ts`,
+      "export async function computeDrift(target: number, current: number): Promise<number> {",
+      "  // Positive value means overweight relative to policy target.",
+      "  const delta = Number((current - target).toFixed(4));",
+      "  return delta;",
+      "}",
+      FENCE,
+      "",
+      `${FENCE}python`,
+      "def annualize_return(total_return: float, days: int) -> float:",
+      '    """Convert cumulative return into annualized CAGR."""',
+      "    return (1.0 + total_return) ** (365.0 / max(days, 1)) - 1.0",
+      FENCE,
+      "",
+      "### Request Flow",
+      "",
+      `${FENCE}mermaid`,
+      "flowchart LR",
+      "  Owner[Owner Prompt] --> Pod[Private Pod]",
+      "  Pod --> Tools[Consented Tools]",
+      "  Tools --> Render[Rich Answer]",
+      FENCE,
+      "",
+      ":::details Audit Verification Log",
+      "- **Ledger Checksum:** `sha256:9f84a2c1`",
+      "- **Evaluated Rules:** 12 passed, 0 warnings",
+      ":::",
+      "",
+      "<details><summary>Safe HTML Disclosure Example</summary>",
+      "Nested **Markdown** renders cleanly with zero raw HTML execution.",
+      "</details>",
+      "",
+      "---",
+      "",
+      "Ready for approval when you are.",
+    ].join("\n"),
+  },
+  {
+    id: "showcase-streaming-inline",
+    role: "assistant",
+    text: "Streaming **live update with `inline_code",
+  },
+  {
+    id: "showcase-streaming",
+    role: "assistant",
+    text: [
+      "| Check | Status | Latency |",
+      "|:---|:---:|---:|",
+      "| Vault | Ready | 4ms |",
+      "| Quotes | Syncing",
+      "",
+      `${FENCE}mermaid`,
+      "flowchart TD",
+      "  A[Streaming] --> B[Pending]",
+    ].join("\n"),
+  },
+];
+
+function ShowcaseTranscript() {
+  return (
+    <div
+      data-one-chat-surface
+      className="min-h-dvh bg-[color:var(--one-chat-canvas)] text-foreground"
+    >
+      <div
+        data-testid="transcript"
+        className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 py-6"
+      >
+        {AGENT_MARKDOWN_SHOWCASE_MESSAGES.map((message) => {
+          const isUser = message.role === "user";
+          return (
+            <div
+              key={message.id}
+              data-message-role={message.role}
+              data-testid={`message-${message.id}`}
+              className={`flex w-full items-start gap-2 ${isUser ? "justify-end" : "justify-start"}`}
+            >
+              <div
+                className={`min-w-0 ${isUser ? "max-w-[88%] sm:max-w-[min(76%,42rem)]" : "w-full max-w-none"}`}
+              >
+                <div
+                  className={`text-sm leading-6 ${isUser ? CHAT_USER_BUBBLE_CLASSNAME : `${ONE_CHAT_ASSISTANT_BUBBLE_CLASSNAME} relative`}`}
+                >
+                  {isUser ? (
+                    <span className="whitespace-pre-wrap break-words">{message.text}</span>
+                  ) : (
+                    <AgentMarkdown text={message.text} />
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 createRoot(document.getElementById("root")!).render(
-  documentKind === "soul" ? <SoulDocument /> : documentKind === "activity" ? <ActivityTranscript /> : documentKind === "puppy" ? <PuppyTypography /> : <Transcript />,
+  documentKind === "soul"
+    ? <SoulDocument />
+    : documentKind === "activity"
+      ? <ActivityTranscript />
+      : documentKind === "puppy"
+        ? <PuppyTypography />
+        : documentKind === "showcase"
+          ? <ShowcaseTranscript />
+          : <Transcript />,
 );

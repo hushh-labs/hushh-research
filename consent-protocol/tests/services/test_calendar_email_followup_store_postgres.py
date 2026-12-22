@@ -578,6 +578,21 @@ async def test_automatic_start_is_idempotent_and_preserves_explicit_opt_out(foll
     assert after.historical_start_at == before.historical_start_at
     assert after.time_zone == before.time_zone
     assert after.notifications_enabled == before.notifications_enabled
+    # A renewed grant may change the binding, never the monitor's period or preferences.
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE google_calendar_additional_accounts SET gmail_read_generation=gen_random_uuid() WHERE account_id=:account"
+            ),
+            {"account": account_id},
+        )
+    assert (await routes.preferences(payload, Response(), OWNER))["monitoring_enabled"]
+    renewed = await store.monitor(user_id=OWNER, account_id=account_id)
+    assert renewed.grant_epoch_digest != before.grant_epoch_digest
+    assert renewed.generation == before.generation
+    assert renewed.historical_start_at == before.historical_start_at
+    assert renewed.time_zone == before.time_zone
+    assert renewed.notifications_enabled == before.notifications_enabled
     await routes.preferences(
         routes.PreferenceChange(user_id=OWNER, account_id=account_id, enabled=False),
         Response(),

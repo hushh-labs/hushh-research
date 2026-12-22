@@ -444,10 +444,93 @@ _KNOWN_EQUITY_ETFS: frozenset[str] = frozenset(
     }
 )
 _BOND_ETFS: frozenset[str] = frozenset(
-    {"BND", "AGG", "TLT", "VBTLX", "VCIT", "IEF", "SHY", "LQD", "HYG", "MUB", "TIP", "VGIT"}
+    {
+        "BND",
+        "AGG",
+        "TLT",
+        "VBTLX",
+        "VCIT",
+        "IEF",
+        "SHY",
+        "LQD",
+        "HYG",
+        "MUB",
+        "TIP",
+        "VGIT",
+        "SCHZ",
+        "BNDX",
+        "SPTL",
+        "SGOV",
+        "BIL",
+        "SHV",
+        "USFR",
+        "TFLO",
+        "DBLTX",
+        "PONAX",
+        "DODIX",
+        "FXNAX",
+        "FTBFX",
+        "PTTRX",
+        "VBMFX",
+    }
 )
 _INTERNATIONAL_ETFS: frozenset[str] = frozenset(
-    {"VXUS", "VEA", "VWO", "VTIAX", "EFA", "IEFA", "IXUS", "ACWX", "IEMG"}
+    {
+        "VXUS",
+        "VEA",
+        "VWO",
+        "VTIAX",
+        "EFA",
+        "IEFA",
+        "IXUS",
+        "ACWX",
+        "IEMG",
+        "EEM",
+        "EWZ",
+        "EWJ",
+        "FXI",
+        "INDA",
+        "EWG",
+        "EWU",
+        "EWY",
+        "EWT",
+        "EWC",
+        "EWA",
+        "EWH",
+        "MCHI",
+        "KWEB",
+        "SCHF",
+        "SCHE",
+    }
+)
+_BOND_HINT_TOKENS: tuple[str, ...] = (
+    "fixed income",
+    "fixed_income",
+    "bond",
+    "treasury",
+    "t-bill",
+    "municipal",
+    "muni",
+    "total return",
+    "debt",
+    "debenture",
+    "cd ",
+)
+_INTL_HINT_TOKENS: tuple[str, ...] = (
+    "international",
+    "emerging",
+    "global",
+    "msci",
+    "foreign",
+    "non-us",
+    "non-u.s.",
+    "brazil",
+    "europe",
+    "asia",
+    "india",
+    "japan",
+    "china",
+    "developed ex",
 )
 _MEGA_CAP_TECH_SYMBOLS: frozenset[str] = frozenset(
     {
@@ -557,10 +640,18 @@ def compute_portfolio_analytics(mirror: dict[str, Any]) -> dict[str, Any]:
 
         weight = (mv / total_value * 100.0) if total_value > 0 else 0.0
         weights.append((sym, weight))
-        if sym in _BOND_ETFS:
+        row_hint = " ".join(
+            str(row.get(k) or "")
+            for k in ("asset_bucket", "asset_type", "asset_class", "sector", "name")
+        ).lower()
+        is_bond_holding = sym in _BOND_ETFS or any(tok in row_hint for tok in _BOND_HINT_TOKENS)
+        is_intl_holding = sym in _INTERNATIONAL_ETFS or any(
+            tok in row_hint for tok in _INTL_HINT_TOKENS
+        )
+        if is_bond_holding:
             bond_val += mv
             etf_val += mv
-        elif sym in _INTERNATIONAL_ETFS:
+        elif is_intl_holding:
             intl_val += mv
             etf_val += mv
         elif sym in _KNOWN_EQUITY_ETFS:
@@ -593,6 +684,20 @@ def compute_portfolio_analytics(mirror: dict[str, Any]) -> dict[str, Any]:
         elif (gl is not None and gl > 0) or (gl_pct is not None and gl_pct > 0):
             winning_count += 1
 
+    if bond_val <= 0:
+        alloc_rows = mirror.get("allocation") or []
+        if isinstance(alloc_rows, list):
+            for alloc in alloc_rows:
+                if not isinstance(alloc, dict):
+                    continue
+                bucket = str(alloc.get("bucket") or alloc.get("name") or "").lower()
+                if any(tok in bucket for tok in ("fixed income", "fixed_income", "bond")):
+                    alloc_val = _safe_float(alloc.get("value")) or 0.0
+                    alloc_pct = _safe_float(alloc.get("percent")) or 0.0
+                    if alloc_val > 0:
+                        bond_val += alloc_val
+                    elif alloc_pct > 0 and total_value > 0:
+                        bond_val += total_value * (alloc_pct / 100.0)
     weights.sort(key=lambda pair: pair[1], reverse=True)
     denom = total_value if total_value > 0 else (single_stock_val + etf_val + cash_value)
     pct = lambda v: round((v / denom) * 100.0, 2) if denom > 0 else 0.0  # noqa: E731

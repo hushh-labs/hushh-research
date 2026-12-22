@@ -71,6 +71,7 @@ export type DueRole = "promised" | "needed_by" | "due";
 export type Obligation = {
   autoTrack?: boolean;
   rescheduleMissed?: boolean;
+  requestType?: "meeting_request" | "document_or_information" | "other";
   id: string;
   kind: AttentionKind;
   title: string;
@@ -327,6 +328,8 @@ function parseObligation(value: unknown): Obligation {
     term,
     status: item.status,
     ...(item.auto_track === true && item.status === "open" && { autoTrack: true }),
+    ...(item.request_type === "meeting_request" || item.request_type === "document_or_information" || item.request_type === "other"
+      ? { requestType: item.request_type } : {}),
     ...(item.reschedule_missed === true && { rescheduleMissed: true }),
     evidence: parseEvidenceList(item.evidence),
     resolution,

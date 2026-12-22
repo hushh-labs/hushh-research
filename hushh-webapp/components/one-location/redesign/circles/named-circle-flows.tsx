@@ -86,6 +86,7 @@ import {
   CIRCLE_MEMBER_SECONDARY_CLASSNAME,
   CIRCLE_MEMBER_TRAILING_CLASSNAME,
 } from "@/components/one-location/redesign/circles/circle-member-row-layout";
+import { PersonProfileLink } from "@/components/connections/person-profile-link";
 import { CircleMemberActionsMenu } from "@/components/one-location/redesign/circles/circle-member-actions-menu";
 import {
   CIRCLE_SHEET_CTA_CLASSNAME,
@@ -417,7 +418,7 @@ export function CirclesSection({
   return (
     <div className="space-y-3" data-profile-type-scale="circles" data-testid="one-location-named-circles">
       <div className="flex w-full items-center justify-between gap-4">
-        <h2 data-profile-role="group-label" className="text-[15px] font-medium leading-5 tracking-[-0.01em] text-[color:var(--app-section-label)]">
+        <h2 data-profile-role="group-label" className="text-[14px] font-medium leading-5 tracking-[-0.01em] text-[color:var(--app-section-label)]">
           Circles
         </h2>
 
@@ -486,7 +487,7 @@ export function CirclesSection({
       !incomingInvitesError ? (
         <div
           role="status"
-          className="flex min-h-16 items-center justify-center gap-2 rounded-[var(--app-radius-md)] bg-[color:var(--app-primary-surface)] text-sm text-[color:var(--app-secondary-label)] shadow-[var(--app-card-shadow-standard)] dark:shadow-none"
+          className="flex min-h-16 items-center justify-center gap-2 rounded-[var(--app-radius-md)] bg-[color:var(--app-primary-surface)] text-[12px] text-[color:var(--app-secondary-label)] shadow-[var(--app-card-shadow-standard)] dark:shadow-none"
         >
           <Loader2 className="h-5 w-5 animate-spin" />
           Checking Circle invitations…
@@ -524,7 +525,7 @@ export function CirclesSection({
                   <UsersRound className="h-5 w-5" />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p data-profile-role="name" className="whitespace-normal text-[15px] font-semibold text-foreground [overflow-wrap:anywhere]">
+                  <p data-profile-role="name" className="whitespace-normal text-[14px] font-semibold text-foreground [overflow-wrap:anywhere]">
                     {invite.circleName}
                   </p>
                   <p data-profile-role="description" className={MUTED_TEXT}>
@@ -984,7 +985,7 @@ export function CreateCircleFlowBody({ model }: { model: CreateCircleFlowModel }
                   }}
                   className={cn(
                     "ui-text-form-label",
-                    inTaskSurface ? "flex min-h-12 items-center justify-start gap-2 rounded-[14px] border px-3 py-3 text-[14px] font-semibold leading-5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]" : "flex h-12 items-center justify-center gap-1.5 rounded-[14px] border px-3 text-[15px] font-semibold leading-5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]",
+                    inTaskSurface ? "flex min-h-12 items-center justify-start gap-2 rounded-[14px] border px-3 py-3 text-[14px] font-semibold leading-5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]" : "flex h-12 items-center justify-center gap-1.5 rounded-[14px] border px-3 text-[14px] font-semibold leading-5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]",
                     selected
                       ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent-tint)] text-[color:var(--app-primary-label)]"
                       : "border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] text-[color:var(--app-primary-label)] hover:bg-[color:var(--app-secondary-fill)]",
@@ -1189,7 +1190,7 @@ export function JoinCircleFlow({
 
       <div className="space-y-4">
         <div className="space-y-2">
-          <p data-profile-role="label" id="one-location-join-code-label" className="text-[17px] font-semibold leading-[22px] text-foreground">
+          <p data-profile-role="label" id="one-location-join-code-label" className="text-[16px] font-semibold leading-[22px] text-foreground">
             Enter invite code
           </p>
         </div>
@@ -1200,7 +1201,7 @@ export function JoinCircleFlow({
         >
           {codeGroups.map((group, index) => (
             <Fragment key={index}>
-              {index > 0 ? <span aria-hidden="true" className="inline-flex items-center justify-center text-[18px] text-[color:var(--app-secondary-label)] before:content-['-']" /> : null}
+              {index > 0 ? <span aria-hidden="true" className="inline-flex items-center justify-center text-[16px] text-[color:var(--app-secondary-label)] before:content-['-']" /> : null}
               <input
                 ref={(node) => {
                   codeInputRefs.current[index] = node;
@@ -1240,7 +1241,7 @@ export function JoinCircleFlow({
                 aria-invalid={error ? true : undefined}
                 placeholder={["ABCD", "EFGH", "KMNP"][index]}
                 className={cn(
-                  "h-14 w-full min-w-0 rounded-[12px] border border-[#D1D1D6] bg-white px-1.5 text-center font-mono text-[18px] font-semibold uppercase tracking-[0.1em] text-[#1C1C1E] outline-none transition focus:border-[color:var(--app-accent)] focus:ring-2 focus:ring-[color:var(--app-accent-ring)] dark:border-[color:var(--app-separator)] dark:bg-[color:var(--app-card-surface-default-solid)] dark:text-[color:var(--app-primary-label)] dark:placeholder:text-[color:var(--app-tertiary-label)]",
+                  "h-14 w-full min-w-0 rounded-[12px] border border-[#D1D1D6] bg-white px-1.5 text-center font-mono text-[16px] font-semibold uppercase tracking-[0.1em] text-[#1C1C1E] outline-none transition focus:border-[color:var(--app-accent)] focus:ring-2 focus:ring-[color:var(--app-accent-ring)] dark:border-[color:var(--app-separator)] dark:bg-[color:var(--app-card-surface-default-solid)] dark:text-[color:var(--app-primary-label)] dark:placeholder:text-[color:var(--app-tertiary-label)]",
                   error && "border-[#FF3B30] focus:border-[#FF3B30] focus:ring-[#FF3B30]/20 dark:border-[color:var(--app-destructive)] dark:focus:border-[color:var(--app-destructive)] dark:focus:ring-[color:var(--app-destructive)]/20",
                 )}
                 onKeyDown={(event) => {
@@ -1261,7 +1262,7 @@ export function JoinCircleFlow({
           <span
             id="one-location-join-circle-error"
             role="alert"
-            className="block text-[13px] font-medium leading-[18px] text-[color:var(--app-destructive)]"
+            className="block text-[12px] font-medium leading-[18px] text-[color:var(--app-destructive)]"
           >
             {error}
           </span>
@@ -1286,10 +1287,10 @@ export function JoinCircleFlow({
               <UsersRound className="h-5 w-5" />
             </span>
             <div className="min-w-0 flex-1">
-              <p data-profile-role="name" className="truncate text-[17px] font-semibold leading-[22px] text-foreground">
+              <p data-profile-role="name" className="truncate text-[14px] font-semibold leading-[21px] text-foreground">
                 {preview.name}
               </p>
-              <p data-profile-role="description" className="text-[14px] leading-5 text-[color:var(--app-secondary-label)]">
+              <p data-profile-role="description" className="text-[12px] leading-[18px] text-[color:var(--app-secondary-label)]">
                 {connectPersonName({ displayName: preview.ownerDisplayName })} ·{" "}
                 {preview.memberCount === 1
                   ? "1 member"
@@ -1302,7 +1303,7 @@ export function JoinCircleFlow({
               You&apos;re already in this Circle.
             </p>
           ) : null}
-          <p data-profile-role="description" className="mt-3 text-[14px] leading-5 text-[color:var(--app-secondary-label)]">
+          <p data-profile-role="description" className="mt-3 text-[12px] leading-[18px] text-[color:var(--app-secondary-label)]">
             Location and SMS stay private until you choose to share.
           </p>
         </div>
@@ -1497,8 +1498,15 @@ function CircleMemberRow({
     member.role !== "owner" && member.role !== "admin" && !member.secureLocationReady;
   const hasRelationshipControl = Boolean(pendingLabel || actionCta);
 
-  return (
-    <div className={CIRCLE_MEMBER_ROW_CLASSNAME}>
+  const memberProfileHref =
+    !isCurrentUser && member.publicPersonRef
+      ? buildPersonProfileRoute(member.publicPersonRef, {
+          from: memberProfileOrigin,
+        })
+      : null;
+
+  const memberIdentity = (
+    <>
       <ConnectionPersonAvatar userId={isCurrentUser ? undefined : member.userId}
         label={memberName}
         photoUrl={member.photoUrl}
@@ -1537,6 +1545,22 @@ function CircleMemberRow({
           <span className="sr-only">Connected on One</span>
         ) : null}
       </div>
+    </>
+  );
+
+  return (
+    <div className={CIRCLE_MEMBER_ROW_CLASSNAME}>
+      {memberProfileHref ? (
+        <PersonProfileLink
+          href={memberProfileHref}
+          aria-label={`View ${memberName} profile`}
+          className="flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+        >
+          {memberIdentity}
+        </PersonProfileLink>
+      ) : (
+        memberIdentity
+      )}
       <div
         className={cn(
           CIRCLE_MEMBER_TRAILING_CLASSNAME,
@@ -2783,7 +2807,7 @@ export function CircleDetailFlow({
                 const updated = await onPhotoUpdate(circle.id, photoUrl);
                 setCircle((current) => current?.id === updated.id ? { ...current, photoUrl: updated.photoUrl } : current);
               } : undefined} /> : null}
-            <div className={cn(CIRCLE_DETAIL_HEADER_COPY_CLASSNAME, hasChat && "[&_h1]:text-xl [&_h1]:leading-7 [&_p]:text-sm")}>
+            <div className={cn(CIRCLE_DETAIL_HEADER_COPY_CLASSNAME, hasChat && "[&_h1]:text-[16px] [&_h1]:leading-6 [&_p]:text-[12px]")}>
               <TaskFlowHeader
                 title={circle.name}
                 description={hasChat ? `${visibleMemberCount} ${visibleMemberCount === 1 ? "member" : "members"}` : visibleMemberSummary}
@@ -2813,7 +2837,7 @@ export function CircleDetailFlow({
             </TabsList>
             <TabsContent value="chat" forceMount hidden={detailView !== "chat"} className="space-y-2">
               {renderChat?.(circle, { active: detailView === "chat", readingBlocked: photoSheetOpen || renameSheetOpen || inviteCodeSheetOpen || peopleSheetOpen || replaceCodeConfirmOpen })}
-              <PersonSelectionSurface type="button" data-circle-chat-members-summary onClick={() => setDetailView("members")} className="flex min-h-11 w-full min-w-0 items-center gap-3 rounded-lg px-3 py-1 text-sm focus-visible:outline-2 focus-visible:outline-ring hover:text-[color:var(--app-accent-hover)] sm:px-5" aria-label="View circle members">
+              <PersonSelectionSurface type="button" data-circle-chat-members-summary onClick={() => setDetailView("members")} className="flex min-h-11 w-full min-w-0 items-center gap-3 rounded-lg px-3 py-1 text-[12px] focus-visible:outline-2 focus-visible:outline-ring hover:text-[color:var(--app-accent-hover)] sm:px-5" aria-label="View circle members">
                 <span className="flex shrink-0 -space-x-2">
                   {orbitMembers.slice(0, 4).map((member) => <ConnectionPersonAvatar userId={member.userId} key={member.userId} photoUrl={member.photoUrl} label={connectPersonName(member)} size="comfortable" className="!size-8 ring-2 ring-card" />)}
                   {visibleMemberCount > 4 ? <span className="flex size-8 items-center justify-center rounded-full bg-muted text-xs ring-2 ring-card">+{visibleMemberCount - 4}</span> : null}
@@ -2909,7 +2933,7 @@ export function CircleDetailFlow({
                 </SheetHeader>
                 <TaskSurfaceBody>
                   <label className="block space-y-2">
-                    <span data-profile-role="label" className="text-[15px] font-semibold leading-5 text-foreground">
+                    <span data-profile-role="label" className="text-[14px] font-semibold leading-5 text-foreground">
                       Circle name
                     </span>
                     <div className={CIRCLE_NAME_ROW_CLASSNAME}>
@@ -2942,7 +2966,7 @@ export function CircleDetailFlow({
                     </div>
                   </label>
                   {circleNameDirty && trimmedCircleName.length < 1 ? (
-                    <p data-profile-role="description" className="text-sm text-destructive">Enter a name.</p>
+                    <p data-profile-role="description" className="text-[12px] text-destructive">Enter a name.</p>
                   ) : null}
                 </TaskSurfaceBody>
                 <TaskSurfaceFooter>
@@ -3105,7 +3129,7 @@ export function CircleDetailFlow({
                   </Fragment>
                 ) : inviteCodeNeedsOwnerRotation && !canRotateInviteCode ? (
                   <TaskSurfaceBody>
-                    <p data-profile-role="name" className="text-[17px] font-semibold leading-[22px] text-foreground">
+                    <p data-profile-role="name" className="text-[14px] font-semibold leading-[21px] text-foreground">
                       Invite code unavailable
                     </p>
                     <p data-profile-role="description" className={cn(MUTED_TEXT, "mt-1")}>
@@ -3222,13 +3246,13 @@ export function CircleDetailFlow({
 
                 <TaskSurfaceBody>
                   {peopleLoading ? (
-                    <div className="flex min-h-32 items-center justify-center gap-2 text-sm text-muted-foreground">
+                    <div className="flex min-h-32 items-center justify-center gap-2 text-[12px] text-muted-foreground">
                       <Loader2 className="h-5 w-5 animate-spin" />
                       Loading connections…
                     </div>
                   ) : peopleLoadError ? (
                     <div className="space-y-3 rounded-2xl bg-muted/45 p-4">
-                      <p data-profile-role="description" className="text-sm text-muted-foreground">
+                      <p data-profile-role="description" className="text-[12px] text-muted-foreground">
                         {peopleLoadError}
                       </p>
                       <Button

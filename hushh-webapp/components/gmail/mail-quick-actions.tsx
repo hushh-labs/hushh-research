@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { Button } from "@hushh/morphy/ui/button";
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
-import { ChevronLeft, FilePenLine, Inbox, Pencil, Search, Send } from "@/components/icons";
+import { ChevronLeft, FilePenLine, Inbox, Loader2, Pencil, Search, Send } from "@/components/icons";
 import { mailboxSchema, type FollowupMailbox } from "@/lib/mail/mail-followup-model";
 import type { OpenedOverviewMessage } from "@/lib/mail/mail-overview-client";
 import { MailFollowupsService } from "@/lib/services/mail-followups-service";
@@ -13,9 +13,15 @@ import { MailEmailBody } from "./mail-email-body";
 import bar from "./mail-shortcuts.module.css";
 import styles from "./mail-workspace.module.css";
 
+export type ShortcutMailbox = FollowupMailbox & {
+  windowDays?: number;
+  historySince?: number | null;
+  lastSyncedAt?: number | null;
+};
+
 type Props = {
   mailbox?: FollowupMailbox | null;
-  mailboxes?: readonly FollowupMailbox[];
+  mailboxes?: readonly ShortcutMailbox[];
   accountEmail?: string | null;
   onCompose?: () => void;
 };
@@ -28,7 +34,21 @@ const folders = [
 
 type View = (typeof folders)[number][0] | "Search" | "Compose";
 type Result = Awaited<ReturnType<typeof MailFollowupsService.search>>["items"][number] & { box: FollowupMailbox };
-type Counts = { inbox: number; drafts: number };
+type Counts = { inbox?: number; drafts: number; floors: Map<string, number> };
+
+function historyFloor(box: ShortcutMailbox, proof?: number) {
+  if (box.historySince) return box.historySince;
+  if (!box.windowDays) return undefined;
+  const rolling = Math.floor(Date.now() / 1000) - box.windowDays * 86400;
+  // Use Gmail's exact cutoff through one refresh interval plus network and clock skew.
+  return proof && Math.abs(proof - rolling) <= 120 ? proof : rolling;
+}
+
+function inboxQuery(box: ShortcutMailbox, counts: Counts | null) {
+  const floor = historyFloor(box, counts?.floors.get(box.connection));
+  if (!floor) throw new Error("Mail history is not available yet.");
+  return `in:inbox after:${floor}`;
+}
 
 function gmailUrl(address?: string | null) {
   const email = address?.trim();
@@ -38,7 +58,7 @@ function gmailUrl(address?: string | null) {
 }
 
 /** Missing permissions or a single failed mailbox must never look like a zero or a total. */
-function useFolderCounts(boxes: readonly FollowupMailbox[]) {
+function useFolderCounts(boxes: readonly ShortcutMailbox[], syncMinute: number) {
   const [counts, setCounts] = useState<Counts | null>(null);
   useEffect(() => {
     if (!boxes.length) return;
@@ -49,10 +69,23 @@ function useFolderCounts(boxes: readonly FollowupMailbox[]) {
       if (document.hidden || Date.now() < next) return;
       next = Infinity;
       try {
-        const parts = await Promise.all(boxes.map(box => MailFollowupsService.folderCounts(box, signal)));
-        if (!signal.aborted) setCounts(parts.reduce((a, b) => ({
-          inbox: a.inbox + b.inbox, drafts: a.drafts + b.drafts,
-        })));
+        const parts = await Promise.all(boxes.map(async box => {
+          const counts = await MailFollowupsService.folderCounts(box, signal);
+          const matches = counts.inbox_days === (box.historySince ? null : box.windowDays)
+            && counts.inbox_after === historyFloor(box, counts.inbox_after);
+          return { box, counts, matches };
+        }));
+        if (signal.aborted) return;
+        const floors = new Map<string, number>();
+        let inbox: number | undefined = 0;
+        let drafts = 0;
+        for (const { box, counts, matches } of parts) {
+          drafts += counts.drafts;
+          if (matches && counts.inbox_after) floors.set(box.connection, counts.inbox_after);
+          if (!matches || !counts.inbox_after || counts.inbox == null) inbox = undefined;
+          else if (inbox !== undefined) inbox += counts.inbox;
+        }
+        setCounts({ inbox, drafts, floors });
       } catch {
         if (!signal.aborted) setCounts(null);
       } finally {
@@ -67,7 +100,7 @@ function useFolderCounts(boxes: readonly FollowupMailbox[]) {
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [boxes]);
+  }, [boxes, syncMinute]);
   return counts;
 }
 
@@ -75,21 +108,23 @@ function useFolderCounts(boxes: readonly FollowupMailbox[]) {
 export function MailQuickActions(props: Props) {
   const epoch = useSyncExternalStore(subscribeVaultSessionEpoch, snapshotVaultSessionEpoch, () => 0);
   const { mailbox, accountEmail } = props;
-  const scope = JSON.stringify([mailbox?.account, mailbox?.connection, mailbox?.address, props.mailboxes?.map(box => [box.account, box.connection, box.address]), accountEmail, epoch]);
+  const scope = JSON.stringify([mailbox?.account, mailbox?.connection, mailbox?.address, props.mailboxes?.map(box => [box.account, box.connection, box.address, box.windowDays, box.historySince]), accountEmail, epoch]);
   return <ScopedActions key={scope} {...props} />;
 }
 
 function ScopedActions({ mailbox, mailboxes, accountEmail, onCompose }: Props) {
   // The scope key above remounts this component whenever any grant or its address changes.
-  const [boxes] = useState(() => mailboxes ?? (mailbox ? [mailbox] : []));
-  const counts = useFolderCounts(boxes);
+  const [boxes] = useState<readonly ShortcutMailbox[]>(() => mailboxes ?? (mailbox ? [mailbox] : []));
+  // Coalesce frequent sync frames without dismissing the current dialog.
+  const syncMinute = Math.floor(Math.max(0, ...(mailboxes ?? []).map(box => box.lastSyncedAt ?? 0)) / 60);
+  const counts = useFolderCounts(boxes, syncMinute);
   const prefix = useId();
   const [partial, setPartial] = useState(false);
   const [view, setView] = useState<View | null>(null);
   const [query, setQuery] = useState("");
   const [rows, setRows] = useState<Result[] | null>(null);
   const [message, setMessage] = useState<OpenedOverviewMessage | null>(null);
-  const [attempt, setAttempt] = useState<{ query: string; row?: Result } | null>(null);
+  const [attempt, setAttempt] = useState<{ query: string; row?: Result; inbox: boolean } | null>(null);
   const [failed, setFailed] = useState(false);
   const request = useRef<AbortController | null>(null);
   const trigger = useRef<HTMLElement | null>(null);
@@ -107,14 +142,23 @@ function ScopedActions({ mailbox, mailboxes, accountEmail, onCompose }: Props) {
     setMessage(null);
   }
 
-  async function read(query: string, row?: Result) {
+  async function read(query: string, row?: Result, inbox = false) {
     if (!mailbox) return;
     resetRead();
     if (!row) { setRows(null); setPartial(false); }
     const controller = new AbortController();
     request.current = controller;
     const { signal } = controller;
-    setAttempt({ query, row });
+    setAttempt({ query, row, inbox });
+    let completed = 0;
+    const timer = window.setTimeout(() => {
+      controller.abort();
+      if (completed) {
+        setPartial(true);
+        setAttempt(null);
+      } else setFailed(true);
+    }, 25_000);
+    signal.addEventListener("abort", () => window.clearTimeout(timer), { once: true });
     try {
       if (row) {
         const { source, box } = row;
@@ -131,17 +175,22 @@ function ScopedActions({ mailbox, mailboxes, accountEmail, onCompose }: Props) {
         });
       } else {
         const pages = await Promise.allSettled(boxes.map(async box => {
-          const page = await MailFollowupsService.search(box, query, signal);
-          return page.items.map(item => ({ ...item, box }));
+          const page = await MailFollowupsService.search(box, inbox ? inboxQuery(box, counts) : query, signal);
+          const found = page.items.map(item => ({ ...item, box }));
+          if (!signal.aborted) {
+            completed++;
+            setRows(previous => [...(previous ?? []), ...found]);
+          }
         }));
         if (signal.aborted) return;
         if (!pages.some(page => page.status === "fulfilled")) throw new Error("Mail unavailable");
         setPartial(pages.some(page => page.status === "rejected"));
-        setRows(pages.flatMap(page => page.status === "fulfilled" ? page.value : []));
       }
       if (!signal.aborted) setAttempt(null);
     } catch {
       if (!signal.aborted) setFailed(true);
+    } finally {
+      window.clearTimeout(timer);
     }
   }
 
@@ -177,17 +226,18 @@ function ScopedActions({ mailbox, mailboxes, accountEmail, onCompose }: Props) {
                   return;
                 }
                 setView(label);
-                void read(`in:${label.toLowerCase()}`);
+                void read(`in:${label.toLowerCase()}`, undefined, label === "Inbox");
               }}
             >
               <Icon aria-hidden="true" className="size-4" />
               {label}
               {count !== undefined && (
                 <>
-                  <span aria-hidden="true" data-unread={label === "Inbox"} title={String(count)}>
+                  <span aria-hidden="true" data-unread={label === "Inbox"}
+                    title={label === "Inbox" ? `${count} unread within the selected history` : String(count)}>
                     {count > 999 ? "999+" : count}
                   </span>
-                  <small id={prefix + label} className="sr-only">{count} {label === "Inbox" ? "unread messages" : "drafts"}</small>
+                  <small id={prefix + label} className="sr-only">{count} {label === "Inbox" ? "unread messages within the selected history" : "drafts"}</small>
                 </>
               )}
             </button>
@@ -246,7 +296,7 @@ function ScopedActions({ mailbox, mailboxes, accountEmail, onCompose }: Props) {
           trigger.current?.focus({ preventScroll: true });
         }}
       >
-        <div className="flex min-w-0 flex-col gap-3 font-sans text-sm">
+        <div className="flex min-w-0 flex-col gap-3 font-sans text-xs">
           {view === "Compose" ? (
             <>
               <p>Which mailbox would you like to send from?</p>
@@ -288,25 +338,34 @@ function ScopedActions({ mailbox, mailboxes, accountEmail, onCompose }: Props) {
           {attempt ? failed ? (
             <div role="alert">
               <p>Couldn’t load this mail.</p>
-              <Button type="button" className="!min-h-11 !rounded-[var(--app-radius-pill)]" onClick={() => void read(attempt.query, attempt.row)}>
+              <Button type="button" className="!min-h-11 !rounded-[var(--app-radius-pill)]" onClick={() => void read(attempt.query, attempt.row, attempt.inbox)}>
                 Try again
               </Button>
             </div>
-          ) : <p role="status">Loading mail…</p> : message ? (
+          ) : (
+            <p role="status" className="flex items-center gap-2">
+              <Loader2 aria-hidden="true" className="size-4 shrink-0 motion-safe:animate-spin" />
+              {!attempt.row && rows ? "Checking remaining mailboxes…" : "Loading mail…"}
+            </p>
+          ) : null}
+          {message ? (
             <article className="break-words">
-              <h3 className="text-base font-semibold">{message.subject || "No subject"}</h3>
+              <h3 className="text-sm font-semibold">{message.subject || "No subject"}</h3>
               <p className="mb-3 text-xs text-muted-foreground">{message.sender}</p>
               <MailEmailBody message={message} quote="" summary="off" labelled={false} />
             </article>
-          ) : rows ? (
+          ) : rows && !reading ? (
             <div className="divide-y">
               {partial && <p role="alert">Some mailboxes couldn’t be searched.</p>}
-              <p role="status" className="pb-2 text-xs text-muted-foreground">
+              {!attempt && <p role="status" className="pb-2 text-xs text-muted-foreground">
                 {rows.length ? `Showing ${rows.length} recent ${rows.length === 1 ? "message" : "messages"}` : partial ? "No results in the available mailboxes." : "No messages found."}
-              </p>
+              </p>}
               {rows.map((row) => (
-                <button key={JSON.stringify([row.box.connection, row.source])} type="button" className="block min-h-11 w-full py-2 text-left hover:bg-muted" onClick={() => void read("", row)}>
-                  <span className="block truncate font-medium">{row.subject || "No subject"}</span>
+                <button key={JSON.stringify([row.box.connection, row.source])} type="button" className="block min-h-11 w-full py-2 text-left hover:bg-muted" onClick={() => {
+                  if (attempt) setPartial(true);
+                  void read("", row);
+                }}>
+                  <span className="block truncate text-sm font-medium">{row.subject || "No subject"}</span>
                   <span className="block truncate text-xs text-muted-foreground">{row.sender}{multi && ` · ${row.box.address}`}</span>
                 </button>
               ))}

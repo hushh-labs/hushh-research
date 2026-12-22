@@ -618,23 +618,44 @@ async def run_mail(
             ):
                 raise _refuse(422, "INVALID_MAIL_RANGE")
 
-    if operation == "brief" and getattr(selection, "summary_only", False):
+    counts = (
+        operation == "account"
+        and isinstance(selection, AccountSelection)
+        and selection.folder_counts
+    )
+    if counts or (operation == "brief" and getattr(selection, "summary_only", False)):
         from hushh_mcp.services.pod_mail_sync_state import (
             fingerprint,
             model_identity,
             resolve_store,
         )
 
-        if (
+        if not counts and (
             progressive
             or selection.extend_since is not None
             or selection.scan_window_days is not None
         ):
             raise _refuse(422, "INVALID_MAIL_REQUEST")
+        now = time.time()
         ledger = await resolve_store(owner, require_durable=True).load(
-            held.gmail_mailbox_id, held.account_subject, fingerprint(model_identity()), time.time()
+            held.gmail_mailbox_id, held.account_subject, fingerprint(model_identity()), now
         )
         await current()
+        if counts:
+            # Use this grant's saved preference, never the first scan or another account's range.
+            after = ledger.history_floor(now)
+            totals = await new_reader().folder_counts(inbox_after=after)
+            await current()
+            return {
+                "account": selection.account,
+                "connection": held.credential_id,
+                "counts": {
+                    **totals,
+                    "inbox_days": None
+                    if "history_since" in ledger.window
+                    else ledger.window.get("history_days", ledger.window_days()),
+                },
+            }
         banner = ledger.banner
         return {
             "account": selection.account,
@@ -1121,12 +1142,6 @@ async def assess_mail(
 ):
     reader = new_reader()
     if operation == "account":
-        if isinstance(selection, AccountSelection) and selection.folder_counts:
-            return {
-                "account": selection.account,
-                "connection": credential_id,
-                "counts": await reader.folder_counts(),
-            }
         profile = await reader.get_profile_and_history()
         return {
             "account": selection.account,

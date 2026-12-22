@@ -418,3 +418,43 @@ async def test_canonical_commerce_failure_is_unavailable_without_private_diagnos
         records.error = error
         with pytest.raises(type(error)):
             await read_commerce_metadata("owner", options, service=records)
+
+
+def test_location_summary_public_links_preserve_label_and_audience():
+    from datetime import datetime, timedelta, timezone
+
+    from hushh_mcp.one_adk.action_tools import _fresh_public_links_summary
+    from hushh_mcp.services.pod_data_door import (
+        _compute_public_links_from_state,
+        project_location_summary_state,
+    )
+
+    expires_at = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+    computed = _compute_public_links_from_state(
+        {
+            "publicInvites": [
+                {
+                    "id": "inv-home-1",
+                    "status": "active",
+                    "expiresAt": expires_at,
+                    "linkLabel": "Home",
+                    "intendedAudience": "Neelesh",
+                    "shareUrl": "https://dev.one.hussh.ai/one/location/view/secret-token",
+                }
+            ]
+        }
+    )
+    assert computed["activeCount"] == 1
+    assert computed["links"][0]["linkLabel"] == "Home"
+    assert computed["links"][0]["intendedAudience"] == "Neelesh"
+    assert "secret-token" not in str(computed)
+
+    projected = project_location_summary_state({"publicLinks": computed})
+    assert projected["publicLinks"]["links"][0]["linkLabel"] == "Home"
+    assert projected["publicLinks"]["links"][0]["intendedAudience"] == "Neelesh"
+
+    fresh = _fresh_public_links_summary(projected["publicLinks"]["links"])
+    assert fresh["activeCount"] == 1
+    assert fresh["links"][0]["linkLabel"] == "Home"
+    assert fresh["links"][0]["intendedAudience"] == "Neelesh"
+    assert fresh["links"][0]["displayLabel"] == '"Home" for Neelesh'

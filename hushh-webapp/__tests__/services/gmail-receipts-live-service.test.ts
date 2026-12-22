@@ -1,3 +1,7 @@
+import { settledReceipt } from "@/__tests__/fixtures/receipt-proof";
+import { sourceSettlement } from "@/lib/mail/receipt-settlement";
+import { mergeReceiptSnapshot } from "@/lib/mail/receipt-continuity";
+import { receiptSnapshotRows } from "@/lib/mail/receipt-snapshot";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const ownerPodRequest = vi.hoisted(() => vi.fn());
@@ -141,6 +145,85 @@ describe("GmailReceiptsService live backend receipt contract", () => {
     await expect(GmailReceiptsService.scanReceipts(authority)).rejects.toMatchObject({ code: "PRIVATE_GOOGLE_OPERATION_UNAVAILABLE" });
     await expect(GmailReceiptsService.getReceiptDetail({ ...authority, sourceId: liveItem.source_id })).rejects.toMatchObject({ code: "PRIVATE_GOOGLE_OPERATION_UNAVAILABLE" });
     expect(apiFetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["docx", "docx_attachment"],
+    ["txt", "txt_attachment"],
+    [null, "pdf_attachment"],
+  ] as const)("normalizes %s for live detail and keeps verified amounts in v3", async (format, source) => {
+    const request = { idToken: "synthetic", vaultOwnerToken: "synthetic", userId: "owner-uid" };
+    const item = {
+      ...liveItem,
+      ...settledReceipt("INR 2499.00"),
+      status: "paid",
+      attention_state: "none",
+      attention_reason: null,
+      attention_is_prediction: false,
+      amount_provenance: format ? null : source,
+      amount_document_format: format,
+    };
+    apiFetchMock.mockResolvedValueOnce(jsonResponse(scanPayload({ items: [item] })));
+    apiFetchMock.mockResolvedValueOnce(jsonResponse({ item, email_excerpt: null }));
+    const scan = await GmailReceiptsService.scanReceipts(request);
+    const detail = await GmailReceiptsService.getReceiptDetail({ ...request, sourceId: item.source_id });
+    for (const parsed of [scan.items[0]!, detail.item]) {
+      expect(parsed.amount_provenance).toBe(source);
+      expect(parsed).not.toHaveProperty("amount_document_format");
+      expect(sourceSettlement(parsed)).toBe("paid");
+      expect(sourceSettlement({ ...parsed, source_evidence: [item.source_evidence[0]!] })).toBe("paid_unpriced");
+    }
+
+    const saved = await mergeReceiptSnapshot(null, scan.items, "account", scan, [], true);
+    expect(saved.schema).toBe("mail_receipt_snapshot.v3");
+    for (const row of [saved.rows[0]!, saved.sync!.records[0]!.row]) {
+      expect(row.amount_provenance).toBe(item.amount_provenance);
+      expect(row).not.toHaveProperty("amount_document_format");
+    }
+    expect(receiptSnapshotRows(saved)[0]).toMatchObject({
+      amountDecimal: "2499.00", currency: "INR", paymentConfirmed: true, amountConfirmed: true,
+    });
+  });
+
+  it("keeps the invoice source separate from a grouped document payment after sync", async () => {
+    const payment = {
+      ...liveItem,
+      ...settledReceipt("INR 2499.00"),
+      status: "paid",
+      document_kind: "receipt",
+      amount_provenance: null,
+      amount_document_format: "docx",
+    };
+    apiFetchMock.mockResolvedValueOnce(jsonResponse(scanPayload({ items: [payment] })));
+    const scan = await GmailReceiptsService.scanReceipts({
+      idToken: "synthetic", vaultOwnerToken: "synthetic", userId: "owner-uid",
+    });
+    const invoice = {
+      ...liveItem,
+      id: -102,
+      source_id: "invoice",
+      gmail_message_id: "invoice-message",
+      document_kind: "invoice" as const,
+      amount: 3000,
+      amount_decimal: "3000.00",
+      extraction_tier: "tier0_structured" as const,
+      amount_provenance: "structured_jsonld" as const,
+    };
+    const saved = await mergeReceiptSnapshot(null, [invoice, ...scan.items], "account", scan, [], true);
+    expect(saved.rows).toHaveLength(1);
+    expect(saved.rows[0]).toMatchObject({ amount: "2499.00", amount_provenance: null, extraction_tier: null });
+  });
+
+  it.each([
+    { amount_document_format: "pdf" },
+    { amount_document_format: ["txt"] },
+    { amount_document_format: "docx", amount_provenance: "email_body" },
+    { amount_provenance: "txt_attachment" },
+  ])("rejects malformed or conflicting wire sources %o", async patch => {
+    apiFetchMock.mockResolvedValueOnce(jsonResponse(scanPayload({ items: [{ ...liveItem, ...patch }] })));
+    await expect(GmailReceiptsService.scanReceipts({
+      idToken: "synthetic", vaultOwnerToken: "synthetic", userId: "owner-uid",
+    })).rejects.toMatchObject({ code: "GMAIL_RECEIPT_INVALID_RESPONSE", retryable: false });
   });
 
   it("sends a sealed no-store scan request and accepts evidence-backed nullable fields", async () => {

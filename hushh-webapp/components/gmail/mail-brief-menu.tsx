@@ -5,6 +5,7 @@ import { useId, useState, type ReactNode } from "react";
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import { ChevronRight } from "@/components/icons";
 import { SNOOZE_LABEL, snoozeEnds, type SnoozePreset } from "@/lib/mail/mail-reminder-model";
+import mailStyles from "./mail-workspace.module.css";
 import styles from "./mail-brief-menu.module.css";
 
 /** The small dialog the "…" buttons open: a title and a short list of what can be done. */
@@ -24,6 +25,7 @@ export function BriefDialog({
   return (
     <AdaptiveDetailSurface
       open={open}
+      surfaceClassName={`${mailStyles.typography} ${mailStyles.portal}`}
       onOpenChange={onOpenChange}
       title={title}
       description={description}

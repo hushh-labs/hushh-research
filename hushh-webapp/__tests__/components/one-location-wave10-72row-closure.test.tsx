@@ -174,4 +174,27 @@ describe("Wave 10 - 72-row Location QA Sheet Closure Regressions", () => {
       }),
     ).toBe("No contacts yet");
   });
+
+  it("Wave 11 Row 17 (P0) & Row 59: stop-all fast-path sets locationComposerProposal and cancelled-share stop portals into sendHost", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const workspaceSrc = fs.readFileSync(
+      path.join(process.cwd(), "components/agent/agent-chat-workspace.tsx"),
+      "utf8",
+    );
+    const stopIdx = workspaceSrc.indexOf("Stopping active location sharing");
+    expect(stopIdx).toBeGreaterThan(-1);
+    const stopBlock = workspaceSrc.slice(stopIdx, stopIdx + 240);
+    expect(stopBlock).toContain("locationComposerProposal: true");
+
+    const panelSrc = fs.readFileSync(
+      path.join(process.cwd(), "components/agent/location-chat-action-panel.tsx"),
+      "utf8",
+    );
+    const cancelIdx = panelSrc.indexOf('stage === "cancelled" && cancelledActiveShares.length > 0');
+    expect(cancelIdx).toBeGreaterThan(-1);
+    const cancelBlock = panelSrc.slice(cancelIdx, cancelIdx + 420);
+    expect(cancelBlock).toContain("<LocationChatSend");
+    expect(cancelBlock).toContain("host={sendHost}");
+  });
 });

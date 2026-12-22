@@ -309,13 +309,13 @@ export function CircleInvitePeopleSheet({
 
           <TaskSurfaceBody data-circle-invite-results>
             {loading ? (
-              <div data-connect-role="description" className="flex min-h-32 items-center justify-center gap-2 text-sm text-muted-foreground">
+              <div data-connect-role="description" className="flex min-h-32 items-center justify-center gap-2 text-[12px] text-muted-foreground">
                 <Loader2 className="h-5 w-5 animate-spin" />
                 Loading connections…
               </div>
             ) : loadError ? (
               <div className="space-y-3 rounded-2xl bg-muted/45 p-4">
-                <p data-profile-role="description" className="text-sm text-muted-foreground">{loadError}</p>
+                <p data-profile-role="description" className="text-[12px] text-muted-foreground">{loadError}</p>
                 <Button
                   type="button"
                   variant="outline"

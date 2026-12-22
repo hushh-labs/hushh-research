@@ -9,17 +9,22 @@ export type ReceiptMoneyKind = "payment" | "refund" | "failed" | "cancelled" | "
 
 type Lifecycle = Pick<RecentReceiptRow, "status" | "attentionReason"> & {
   paymentConfirmed?: boolean;
+  refundConfirmed?: boolean;
+  amountConfirmed?: boolean;
+  sourceUnavailable?: boolean;
   eventTimeline: ReadonlyArray<Pick<RecentReceiptRow["eventTimeline"][number], "eventKind">>;
 };
 export function receiptMoneyKind(
   row: Lifecycle,
 ): ReceiptMoneyKind {
   const event = row.eventTimeline[0]?.eventKind;
-  if (row.status === "refunded" || event === "refund") return "refund";
+  if (row.sourceUnavailable) return "unconfirmed";
+  if (row.status === "refunded" || event === "refund")
+    return row.refundConfirmed ? "refund" : "unconfirmed";
   if (row.status === "payment_failed" || row.attentionReason === "payment_failed") return "failed";
   if (row.status === "cancelled" || event === "cancellation") return "cancelled";
   if (row.status === "overdue" || row.status === "renewal_due" || row.status === "suspended" || row.status === "trial") return "unpaid";
-  return (row.paymentConfirmed ?? row.status === "paid") ? "payment" : "unconfirmed";
+  return row.paymentConfirmed ? "payment" : "unconfirmed";
 }
 
 export interface MonthSummary {
@@ -52,7 +57,9 @@ export function summarizeMonth(rows: readonly MonthReceipt[]): MonthSummary {
     if (kind !== "payment" && kind !== "refund") continue;
     if (kind === "payment") paymentCount += 1;
     else refundCount += 1;
-    const minor = toMinorPreferDecimal(row.amount, row.amountDecimal, row.currency);
+    const minor = row.amountConfirmed
+      ? toMinorPreferDecimal(row.amount, row.amountDecimal, row.currency)
+      : null;
     if (minor === null || minor < 0 || !Number.isSafeInteger(minor) || !isValidIso4217Currency(row.currency)) {
       unknownAmountCount += 1;
       continue;

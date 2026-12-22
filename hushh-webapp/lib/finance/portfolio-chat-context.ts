@@ -7,7 +7,10 @@ import { KaiFinancialResourceService, type KaiFinancialResource } from "@/lib/fi
 import { sinceBought } from "@/lib/finance/portfolio-performance";
 import { extractHoldingMetrics, summarizePortfolioSnapshot } from "@/lib/finance/portfolio-snapshot-summary";
 import { getCachedPublicStockQuotesSnapshot } from "@/lib/finance/public-quote-cache";
-import { repricePortfolioWithLiveQuotes } from "@/lib/finance/use-portfolio-live-quotes";
+import {
+  isLiveQuotableHolding,
+  repricePortfolioWithLiveQuotes,
+} from "@/lib/finance/use-portfolio-live-quotes";
 import { loadPublicStockQuotesBatch } from "@/lib/services/public-stock-quote";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
@@ -378,9 +381,9 @@ export async function readPortfolioContext(
     const missingSymbols = Array.from(
       new Set(
         portfolio.holdings
-          .filter((row) => !row.is_cash_equivalent && typeof row.symbol === "string" && TICKER.test(row.symbol.trim().toUpperCase()))
-          .map((row) => row.symbol.trim().toUpperCase())
-          .filter((sym) => !cachedQuotes[sym]),
+          .filter((row) => isLiveQuotableHolding(row))
+          .map((row) => String(row.symbol || "").trim().toUpperCase())
+          .filter((sym) => sym.length > 0 && !cachedQuotes[sym]),
       ),
     ).slice(0, 50);
     let mergedQuotes = cachedQuotes;

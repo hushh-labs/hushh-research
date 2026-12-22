@@ -76,7 +76,7 @@
 .field input {
   min-width: 0;
   flex: 1;
-  font-size: 13px;
+  font-size: var(--mail-input-size, var(--one-type-caption-size));
   font-weight: 500;
   outline: none;
   border: none;

@@ -41,7 +41,7 @@
   align-items: center;
   gap: 5px;
   min-height: 44px;
-  font-size: 14px;
+  font-size: var(--one-type-action-size);
   line-height: 19px;
   font-weight: 600;
   color: #1854ae;
@@ -127,7 +127,7 @@
   }
 }
 .historyPrompt {
-  font-size: clamp(12px, 3.35vw, 14px);
+  font-size: var(--one-type-heading-size);
   font-weight: 600;
   line-height: 20px;
 }
@@ -142,7 +142,7 @@
   padding-inline: 12px;
   min-height: 44px;
   border-radius: 12px;
-  font-size: 14px;
+  font-size: var(--one-type-label-size);
 }
 .historyChoices button[aria-pressed="true"],
 .historyChoices button:active {

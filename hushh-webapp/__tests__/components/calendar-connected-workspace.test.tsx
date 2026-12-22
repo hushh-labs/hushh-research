@@ -1261,11 +1261,36 @@ it("starts granted email follow-ups from the Calendar board without a vault befo
   mocks.getIdToken.mockResolvedValue("synthetic-id-token");
   mocks.followupStatus.mockResolvedValue({ mail_connected: true, monitoring_enabled: false, background_available: true });
   mocks.followupPost.mockResolvedValue({ monitoring_enabled: true });
-  mocks.followupScan.mockResolvedValue({ state: "pending" });
+  mocks.followupScan.mockResolvedValueOnce({ state: "pending" }).mockResolvedValue({ state: "complete" });
   render(workspace());
   await waitFor(() => expect(mocks.followupPost).toHaveBeenCalledWith("preferences", expect.objectContaining({
     account_id: "default", enabled: true, initialize_only: true,
   }), "synthetic-id-token", expect.any(AbortSignal)));
-  await waitFor(() => expect(mocks.followupScan).toHaveBeenCalledOnce());
+  await waitFor(() => expect(mocks.followupScan).toHaveBeenCalledTimes(2));
   expect(screen.queryByText("Follow-ups")).not.toBeInTheDocument();
+});
+
+it("checks an existing Mail monitor in a new session without changing its preferences", async () => {
+  vi.clearAllMocks();
+  publishValidatedAuthSessionOwner(null);
+  publishValidatedAuthSessionOwner("owner");
+  mocks.getIdToken.mockResolvedValue("synthetic-id-token");
+  mocks.followupStatus.mockResolvedValue({ mail_connected: true, monitoring_enabled: true, monitor_current: true });
+  mocks.followupScan.mockResolvedValue({ state: "not_due" });
+  render(workspace());
+  await waitFor(() => expect(mocks.followupScan).toHaveBeenCalledOnce());
+  expect(mocks.followupPost).not.toHaveBeenCalled();
+});
+
+it("refreshes a stale enabled monitor only through opt-out-safe initialization", async () => {
+  vi.clearAllMocks();
+  publishValidatedAuthSessionOwner(null);
+  publishValidatedAuthSessionOwner("owner");
+  mocks.getIdToken.mockResolvedValue("synthetic-id-token");
+  mocks.followupStatus.mockResolvedValue({ mail_connected: true, monitoring_enabled: true, monitor_current: false });
+  mocks.followupPost.mockResolvedValue({ monitoring_enabled: false });
+  render(workspace());
+  await waitFor(() => expect(mocks.followupPost).toHaveBeenCalledWith("preferences",
+    expect.objectContaining({ initialize_only: true }), "synthetic-id-token", expect.any(AbortSignal)));
+  expect(mocks.followupScan).not.toHaveBeenCalled();
 });
