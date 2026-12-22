@@ -334,34 +334,49 @@ async def lookup_people(
     return results
 
 
-# An owner's limit is honoured in code, like an explicit "do not book". A limit is read
-# first, so naming the directory to rule it out never opens it, and wording that could go
-# either way keeps the search narrow until the owner asks for a wider one.
+# An owner's limit is honoured in code, like an explicit "do not book", and every surface
+# asks ``connections_only`` for it. Each clause that mentions anywhere past the owner's own
+# people counts as a limit unless it plainly asks to look there with no negation before it.
 _OWN_PEOPLE = r"(?:connections?|connected|mutuals?|my network)"
-_NOT_ONLY = re.compile(rf"\bnot (?:just|only)\b[^.!?\n]{{0,24}}\b{_OWN_PEOPLE}\b", re.IGNORECASE)
-_RULED_OUT = re.compile(
-    r"\b(?:do not|don['’]?t|never|without|not|skip|exclud\w+|avoid|ignor\w+|leave out|except)\b"
-    r"[^.!?\n]{0,24}\b(?:directory|outside|beyond|all of hussh|everyone on hussh)\b"
-    r"|\bno (?:hussh )?directory\b|\bleave\b[^.!?\n]{0,24}\bdirectory\b[^.!?\n]{0,8}\bout\b",
+_CLAUSE = re.compile(r"[.,;!?\n]+|\bbut\b", re.IGNORECASE)
+_PAST_THEM = rf"(?:outside|beyond|other than)\b.{{0,12}}\b{_OWN_PEOPLE}\b"
+_ELSEWHERE = re.compile(
+    rf"\b(?:directory|{_PAST_THEM}|outside|beyond|(?:all of|everyone on|(?:on|in|across) all) hussh\b)",
     re.IGNORECASE,
 )
+_NEGATED = re.compile(
+    r"\b(?:no|not|none|nobody|never|neither|nor|without|skip\w*|avoid\w*|exclud\w+|ignor\w+|leave"
+    r"|except|stop|cannot|dont|\w+n['’]t|mat|nahi|bina)\b",
+    re.IGNORECASE,
+)
+_LOOK_THERE = re.compile(
+    rf"\b(?:search|check|look|try|use|find|include|ask|see|in|from|through|via|also)\b"
+    rf".{{0,40}}\b(?:directory|hussh)\b|\bdirectory (?:too|also|as well|please|is fine|is ok)\b"
+    rf"|\b{_PAST_THEM}",
+    re.IGNORECASE,
+)
+_NOT_ONLY = re.compile(rf"\bnot (?:just|only)\b.{{0,24}}\b{_OWN_PEOPLE}\b", re.IGNORECASE)
 _ONLY_THERE = re.compile(
-    rf"\b(?:only|just|sirf|bas)\b[^.!?\n]{{0,40}}\b{_OWN_PEOPLE}\b"
-    rf"|\b{_OWN_PEOPLE}\b[^.!?\n]{{0,12}}\b(?:only|alone|hi)\b",
+    rf"\b(?:only|just|sirf|bas)\b.{{0,40}}\b{_OWN_PEOPLE}\b"
+    rf"|\b{_OWN_PEOPLE}\b.{{0,12}}\b(?:only|alone|hi)\b",
     re.IGNORECASE,
 )
-_OUTSIDE = re.compile(
-    rf"\b(?:outside|beyond|other than)\b[^.!?\n]{{0,12}}\b{_OWN_PEOPLE}\b", re.IGNORECASE
-)
-_DIRECTORY = re.compile(
-    r"\b(?:search|check|look|try|use|find|include|ask|see|in|from|through|via|also)\b"
-    r"[^.,;!?\n]{0,32}\bdirectory\b|\bdirectory (?:too|also|as well|please|is fine|is ok)\b",
+_ON_HUSSH = re.compile(
+    r"\b(?:search|check|look|try|find|include)\b.{0,40}\b(?:on|in|all of|across) hussh\b",
     re.IGNORECASE,
 )
-_ANYWHERE = re.compile(
-    r"\b(?:search|check|look|try|find|include)\b[^.!?\n]{0,40}\b(?:on|in|all of|across) hussh\b",
-    re.IGNORECASE,
-)
+
+
+def _clause_scope(clause: str) -> Literal["narrow", "wide"] | None:
+    """What one clause says about looking past the owner's connections, if anything."""
+    rest = _NOT_ONLY.sub(" ", clause)
+    if elsewhere := _ELSEWHERE.search(rest):
+        ruled_out = _NEGATED.search(rest[: elsewhere.start()])
+        return "wide" if _LOOK_THERE.search(rest) and not ruled_out else "narrow"
+    if _ONLY_THERE.search(rest):
+        return "narrow"
+    asked = rest != clause or _ON_HUSSH.search(rest)
+    return "wide" if asked and not _NEGATED.search(rest) else None
 
 
 def _owner_messages(context: Any) -> list[str]:
@@ -383,13 +398,9 @@ def _owner_messages(context: Any) -> list[str]:
 def connections_only(context: Any) -> bool:
     """Whether the owner's latest word on where to look is their connections alone."""
     for text in reversed(_owner_messages(context)):
-        own = _OUTSIDE.sub(" ", _NOT_ONLY.sub(" ", text))
-        if _RULED_OUT.search(_NOT_ONLY.sub(" ", text)) or _ONLY_THERE.search(own):
-            return True
-        if any(wider.search(text) for wider in (_NOT_ONLY, _OUTSIDE, _DIRECTORY, _ANYWHERE)):
-            return False
-        if "directory" in text.casefold():
-            return True  # Named, but not asked for: "leave the directory out".
+        scopes = {_clause_scope(clause) for clause in _CLAUSE.split(text)}
+        if scopes & {"narrow", "wide"}:
+            return "narrow" in scopes
     return False
 
 

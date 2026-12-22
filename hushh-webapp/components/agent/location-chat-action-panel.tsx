@@ -1119,6 +1119,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
           resolvedTierKeyRef.current = JSON.stringify(initialUnresolvedNames);
           setTier2Matches(tierPreload.onHussh);
           setTier3NotOnHussh(tierPreload.notOnHussh);
+          setUncheckedPeople(tierPreload.unchecked);
         }
         if (companionAskPreload) {
           setCompanionAskTargets(companionAskPreload.targets);

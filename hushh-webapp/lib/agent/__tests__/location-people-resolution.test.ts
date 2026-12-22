@@ -146,6 +146,21 @@ it("looks again for a remembered first name, so a second person with it is found
   expect(directoryRequestTargets(found.onHussh, []).connect).toEqual([]);
 });
 
+it("offers nobody when the search fails after the owner chose the other person", async () => {
+  const id = nextOwner();
+  directory.mockResolvedValue({ items: [person("a", "Robin Vale")] });
+  await resolveUnconnectedLocationPeople(id, ["Robin Vale"]);
+  directory.mockResolvedValue({ items: [person("a", "Robin Vale"), person("b", "Robin Vale")] });
+  const both = await resolveUnconnectedLocationPeople(id, ["Robin Vale"]);
+  expect(directoryRequestTargets(both.onHussh, ["b"]).connect.map((match) => match.userId)).toEqual(["b"]);
+  directory.mockRejectedValue(Object.assign(new Error("unavailable"), { status: 503 }));
+  for (const said of ["Robin Vale", "Robin"]) {
+    const down = await resolveUnconnectedLocationPeople(id, [said]);
+    expect(down).toMatchObject({ onHussh: [], notOnHussh: [], unchecked: [said] });
+    expect(directoryRequestTargets(down.onHussh, ["b"])).toEqual({ connect: [], choose: [] });
+  }
+});
+
 it.each([["Alexandor", "Alexander"], ["Alexandor", "Alexander Reed"], ["Katherine", "Catherine"]])(
   "asks whether %s means %s, even when that spelling was remembered before",
   async (said, displayName) => {

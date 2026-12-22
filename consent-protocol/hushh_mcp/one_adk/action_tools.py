@@ -3551,13 +3551,22 @@ def _resolve_person_for_information(
         unresolved = resolution.unresolved[0]
         if unresolved.kind == "ambiguous":
             raise InformationPersonAmbiguous(list(unresolved.matches))
-        from hushh_mcp.one_adk.person_lookup import connections_only
+        from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+        from hushh_mcp.one_adk.person_lookup import connections_only, owner_said
 
         if connections_only(tool_context):
             raise ConsentLifecycleError(
                 "PERSON_NOT_FOUND",
                 f"{unresolved.spoken_text or spoken} is not in your connections. "
                 "I didn't look anywhere else, as you asked.",
+            )
+        typed = tool_context and tool_context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
+        if typed and not owner_said(tool_context, [spoken]):
+            # A name One filled in or lengthened is not the owner's to search with.
+            raise ConsentLifecycleError(
+                "PERSON_NOT_FOUND",
+                f"{unresolved.spoken_text or spoken} is not in your connections. Use the name "
+                "exactly as you were given it, or say who you mean.",
             )
         try:
             candidates, candidates_complete = _directory_candidates(
