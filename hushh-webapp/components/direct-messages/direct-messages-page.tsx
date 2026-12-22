@@ -1824,6 +1824,14 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     errorCode: !hasRouteSelection && (isFilteredInbox ? listError : isCurrentInbox && inboxError) ? "direct_messages_read"
       : threadError ? "direct_messages_read" : null,
   } as const;
+  const galleryGeneration = operationGeneration.current;
+  const galleryEpoch = snapshotVaultSessionEpoch();
+  const galleryPrincipal = snapshotValidatedAuthSessionOwner();
+  const galleryVisitCurrent = () => Boolean(userId && galleryPrincipal && galleryPrincipal.userId === userId
+    && ownerRef.current === userId && isValidatedAuthSessionOwnerCurrent(galleryPrincipal)
+    && isVaultSessionEpochCurrent(galleryEpoch) && operationGeneration.current === galleryGeneration
+    && readAdmission.current.ownerId === userId && readAdmission.current.scope === readScope
+    && readAdmission.current.admitted && !readAdmission.current.resolvingSelection && readAdmission.current.lane === "people");
   const normalizedInboxSearch = inboxSearch.trim().toLocaleLowerCase();
   const connectedSearch = useConnectedPeopleSearch({ user, userId, query: normalizedInboxSearch, enabled: lane === "people" && !newChatOpen && inboxFilter === "all" });
   const nextInboxCursor = storedInbox?.ownerId === userId ? storedInbox.nextCursor : null;
@@ -4213,6 +4221,26 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         starredMessageIds={bookmarks.starredMessageIds}
         onJumpToMessage={(messageId) => void jumpToOriginal(messageId)}
         onToggleStar={toggleStarMessage}
+        isCurrentVisit={galleryVisitCurrent}
+        loadAttachment={async (message, isCurrent) => {
+          const current = () => isCurrent() && galleryVisitCurrent() && message.conversationId === activeConversationId;
+          if (!user || !current()) throw new DOMException("Gallery visit expired.", "AbortError");
+          const idToken = await user.getIdToken();
+          if (!current()) throw new DOMException("Gallery visit expired.", "AbortError");
+          const blob = await DirectMessagesService.getAttachment({ idToken, conversationId: message.conversationId,
+            messageId: message.id, isEffectCurrent: current });
+          if (!current()) throw new DOMException("Gallery visit expired.", "AbortError");
+          return blob;
+        }}
+        onForward={message => {
+          if (!galleryVisitCurrent() || !userId || !galleryPrincipal) return;
+          const latest = messagesRef.current.find(item => item.id === message.id && item.conversationId === message.conversationId);
+          if (!latest || latest.deletedForEveryoneAt || latest.content !== message.content || latest.editedAt !== message.editedAt
+            || JSON.stringify(latest.attachment ?? null) !== JSON.stringify(message.attachment ?? null)) return;
+          setMediaGalleryOpen(false);
+          setForwardRequest({ message: latest, ownerId: userId, selection: routeSelection,
+            generation: galleryGeneration, principal: galleryPrincipal });
+        }}
       />
       {forwardRequest && user && userId === forwardRequest.ownerId && forwardIsCurrent() ? (
         <DirectMessageForwardDialog message={forwardRequest.message} ownerId={forwardRequest.ownerId} user={user} vaultKey={vault?.vaultKey ?? null}
