@@ -15,6 +15,7 @@ from hushh_mcp.services.feed_activity_policy import POLICY, POLICY_REVISION
 from hushh_mcp.services.feed_attention_policy import (
     AttentionConfig,
     AttentionFeedback,
+    build_seller_digest,
     group_cases,
     price_breakdown,
     select_attention,
@@ -245,7 +246,7 @@ class FeedAttentionService:
     def page(self, owner: str, *, view="for_you", cursor=None, limit=20) -> dict:
         if view not in {"for_you", "following", "needs_you", "digest"}:
             raise ValueError("Unknown attention view")
-        _, events, rows, states, preferences, selection = self._snapshot(owner)
+        now, events, rows, states, preferences, selection = self._snapshot(owner)
         cases = {
             "for_you": selection.visible,
             "following": selection.following,
@@ -287,6 +288,7 @@ class FeedAttentionService:
             "covered_operation_keys": sorted(
                 {rows[event.receipt_id]["thread_key"] for event in events}
             ),
+            "seller_digest": build_seller_digest(events, now),
             "config": asdict(self.config),
         }
 
