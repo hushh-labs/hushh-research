@@ -2693,6 +2693,49 @@ async def _get_market_insights_payload(
         quote_bundle = shared_last_close.merge_quote_bundles(
             quotes_read[0], index_read[0], picks_read[0]
         )
+        # Reconcile home/picks quotes against canonical per-symbol quotes:sym:v1:{SYM}
+        # so the Stocks List never starts behind Quick View or One Chat during closed hours (N5).
+        bundle_quotes = quote_bundle.get("quotes")
+        if isinstance(bundle_quotes, dict) and bundle_quotes:
+            from hushh_mcp.services.market_provider_cache import _quote_observation_ts
+
+            sym_store = get_market_cache_store_service()
+            for sym, raw_q in list(bundle_quotes.items()):
+                if not isinstance(raw_q, dict) or (_safe_float(raw_q.get("price")) or 0) <= 0:
+                    continue
+                sym_upper = str(sym).strip().upper()
+                if not sym_upper:
+                    continue
+                sym_key = f"quotes:sym:v1:{sym_upper}"
+                current_obs = _quote_observation_ts(raw_q)
+                best_row: dict[str, Any] | None = None
+                best_obs = current_obs
+                l1_sym = market_insights_cache.peek(sym_key)
+                if (
+                    l1_sym is not None
+                    and isinstance(l1_sym.value, dict)
+                    and (_safe_float(l1_sym.value.get("price")) or 0) > 0
+                ):
+                    l1_obs = _quote_observation_ts(l1_sym.value)
+                    if l1_obs > best_obs + 0.5:
+                        best_row = dict(l1_sym.value)
+                        best_obs = l1_obs
+                elif hasattr(sym_store, "get_entry"):
+                    try:
+                        l2_sym = await sym_store.get_entry(sym_key)
+                        if (
+                            l2_sym is not None
+                            and isinstance(l2_sym.payload, dict)
+                            and (_safe_float(l2_sym.payload.get("price")) or 0) > 0
+                        ):
+                            l2_obs = _quote_observation_ts(l2_sym.payload)
+                            if l2_obs > best_obs + 0.5:
+                                best_row = dict(l2_sym.payload)
+                                best_obs = l2_obs
+                    except Exception:  # noqa: BLE001
+                        pass
+                if best_row is not None:
+                    bundle_quotes[sym] = {**raw_q, **best_row}
         quote_map = quote_bundle["quotes"]
         if index_read[1]:
             for symbol in shared_last_close.INDEX_SYMBOLS:
