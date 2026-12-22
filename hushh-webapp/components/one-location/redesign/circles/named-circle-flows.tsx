@@ -86,6 +86,7 @@ import {
   CIRCLE_MEMBER_SECONDARY_CLASSNAME,
   CIRCLE_MEMBER_TRAILING_CLASSNAME,
 } from "@/components/one-location/redesign/circles/circle-member-row-layout";
+import { PersonProfileLink } from "@/components/connections/person-profile-link";
 import { CircleMemberActionsMenu } from "@/components/one-location/redesign/circles/circle-member-actions-menu";
 import {
   CIRCLE_SHEET_CTA_CLASSNAME,
@@ -1497,8 +1498,15 @@ function CircleMemberRow({
     member.role !== "owner" && member.role !== "admin" && !member.secureLocationReady;
   const hasRelationshipControl = Boolean(pendingLabel || actionCta);
 
-  return (
-    <div className={CIRCLE_MEMBER_ROW_CLASSNAME}>
+  const memberProfileHref =
+    !isCurrentUser && member.publicPersonRef
+      ? buildPersonProfileRoute(member.publicPersonRef, {
+          from: memberProfileOrigin,
+        })
+      : null;
+
+  const memberIdentity = (
+    <>
       <ConnectionPersonAvatar userId={isCurrentUser ? undefined : member.userId}
         label={memberName}
         photoUrl={member.photoUrl}
@@ -1537,6 +1545,22 @@ function CircleMemberRow({
           <span className="sr-only">Connected on One</span>
         ) : null}
       </div>
+    </>
+  );
+
+  return (
+    <div className={CIRCLE_MEMBER_ROW_CLASSNAME}>
+      {memberProfileHref ? (
+        <PersonProfileLink
+          href={memberProfileHref}
+          aria-label={`View ${memberName} profile`}
+          className="flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+        >
+          {memberIdentity}
+        </PersonProfileLink>
+      ) : (
+        memberIdentity
+      )}
       <div
         className={cn(
           CIRCLE_MEMBER_TRAILING_CLASSNAME,
