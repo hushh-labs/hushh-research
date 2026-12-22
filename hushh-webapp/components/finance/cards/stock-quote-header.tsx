@@ -308,9 +308,10 @@ export function StockQuoteHeader({
         </p>
         {usable(price) && typeof change === "number" && Number.isFinite(change) ? (
           <p
+            data-testid="stock-quote-change-pct"
             className={cn(
-              "ui-text-row-label-emphasized tabular-nums",
-              change >= 0 ? "text-emerald-700 dark:text-emerald-400" : "text-red-700 dark:text-red-400",
+              "text-sm font-semibold tabular-nums",
+              change >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400",
             )}
           >
             {change >= 0 ? "+" : ""}

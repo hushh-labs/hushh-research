@@ -1185,7 +1185,11 @@ export function KaiMarketPreviewView() {
                   title={isSessionLive && liveFreshnessLabel ? liveFreshnessLabel : undefined}
                   className={cn("inline-flex min-h-8 items-center gap-2 text-xs text-muted-foreground", marketBriefingStyles.marketStatus)}
                 >
-                  <span>{marketStatus.label}</span>
+                  <span>
+                    {isSessionLive && marketStatus.degraded && !marketStatus.isOpen
+                      ? "Open (regular hours)"
+                      : marketStatus.label}
+                  </span>
                   {isSessionLive ? (
                     <span
                       data-testid="market-header-live-pill"
