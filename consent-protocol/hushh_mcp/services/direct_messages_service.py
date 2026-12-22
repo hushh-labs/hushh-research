@@ -2442,6 +2442,89 @@ class DirectMessagesService:
             **({"filter": inbox_filter} if inbox_filter != "all" else {}),
         }
 
+    _OPAQUE_SHARE_PREFIXES = (
+        "[answer-request:",
+        "[info-request:",
+        "[location-share:",
+        "[wallet-request:",
+        "[wallet-card:",
+        "hushh-wallet-card:v1:",
+        "hushh-advisor-review:v1:",
+        "hushh-finance:v1:",
+    )
+
+    def search_conversations(
+        self,
+        viewer_user_id: str,
+        *,
+        query: str,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        """Search decrypted human plaintext messages across the viewer's conversations."""
+        viewer = self._normalize_user_id(viewer_user_id, field="viewerUserId")
+        needle = str(query or "").strip().lower()
+        bounded_limit = max(1, min(int(limit or 50), 100))
+        if not needle:
+            return {"conversationIds": [], "snippets": {}}
+        rows = self._execute_many(
+            """
+            SELECT
+              message.id,
+              message.conversation_id,
+              message.sender_user_id,
+              message.content_ciphertext,
+              message.content_iv,
+              message.content_algorithm,
+              message.created_at,
+              message.read_at,
+              message.delivered_at,
+              message.edited_at,
+              message.deleted_for_everyone_at
+            FROM messages message
+            JOIN conversations conversation ON conversation.id = message.conversation_id
+            LEFT JOIN direct_message_conversation_preferences preferences
+              ON preferences.conversation_id = conversation.id
+             AND preferences.user_id = :viewer_user_id
+            WHERE :viewer_user_id IN (
+              conversation.participant_a_user_id,
+              conversation.participant_b_user_id
+            )
+              AND message.deleted_for_everyone_at IS NULL
+              AND (
+                (message.sender_user_id = :viewer_user_id AND message.deleted_for_sender_at IS NULL)
+                OR (message.sender_user_id <> :viewer_user_id AND message.deleted_for_recipient_at IS NULL)
+              )
+              AND (
+                preferences.cleared_before_at IS NULL
+                OR message.created_at > preferences.cleared_before_at
+              )
+            ORDER BY message.created_at DESC, message.id DESC
+            LIMIT 2500
+            """,
+            {"viewer_user_id": viewer},
+        )
+        matched_ids: list[str] = []
+        snippets: dict[str, str] = {}
+        seen: set[str] = set()
+        for row in rows:
+            conv_id = str(row.get("conversation_id") or "")
+            if not conv_id or conv_id in seen:
+                continue
+            projected = self._message_projection(row, viewer)
+            content = str(projected.get("content") or "").strip()
+            if not content:
+                continue
+            lowered = content.lower()
+            if any(lowered.startswith(prefix) for prefix in self._OPAQUE_SHARE_PREFIXES):
+                continue
+            if needle in lowered:
+                seen.add(conv_id)
+                matched_ids.append(conv_id)
+                snippets[conv_id] = content[:160]
+                if len(matched_ids) >= bounded_limit:
+                    break
+        return {"conversationIds": matched_ids, "snippets": snippets}
+
     def list_messages(
         self,
         viewer_user_id: str,

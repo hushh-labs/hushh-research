@@ -1,6 +1,6 @@
 "use client";
 
-import { Component, type ReactNode } from "react";
+import { Component, useCallback, type ReactNode } from "react";
 import { FinanceShareMessage } from "@/components/finance/sharing/finance-share-message";
 import { financeReference } from "@/lib/finance-sharing/contract";
 import { AdvisorReviewMessage } from "@/components/finance/advisor/advisor-review-message";
@@ -82,6 +82,7 @@ export function MessageSearchText({ text, query = "", className }: { text: strin
 
 /** Opaque share messages resolve through their own live authorization owner. */
 export function DirectMessageSharedContent({
+  messageId,
   content,
   senderIsViewer,
   peerPersonRef,
@@ -90,7 +91,9 @@ export function DirectMessageSharedContent({
   highlightClassName,
   onRequestAnother,
   onShareAgain,
+  onSearchTextChange,
 }: {
+  messageId?: string;
   content: string;
   senderIsViewer: boolean;
   peerPersonRef?: string | null;
@@ -99,7 +102,16 @@ export function DirectMessageSharedContent({
   highlightClassName?: string;
   onRequestAnother?: () => void;
   onShareAgain?: () => void;
+  onSearchTextChange?: (messageId: string, text: string | null) => void;
 }) {
+  const reportSearchText = useCallback(
+    (text: string | null) => {
+      if (messageId && onSearchTextChange) {
+        onSearchTextChange(messageId, text);
+      }
+    },
+    [messageId, onSearchTextChange],
+  );
   const answerRequest = answerRequestReference(content);
   if (answerRequest) {
     return (
@@ -108,7 +120,12 @@ export function DirectMessageSharedContent({
           data-testid={`dm-answer-request-card-${answerRequest}`}
           className="min-w-[240px] max-w-[360px]"
         >
-          <AnswerRequestCard requestId={answerRequest} embedded messagesLane />
+          <AnswerRequestCard
+            requestId={answerRequest}
+            embedded
+            messagesLane
+            onSearchTextChange={messageId && onSearchTextChange ? reportSearchText : undefined}
+          />
         </div>
       </SharedCardErrorBoundary>
     );
@@ -122,6 +139,7 @@ export function DirectMessageSharedContent({
           senderIsViewer={senderIsViewer}
           peerPersonRef={peerPersonRef}
           onRequestAnother={onRequestAnother}
+          onSearchTextChange={messageId && onSearchTextChange ? reportSearchText : undefined}
         />
       </SharedCardErrorBoundary>
     );

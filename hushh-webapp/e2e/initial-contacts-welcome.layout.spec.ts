@@ -131,8 +131,19 @@ for (const width of [320, 393, 1440]) {
     await page.getByRole('button', { name: 'Trusted, Choose' }).click();
     const trusted = page.getByRole('dialog', { name: 'Your trusted people' });
     await expect(trusted).toBeVisible();
-    await trusted.getByRole('button', { name: 'Choose trusted people' }).click();
-    await expect(page.getByRole('button', { name: 'Close people picker' })).toBeVisible();
+    const choose = trusted.getByRole('button', { name: 'Choose trusted people' });
+    const picker = page.getByRole('button', { name: 'Close people picker' });
+    await page.evaluate(() => { (window as Window & { __trustedFails?: boolean }).__trustedFails = true; });
+    await choose.click();
+    await expect(page.getByText('Could not open Trusted. Try again.')).toBeVisible();
+    await expect(picker).toHaveCount(0);
+    await page.evaluate(() => { (window as Window & { __trustedFails?: boolean }).__trustedFails = false; });
+    await expect(page.locator('[data-sonner-toast]')).toHaveCount(0, { timeout: 10_000 });
+    await choose.click();
+    await expect(picker).toBeVisible();
+    // A toast mounts a moment after the picker, so an instant check can miss it.
+    await page.waitForTimeout(500);
+    expect(await page.locator('[data-sonner-toast]').count()).toBe(0);
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('fixture:back', { detail: 3 })));
     await expect(page.getByRole('button', { name: 'Close people picker' })).toHaveCount(0);
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('fixture:back', { detail: 2 })));
@@ -141,7 +152,7 @@ for (const width of [320, 393, 1440]) {
     await page.getByRole('button', { name: 'Invite someone, Invite' }).click();
     const invite = page.getByRole('dialog', { name: 'Invite someone' });
     await expect(invite.getByText('ABCD2345', { exact: true })).toBeVisible();
-    await expect(invite.getByRole('button', { name: 'Share circle link' })).toBeDisabled();
+    await expect(invite.getByRole('button', { name: 'Share Contacts link' })).toBeDisabled();
     await expect(invite.locator('.oc-invite-card').first().getByRole('button', { name: 'Invite' })).toBeEnabled();
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('fixture:back', { detail: 2 })));
     await proceed.click();

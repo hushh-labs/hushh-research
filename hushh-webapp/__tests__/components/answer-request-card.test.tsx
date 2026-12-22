@@ -8,6 +8,72 @@ import {
 import { expect, it, vi } from "vitest";
 import { m, REQUEST, OTHER_REQUEST, FULL_COVERAGE, PARTIAL_COVERAGE, deferred } from "./fixtures/answer-request-card";
 import { AnswerRequestCard } from "@/components/consent/answer-request-card";
+import { DirectMessageSharedLedgerProvider } from "@/components/direct-messages/direct-message-shared-ledger-context";
+
+it.each(["owner", "request"] as const)(
+  "restores cached search text before revalidation and excludes a different %s",
+  async (boundary) => {
+    const report = vi.fn();
+    const state = {
+      role: "owner",
+      requestStatus: "answered",
+      question: "A cached question",
+    };
+    m.state.mockResolvedValue(state);
+
+    function Frame({
+      show = true,
+      requestId = REQUEST,
+    }: {
+      show?: boolean;
+      requestId?: string;
+    }) {
+      return (
+        <DirectMessageSharedLedgerProvider>
+          {show ? (
+            <AnswerRequestCard
+              requestId={requestId}
+              messagesLane
+              onSearchTextChange={report}
+            />
+          ) : null}
+        </DirectMessageSharedLedgerProvider>
+      );
+    }
+
+    const view = render(<Frame />);
+    await screen.findByText(state.question);
+    await waitFor(() => expect(report).toHaveBeenLastCalledWith(state.question));
+
+    view.rerender(<Frame show={false} />);
+    expect(report).toHaveBeenLastCalledWith(null);
+
+    const held = deferred<typeof state>();
+    m.state.mockReturnValue(held.promise);
+    report.mockClear();
+
+    view.rerender(<Frame />);
+    expect(screen.getByText(state.question)).toBeVisible();
+    expect(report).toHaveBeenLastCalledWith(state.question);
+
+    view.rerender(<Frame show={false} />);
+    expect(report).toHaveBeenLastCalledWith(null);
+    report.mockClear();
+    if (boundary === "owner") {
+      m.uid = "owner-b";
+      m.epoch++;
+      m.authGeneration++;
+    }
+    view.rerender(
+      <Frame requestId={boundary === "request" ? OTHER_REQUEST : REQUEST} />,
+    );
+    expect(screen.queryByText(state.question)).not.toBeInTheDocument();
+    expect(report).not.toHaveBeenCalledWith(state.question);
+
+    view.unmount();
+    await act(async () => held.resolve(state));
+  },
+);
 
 it.each(["owner", "requester"])("shows pending and unchanged Messages refresh feedback for the %s", async role => {
   const state = { role, requestStatus: "answered", question: "Fixture question" };

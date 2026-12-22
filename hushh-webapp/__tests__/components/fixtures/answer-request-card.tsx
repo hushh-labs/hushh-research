@@ -27,13 +27,20 @@ export { m };
 vi.mock("@/hooks/use-auth", () => ({
   useAuth: () => ({ user: { uid: m.uid }, userId: m.uid }),
 }));
-vi.mock("@/lib/vault/vault-context", () => ({
-  useVault: () => ({
-    isVaultUnlocked: m.unlocked,
-    vaultKey: "fixture-key",
-    vaultOwnerToken: m.vaultToken,
-  }),
-}));
+vi.mock("@/lib/vault/vault-context", async () => {
+  const { createContext } = await import("react");
+  return {
+    VaultContext: createContext({
+      isVaultUnlocked: true,
+      vaultOwnerToken: "fixture-owner-token",
+    }),
+    useVault: () => ({
+      isVaultUnlocked: m.unlocked,
+      vaultKey: "fixture-key",
+      vaultOwnerToken: m.vaultToken,
+    }),
+  };
+});
 vi.mock("@/lib/vault/session-epoch", () => ({
   snapshotVaultSessionEpoch: () => m.epoch,
   isVaultSessionEpochCurrent: (epoch: number) => epoch === m.epoch,
