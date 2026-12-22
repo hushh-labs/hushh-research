@@ -29,6 +29,11 @@ export type EmailDraft = {
    * and send; only the body here is the person's.
    */
   sourceMailRef?: string;
+  /**
+   * The draft One prepared with this card. Typing "Confirm and send" sends the
+   * same draft, so the private agent uses this to send only one copy.
+   */
+  proposalId?: string;
   /** The explicit Mail selection. An unavailable account must never fall back to the default. */
   senderMailbox?: FollowupMailbox;
 };
@@ -371,13 +376,18 @@ async function preparePrivateEmail(draft: EmailDraft, action: 'save_draft' | 'se
   const owner = AuthService.getCurrentUser()?.uid;
   if (!owner) throw new Error('Sign in to connect your private agent.');
   const body = privateEmailBody(draft);
-  const response = await ApiService.ownerPodRequest('actions/gmail/proposals', {
+  const draftKey = action === 'send_email' && !draft.sourceMailRef ? draft.proposalId : undefined;
+  const propose = (key?: string) => ApiService.ownerPodRequest('actions/gmail/proposals', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
       action, draft: body,
       ...sourceBinding(draft),
+      ...(key ? { draft_key: key } : {}),
       ...(draft.senderMailbox ? { mailbox: { ...draft.senderMailbox, owner } } : {}),
     }),
   });
+  let response = await propose(draftKey);
+  // An agent that is not updated yet refuses the field before it prepares anything.
+  if (response.status === 422 && draftKey) response = await propose();
   if (!response.ok) throw await readFailure(response);
   const value = asRecord(await response.json());
   const preview = asRecord(value?.preview);

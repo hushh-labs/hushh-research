@@ -66,7 +66,9 @@ export function EmailDeliveryHistoryCard({
   onCheckStatus,
   checkingStatus = false,
 }: EmailDeliveryHistoryCardProps) {
-  const canRetry = item.status === "failed" && !item.restoredOnly;
+  // This draft already went out by typing "Confirm and send", so sending it again is refused.
+  const canRetry = item.status === "failed" && !item.restoredOnly &&
+    item.errorCode !== "EMAIL_ACTION_ALREADY_USED";
   // A never-connected mailbox needs a first connection; retrying alone would fail again.
   const needsGmailConnect = item.errorCode === "GMAIL_NOT_CONNECTED";
   // A revoked or expired Google grant (GMAIL_REAUTH_REQUIRED) recovers the same way.
