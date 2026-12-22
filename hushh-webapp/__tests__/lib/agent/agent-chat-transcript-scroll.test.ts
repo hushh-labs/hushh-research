@@ -498,4 +498,90 @@ describe("resolveTranscriptRevealTopInset", () => {
       split.remove();
     }
   });
+
+  it("clears the live floating header actions cluster (model selector) and header height tokens", () => {
+    const split = document.createElement("section");
+    split.setAttribute("data-one-chat-split-section", "true");
+    const header = document.createElement("div");
+    header.className = "agent-chat-header";
+    const actions = document.createElement("div");
+    actions.setAttribute("data-agent-chat-header-region", "actions");
+    header.appendChild(actions);
+    const transcript = document.createElement("div");
+    split.appendChild(header);
+    split.appendChild(transcript);
+    document.body.appendChild(split);
+
+    const makeRect = (top: number, bottom: number): DOMRect =>
+      ({
+        top,
+        bottom,
+        left: 0,
+        right: 390,
+        width: 390,
+        height: bottom - top,
+        x: 0,
+        y: top,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    vi.spyOn(transcript, "getBoundingClientRect").mockReturnValue(makeRect(0, 800));
+    vi.spyOn(actions, "getBoundingClientRect").mockReturnValue(makeRect(15, 76));
+
+    const styleSpy = vi.spyOn(window, "getComputedStyle").mockImplementation((el: Element) => {
+      if (el === transcript) {
+        return {
+          paddingTop: "83px",
+          scrollPaddingTop: "148px",
+          getPropertyValue: (prop: string) => {
+            if (prop === "--one-chat-top-bar-height") return "63px";
+            if (prop === "--agent-chat-header-height") return "67px";
+            if (prop === "--agent-chat-header-safe-top") return "0px";
+            return "";
+          },
+        } as unknown as CSSStyleDeclaration;
+      }
+      return { getPropertyValue: () => "" } as unknown as CSSStyleDeclaration;
+    });
+
+    try {
+      // Live actions (model selector) bottom is 76px -> +12px clearance = 88px,
+      // which is NOT clamped down to the tighter 83px paddingTop fallback.
+      expect(resolveTranscriptRevealTopInset(transcript)).toBe(88);
+    } finally {
+      styleSpy.mockRestore();
+      split.remove();
+    }
+  });
+
+  it("reserves desktop scroll-padding-top, column breathing room, and table scroll-margin-top below floating chrome", async () => {
+    const { CHAT_COLUMN_CLASSNAME, CHAT_TRANSCRIPT_CLASSNAME } = await import(
+      "@/components/agent/chat-message-styles"
+    );
+    expect(CHAT_TRANSCRIPT_CLASSNAME).toContain(
+      "scroll-pt-[calc(148px+var(--agent-chat-header-safe-top,0px))]",
+    );
+    expect(CHAT_TRANSCRIPT_CLASSNAME).toContain(
+      "md:scroll-pt-[max(calc(196px_+_var(--agent-chat-header-safe-top,0px)),calc(var(--agent-chat-header-height,67px)_+_1.5rem),calc(var(--top-shell-live-height,0px)_+_1rem))]",
+    );
+    expect(CHAT_COLUMN_CLASSNAME).toContain("pt-2 md:pt-3");
+
+    const markdownSource = readFileSync(
+      join(process.cwd(), "components/agent/agent-markdown.tsx"),
+      "utf8",
+    );
+    expect(markdownSource).toContain("data-agent-table-scroll");
+    expect(markdownSource).toContain(
+      "scroll-mt-[max(calc(var(--one-chat-top-bar-height,56px)_+_var(--agent-chat-header-safe-top,0px)_+_1.5rem),calc(var(--agent-chat-header-height,67px)_+_1.5rem))]",
+    );
+
+    const workspaceSource = readFileSync(
+      join(process.cwd(), "components/agent/agent-chat-workspace.tsx"),
+      "utf8",
+    );
+    const revealStart = workspaceSource.indexOf("const revealInTranscript = useCallback(");
+    expect(revealStart).toBeGreaterThan(0);
+    const revealBlock = workspaceSource.slice(revealStart, revealStart + 900);
+    expect(revealBlock).toContain("resolveTranscriptRevealTopInset(transcript)");
+    expect(revealBlock).not.toContain("Math.min(rawTopInset, compactTopInset) - 8");
+  });
 });
