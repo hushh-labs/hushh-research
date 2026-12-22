@@ -6,9 +6,11 @@ and zero-PII background agency notifications across Personal Sandbox (ace), GCP 
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi import FastAPI
@@ -22,7 +24,10 @@ from hushh_mcp.operons.background_quarantine import (
     evaluate_background_curation_candidate,
     quarantine_tools_for_background_turn,
 )
-from hushh_mcp.services.feed_attention_push import build_background_agency_push
+from hushh_mcp.services.feed_attention_push import (
+    BACKGROUND_AGENCY_NOTIFICATION_TYPES,
+    build_background_agency_push,
+)
 from hushh_mcp.services.pod_background_prep import run_pod_background_prep
 from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
 from hushh_mcp.services.pod_config import PodConfig, apply_changes
@@ -478,7 +483,7 @@ def test_background_agency_notifications_carry_zero_pii_and_exact_deep_links() -
 
     circle = build_background_agency_push("circle_rule_fulfilled", ref_id="rcpt_99", count=1)
     assert circle["body"] == "Trusted circle rule fulfilled · 1 receipt"
-    assert circle["deep_link"] == "/consents?tab=receipts"
+    assert circle["deep_link"] == "/one/consent?tab=history"
 
     req = build_background_agency_push("information_request_ready", ref_id="req_77")
     assert req["body"] == "Document request ready to allow"
@@ -494,6 +499,20 @@ def test_background_agency_notifications_carry_zero_pii_and_exact_deep_links() -
 
     with pytest.raises(ValueError):
         build_background_agency_push("pod_drafts_ready", ref_id="secret subject line!")
+
+
+def test_background_agency_links_open_a_page_and_tab_the_web_app_has() -> None:
+    """The consent page shows Requests for a tab it does not know, so a wrong link looks fine."""
+    web = Path(__file__).resolve().parents[2] / "hushh-webapp"
+    page = (web / "components/consent/consent-center-page.tsx").read_text(encoding="utf-8")
+    declared = re.search(r"type ConsentTab = ([^;]+);", page)
+    assert declared
+    tabs = set(re.findall(r'"(\w+)"', declared[1]))
+
+    for kind in sorted(BACKGROUND_AGENCY_NOTIFICATION_TYPES):
+        link = urlsplit(build_background_agency_push(kind, ref_id="ref_1")["deep_link"])
+        assert (web / "app" / link.path.strip("/") / "page.tsx").is_file(), kind
+        assert set(parse_qs(link.query).get("tab", [])) <= tabs, kind
 
 
 def test_pod_wake_signal_route_and_pod_tick_background_wiring(
