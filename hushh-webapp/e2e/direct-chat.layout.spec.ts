@@ -1906,7 +1906,6 @@ test("draft persistence: account switching erases encrypted drafts before the ow
   await expect(editor).toHaveValue("");
 });
 
-
 for (const width of [390, 1280]) for (const dark of [false, true]) {
   test(`Circle inbox preview metadata fits at ${width}px in ${dark ? "dark" : "light"}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
@@ -1919,6 +1918,22 @@ for (const width of [390, 1280]) for (const dark of [false, true]) {
     await expect(row.locator("time")).toBeVisible();
     const geometry = await row.evaluate(node => ({ width: node.clientWidth, content: node.scrollWidth }));
     expect(geometry.content).toBeLessThanOrEqual(geometry.width + 1);
+    expect(errors).toEqual([]);
+  });
+}
+
+for (const width of [390, 1280]) for (const dark of [false, true]) {
+  test(`location inbox preview follows stopped sharing at ${width}px in ${dark ? "dark" : "light"}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const errors = await mount(page, dark, false, true, "location-preview");
+    await fixture(page, "fixture.locationPreview('active')");
+    await expect(page.getByText("You: Shared location", { exact: true })).toBeVisible();
+    await fixture(page, "fixture.locationPreview('revoked')");
+    const ended = page.getByText("You: Location sharing ended", { exact: true });
+    await expect(ended).toBeVisible();
+    const box = (await ended.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
     expect(errors).toEqual([]);
   });
 }

@@ -2,6 +2,7 @@
 
 import { DirectCallTrigger } from "./direct-calling-provider";
 import { afterMessagePaint } from "@/lib/direct-messages/after-message-paint";
+import { DirectMessageInboxLocationPreview } from "./direct-message-inbox-location-preview";
 
 import { PersonProfileLink } from "@/components/connections/person-profile-link";
 import { PersonSelectionSurface } from "@/components/connections/person-selection-surface";
@@ -3062,7 +3063,17 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     <span className={styles.conversationPreview}>
                       {!(active && pendingOutgoing) && conversation.latestMessage?.senderIsViewer && !conversation.latestMessage.deletedForEveryoneAt && !conversation.latestMessageRemoval
                         ? <MessageDeliveryStatus message={conversation.latestMessage} className={styles.inboxDeliveryState} /> : null}
-                      <span>{active && pendingOutgoing ? `${sending ? "Sending" : "Not confirmed"}: ${pendingOutgoing.content || pendingOutgoing.attachment?.name || "Attachment"}` : conversationPreview(conversation)}</span>
+                      <span>
+                        {active && pendingOutgoing ? (
+                          `${sending ? "Sending" : "Not confirmed"}: ${pendingOutgoing.content || pendingOutgoing.attachment?.name || "Attachment"}`
+                        ) : (
+                          <DirectMessageInboxLocationPreview
+                            content={conversation.latestMessageRemoval || conversation.latestMessage?.deletedForEveryoneAt ? "" : conversation.latestMessage?.content ?? ""}
+                            senderIsViewer={Boolean(conversation.latestMessage?.senderIsViewer)}
+                            fallback={conversationPreview(conversation)}
+                          />
+                        )}
+                      </span>
                     </span>
                   </span>
                   <span className={styles.conversationMeta}>
