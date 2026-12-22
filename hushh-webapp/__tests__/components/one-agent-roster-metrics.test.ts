@@ -28,7 +28,8 @@ function locationState(
   } as OneLocationState;
 }
 
-function loadSavedMemory(userId: string, markdown: string) {
+function loadSavedMemory(userId: string, facts: string) {
+  const markdown = `# memory.md\n\n## Facts\n\n${facts}`;
   vi.spyOn(PkmDomainResourceService, "getStaleFirst").mockResolvedValue({
     data: { [MEMORY_V2_SLOT]: { markdown } },
   } as never);
@@ -39,7 +40,7 @@ function loadSavedMemory(userId: string, markdown: string) {
   });
 }
 
-describe("One agent roster memory counter", () => {
+describe("One agent roster live indicators", () => {
   afterEach(() => {
     clearMarkdownMemory();
     CacheService.getInstance().clear();
@@ -55,10 +56,7 @@ describe("One agent roster memory counter", () => {
     // Not loaded yet: the roster must not borrow another number.
     expect(resolveCachedAgentMetrics("u-memory").pkm).toBeUndefined();
 
-    await loadSavedMemory(
-      "u-memory",
-      "# memory.md\n\n## Facts\n\n- Lives in Powai\n- Has a brother\n",
-    );
+    await loadSavedMemory("u-memory", "- Lives in Powai\n- Has a brother\n");
     expect(resolveCachedAgentMetrics("u-memory").pkm).toEqual({
       value: "2",
       label: "saved",
@@ -72,17 +70,11 @@ describe("One agent roster memory counter", () => {
     const pkm = () =>
       result.current.modes.find((mode) => mode.id === "pkm")?.primaryMetric;
 
-    await act(() => loadSavedMemory("u-live", "# memory.md\n\n## Facts\n"));
+    await act(() => loadSavedMemory("u-live", ""));
     expect(pkm()).toEqual({ value: "0", label: "saved" });
 
     act(() => clearMarkdownMemory("u-live"));
     expect(pkm()).toEqual({ value: "--", label: "checking" });
-  });
-});
-
-describe("One agent roster live indicators", () => {
-  afterEach(() => {
-    CacheService.getInstance().clear();
   });
 
   it("only treats genuine active location sharing as live", () => {
