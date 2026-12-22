@@ -186,12 +186,11 @@ function viewAccessToast(requestId: string) {
     duration: 6000,
     action: {
       label: "View",
-      onClick: () => {
+      onClick: () =>
         requestInternalAppNavigation({
           href: buildConsentCenterHref("active", { requestId }),
           scroll: false,
-        });
-      },
+        }),
     },
   };
 }
