@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from hushh_mcp.one_adk.contacts_tool import mailbox_hint
 from hushh_mcp.one_adk.email_draft_readiness import gmail_send_readiness
 from hushh_mcp.one_adk.email_draft_recipients import (
     MAX_RECIPIENT_FIELD_LENGTH,
@@ -70,6 +71,23 @@ def draft_field_refusal(fields: dict[str, Any], drive_file_id: Any) -> dict[str,
     return None
 
 
+def _without_addresses(person: dict[str, Any]) -> dict[str, Any]:
+    """A refusal never carries an email address: One could pass it back as the owner's pick.
+
+    The first letter and the domain are enough for the owner to tell two mailboxes apart.
+    """
+    if not person.get("choices"):
+        return person
+    choices = [
+        {
+            **{key: value for key, value in choice.items() if key != "email"},
+            **({"mailbox_hint": mailbox_hint(choice["email"])} if choice.get("email") else {}),
+        }
+        for choice in person["choices"]
+    ]
+    return {**person, "choices": choices}
+
+
 async def with_people(
     user_id: str, envelope: dict[str, Any], names: list[str], *, directory_names: list[str]
 ) -> dict[str, Any]:
@@ -79,7 +97,7 @@ async def with_people(
     people = await lookup_people(user_id, names, directory_names=directory_names)
     return {
         **envelope,
-        "people": [person.public() for person in people],
+        "people": [_without_addresses(person.public()) for person in people],
         "next_step": (
             "Settle everyone in people at once, numbering any choices. Someone on Hussh but not "
             "connected needs a connection request or an email address from the owner. A source "

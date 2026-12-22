@@ -304,17 +304,12 @@ export async function resolveUnconnectedLocationPeople(
 
   const people: LocationPersonLookup[] = [];
   for (const name of uniqueNames) {
-    // Always ask again: someone remembered earlier says nothing about a second person with
-    // the same name. Memory (Row 47) only fills in when the search itself is unavailable,
-    // and then only for the exact full name.
-    let person = await searchPerson(ownerId, idToken, name);
+    // Only a live search may offer a request, never memory (Row 47): someone found earlier
+    // can share this name with the person the owner has since chosen. A failed search
+    // reports the name as unchecked and offers nobody.
+    const person = await searchPerson(ownerId, idToken, name);
     if (person.status === "discoverable_unconnected" && person.matches[0]) {
       rememberDirectoryPerson(ownerId, person.matches[0]);
-    } else if (person.status === "search_unavailable_or_timeout") {
-      const known = recallLearnedDirectoryPerson(ownerId, name);
-      if (known && name.includes(" ") && normalizeLookup(known.displayName) === normalizeLookup(name)) {
-        person = { name, status: "discoverable_unconnected", matches: [known] };
-      }
     }
     people.push(person);
   }

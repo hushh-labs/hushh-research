@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from itertools import permutations
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -164,6 +165,71 @@ def test_an_information_request_asks_about_a_close_name_too(monkeypatch, connect
     assert asked.value.candidates == [row]
     found = action_tools._resolve_person_for_information(service, OWNER, "Nalia")
     assert found == ("nalia", "Nalia Shore")
+
+
+@pytest.mark.parametrize("name", ["Rosalind", "Ros Jay"])
+def test_an_information_request_never_searches_a_name_one_made_up(monkeypatch, name):
+    searched = Mock(return_value=([{"displayName": "Rosalind Jay", "publicPersonRef": "r"}], True))
+    monkeypatch.setattr(action_tools, "_directory_candidates", searched)
+    service = SimpleNamespace(list_connections=lambda user_id: [])
+    context = _said("share Ros's address with me")
+    with pytest.raises(action_tools.ConsentLifecycleError) as refused:
+        action_tools._resolve_person_for_information(service, OWNER, name, context)
+    assert refused.value.code == "PERSON_NOT_FOUND"
+    searched.assert_not_called()
+    found = action_tools._resolve_person_for_information(service, OWNER, "Ros", context)
+    assert found == ("r", "Rosalind Jay")
+    assert searched.call_args.args[-1] == "Ros"
+
+
+NARROW = [
+    "Find Lani. No one outside my connections",
+    "Find Lani. No need to check the directory",
+    "Find Lani, there is no reason to look beyond my connections",
+    "Lani please, nobody outside my network",
+    "Lani, you needn't search the directory",
+    "Lani. Not the directory",
+    "Lani, the directory isn't needed",
+]
+
+
+@pytest.mark.parametrize("text", NARROW)
+async def test_one_limit_holds_on_every_surface(monkeypatch, world, text):
+    """General, Calendar, Email and Information read the same decision."""
+    from hushh_mcp.agents.calendar import guest_review
+    from tests.agents.test_calendar_guest_review import Chat
+
+    directory = Mock(return_value=([], True))
+    monkeypatch.setattr(action_tools, "_directory_candidates", directory)
+    context = _said(text)
+    general = await action_tools._connection_query_people(context, OWNER, ROSTER, "Lani")
+    fields = {**dict.fromkeys(email_draft_tool._FIELD_LIMITS, ""), "recipient_names": "Lani"}
+    refusal = await email_draft_tool.draft_envelope(OWNER, fields, {})
+    allowed = person_lookup.owner_said(context, ["Lani"])
+    email = await email_draft_tool.with_people(OWNER, refusal, ["Lani"], directory_names=allowed)
+    with pytest.raises(action_tools.ConsentLifecycleError):
+        action_tools._resolve_person_for_information(
+            SimpleNamespace(list_connections=lambda user_id: []), OWNER, "Lani", context
+        )
+    chat = Chat(monkeypatch)
+    chat.reader.people[text] = ["Lani"]
+    calendar = await guest_review.review_guests(
+        chat.context(text), user_id=OWNER, action="create", attendee_names=["Lani"]
+    )
+    world.assert_not_called()
+    directory.assert_not_called()
+    for people in (general, email["people"], calendar.question["people"]):
+        assert people[0]["unchecked"] == [person_lookup.DIRECTORY]
+
+
+async def test_an_email_refusal_never_carries_an_address_one_could_pass_back(world):
+    fields = {**dict.fromkeys(email_draft_tool._FIELD_LIMITS, ""), "recipient_names": "Bo"}
+    envelope = await email_draft_tool.draft_envelope(OWNER, fields, {})
+    result = await email_draft_tool.with_people(OWNER, envelope, ["Bo"], directory_names=[])
+    [bo] = result["people"]
+    assert bo["status"] == "ambiguous" and len(bo["choices"]) == 2
+    assert "@" not in json.dumps(result)
+    assert len({choice["mailbox_hint"] for choice in bo["choices"]}) == 2
 
 
 async def test_email_refusal_covers_everyone_named(world):
