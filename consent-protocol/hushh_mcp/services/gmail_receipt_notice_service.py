@@ -165,8 +165,10 @@ class GmailReceiptNoticeService:
         skipped = len(receipt_keys[:MAX_RECEIPT_KEYS]) - len(ids)
         receipts = await session.fetch(ids) if ids else []
         loaded: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
+        # Reading a mail body is processor work. On the event loop, a page of large
+        # HTML receipts stopped the whole private agent for over a second.
         for raw in receipts:
-            evidence = message_evidence(raw)
+            evidence = await asyncio.to_thread(message_evidence, raw)
             loaded[str(raw["id"])] = (raw, evidence)
         roots: Counter[str] = Counter(
             registrable_domain(str(evidence["sender_domain"]))
@@ -187,7 +189,7 @@ class GmailReceiptNoticeService:
         for group in await asyncio.gather(*(related(root) for root in wanted)):
             extra.extend(item for item in group if item not in extra)
         for raw in await session.fetch(extra) if extra else []:
-            loaded[str(raw["id"])] = (raw, message_evidence(raw))
+            loaded[str(raw["id"])] = (raw, await asyncio.to_thread(message_evidence, raw))
         rows: list[tuple[str, dict[str, Any], dict[str, Any], str]] = []
         for message_id, (raw, evidence) in loaded.items():
             iso = message_iso_date(raw, evidence.get("headers") or {})
@@ -366,7 +368,9 @@ class GmailReceiptNoticeService:
                 ) as session:
                     async with asyncio.timeout(_READ_DEADLINE_SECONDS):
                         rows, skipped = await self._read(session, receipt_keys)
-                    packet = build_packet(self._messages(rows), now=now)
+                    packet = await asyncio.to_thread(
+                        lambda: build_packet(self._messages(rows), now=now)
+                    )
                     coverage = {
                         "providers": len(packet.providers),
                         "messages": len(packet.all_messages()),
@@ -477,7 +481,7 @@ class GmailReceiptNoticeService:
                             code="GMAIL_RECEIPT_NOT_FOUND",
                         )
                     await session.require_current()
-                    evidence = message_evidence(fetched[0])
+                    evidence = await asyncio.to_thread(message_evidence, fetched[0])
                     excerpt, truncated = cap_utf8(
                         str(evidence.get("email_body") or ""), _EXCERPT_BYTES
                     )

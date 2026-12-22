@@ -283,6 +283,7 @@ tests/test_marketplace_earnings_accrual.py
 tests/test_encrypted_blob_bounds.py
 tests/test_gmail_receipt_cache_cutover.py
 tests/services/test_gmail_receipt_live_service.py
+tests/services/test_gmail_receipt_parse_off_loop.py
 tests/services/test_gmail_receipt_unverified_page.py
 tests/services/test_gmail_receipt_amounts.py
 tests/test_gmail_receipt_live_routes.py
