@@ -566,7 +566,7 @@ export function DirectMessageInfoRequestLauncher({
     >
       {!isVaultUnlocked ? (
         <p role="status" className="text-sm text-muted-foreground">
-          Unlock your vault before sending a scoped information request.
+          Unlock your vault before sending an information request.
         </p>
       ) : loadingScopes ? (
         <p role="status" className="text-sm text-muted-foreground">
