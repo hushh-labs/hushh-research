@@ -666,10 +666,12 @@ it.each(["cancelled", "declined", "expired", "revoked", "not_found", "answered",
 
 it.each(["pending_resolution", "awaiting_owner", "awaiting_owner_engagement"])(
   "retains owner review for canonical %s requests", async requestStatus => {
-    m.state.mockResolvedValue({ role: "owner", requestStatus, question: "Current request" });
+    m.state.mockResolvedValue({ role: "owner", requestStatus, question: "Current request", requesterDisplayName: "Audit requester", createdAt: "2026-12-20T12:00:00Z", expiresAt: "2026-12-24T12:00:00Z" });
     m.inbox.mockResolvedValue([{ requestId: REQUEST, status: "awaiting_owner", question: "Current request" }]);
     render(<AnswerRequestCard requestId={REQUEST} />);
     expect(await screen.findByText("Owner review")).toBeVisible();
+    expect(screen.getByTestId("answer-request-status-pill")).toHaveTextContent("Pending");
+    expect(screen.getByText(/From Audit requester/)).toHaveTextContent(/Sent.+Expires/);
   },
 );
 
@@ -692,4 +694,25 @@ it("clears stale owner review when a failed inbox refresh finds a cancelled requ
   await waitFor(() => expect(screen.queryByText("Owner review")).not.toBeInTheDocument());
   expect(m.checkout).not.toHaveBeenCalled();
   expect(m.sweep).not.toHaveBeenCalled();
+});
+
+
+it("keeps effective expired status and actions when the payment row awaits the expiry sweep", async () => {
+  m.state.mockResolvedValue({ role: "requester", requestStatus: "expired", question: "Expired question", expiresAt: "2026-12-12T00:00:00Z" });
+  m.payment.mockResolvedValue({ requestStatus: "awaiting_owner", orderStatus: null, preparationStatus: "pending", amountCents: 1000 });
+  render(<AnswerRequestCard requestId={REQUEST} messagesLane />);
+  await screen.findByText("Expired question");
+  expect(screen.getByTestId("answer-request-status-pill")).toHaveTextContent("Expired");
+  expect(screen.queryByRole("button", { name: "Cancel request" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Pay|Unlock answer/ })).not.toBeInTheDocument();
+  expect(m.checkout).not.toHaveBeenCalled();
+});
+
+it("preserves a newer terminal payment status instead of replacing it with expiry", async () => {
+  m.state.mockResolvedValue({ role: "requester", requestStatus: "expired", question: "Closed question" });
+  m.payment.mockResolvedValue({ requestStatus: "revoked", orderStatus: "refunded", preparationStatus: "ready", amountCents: 1000 });
+  render(<AnswerRequestCard requestId={REQUEST} messagesLane />);
+  await screen.findByText("Closed question");
+  expect(screen.getByTestId("answer-request-status-pill")).toHaveTextContent("Revoked");
+  expect(screen.queryByRole("button", { name: "Cancel request" })).not.toBeInTheDocument();
 });
