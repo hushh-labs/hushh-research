@@ -180,10 +180,7 @@ function quietConsentError(error: unknown, fallback: string): Error {
   return new OwnerFacingConsentError(ownerFacingConsentError(error, fallback), { cause: error });
 }
 
-/**
- * An Allow is findable again: its toast opens that access in Active, which
- * says who, what and until when, and can stop it.
- */
+/** Opens the access just allowed, where the owner can review or stop it. */
 function viewAccessToast(requestId: string) {
   return {
     duration: 6000,
