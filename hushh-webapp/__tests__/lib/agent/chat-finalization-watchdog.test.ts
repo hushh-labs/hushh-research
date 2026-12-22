@@ -153,22 +153,20 @@ describe("chat finalization watchdog and settled clean-EOF recovery", () => {
   });
 
   describe("(c) active tool/progress frames reset and prevent premature watchdog firing", () => {
-    it("pauses while visible tools are active and resumes only after all tools end", () => {
+    it("pauses while visible tools are active and resumes only after all tools end when text settled after tool start", () => {
       vi.useFakeTimers();
       const onTimeout = vi.fn();
       const watchdog = createChatFinalizationWatchdog({ onTimeout });
 
-      watchdog.markTextSettled(true);
-      vi.advanceTimersByTime(6_000);
-
-      // Tool 1 starts: pauses watchdog indefinitely while tool runs.
+      // Tool 1 and overlapping Tool 2 start before text settles.
       watchdog.noteToolStart("tool-1");
+      watchdog.noteToolStart("tool-2");
+      watchdog.markTextSettled(true);
       expect(watchdog.isArmed).toBe(false);
       vi.advanceTimersByTime(30_000);
       expect(onTimeout).not.toHaveBeenCalled();
 
-      // Overlapping Tool 2 starts before Tool 1 ends.
-      watchdog.noteToolStart("tool-2");
+      // Tool 1 completes while Tool 2 is still active: remains disarmed.
       watchdog.noteToolEnd("tool-1");
       expect(watchdog.isArmed).toBe(false);
       vi.advanceTimersByTime(20_000);
@@ -182,6 +180,50 @@ describe("chat finalization watchdog and settled clean-EOF recovery", () => {
 
       vi.advanceTimersByTime(1);
       expect(onTimeout).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not arm on noteToolEnd after pre-tool text until post-tool text or explicit settling arrives", () => {
+      vi.useFakeTimers();
+      const onTimeout = vi.fn();
+      const watchdog = createChatFinalizationWatchdog({ onTimeout });
+
+      // Pre-tool text streams and settles, then a tool runs.
+      watchdog.markTextStreaming();
+      watchdog.markTextSettled(true);
+      expect(watchdog.isArmed).toBe(true);
+
+      watchdog.noteToolStart("tool-1");
+      expect(watchdog.isArmed).toBe(false);
+
+      // Tool ends while the next model call is still thinking (>12s silence).
+      watchdog.noteToolEnd("tool-1");
+      expect(watchdog.isArmed).toBe(false);
+      vi.advanceTimersByTime(AGENT_TURN_FINALIZE_WATCHDOG_MS * 3);
+      expect(onTimeout).not.toHaveBeenCalled();
+      expect(watchdog.fired).toBe(false);
+
+      // Once post-tool text settles, watchdog arms and fires after the full window.
+      watchdog.markTextStreaming();
+      watchdog.markTextSettled(true);
+      expect(watchdog.isArmed).toBe(true);
+      vi.advanceTimersByTime(AGENT_TURN_FINALIZE_WATCHDOG_MS - 1);
+      expect(onTimeout).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(onTimeout).toHaveBeenCalledTimes(1);
+
+      // Explicit settling after noteToolEnd also arms cleanly.
+      const onSettlingTimeout = vi.fn();
+      const settlingWatchdog = createChatFinalizationWatchdog({ onTimeout: onSettlingTimeout });
+      settlingWatchdog.markTextSettled(true);
+      settlingWatchdog.noteToolStart("tool-2");
+      settlingWatchdog.noteToolEnd("tool-2");
+      vi.advanceTimersByTime(AGENT_TURN_FINALIZE_WATCHDOG_MS * 2);
+      expect(onSettlingTimeout).not.toHaveBeenCalled();
+
+      settlingWatchdog.markSettling(true);
+      expect(settlingWatchdog.isArmed).toBe(true);
+      vi.advanceTimersByTime(AGENT_TURN_FINALIZE_WATCHDOG_MS);
+      expect(onSettlingTimeout).toHaveBeenCalledTimes(1);
     });
 
     it("resets the countdown on meaningful progress/surface frames without firing early", () => {
