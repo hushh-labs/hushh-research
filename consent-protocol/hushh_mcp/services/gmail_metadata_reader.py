@@ -616,22 +616,52 @@ class GmailMetadataReader:
 
         return await self._session(body, reads_bodies=effective_bodies > 0)
 
-    async def folder_counts(self) -> dict[str, int]:
-        """Exact system label counts for the toolbar, without reading any messages."""
+    async def folder_counts(self, *, inbox_after: int) -> dict[str, int | None]:
+        """Unread Inbox messages within Mail history and all drafts. Never hydrate mail."""
+        if type(inbox_after) is not int or inbox_after <= 0:
+            raise GmailMetadataError("invalid_argument")
 
-        async def body(client: httpx.AsyncClient, token: str) -> dict[str, int]:
+        async def unread(client: httpx.AsyncClient, token: str) -> int | None:
+            params: dict[str, Any] = {
+                "labelIds": ["INBOX", "UNREAD"],
+                "q": f"after:{inbox_after}",
+                "maxResults": 500,
+                "includeSpamTrash": "false",
+                "fields": "messages(id),nextPageToken",
+            }
+            ids: set[str] = set()
+            pages: set[str] = set()
+            for _ in range(4):
+                page = await self._get(client, token, "/messages", params, recheck=bool(pages))
+                entries = page.get("messages", [])
+                if not isinstance(entries, list) or len(entries) > params["maxResults"]:
+                    return None
+                for entry in entries:
+                    mid = entry.get("id") if isinstance(entry, dict) else None
+                    if not isinstance(mid, str) or not _ID.fullmatch(mid):
+                        return None
+                    ids.add(mid)
+                if "nextPageToken" not in page:
+                    return len(ids)
+                cursor = page["nextPageToken"]
+                if not isinstance(cursor, str) or not cursor or cursor in pages:
+                    return None
+                pages.add(cursor)
+                params["pageToken"] = cursor
+            # A capped listing is not a total. Gmail's resultSizeEstimate is not exact.
+            return None
+
+        async def body(client: httpx.AsyncClient, token: str) -> dict[str, int | None]:
             inbox, drafts = await asyncio.gather(
-                self._get(
-                    client, token, "/labels/INBOX", {"fields": "messagesUnread"}, recheck=False
-                ),
+                unread(client, token),
                 self._get(
                     client, token, "/labels/DRAFT", {"fields": "messagesTotal"}, recheck=False
                 ),
             )
-            counts = {"inbox": inbox.get("messagesUnread"), "drafts": drafts.get("messagesTotal")}
-            if any(type(n) is not int or n < 0 for n in counts.values()):
+            total = drafts.get("messagesTotal")
+            if type(total) is not int or total < 0:
                 raise GmailMetadataError("retryable")
-            return counts
+            return {"inbox": inbox, "drafts": total, "inbox_after": inbox_after}
 
         return await self._session(body, reads_bodies=False)
 

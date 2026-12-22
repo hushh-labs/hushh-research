@@ -325,11 +325,14 @@ for (const dark of [false, true]) test(`shared dock retains mode materials and i
   }
 });
 
-test("Chat controls and transcript align to the composer and bottom navigation", async ({ page }) => {
+test("Chat uses desktop edge controls and a right-edge Profile drawer with a centered dock", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
-  for (const width of [393, 768, 1440]) {
-    await open(page, width, false, {
+  for (const [width, dark] of [
+    [393, false], [768, false], [1023, false], [1024, false], [1470, false],
+    [393, true], [1470, true],
+  ] as const) {
+    await open(page, width, dark, {
       name: "Chat workspace",
       html: { composer: "true", chatWidthProof: "true", path: "/" },
     }, errors);
@@ -338,14 +341,24 @@ test("Chat controls and transcript align to the composer and bottom navigation",
       .agent-chat-transcript-scroll::-webkit-scrollbar { width: 15px; }
     ` });
     const frame = await page.evaluate(() => {
-      const header = document.querySelector<HTMLElement>(".agent-chat-header")!;
-      const { paddingLeft, paddingRight } = getComputedStyle(header);
-      const box = header.getBoundingClientRect();
+      const profile = document.querySelector('[data-native-panel-group="profile"]')!;
+      const pane = profile.getBoundingClientRect().toJSON();
+      const preview = document.querySelector("[data-profile-preview]")!.getBoundingClientRect().toJSON();
+      const actions = Array.from(
+        document.querySelectorAll('[data-agent-chat-header-region="actions"] button'),
+        (control) => control.getBoundingClientRect().toJSON(),
+      );
       const [transcript, composer, navigation] = [
         ".agent-chat-transcript-column", "[data-agent-dock-surface='text']", ".kai-bottom-nav-pill",
       ].map(selector => document.querySelector(selector)!.getBoundingClientRect().toJSON());
       return {
-        header: { left: box.left + parseFloat(paddingLeft), right: box.right - parseFloat(paddingRight) },
+        header: {
+          left: document.querySelector('[aria-label="Open history"]')!.getBoundingClientRect().left,
+          right: actions[2].right,
+        },
+        actions,
+        pane,
+        preview,
         transcript,
         composer,
         navigation,
@@ -356,15 +369,31 @@ test("Chat controls and transcript align to the composer and bottom navigation",
         paneOffsets: {
           historyDetail: document.querySelector("[data-chat-detail-pane]")!.getBoundingClientRect().left
             - document.querySelector("[data-agent-history-drawer]")!.getBoundingClientRect().left,
-          profilePreview: document.querySelector("[data-profile-preview]")!.getBoundingClientRect().right
-            - document.querySelector('[data-native-panel-group="profile"]')!.getBoundingClientRect().right,
         },
       };
     });
     expect(Math.abs(frame.paneOffsets.historyDetail)).toBeLessThanOrEqual(EDGE_TOLERANCE_PX);
-    expect(Math.abs(frame.paneOffsets.profilePreview)).toBeLessThanOrEqual(EDGE_TOLERANCE_PX);
+    expect(Math.abs(frame.preview.right - frame.pane.right)).toBeLessThanOrEqual(EDGE_TOLERANCE_PX);
+    if (width < 640) {
+      expect(frame.pane.right).toBeCloseTo(width);
+      expect(frame.pane.width).toBeCloseTo(width);
+    }
+    if (width >= 1024) {
+      expect(frame.header.left).toBeCloseTo(24);
+      expect(frame.header.right).toBeCloseTo(width - 24);
+      expect(frame.actions[0].right).toBeLessThan(frame.actions[1].left);
+      expect(frame.actions[1].right).toBeLessThan(frame.actions[2].left);
+      expect(frame.pane.right).toBeCloseTo(width);
+      expect(frame.pane.width).toBeCloseTo(430);
+      expect(frame.preview.width).toBeCloseTo(frame.pane.width);
+      expect(Math.abs(frame.pane.top)).toBeLessThanOrEqual(EDGE_TOLERANCE_PX);
+      expect(Math.abs(frame.pane.bottom - 844)).toBeLessThanOrEqual(EDGE_TOLERANCE_PX);
+    }
     for (const edge of ["left", "right"] as const) {
-      for (const slot of ["header", "transcript", "composer", "closeControls"] as const) {
+      expect(Math.abs(frame.closeControls[edge] - frame.header[edge]), `close ${edge} at ${width}px`)
+        .toBeLessThanOrEqual(EDGE_TOLERANCE_PX);
+      const aligned = width < 1024 ? ["header", "transcript", "composer"] as const : ["transcript", "composer"] as const;
+      for (const slot of aligned) {
         expect(Math.abs(frame[slot][edge] - frame.navigation[edge]), `${slot} ${edge} at ${width}px`)
           .toBeLessThanOrEqual(EDGE_TOLERANCE_PX);
       }

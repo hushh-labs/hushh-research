@@ -258,11 +258,20 @@ describe("Calendar Insights page", () => {
     expect(screen.queryByLabelText("Recording playback")).toBeNull();
   });
 
+  it("does not claim there is nothing to do while Mail is still catching up", async () => {
+    mocks.mail.mockResolvedValue({ mail_connected: true, monitoring_enabled: true, scan_state: "pending" });
+    mocks.list.mockResolvedValue({ conversations: [] });
+    workspace({ scope: "second", followupsAvailable: true });
+    await waitFor(() => expect(mocks.list).toHaveBeenCalledOnce());
+    expect(screen.getByText("Checking your follow-ups")).toBeVisible();
+    expect(screen.queryByText("Nothing needs you right now.")).toBeNull();
+  });
+
   it("uses the selected Mail account for the request and honors the existing responsibility field", async () => {
     const onOpenMailRequest = vi.fn();
     mocks.mail.mockResolvedValue({ mail_connected: true, monitoring_enabled: true });
     mocks.list.mockResolvedValue({ conversations: [{ id: "thread", subject: "Partner review", preview_requests: [
-      { id: "one", state: "pending", title: "Send the draft", responsibility: "owner" },
+      { id: "one", state: "needs_review", title: "Send the draft", category: "document_or_information", responsibility: "owner" },
       { id: "two", state: "pending", title: "Read the draft", responsibility: "other" },
     ] }] });
     workspace({ scope: "second", followupsAvailable: true, onOpenMailRequest, followups: [followup()] });

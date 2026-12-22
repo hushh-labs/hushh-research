@@ -318,12 +318,12 @@
 .schedule .addMeeting:hover:not(:disabled) { background: var(--s-wash); }
 .requests { margin-top: 6px; border-radius: 18px; overflow: hidden; background: var(--ins-card); color: var(--ins-ink); font-size: 14px; font-weight: 600; }
 .requests header, .request { display: flex; align-items: center; gap: 10px; min-height: 44px; padding-inline: 16px; }
-.requests header { background: var(--s-brief-surface); color: var(--s-brief-ink); }
-.requests header button, .requests .connectMail { min-height: 44px; color: var(--ins-blue); margin-left: auto; }
+.requests header { font-size: 16px; background: var(--s-brief-surface); color: var(--s-brief-ink); }
+.requests header button, .requests .connectMail { font-size: 14px; min-height: 44px; color: var(--ins-blue); margin-left: auto; }
 .requests .connectMail { padding-inline: 16px; }
 .requests small { font-size: 12px; line-height: 18px; color: var(--ins-muted); font-weight: 400; }
 .request { width: 100%; justify-content: space-between; min-height: 60px; padding-block: 10px; text-align: start; overflow-wrap: anywhere; }
 .request small { display: block; margin-top: 3px; }
-.request > span:last-child { flex: none; padding: 6px 16px; border-radius: 99px; background: var(--s-brief-surface); color: var(--s-brief-ink); }
+.request > span:last-child { flex: none; padding: 6px 16px; border-radius: 9px; background: var(--s-brief-surface); color: var(--s-brief-ink); }
 .request:first-of-type > span:last-child { background: #0964c3; color: white; }
 .request:hover { background: var(--ins-soft); }

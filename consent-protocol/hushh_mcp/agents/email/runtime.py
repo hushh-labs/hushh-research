@@ -239,6 +239,12 @@ EMAIL_LIVE_RECEIPT_EXTRACTOR_SCHEMA: dict[str, Any] = {
             ],
         },
         "status_evidence": {"type": "STRING", "nullable": True},
+        "payer_role": {
+            "type": "STRING",
+            "nullable": True,
+            "enum": ["owner_payer", "owner_payee", "unclear"],
+        },
+        "payer_evidence": {"type": "STRING", "nullable": True},
         "recurrence": {
             "type": "STRING",
             "enum": ["recurring", "one_time", "unknown"],
@@ -296,6 +302,8 @@ EMAIL_LIVE_RECEIPT_EXTRACTOR_SCHEMA: dict[str, Any] = {
         "category_evidence",
         "status",
         "status_evidence",
+        "payer_role",
+        "payer_evidence",
         "recurrence",
         "recurrence_evidence",
         "attention_state",
@@ -557,6 +565,10 @@ EMAIL_OVERVIEW_BRIEF_SCHEMA: dict[str, Any] = {
                     "term": _NS,
                     "delegated_event": _NS,
                     "reschedule_missed": {"type": "BOOLEAN"},
+                    "request_type": {
+                        "type": "STRING",
+                        "enum": ["meeting_request", "document_or_information", "other"],
+                    },
                     "requester": _S,
                     "summary": _NS,
                     "draft": _NS,
@@ -582,6 +594,7 @@ EMAIL_OVERVIEW_BRIEF_SCHEMA: dict[str, Any] = {
                     "term",
                     "delegated_event",
                     "reschedule_missed",
+                    "request_type",
                     "requester",
                     "summary",
                     "draft",
@@ -747,6 +760,8 @@ class ReceiptDeepResolutionOutput(BaseModel):
     line_items: list[ReceiptOcrLineItem] = Field(default_factory=list)
     status: str | None = None
     status_evidence: str | None = None
+    payer_role: Literal["owner_payer", "owner_payee", "unclear"] | None = None
+    payer_evidence: str | None = None
     short_detail: str | None = None
 
 

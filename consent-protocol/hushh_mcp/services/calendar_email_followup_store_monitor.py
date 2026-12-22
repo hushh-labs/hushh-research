@@ -314,7 +314,22 @@ class _MonitorConfig:
                     configure_sql.disable_monitor(conn, user_id, account_id)
                     return None
                 if initialize_only and current:
-                    return self._monitor(dict(current)) if current["enabled"] else None
+                    if (
+                        not current["enabled"]
+                        or current["provider_subject_sha256"] != provider_subject_sha256
+                    ):
+                        return None
+                    if current["grant_epoch_digest"] == grant_epoch_digest:
+                        return self._monitor(dict(current))
+                    # Renew only a live monitor for the same subject. Never use
+                    # startup defaults in place of the owner's saved preferences.
+                    values.update(
+                        historical_start_at=current["historical_start_at"],
+                        time_zone=current["time_zone"],
+                        notifications_enabled=current["notifications_enabled"],
+                        lead_days=current["reminder_lead_days"],
+                        reminder_hour=current["reminder_hour"],
+                    )
                 if current and not current["enabled"]:
                     configure_sql.delete_monitor(conn, user_id, account_id)
                     current = None
@@ -325,6 +340,10 @@ class _MonitorConfig:
                     current = None
                 if not current:
                     row = configure_sql.insert_monitor(conn, values)
+                elif initialize_only:
+                    row = configure_sql.update_monitor(
+                        conn, values, period_changed=False, grant_changed=True
+                    )
                 else:
                     period_changed = current["historical_start_at"] != historical_start_at
                     if period_changed and historical_start_at > current["historical_start_at"]:

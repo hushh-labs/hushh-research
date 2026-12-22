@@ -22,6 +22,15 @@ type PanelProps = {
   onLatestPoint?: (point: { price: number; date: string; isLive: boolean } | null) => void;
 };
 
+function formatUserFacingHistorySource(raw: string | null | undefined): string | null {
+  const text = String(raw || "").trim();
+  if (!text) return null;
+  if (/yahoo|yfinance|finnhub|pmp|fmp|\(batch\)|\(intraday\)/i.test(text)) {
+    return "Market data";
+  }
+  return text;
+}
+
 export function StockHistoryPanel({
   active = true,
   market = "US",
@@ -261,7 +270,9 @@ function ActiveStockHistory({
       />
       <p className="text-xs leading-[18px] text-muted-foreground">
         {[
-          intradayHistory?.points.length && sessionLive ? intradayHistory.source || history.source : history.source,
+          formatUserFacingHistorySource(
+            intradayHistory?.points.length && sessionLive ? intradayHistory.source || history.source : history.source,
+          ),
           history.historyBasis === "provider_continuity"
             ? "Provider symbol history may include a predecessor listing"
             : null,

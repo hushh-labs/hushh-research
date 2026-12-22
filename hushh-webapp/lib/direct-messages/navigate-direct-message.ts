@@ -12,7 +12,7 @@ type Selection = { conversationId?: string | null; personRef?: string | null };
 export async function resolveDirectMessageHref(selection: Selection): Promise<string | null> {
   const owner = snapshotValidatedAuthSessionOwner();
   if (!owner) throw new Error("Sign in required");
-  const session = DirectMessagesResourceService.beginRequest(owner.userId);
+  const session = DirectMessagesResourceService.beginRouteRequest(owner.userId);
   const { AuthService } = await import("@/lib/services/auth-service");
   // Native auth can be restored before Firebase JS has a currentUser. Reuse
   // the bounded platform-aware lookup and reject another account's token.

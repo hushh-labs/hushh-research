@@ -22,6 +22,8 @@ import {
 } from "@/lib/pkm/markdown-memory";
 import { resolveMemoryFormat } from "@/lib/pkm/memory-format";
 import {
+  hasExplicitMemoryDeleteIntent,
+  isMemoryV2Blank,
   isMemoryV2CorePage,
   isMemoryV2Markdown,
   MEMORY_V2_MAX_PAGES,
@@ -54,6 +56,8 @@ export type MemoryEditProposal = {
   /** Wiki files that could not be read, so a fact in them may be missed. */
   uncheckedFiles: number;
   credentialsOmitted: boolean;
+  /** The memory held nothing, so a request to forget had nothing to remove. */
+  alreadyEmpty?: boolean;
 };
 
 export class MemoryEditError extends Error {}
@@ -293,6 +297,12 @@ async function proposePagedEdit(
   assertCurrent(session);
   if (!memory || !isMemoryV2Markdown(memory.markdown))
     throw new MemoryEditError("Your memory couldn't be opened. Try again.");
+  const blank = isMemoryV2Blank(memory.markdown);
+  const nothing = (): MemoryEditProposal => ({
+    changes: [], uncheckedFiles: 0, credentialsOmitted: request !== raw.trim(), alreadyEmpty: true,
+  });
+  // Forgetting on an empty memory has nothing to remove: say so instead of asking the model.
+  if (blank && hasExplicitMemoryDeleteIntent([request])) return nothing();
   const earlier = previous ? omitCredentialsFromMemory(previous.request) : null;
   const rewritten = await rewriteChatMemory(session, {
     currentMarkdown: memory.markdown,
@@ -314,6 +324,8 @@ async function proposePagedEdit(
     ownerText: [...(earlier ? [earlier] : []), request],
     ownerRequests: rewritten.ownerRequests,
   });
+  // An empty rewrite of an empty memory changes nothing; it is not an unsafe edit.
+  if (!verdict.ok && blank && verdict.reason === "empty_document") return nothing();
   if (!verdict.ok)
     throw new MemoryEditError(verdict.reason === "too_many_pages"
       ? "Your memory already has 30 pages. Merge or remove some first."

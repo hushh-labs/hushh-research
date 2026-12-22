@@ -204,17 +204,34 @@ function findEdgePinnedHorizontalRail(
   rootNode: HTMLElement | null,
 ): HTMLElement | null {
   if (!(target instanceof Element)) return null;
-  let node: HTMLElement | null = target instanceof HTMLElement ? target : target.parentElement;
+  // Fast attribute path first: avoid walking ancestors or calling
+  // getComputedStyle on every touchstart when a horizontal rail is marked.
+  const marked = target.closest<HTMLElement>(
+    `[${SWIPE_VIEWS_HORIZONTAL_SCROLL_ATTR}]`,
+  );
+  if (marked && (!rootNode || rootNode.contains(marked))) {
+    if (marked.scrollWidth > marked.clientWidth + 4) {
+      return marked;
+    }
+  }
+  let node: HTMLElement | null =
+    target instanceof HTMLElement ? target : target.parentElement;
   while (node && node !== rootNode && node !== document.body) {
-    const marked = node.hasAttribute(SWIPE_VIEWS_HORIZONTAL_SCROLL_ATTR);
-    const style = typeof window !== "undefined" ? window.getComputedStyle(node) : null;
-    const scrollableX =
-      marked ||
-      Boolean(
-        style &&
-          (style.overflowX === "auto" || style.overflowX === "scroll"),
-      );
-    if (scrollableX && node.scrollWidth > node.clientWidth + 4) {
+    if (node.hasAttribute(SWIPE_VIEWS_HORIZONTAL_SCROLL_ATTR)) {
+      if (node.scrollWidth > node.clientWidth + 4) return node;
+      node = node.parentElement;
+      continue;
+    }
+    const className = typeof node.className === "string" ? node.className : "";
+    const inlineOverflowX = node.style.overflowX;
+    const mayScrollX =
+      inlineOverflowX === "auto" ||
+      inlineOverflowX === "scroll" ||
+      className.includes("overflow-x-auto") ||
+      className.includes("overflow-x-scroll") ||
+      className.includes("overflow-auto") ||
+      className.includes("overflow-scroll");
+    if (mayScrollX && node.scrollWidth > node.clientWidth + 4) {
       return node;
     }
     node = node.parentElement;
@@ -644,18 +661,22 @@ export function SwipeViews({
         );
       });
     };
+    const onResize = () => {
+      if (isDraggingRef.current || isAnimatingRef.current) return;
+      measure();
+    };
 
     measure();
 
     if (typeof ResizeObserver === "undefined") {
-      window.addEventListener("resize", measure, { passive: true });
+      window.addEventListener("resize", onResize, { passive: true });
       return () => {
         if (frame) window.cancelAnimationFrame(frame);
-        window.removeEventListener("resize", measure);
+        window.removeEventListener("resize", onResize);
       };
     }
 
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(onResize);
     observer.observe(activeNode);
     return () => {
       if (frame) window.cancelAnimationFrame(frame);
@@ -684,12 +705,38 @@ export function SwipeViews({
     const api = emblaApi;
     const root = api.rootNode();
     let lastWidth = -1;
+    let pendingObservedWidth: number | undefined;
+    let pendingAfterGesture = false;
 
-    const reconcile = () => {
+    const reconcile = (observedWidth?: number) => {
       // Never fight a finger that is mid-drag; Embla owns the position then.
-      if (isDraggingRef.current) return;
+      if (isDraggingRef.current) {
+        pendingAfterGesture = true;
+        if (typeof observedWidth === "number" && observedWidth > 0) {
+          pendingObservedWidth = observedWidth;
+        }
+        return;
+      }
 
-      const width = root.getBoundingClientRect().width;
+      // During a snap/tab animation, never force a synchronous
+      // getBoundingClientRect() layout read. Only reconcile mid-flight when a
+      // ResizeObserver entry reports an actual container width change.
+      if (isAnimatingRef.current) {
+        if (
+          typeof observedWidth !== "number" ||
+          observedWidth <= 0 ||
+          (lastWidth !== -1 && Math.abs(observedWidth - lastWidth) <= 0.5)
+        ) {
+          pendingAfterGesture = true;
+          return;
+        }
+      }
+
+      pendingAfterGesture = false;
+      const width =
+        typeof observedWidth === "number" && observedWidth > 0
+          ? observedWidth
+          : root.getBoundingClientRect().width;
       // A hidden/unlaid-out pane measures 0; re-measuring against that would
       // bake in a worse value than whatever is already held.
       if (width <= 0) return;
@@ -757,26 +804,49 @@ export function SwipeViews({
       }
     };
 
-    const schedule = () => {
+    const schedule = (observedWidth?: number) => {
+      if (typeof observedWidth === "number" && observedWidth > 0) {
+        pendingObservedWidth = observedWidth;
+      }
       if (resizeFrameRef.current !== null) cancelAnimationFrame(resizeFrameRef.current);
       resizeFrameRef.current = requestAnimationFrame(() => {
         resizeFrameRef.current = null;
-        reconcile();
+        const nextWidth = pendingObservedWidth;
+        pendingObservedWidth = undefined;
+        reconcile(nextWidth);
       });
     };
+    const onResizeEntries = (entries: ResizeObserverEntry[]) => {
+      const entry = entries[0];
+      const boxWidth =
+        entry?.borderBoxSize?.[0]?.inlineSize ?? entry?.contentRect?.width;
+      schedule(typeof boxWidth === "number" && boxWidth > 0 ? boxWidth : undefined);
+    };
+    const onPointerUpReconcile = () => {
+      if (!hasMovedSincePointerDownRef.current && pendingAfterGesture) {
+        schedule();
+      }
+    };
+    const onSettleReconcile = () => {
+      schedule();
+    };
     reconcile();
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver(onResizeEntries);
     observer?.observe(root);
-    // A resize observed during a drag is reconciled after Embla releases it,
-    // even when no further ResizeObserver entry arrives.
-    api.on("pointerUp", schedule);
-    api.on("settle", schedule);
-    if (!observer) window.addEventListener("resize", schedule, { passive: true });
+    // A resize observed during a drag is reconciled once Embla settles (or on
+    // pointerUp when no drag travel occurred), never during active snap frames.
+    api.on("pointerUp", onPointerUpReconcile);
+    api.on("settle", onSettleReconcile);
+    const onWindowResize = () => schedule();
+    if (!observer) window.addEventListener("resize", onWindowResize, { passive: true });
     return () => {
       observer?.disconnect();
-      api.off("pointerUp", schedule);
-      api.off("settle", schedule);
-      window.removeEventListener("resize", schedule);
+      api.off("pointerUp", onPointerUpReconcile);
+      api.off("settle", onSettleReconcile);
+      window.removeEventListener("resize", onWindowResize);
       if (resizeFrameRef.current !== null) cancelAnimationFrame(resizeFrameRef.current);
       resizeFrameRef.current = null;
     };
@@ -973,21 +1043,39 @@ export function SwipeViews({
     if (!scrollRoot) return;
 
     let frame: number | null = null;
+    let pendingAfterGesture = false;
     const measure = () => {
+      if (isDraggingRef.current || isAnimatingRef.current) {
+        pendingAfterGesture = true;
+        return;
+      }
       if (frame !== null) return;
       // Apply on the next frame so the observers below never see their own
       // write in the same delivery (the loop-limit warning).
       frame = window.requestAnimationFrame(() => {
         frame = null;
+        if (isDraggingRef.current || isAnimatingRef.current) {
+          pendingAfterGesture = true;
+          return;
+        }
+        pendingAfterGesture = false;
         const next = measureFillViewportMinHeight(viewport);
         setFillMinHeight((current) => (current === next ? current : next));
       });
     };
+    const onSettleFill = () => {
+      if (pendingAfterGesture) {
+        pendingAfterGesture = false;
+        measure();
+      }
+    };
 
     measure();
+    emblaApi.on("settle", onSettleFill);
     if (typeof ResizeObserver === "undefined") {
       window.addEventListener("resize", measure, { passive: true });
       return () => {
+        emblaApi.off("settle", onSettleFill);
         if (frame !== null) window.cancelAnimationFrame(frame);
         window.removeEventListener("resize", measure);
       };
@@ -1005,6 +1093,7 @@ export function SwipeViews({
       observer.observe(node);
     }
     return () => {
+      emblaApi.off("settle", onSettleFill);
       if (frame !== null) window.cancelAnimationFrame(frame);
       observer.disconnect();
     };
@@ -1127,6 +1216,7 @@ export function SwipeViews({
       startX: number;
       startY: number;
       startTime: number;
+      rootWidth: number;
       atLeftEdge: boolean;
       atRightEdge: boolean;
       locked: "undecided" | "handoff" | "rail";
@@ -1153,11 +1243,14 @@ export function SwipeViews({
         handoff = null;
         return;
       }
+      const cachedWidth =
+        emblaApi.internalEngine?.().containerRect?.width ?? root.clientWidth;
       handoff = {
         rail,
         startX: touch.clientX,
         startY: touch.clientY,
         startTime: event.timeStamp || performance.now(),
+        rootWidth: Math.max(1, cachedWidth || 1),
         atLeftEdge,
         atRightEdge,
         locked: "undecided",
@@ -1185,8 +1278,10 @@ export function SwipeViews({
         }
       }
       if (handoff.locked !== "handoff") return;
-      const width = Math.max(1, root.getBoundingClientRect().width);
-      const nextPos = clampSwipePosition(activeIndexRef.current - dx / width, options.length);
+      const nextPos = clampSwipePosition(
+        activeIndexRef.current - dx / handoff.rootWidth,
+        options.length,
+      );
       setTopShellTabSwipeState(tabSetId, nextPos, true);
     };
 

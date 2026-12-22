@@ -169,7 +169,7 @@ export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
     // result it already had within a few hundred milliseconds.
     const REFINE_AFTER_FIRST_FIX_MS = 1_200;
     const EARLY_NETWORK_READ_DELAY_MS = 1_000;
-    const EARLY_NETWORK_ACCURACY_M = 250;
+    const EARLY_NETWORK_ACCURACY_M = 500;
 
     // Clamp OS Wi-Fi cache timestamp lag or minor future clock skew on a freshly
     // returned browser geolocation callback so desktop/laptop Location Services

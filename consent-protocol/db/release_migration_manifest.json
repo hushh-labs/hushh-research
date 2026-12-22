@@ -424,7 +424,8 @@
     "494_direct_message_conversation_preferences.sql",
     "495_gmail_mailbox_portrait.sql",
     "496_calendar_booking_short_links.sql",
-    "497_gmail_request_monitor_grant.sql"
+    "497_gmail_request_monitor_grant.sql",
+    "498_calendar_followup_same_subject_mail.sql"
   ],
   "environment_overlays": {
     "uat": [
@@ -608,7 +609,8 @@
       "467_one_location_chat_e2e.sql",
       "468_browser_credential_fill_authority.sql",
       "489_one_location_circle_trip_duration_720h.sql",
-      "497_gmail_request_monitor_grant.sql"
+      "497_gmail_request_monitor_grant.sql",
+      "498_calendar_followup_same_subject_mail.sql"
     ],
     "pkm": [
       "030_pkm_cutover.sql",
@@ -912,6 +914,7 @@
     "494_direct_message_conversation_preferences.sql": "rollback/494_direct_message_conversation_preferences.rollback.sql",
     "495_gmail_mailbox_portrait.sql": "rollback/495_gmail_mailbox_portrait.rollback.sql",
     "496_calendar_booking_short_links.sql": "rollback/496_calendar_booking_short_links.rollback.sql",
-    "497_gmail_request_monitor_grant.sql": "rollback/497_gmail_request_monitor_grant.rollback.sql"
+    "497_gmail_request_monitor_grant.sql": "rollback/497_gmail_request_monitor_grant.rollback.sql",
+    "498_calendar_followup_same_subject_mail.sql": "rollback/498_calendar_followup_same_subject_mail.rollback.sql"
   }
 }

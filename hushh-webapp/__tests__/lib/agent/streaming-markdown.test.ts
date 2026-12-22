@@ -1,0 +1,100 @@
+import { describe, expect, it } from "vitest";
+
+import { getUnclosedFenceInfo, stabilizeStreamingMarkdown } from "@/lib/agent/streaming-markdown";
+
+describe("stabilizeStreamingMarkdown", () => {
+  it("returns completed markdown untouched", () => {
+    const completed = [
+      "## Flights to Lisbon",
+      "",
+      "The cheapest nonstop is TAP at **$842.60** round trip, and United is $796.10.",
+      "",
+      "Compare them: https://example.com/a_b_c?foo=1&bar=2",
+      "",
+      "```ts",
+      "const total = 1 + 2;",
+      "```",
+    ].join("\n");
+
+    expect(stabilizeStreamingMarkdown(completed)).toBe(completed);
+    expect(getUnclosedFenceInfo(completed)).toBeNull();
+  });
+
+  it("closes unclosed bold, italic, bold+italic, strikethrough, and inline code", () => {
+    expect(stabilizeStreamingMarkdown("Hello **streaming bold")).toBe("Hello **streaming bold**");
+    expect(stabilizeStreamingMarkdown("Hello *streaming italic")).toBe("Hello *streaming italic*");
+    expect(stabilizeStreamingMarkdown("Hello ***streaming both")).toBe("Hello ***streaming both***");
+    expect(stabilizeStreamingMarkdown("Hello ~~old price")).toBe("Hello ~~old price~~");
+    expect(stabilizeStreamingMarkdown("Run `npm run typecheck")).toBe("Run `npm run typecheck`");
+    expect(stabilizeStreamingMarkdown("Streaming **live update with `inline_code")).toBe(
+      "Streaming **live update with `inline_code`**",
+    );
+    // Dangling empty markers are trimmed instead of flashing raw markers.
+    expect(stabilizeStreamingMarkdown("Hello **")).toBe("Hello");
+    expect(stabilizeStreamingMarkdown("Run `")).toBe("Run");
+  });
+
+  it("never misparses list bullets, multiplication, URLs, or currency as unclosed syntax", () => {
+    expect(stabilizeStreamingMarkdown("* First bullet item")).toBe("* First bullet item");
+    expect(stabilizeStreamingMarkdown("Total is 2 * 3 * 4")).toBe("Total is 2 * 3 * 4");
+    expect(stabilizeStreamingMarkdown("Paid $842.60 today")).toBe("Paid $842.60 today");
+    expect(stabilizeStreamingMarkdown("See https://example.com/a*b~c")).toBe(
+      "See https://example.com/a*b~c",
+    );
+  });
+
+  it("closes unclosed fenced code blocks while preserving language tags and reporting unclosed info", () => {
+    const partial = "```ts\nconst total = plans.reduce((sum, plan) =>";
+    expect(stabilizeStreamingMarkdown(partial)).toBe(
+      "```ts\nconst total = plans.reduce((sum, plan) =>\n```",
+    );
+    expect(getUnclosedFenceInfo(partial)).toEqual({
+      lang: "ts",
+      content: "const total = plans.reduce((sum, plan) =>",
+    });
+
+    const partialMermaid = "```mermaid\ngraph TD\n  A[Start] --> B[Next]";
+    expect(stabilizeStreamingMarkdown(partialMermaid)).toBe(
+      "```mermaid\ngraph TD\n  A[Start] --> B[Next]\n```",
+    );
+    expect(getUnclosedFenceInfo(partialMermaid)).toEqual({
+      lang: "mermaid",
+      content: "graph TD\n  A[Start] --> B[Next]",
+    });
+  });
+
+  it("closes unclosed display math blocks without touching interior symbols", () => {
+    const partialMath = "Formula:\n\n$$\n\\sum_{i=1}^{n} x_i";
+    expect(stabilizeStreamingMarkdown(partialMath)).toBe("Formula:\n\n$$\n\\sum_{i=1}^{n} x_i\n$$");
+  });
+
+  it("completes half-streamed GFM table rows and partial separators", () => {
+    const partialRow = [
+      "| Plan | Monthly | Annual |",
+      "|---|---:|---:|",
+      "| Basic | $9 | $90 |",
+      "| Pro | $19",
+    ].join("\n");
+
+    expect(stabilizeStreamingMarkdown(partialRow)).toBe(
+      [
+        "| Plan | Monthly | Annual |",
+        "|---|---:|---:|",
+        "| Basic | $9 | $90 |",
+        "| Pro | $19 |  |",
+      ].join("\n"),
+    );
+
+    const partialSep = "| Plan | Monthly | Annual |\n|---|--";
+    expect(stabilizeStreamingMarkdown(partialSep)).toBe(
+      "| Plan | Monthly | Annual |\n| --- | --- | --- |",
+    );
+  });
+
+  it("closes unclosed collapsible details blocks", () => {
+    const partialDetails = ":::details Debug trace\nLine 1\nLine 2";
+    expect(stabilizeStreamingMarkdown(partialDetails)).toBe(
+      ":::details Debug trace\nLine 1\nLine 2\n:::",
+    );
+  });
+});

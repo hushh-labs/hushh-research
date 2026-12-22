@@ -601,6 +601,28 @@ class CircleChatService:
                       ORDER BY first_event.created_at, first_event.id LIMIT 1
                     )
                   )
+                  AND (
+                    event.kind <> 'member_joined'
+                    OR EXISTS (
+                      SELECT 1 FROM one_location_circle_memberships live_member
+                      WHERE live_member.circle_id = event.circle_id
+                        AND live_member.user_id = event.subject_user_id
+                        AND live_member.status = 'active'
+                        AND NOT EXISTS (
+                          SELECT 1 FROM public.account_deletion_tombstones retired_member
+                          WHERE retired_member.user_id_hash = 'sha256:' || encode(
+                            digest(BTRIM(live_member.user_id), 'sha256'), 'hex'
+                          )
+                        )
+                    )
+                    OR EXISTS (
+                      SELECT 1 FROM circle_chat_membership_events departure
+                      WHERE departure.circle_id = event.circle_id
+                        AND departure.subject_user_id = event.subject_user_id
+                        AND departure.kind IN ('member_left', 'member_removed')
+                        AND departure.created_at >= event.created_at
+                    )
+                  )
               ), recent AS (
                 SELECT id, batch_id FROM visible_events
                 WHERE circle_id = CAST(:circle AS uuid) AND created_at >= :joined_at

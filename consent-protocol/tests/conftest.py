@@ -19,6 +19,7 @@ Usage:
 """
 
 import os
+import sys
 
 import pytest
 
@@ -131,6 +132,13 @@ def legacy_account_without_shared_files(monkeypatch: pytest.MonkeyPatch):
     )
 
 
+def _clear_recent_portfolio_reads() -> None:
+    # Only when already imported: the reset must not pull ADK into every test.
+    module = sys.modules.get("hushh_mcp.one_adk.native_portfolio_context")
+    if module is not None:
+        module.clear_recent_device_reads()
+
+
 @pytest.fixture(autouse=True)
 def isolate_runtime_env(monkeypatch: pytest.MonkeyPatch):
     # Local import: hushh_mcp.config resolves APP_SIGNING_KEY at import time,
@@ -145,6 +153,7 @@ def isolate_runtime_env(monkeypatch: pytest.MonkeyPatch):
     clear_runtime_settings_caches()
     clear_places_cache()
     clear_pod_log_key_cache()
+    _clear_recent_portfolio_reads()
     monkeypatch.setenv("TESTING", "true")
     monkeypatch.setenv("APP_SIGNING_KEY", "test_secret_key_for_pytest_only_32chars_min")
     monkeypatch.setenv(
@@ -178,6 +187,7 @@ def isolate_runtime_env(monkeypatch: pytest.MonkeyPatch):
     clear_runtime_settings_caches()
     clear_places_cache()
     clear_pod_log_key_cache()
+    _clear_recent_portfolio_reads()
 
 
 # ============================================================================

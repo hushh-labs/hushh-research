@@ -2,6 +2,8 @@ import { useState } from "react";
 import { createRoot } from "react-dom/client";
 
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
+import { MailFollowupsScreen, type MailDraftRequest } from "@/components/gmail/mail-followups-screen";
+import briefStyles from "@/components/gmail/mail-brief.module.css";
 import { MailConversation } from "@/components/gmail/mail-conversation";
 import ui from "@/components/gmail/mail-followup-dialog.module.css";
 import { MailReviewDialog } from "@/components/gmail/mail-review-dialog";
@@ -10,6 +12,7 @@ import mailStyles from "@/components/gmail/mail-workspace.module.css";
 import type { AttentionItem } from "@/lib/mail/mail-brief-client";
 
 const address = "neha@owner.example";
+const session = { userId: "fixture", vaultKey: "fixture", vaultOwnerToken: "fixture" };
 const items = [
   ["Get the signed document", "Signed copy needed before the next lab email."],
   ["Get the final brand assets", "The page needs the final logo and banners."],
@@ -41,16 +44,34 @@ const conversation = {
 };
 
 function Fixture() {
-  const [open, setOpen] = useState<"review" | "conversation" | null>("review");
-  const close = () => setOpen(null);
+  const [open, setOpen] = useState<"review" | "conversation" | "tracked" | null>("review");
+  const [request, setRequest] = useState<MailDraftRequest>();
+  const close = () => { setOpen(null); setRequest(undefined); };
+  if (request) {
+    return <AdaptiveDetailSurface open title="Review draft" eyebrow={request.title} headerTextOverflow="wrap"
+      surfaceClassName={`${mailStyles.typography} ${mailStyles.portal} ${briefStyles.composerSurface}`} desktopMaxWidthClassName="sm:!max-w-[600px]"
+      mobilePresentation="sheet" onOpenChange={close}>
+      <MailFollowupsScreen account="lab" connection="grant" verifiedAddress={address} ownerName="Neha"
+        session={session} draftRequest={request} onDraftSaved={close} />
+    </AdaptiveDetailSurface>;
+  }
+  if (open === "tracked") {
+    return <MailFollowupsScreen account="a" connection="slot-a" verifiedAddress={address}
+      ownerName="Neha" session={session} />;
+  }
   if (open === "review") {
     return <MailReviewDialog guidance address={address} mailbox={{ account: "lab", connection: "grant", address }}
       items={items} onClose={close} onSelect={(item, note, tone) => {
-        document.documentElement.dataset.selection = JSON.stringify({ source: item.action.sourceId, note, tone });
-        close();
+        setRequest({
+          id: item.id, sourceId: item.action.sourceId, title: item.title, expectation: item.reason,
+          writing: tone ? { tone, note, purpose: item.kind === "reply" ? "reply" : "follow_up" } : undefined,
+        });
       }} />;
   }
-  if (!open) return <button onClick={() => setOpen("conversation")}>View sent email</button>;
+  if (!open) return <>
+    <button onClick={() => setOpen("conversation")}>View sent email</button>
+    <button onClick={() => setOpen("tracked")}>Open tracked replies</button>
+  </>;
   return (
     <AdaptiveDetailSurface
       open title="Conversation" onOpenChange={close} mobilePresentation="sheet"
