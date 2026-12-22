@@ -451,7 +451,8 @@ async def search_verified_advisors(
         }
 
     mirror, state_persona, state_locality = _extract_state_context(tool_context, owner)
-    setup_meta = state.get("setupStatus") if isinstance(state.get("setupStatus"), dict) else {}
+    raw_setup = state.get("setupStatus")
+    setup_meta: dict[str, Any] = raw_setup if isinstance(raw_setup, dict) else {}
     feed_persona = (
         str(
             setup_meta.get("riskProfile")

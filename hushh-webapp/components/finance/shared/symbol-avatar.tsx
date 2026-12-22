@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { useCallback, useSyncExternalStore, type CSSProperties } from "react";
 
 import { isNative } from "@/lib/capacitor/platform";
 import { localCompanyMark } from "@/lib/finance/company-mark";
@@ -239,30 +239,20 @@ export function SymbolAvatar({
   const localMark = !isCash && localCompanyMark(normalizedSymbol);
   const lookupSymbol = /^(BRK|BF)\.[AB]$/.test(normalizedSymbol) ? normalizedSymbol.replace(".", "-") : normalizedSymbol;
   const source = logo ? localMark || getCompanyLogoUrl({ symbol: lookupSymbol, name, isCash }) : null;
-  const effectiveLoading: "lazy" | "eager" = localMark ? "eager" : loading;
   const state = useArtworkState(source);
-  const [readySource, setReadySource] = useState<string | null>(null);
   const markerGlyph = getMarkerGlyph(symbol, isCash);
   const sizeClasses = SIZE_CLASSES[size];
-  const imgReady = Boolean(source && readySource === source);
-  // Require both global loaded state and this mounted <img> instance to be decoded
-  // so modals/lazy lists never flash a blank white circle while artwork decodes.
-  const isLoaded = Boolean(source && state === "loaded" && imgReady);
+  const isLoaded = Boolean(source && state === "loaded");
 
   const handleImgRef = (node: HTMLImageElement | null) => {
-    if (!node || !source || !node.complete) return;
-    if (node.naturalWidth > 4) {
-      settleArtwork(source, true);
-      if (readySource !== source) setReadySource(source);
-    } else {
-      settleArtwork(source, false);
-    }
+    if (!node || !source || !node.complete || state !== "pending") return;
+    settleArtwork(source, node.naturalWidth > 4);
   };
 
   return (
     <span
       data-symbol-avatar="true"
-      data-symbol-artwork={isLoaded ? "loaded" : state === "fallback" ? "fallback" : "pending"}
+      data-symbol-artwork={state}
       className={cn(
         "relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full border",
         isLoaded
@@ -289,17 +279,10 @@ export function SymbolAvatar({
             sizeClasses.image,
             isLoaded && "opacity-100",
           )}
-          loading={effectiveLoading}
+          loading={loading}
           decoding="async"
           referrerPolicy="no-referrer"
-          onLoad={event => {
-            if (event.currentTarget.naturalWidth > 4) {
-              settleArtwork(source, true);
-              setReadySource(source);
-            } else {
-              settleArtwork(source, false);
-            }
-          }}
+          onLoad={event => settleArtwork(source, event.currentTarget.naturalWidth > 4)}
           onError={() => settleArtwork(source, false)}
         />
       ) : null}
