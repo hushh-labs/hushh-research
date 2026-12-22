@@ -3438,7 +3438,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                         {formatMessageTime(message.createdAt)}
                                       </time>
                                     </span>
-                                    {message.senderIsViewer ? (
+                                    {message.senderIsViewer && !message.deletedForEveryoneAt ? (
                                       <MessageDeliveryStatus message={message} className={styles.messageDeliveryState} />
                                     ) : null}
                                   </div>

@@ -131,6 +131,15 @@ export function registerDirectMessagePhotoPreviewCase({ renderConnectionThread }
 }
 
 export function registerDirectMessageReplyCases({ mocks, visibleMessage, renderConnectionThread }: Pick<MediaCaseContext, "mocks" | "visibleMessage" | "renderConnectionThread">) {
+  it("shows no delivery tick on a message deleted for everyone", async () => {
+    mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, canSend: true, disconnectedNotice: null, nextBefore: null,
+      items: [{ ...visibleMessage, senderIsViewer: true, content: "This message was deleted.", deletedForEveryoneAt: "2026-10-06T10:05:00.000Z" }] });
+    const view = renderConnectionThread();
+    const bubble = (await screen.findByText("This message was deleted.")).closest("article")!;
+    expect(within(bubble).queryByRole("img", { name: /^(Sent|Delivered|Read)$/ })).not.toBeInTheDocument();
+    view.unmount();
+  });
+
   it("describes attachment-only replies without revealing deleted quote text", async () => {
     vi.spyOn(document, "hasFocus").mockReturnValue(true);
     const original = { ...visibleMessage, content: "", attachment: { kind: "document", name: "Notes.pdf", mimeType: "application/pdf", size: 24 } };

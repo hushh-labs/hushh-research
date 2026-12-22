@@ -103,6 +103,15 @@ test.each(["success", "failure"])("preserves a newer server echo after delayed r
   expect(settled).toHaveBeenCalledExactlyOnceWith(message.id, undefined);
 });
 
+test("shows no delivery tick on a Circle message deleted for everyone", () => {
+  const props = { session, visible: true, layoutBlocked: false, scrollRoot: { current: null }, onMediaError: () => {}, onViewerChange: () => {} };
+  const own = { ...message, senderUserId: "alice" };
+  const view = render(<CircleChatMessage {...props} message={own} />);
+  expect(screen.getByLabelText("Sent")).toBeInTheDocument();
+  view.rerender(<CircleChatMessage {...props} message={{ ...own, deletedForEveryoneAt: "2026-12-11T12:00:00Z" }} />);
+  expect(screen.queryByLabelText(/^(Sent|Delivered|Read)$/)).not.toBeInTheDocument();
+});
+
 test.each(["delete", "session", "unmount"])("ignores a reaction completion after %s", async change => {
   let reject!: (error: Error) => void;
   api.react.mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail; }));
