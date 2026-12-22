@@ -2393,6 +2393,12 @@ article[data-message-role="user"] .reactionChip { justify-items: end; }
   opacity: 0.82;
 }
 
+/* Keep the newest message and its options button clear above the docked composer and bottom nav pill (R12). */
+.page[data-direct-message-composer-docked="true"] .messageList {
+  padding-bottom: max(5.5rem, calc(var(--direct-message-dock-height, 0px) + 1rem));
+  scroll-padding-bottom: calc(var(--kb-height, 0px) + 6.5rem);
+}
+
 .voiceButton,
 .attachButton,
 .backButton,
