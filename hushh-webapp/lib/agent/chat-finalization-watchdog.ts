@@ -44,13 +44,15 @@ export interface ChatFinalizationWatchdog {
    */
   markTextStreaming: () => void;
   /**
-   * Pause the countdown while a visible tool call is in flight so multi-step
-   * tool turns cannot finalize prematurely.
+   * Mark a visible tool call in flight and clear any prior pre-tool settled
+   * state so multi-step turns wait for post-tool text or explicit settling
+   * before arming the finalization countdown.
    */
   noteToolStart: (callId: string) => void;
   /**
-   * Mark a visible tool call complete. If text is still settled and no other
-   * visible tools remain active, re-arms a fresh countdown window.
+   * Mark a visible tool call complete. Only re-arms the countdown if text
+   * settled after the tool started (or explicit settling arrived) and no other
+   * visible tools remain active.
    */
   noteToolEnd: (callId: string) => void;
   /**
@@ -128,6 +130,7 @@ export function createChatFinalizationWatchdog(
     noteToolStart(callId: string) {
       if (disposed || fired) return;
       if (callId) activeTools.add(callId);
+      settled = false;
       clearTimer();
     },
     noteToolEnd(callId: string) {
