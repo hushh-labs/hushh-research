@@ -516,11 +516,12 @@ export function LocationChatE2eActions({
 
   // Persist completed results across tab switches & remounts so settled cards never resurrect live buttons.
   useEffect(() => {
-    if (savedSettlement) {
-      if (savedSettlement.title) setResultTitle((prev) => prev ?? savedSettlement.title);
-      setStatus((prev) => prev ?? savedSettlement.status);
+    const persisted = readLocationProposalSettlement(ownerId, proposal.id);
+    if (persisted) {
+      if (persisted.title) setResultTitle((prev) => prev ?? persisted.title);
+      setStatus((prev) => prev ?? persisted.status);
+      setSettled(true);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [proposal.id, ownerId]);
 
   useEffect(() => {
@@ -1173,16 +1174,26 @@ export function LocationChatE2eActions({
             );
             // Exact normalized match only so a deleted or differently named Circle
             // (e.g. "Temp Test") never silently hijacks an unrelated Circle ("Test").
-            const exact = circles.find((c) => {
+            // When the user both owns and has joined Circles with the same name
+            // (e.g. "Trusted (owned by you)" and "Trusted (joined)"), always prefer
+            // the Circle owned by the user so member mutations never hit 403 (Row 63).
+            const isOwnedCircle = (c: OneLocationCircleSummary) => c.role === "owner" || !c.role;
+            const exactMatches = circles.filter((c) => {
               const cn = normalizeLabel(c.name.replace(/\s+circle$/i, ""));
               return wantedCircles.some((w) => w === cn);
             });
+            const exact =
+              exactMatches.find((c) => c.role === "owner") ??
+              exactMatches.find(isOwnedCircle) ??
+              exactMatches[0];
             // Never silently fall back to an unrelated circle when the user explicitly named one.
             const fallback =
               exact ??
               (currentProposal.circleMemberOp === "create" || wantedCircles.length > 0
                 ? null
-                : circles.find((c) => c.systemKind !== "trusted" && c.kind === "family") ??
+                : circles.find((c) => isOwnedCircle(c) && c.systemKind !== "trusted" && c.kind === "family") ??
+                  circles.find((c) => isOwnedCircle(c) && c.systemKind !== "trusted") ??
+                  circles.find((c) => c.systemKind !== "trusted" && c.kind === "family") ??
                   circles.find((c) => c.systemKind !== "trusted") ??
                   null);
             setMatchedCircle(fallback);
@@ -1224,15 +1235,17 @@ export function LocationChatE2eActions({
             const alreadySettled = Boolean(readLocationProposalSettlement(ownerId, currentProposal.id));
             if (!allowReview || alreadySettled) return;
 
-            // Row 63: Creating a circle that already exists (e.g. "Create a trusted circle with Neelesh").
-            if (op === "create" && fallback) {
+            // Row 63: Creating a circle that already exists (owned by this user, e.g. "Create a trusted circle with Neelesh").
+            // If only a joined (non-owner) circle shares that name, allow creating the user's own circle instead of 403ing.
+            const ownedFallback = fallback && isOwnedCircle(fallback) ? fallback : null;
+            if (op === "create" && ownedFallback) {
               const peersNotYetInCircle = orderedPeers.filter((p) => !memberIdSet.has(p.userId));
               if (peersNotYetInCircle.length === 0 && missingPeople.length === 0) {
                 const alreadyNames = orderedPeers.map((p) => p.displayName).join(", ");
                 const msg = alreadyNames
-                  ? `You already have a ${fallback.name} circle, and ${alreadyNames} ${orderedPeers.length === 1 ? "is" : "are"} already in it.`
-                  : `You already have a ${fallback.name} circle (${fallback.memberCount} ${fallback.memberCount === 1 ? "member" : "members"}).`;
-                setResultTitle(fallback.name);
+                  ? `You already have a ${ownedFallback.name} circle, and ${alreadyNames} ${orderedPeers.length === 1 ? "is" : "are"} already in it.`
+                  : `You already have a ${ownedFallback.name} circle (${ownedFallback.memberCount} ${ownedFallback.memberCount === 1 ? "member" : "members"}).`;
+                setResultTitle(ownedFallback.name);
                 setStatus(msg);
                 setSettled(true);
                 emitConversationText(msg);
@@ -1241,18 +1254,18 @@ export function LocationChatE2eActions({
               if (currentProposal.autoExecute === true && peersNotYetInCircle.length > 0 && missingPeople.length === 0) {
                 const membership = await OneLocationService.addNamedCircleMembers({
                   vaultOwnerToken: token,
-                  circleId: fallback.id,
+                  circleId: ownedFallback.id,
                   inviteeUserIds: peersNotYetInCircle.map((p) => p.userId),
                 });
                 if (!active) return;
                 const outcome = formatCircleMemberAddOutcome({
-                  circleName: fallback.name,
+                  circleName: ownedFallback.name,
                   createdNew: false,
                   peers: peersNotYetInCircle,
                   result: membership,
                   unmatchedNames: [],
                 });
-                const msg = `You already have a ${fallback.name} circle — ${outcome.message}`;
+                const msg = `You already have a ${ownedFallback.name} circle — ${outcome.message}`;
                 announce();
                 setResultTitle(outcome.title);
                 setStatus(msg);
@@ -1260,6 +1273,14 @@ export function LocationChatE2eActions({
                 emitConversationText(msg);
                 return;
               }
+            }
+            if (op !== "create" && fallback && !isOwnedCircle(fallback)) {
+              const msg = `You’re a member of ${fallback.name}, not its owner, so only the Circle owner can update it.`;
+              setResultTitle(fallback.name);
+              setStatus(msg);
+              setSettled(true);
+              emitConversationText(msg);
+              return;
             }
 
             // Row 66a: Adding people who are already members of this Circle.
@@ -1342,7 +1363,7 @@ export function LocationChatE2eActions({
             }
 
             // P6 / P16 / P18: Direct-in-words Create Circle and Rename Circle when unambiguous.
-            if (currentProposal.autoExecute === true && op === "create" && !fallback && missingPeople.length === 0) {
+            if (currentProposal.autoExecute === true && op === "create" && !ownedFallback && missingPeople.length === 0) {
               const targetName =
                 currentProposal.circles?.[0]?.trim() ||
                 currentProposal.newCircleName?.trim() ||
@@ -1559,6 +1580,7 @@ export function LocationChatE2eActions({
     !settled &&
     !isReadOnlyAction
   ) {
+    if (onConversationText) return null;
     return (
       <LocationChatActionCard
         model={{
@@ -3247,25 +3269,46 @@ export function LocationChatE2eActions({
     }
 
     if (isCreate) {
-      const targetName = createdCircle?.name || proposal.circles?.[0]?.trim() || newCircleName || "New Circle";
+      const existingOwnedCircle =
+        matchedCircle && (matchedCircle.role === "owner" || !matchedCircle.role)
+          ? matchedCircle
+          : null;
+      const targetName =
+        createdCircle?.name ||
+        existingOwnedCircle?.name ||
+        proposal.circles?.[0]?.trim() ||
+        newCircleName ||
+        "New Circle";
       return (
         <LocationChatActionCard
           model={{
             phase: "review",
-            title: createdCircle ? `Add members to “${targetName}”` : `Create Circle “${targetName}”`,
+            title: existingOwnedCircle
+              ? `Add members to “${targetName}”`
+              : createdCircle
+                ? `Add members to “${targetName}”`
+                : `Create Circle “${targetName}”`,
             facts: [
               { label: "Circle name", value: targetName },
               ...(personLabels ? [{ label: "Add", value: personLabels }] : []),
               ...(unmatchedLabels ? [{ label: "Not found", value: unmatchedLabels }] : []),
             ],
-            description: createdCircle
-              ? `${targetName} was already created. Retry adding ${personLabels} without creating another Circle.${unmatchedNotice}`
-              : personLabels
-                ? `Creates ${targetName} and adds ${personLabels}.${unmatchedNotice} No live location is shared automatically.`
-                : unmatchedLabels
-                  ? `Creates a new Location Circle named ${targetName}.${unmatchedNotice}`
-                  : `Creates a new Location Circle named ${targetName}.`,
-            confirmLabel: createdCircle ? "Retry adding members" : "Create Circle",
+            description: existingOwnedCircle
+              ? personLabels
+                ? `You already have a ${targetName} circle. Add ${personLabels} without creating a duplicate Circle.${unmatchedNotice}`
+                : `You already have a ${targetName} circle.${unmatchedNotice}`
+              : createdCircle
+                ? `${targetName} was already created. Retry adding ${personLabels} without creating another Circle.${unmatchedNotice}`
+                : personLabels
+                  ? `Creates ${targetName} and adds ${personLabels}.${unmatchedNotice} No live location is shared automatically.`
+                  : unmatchedLabels
+                    ? `Creates a new Location Circle named ${targetName}.${unmatchedNotice}`
+                    : `Creates a new Location Circle named ${targetName}.`,
+            confirmLabel: existingOwnedCircle
+              ? `Add to ${targetName}`
+              : createdCircle
+                ? "Retry adding members"
+                : "Create Circle",
             error,
           }}
           busy={busy}
@@ -3274,7 +3317,11 @@ export function LocationChatE2eActions({
             if (!event.nativeEvent.isTrusted) return;
             setBusy(true);
             setError(undefined);
-            let activeCircle = createdCircle;
+            let activeCircle =
+              createdCircle ??
+              (existingOwnedCircle
+                ? { id: existingOwnedCircle.id, name: existingOwnedCircle.name }
+                : null);
             try {
               if (!activeCircle) {
                 const created = await OneLocationService.createNamedCircle({
