@@ -536,7 +536,7 @@ const components: Components = {
       role="region"
       aria-label="Table"
       tabIndex={0}
-      className="my-3 max-w-full overflow-x-auto rounded-2xl border border-[color:var(--agent-md-rule)] border-t-[1.5px] border-t-[color:var(--app-accent)]/45 bg-[color:var(--app-card-surface-default-solid)]/90 shadow-[0_2px_10px_-6px_rgba(15,23,42,0.08)] first:mt-0 last:mb-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] dark:bg-[#0A0A0C]/95 dark:shadow-none"
+      className="my-3 max-w-full scroll-mt-[max(calc(var(--one-chat-top-bar-height,56px)_+_var(--agent-chat-header-safe-top,0px)_+_1.5rem),calc(var(--agent-chat-header-height,67px)_+_1.5rem))] overflow-x-auto rounded-2xl border border-[color:var(--agent-md-rule)] border-t-[1.5px] border-t-[color:var(--app-accent)]/45 bg-[color:var(--app-card-surface-default-solid)]/90 shadow-[0_2px_10px_-6px_rgba(15,23,42,0.08)] first:mt-0 last:mb-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] dark:bg-[#0A0A0C]/95 dark:shadow-none"
     >
       <table className="agent-md-table w-full min-w-max border-separate border-spacing-0 text-left text-[13px] leading-5 tabular-nums [&_tbody_tr]:transition-colors [&_tbody_tr:hover]:bg-[color:var(--app-accent-tint)]/35 [&_tbody_tr:not(:last-child)_td]:border-b [&_tbody_tr:not(:last-child)_td]:border-[color:var(--agent-md-rule)]">
         {children}

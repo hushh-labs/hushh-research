@@ -395,7 +395,25 @@ export async function readNativeAdkTurn(
   try {
     while (output.status === "streaming") {
       const { value, done } = await reader.read();
-      if (done) break;
+      if (done) {
+        const trailing = decoder.decode();
+        if (trailing || remainder.trim()) {
+          const flushed = consumeNativeAdkFrames(
+            output,
+            `${trailing}\n\n`,
+            remainder,
+            onBrowserTask,
+            locationChatReview,
+            onClientDirective,
+          );
+          remainder = flushed.remainder;
+          if (flushed.output !== output) {
+            output = flushed.output;
+            onOutput(output);
+          }
+        }
+        break;
+      }
       const next = consumeNativeAdkFrames(
         output,
         decoder.decode(value, { stream: true }),
@@ -410,7 +428,20 @@ export async function readNativeAdkTurn(
         onOutput(output);
       }
     }
-    if (output.status === "streaming") throw new Error("AGENT_STREAM_INCOMPLETE");
+    if (output.status === "streaming") {
+      const hasSettledAnswer =
+        Boolean(output.sessionId) &&
+        !output.partialText &&
+        (output.settledText.trim().length > 0 ||
+          output.surfaces.size > 0 ||
+          output.settling === true);
+      if (hasSettledAnswer) {
+        output = { ...output, settling: false, status: "complete" };
+        onOutput(output);
+        return output;
+      }
+      throw new Error("AGENT_STREAM_INCOMPLETE");
+    }
     return output;
   } finally {
     await reader.cancel().catch(() => undefined);
