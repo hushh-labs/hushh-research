@@ -13,7 +13,14 @@ export type DirectoryPersonMatch = {
   similar?: true;
   /** More than one person has this name, so the owner chooses before anything is offered. */
   ambiguous?: true;
+  /** What tells this person apart when someone else in the results has the same name. */
+  detail?: string;
 };
+
+/** The name to show for a match, with its detail when the name alone is not enough. */
+export function directoryPersonLabel(match: Pick<DirectoryPersonMatch, "displayName" | "detail">): string {
+  return match.detail ? `${match.displayName} (${match.detail})` : match.displayName;
+}
 
 /**
  * One answer per named person, with the status names Calendar and Email use
@@ -133,6 +140,32 @@ export function recallLearnedDirectoryPerson(
   return known.length === 1 ? { ...known[0]!, query: formatPersonDisplayCase(rawQuery) } : null;
 }
 
+/** The same name under the shared rule; anything lower is only a similar spelling. */
+const DEFINITE_SCORE = 0.85;
+const CLOSE_SPELLING_SCORE = 0.8;
+const SIMILAR_SCORE = 0.72;
+
+/** Shared letters between two spellings, 0 to 1 (bounded Levenshtein ratio). */
+function spellingRatio(left: string, right: string): number {
+  const m = left.length;
+  const n = right.length;
+  if (!m || !n || Math.abs(m - n) > 4) return 0;
+  const dp = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0));
+  for (let i = 0; i <= m; i += 1) dp[i]![0] = i;
+  for (let j = 0; j <= n; j += 1) dp[0]![j] = j;
+  for (let i = 1; i <= m; i += 1) {
+    for (let j = 1; j <= n; j += 1) {
+      const cost = left[i - 1] === right[j - 1] ? 0 : 1;
+      dp[i]![j] = Math.min(
+        dp[i - 1]![j]! + 1,
+        dp[i]![j - 1]! + 1,
+        dp[i - 1]![j - 1]! + cost,
+      );
+    }
+  }
+  return 1 - dp[m]![n]! / Math.max(m, n);
+}
+
 function similarityScore(query: string, candidate: string): number {
   const q = normalizeLookup(query);
   const c = normalizeLookup(candidate);
@@ -143,27 +176,12 @@ function similarityScore(query: string, candidate: string): number {
   const cCompact = c.replace(/\s+/g, "");
   if (cCompact === qCompact) return 0.95;
   // Close, but not the same name: always asked about.
-  if (cCompact.startsWith(qCompact) || qCompact.startsWith(cCompact)) return 0.8;
-  // Bounded Levenshtein ratio for close spelling variants ("Sharukh" -> "Sharu Khan").
-  const m = qCompact.length;
-  const n = cCompact.length;
-  if (Math.abs(m - n) > 4) return 0;
-  const dp = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0));
-  for (let i = 0; i <= m; i += 1) dp[i]![0] = i;
-  for (let j = 0; j <= n; j += 1) dp[0]![j] = j;
-  for (let i = 1; i <= m; i += 1) {
-    for (let j = 1; j <= n; j += 1) {
-      const cost = qCompact[i - 1] === cCompact[j - 1] ? 0 : 1;
-      dp[i]![j] = Math.min(
-        dp[i - 1]![j]! + 1,
-        dp[i]![j - 1]! + 1,
-        dp[i - 1]![j - 1]! + cost,
-      );
-    }
-  }
-  const dist = dp[m]![n]!;
-  const maxLen = Math.max(m, n);
-  return Math.max(0, 1 - dist / maxLen);
+  if (cCompact.startsWith(qCompact) || qCompact.startsWith(cCompact)) return CLOSE_SPELLING_SCORE;
+  // The whole name ("Sharukh", "Sharu Khan"), or every said word against a word of it
+  // ("Alexandor", "Alexander Reed"). However close, a spelling is only ever a question.
+  const byWord = Math.min(...q.split(" ").map((said) =>
+    Math.max(...c.split(" ").map((word) => spellingRatio(said, word)))));
+  return Math.min(CLOSE_SPELLING_SCORE, Math.max(spellingRatio(qCompact, cCompact), byWord));
 }
 
 function buildSearchProbes(rawQuery: string): string[] {
@@ -184,9 +202,25 @@ function buildSearchProbes(rawQuery: string): string[] {
   return probes;
 }
 
-/** The same name under the shared rule; anything lower is only a similar spelling. */
-const DEFINITE_SCORE = 0.85;
-const SIMILAR_SCORE = 0.72;
+function detailOf(entry: DirectoryPerson): { detail?: string } {
+  const mutual = entry.mutualConnectionCount ?? 0;
+  const detail = entry.maskedEmail?.trim() || entry.maskedPhone?.trim() ||
+    (mutual > 0 ? `${mutual} mutual connection${mutual === 1 ? "" : "s"}` : "");
+  return detail ? { detail } : {};
+}
+
+/** Keep a detail only where a name repeats, and make sure it then tells the people apart. */
+function tellApart(matches: DirectoryPersonMatch[]): DirectoryPersonMatch[] {
+  return matches.map((match) => {
+    const { detail, ...person } = match;
+    const sameName = matches.filter((other) =>
+      normalizeLookup(other.displayName) === normalizeLookup(match.displayName));
+    if (sameName.length < 2) return person;
+    const unique = detail && sameName.filter((other) => other.detail === detail).length === 1;
+    const position = `${sameName.indexOf(match) + 1} of ${sameName.length}`;
+    return { ...person, detail: unique ? detail : detail ? `${detail}, ${position}` : position };
+  });
+}
 
 async function searchPerson(
   ownerId: string,
@@ -226,6 +260,7 @@ async function searchPerson(
     userId: entry.userId,
     displayName: (entry.displayName ?? name).trim(),
     relationship: entry.relationship,
+    ...detailOf(entry),
     ...(definite.length ? {} : { similar: true as const }),
     ...(definite.length > 1 ? { ambiguous: true as const } : {}),
   }));
@@ -269,13 +304,17 @@ export async function resolveUnconnectedLocationPeople(
 
   const people: LocationPersonLookup[] = [];
   for (const name of uniqueNames) {
-    // In-conversation learned memory first (Row 47).
-    const remembered = recallLearnedDirectoryPerson(ownerId, name);
-    const person: LocationPersonLookup = remembered
-      ? { name, status: "discoverable_unconnected", matches: [remembered] }
-      : await searchPerson(ownerId, idToken, name);
-    if (!remembered && person.status === "discoverable_unconnected" && person.matches[0]) {
+    // Always ask again: someone remembered earlier says nothing about a second person with
+    // the same name. Memory (Row 47) only fills in when the search itself is unavailable,
+    // and then only for the exact full name.
+    let person = await searchPerson(ownerId, idToken, name);
+    if (person.status === "discoverable_unconnected" && person.matches[0]) {
       rememberDirectoryPerson(ownerId, person.matches[0]);
+    } else if (person.status === "search_unavailable_or_timeout") {
+      const known = recallLearnedDirectoryPerson(ownerId, name);
+      if (known && name.includes(" ") && normalizeLookup(known.displayName) === normalizeLookup(name)) {
+        person = { name, status: "discoverable_unconnected", matches: [known] };
+      }
     }
     people.push(person);
   }
@@ -285,9 +324,9 @@ export async function resolveUnconnectedLocationPeople(
     people.filter((person) => person.status === status).map((person) => person.name);
   return {
     people,
-    onHussh: people
+    onHussh: tellApart(people
       .flatMap((person) => person.matches)
-      .filter((match) => !seen.has(match.userId) && seen.add(match.userId)),
+      .filter((match) => !seen.has(match.userId) && seen.add(match.userId))),
     notOnHussh: named("not_found"),
     unchecked: named("search_unavailable_or_timeout"),
   };
@@ -332,7 +371,7 @@ export function directoryMatchNote(
   const certain: string[] = [];
   const questions: string[] = [];
   for (const [query, group] of byQuery) {
-    const names = group.map((match) => match.displayName);
+    const names = group.map(directoryPersonLabel);
     if (group.some((match) => match.similar)) {
       questions.push(`Did you mean ${joinNames(names, "or")} when you said ${query}?`);
     } else if (group.length > 1 || group.some((match) => match.ambiguous)) {

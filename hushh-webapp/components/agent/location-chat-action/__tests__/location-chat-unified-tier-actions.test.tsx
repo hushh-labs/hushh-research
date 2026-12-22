@@ -97,6 +97,7 @@ describe("LocationChatActionPanel unified tier-2 primary CTA grouping", () => {
         },
       ],
       notOnHussh: [],
+      unchecked: [],
     });
     vi.mocked(sendChatConnectionRequest).mockResolvedValue(undefined);
   });
@@ -203,6 +204,43 @@ describe("LocationChatActionPanel unified tier-2 primary CTA grouping", () => {
       await screen.findByRole("button", { name: `Send connection request to ${first.displayName}` }),
     ).toBeEnabled();
     expect(screen.queryByRole("button", { name: /^I mean/ })).toBeNull();
+    expect(sendChatConnectionRequest).not.toHaveBeenCalled();
+  });
+
+  it("labels two people with one name apart and still names whoever could not be checked", async () => {
+    const same = { query: "giri", displayName: "Giri Vale", relationship: "none" as const, ambiguous: true as const };
+    vi.mocked(resolveUnconnectedLocationPeople).mockResolvedValue({
+      people: [],
+      onHussh: [
+        { ...same, userId: "u1", detail: "g***@one.example" },
+        { ...same, userId: "u2", detail: "g***@two.example" },
+      ],
+      notOnHussh: ["Cato"],
+      unchecked: ["Bela"],
+    });
+    const onConversationText = vi.fn();
+    const { container } = render(
+      <LocationChatActionPanel
+        proposal={{
+          id: "giri-mixed", action: "share_live", people: ["giri", "bela", "cato"],
+          durationHours: 1, conversation: true,
+        }}
+        ownerId={ownerId}
+        token="tok-1"
+        allowReview
+        isFreshProposal
+        onUnlock={() => {}}
+        onConversationText={onConversationText}
+      />,
+    );
+    expect(await screen.findByRole("button", { name: "I mean Giri Vale (g***@one.example)" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "I mean Giri Vale (g***@two.example)" }));
+    expect(
+      await screen.findByRole("button", { name: "Send connection request to Giri Vale (g***@two.example)" }),
+    ).toBeEnabled();
+    const said = `${container.textContent} ${onConversationText.mock.calls.flat().join(" ")}`;
+    expect(said).toContain("couldn’t check Hussh for Bela");
+    expect(said).toContain("Cato");
     expect(sendChatConnectionRequest).not.toHaveBeenCalled();
   });
 });
