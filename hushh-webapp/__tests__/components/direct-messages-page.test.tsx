@@ -487,7 +487,7 @@ describe("DirectMessagesPage", () => {
     const row = await within(list).findByRole("group", { name: "Ankit Kumar Singh chat" });
     fireEvent.keyDown(within(row).getByRole("button", { name: "Chat options" }), { key: "Enter" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Remove from favorites" }));
-    expect(await within(list).findByText("No favorite chats")).toBeVisible();
+    expect(await within(list).findByText("No favorites yet")).toBeVisible();
     expect(filter).toHaveFocus();
     expect(mocks.setChatFavorite).toHaveBeenCalledWith(expect.objectContaining({ favorite: false, conversationId: "conversation-1" }));
   });
