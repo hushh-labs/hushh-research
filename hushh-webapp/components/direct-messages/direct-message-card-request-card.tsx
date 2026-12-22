@@ -9,7 +9,6 @@ import { Badge } from "@/components/ui/badge";
 import {
   walletCardRequestHref,
   type WalletCardRequest,
-  type WalletCardRequestStatus,
 } from "@/lib/wallet/card-request";
 import {
   CardAccessUnavailableError,
@@ -40,7 +39,7 @@ function writeCachedCardRequest(scope: string, requestId: string, request: Walle
   CARD_REQUEST_CACHE.set(`${scope}:${requestId}`, { scope, request, savedAt: Date.now() });
 }
 
-function formatCardRequestStatus(status: WalletCardRequestStatus): {
+function formatCardRequestStatus(status: WalletCardRequest["status"]): {
   label: string;
   variant: "secondary" | "outline" | "destructive";
 } {
