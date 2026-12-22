@@ -3857,6 +3857,9 @@ class ConnectionsService:
             {candidates_sql}
             SELECT c.id AS connection_id, c.user_id,
                    a.display_name, COALESCE(NULLIF(BTRIM(a.custom_photo_url), ''), NULLIF(BTRIM(a.photo_url), '')) AS photo_url, a.email, a.email_verified, a.phone_number, a.phone_verified, c.created_at,
+                   viewer_self.display_name AS viewer_display_name,
+                   CASE WHEN viewer_self.email_verified = TRUE THEN viewer_self.email ELSE NULL END AS viewer_email,
+                   CASE WHEN viewer_self.phone_verified = TRUE THEN viewer_self.phone_number ELSE NULL END AS viewer_phone,
                    EXISTS (
                      SELECT 1
                      FROM connection_origins contact_origin
@@ -3867,6 +3870,7 @@ class ConnectionsService:
                    ) AS connected_from_contacts
             FROM candidates c
             LEFT JOIN actor_identity_cache a ON a.user_id = c.user_id
+            LEFT JOIN actor_identity_cache viewer_self ON viewer_self.user_id = :user_id
             WHERE c.user_id = ANY(CAST(:active_user_ids AS TEXT[]))
             ORDER BY c.created_at DESC
             """,  # nosec B608
@@ -3893,7 +3897,16 @@ class ConnectionsService:
             }
             for r in rows
         ]
-        return list(dedupe_person_entries(raw_items, viewer_user_id=user_id))
+        viewer_row = rows[0] if rows else {}
+        return list(
+            dedupe_person_entries(
+                raw_items,
+                viewer_user_id=user_id,
+                viewer_email=viewer_row.get("viewer_email"),
+                viewer_phone=viewer_row.get("viewer_phone"),
+                viewer_display_name=viewer_row.get("viewer_display_name"),
+            )
+        )
 
     def list_connections_page(
         self,
@@ -4068,6 +4081,9 @@ class ConnectionsService:
               page_rows.display_name, page_rows.photo_url, page_rows.email,
               page_rows.email_verified, page_rows.phone_number, page_rows.phone_verified,
               page_rows.created_at, page_rows.normalized_name,
+              viewer_self.display_name AS viewer_display_name,
+              CASE WHEN viewer_self.email_verified = TRUE THEN viewer_self.email ELSE NULL END AS viewer_email,
+              CASE WHEN viewer_self.phone_verified = TRUE THEN viewer_self.phone_number ELSE NULL END AS viewer_phone,
               total.total_count,
               CASE WHEN page_rows.connection_id IS NULL THEN FALSE ELSE EXISTS (
                 SELECT 1
@@ -4085,6 +4101,7 @@ class ConnectionsService:
               ) END AS is_ria
             FROM total
             LEFT JOIN page_rows ON TRUE
+            LEFT JOIN actor_identity_cache viewer_self ON viewer_self.user_id = :user_id
             ORDER BY page_rows.match_rank, page_rows.normalized_name,
                      page_rows.user_id, page_rows.connection_id
             """,  # nosec B608 # the RIA predicate is a static module constant.
@@ -4109,6 +4126,7 @@ class ConnectionsService:
                 "displayName": label_from_identity_row(row, allow_email_handle=False) or None,
                 "photoUrl": row.get("photo_url"),
                 "email": row.get("email"),
+                "emailVerified": row.get("email_verified") is True,
                 "createdAt": row.get("created_at"),
                 "isRia": bool(row.get("is_ria")),
                 "connectedFromContacts": bool(row.get("connected_from_contacts")),
@@ -4119,7 +4137,14 @@ class ConnectionsService:
             }
             for row in page_rows
         ]
-        items = dedupe_person_entries(raw_page_items, viewer_user_id=viewer_id)
+        viewer_row = page_rows[0] if page_rows else {}
+        items = dedupe_person_entries(
+            raw_page_items,
+            viewer_user_id=viewer_id,
+            viewer_email=viewer_row.get("viewer_email"),
+            viewer_phone=viewer_row.get("viewer_phone"),
+            viewer_display_name=viewer_row.get("viewer_display_name"),
+        )
         collapsed = len(raw_page_items) - len(items)
         adjusted_total = max(len(items), total_count - collapsed)
         return {
