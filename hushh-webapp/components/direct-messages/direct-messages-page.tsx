@@ -2878,7 +2878,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   disabled={pendingChatDeletes.current.has(`${userId}:${chatDeleteSession.current.epoch}:${conversation.id}`)}
                   onOpen={() => openConversation(conversation)}
                   onPrefetch={() => prefetchConversation(conversation)}
-                  actions={user && userId ? <MessageMuteMenuItem key={`${userId}:${conversation.id}`}
+                  actions={user && userId ? closeMenu => <MessageMuteMenuItem onSaved={closeMenu} key={`${userId}:${conversation.id}`}
                     ownerId={userId} conversationId={conversation.id} getIdToken={() => user.getIdToken()}
                     initialMuted={Boolean(conversation.muted)}
                     initialFavorite={typeof conversation.favorite === "boolean" ? conversation.favorite : inboxFilter === "favorites" ? true : undefined}
@@ -2953,6 +2953,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         aria-label="Pinned chat"
                       />
                     ) : null}
+                    {conversation.favorite ? <Star weight="fill" className="h-3 w-3 text-muted-foreground" aria-label="Favorite chat" /> : null}
                     {conversation.muted ? (
                       <BellOff
                         className="h-3 w-3 text-muted-foreground"
