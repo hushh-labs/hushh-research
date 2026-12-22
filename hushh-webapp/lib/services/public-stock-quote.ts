@@ -23,6 +23,22 @@ export type StockQuoteLoader = ((
 };
 
 const VALID_QUOTE_SYMBOL_RE = /^[\^A-Z][A-Z0-9.-]{0,15}$/;
+const UNAVAILABLE_QUOTE_TTL_MS = 10 * 60 * 1000;
+const unavailableQuotes = new Map<string, number>();
+
+function isRecentlyUnavailable(symbol: string, now: number): boolean {
+  const expiresAt = unavailableQuotes.get(symbol);
+  if (expiresAt === undefined) return false;
+  if (expiresAt <= now) {
+    unavailableQuotes.delete(symbol);
+    return false;
+  }
+  return true;
+}
+
+export function clearUnavailablePublicStockQuotesForTests(): void {
+  unavailableQuotes.clear();
+}
 
 function parseQuoteRow(row: Record<string, unknown>, fallbackSymbol: string): PublicStockQuote | null {
   if (typeof row.price !== "number" || !Number.isFinite(row.price) || row.price <= 0) {
@@ -64,11 +80,12 @@ export async function loadPublicStockQuotesBatch(
   signal?: AbortSignal,
   live = false,
 ): Promise<Record<string, PublicStockQuote>> {
+  const now = Date.now();
   const cleaned = Array.from(
     new Set(
       symbols
         .map((item) => String(item || "").trim().toUpperCase())
-        .filter((item) => VALID_QUOTE_SYMBOL_RE.test(item)),
+        .filter((item) => VALID_QUOTE_SYMBOL_RE.test(item) && !isRecentlyUnavailable(item, now)),
     ),
   ).slice(0, 50);
   if (cleaned.length === 0) return {};
@@ -81,7 +98,15 @@ export async function loadPublicStockQuotesBatch(
     signal,
     cache: "no-store",
   });
-  if (!response.ok) throw new Error("Quote unavailable");
+  if (!response.ok) {
+    if (response.status === 503 && cleaned.length <= 5) {
+      const expiresAt = Date.now() + UNAVAILABLE_QUOTE_TTL_MS;
+      for (const sym of cleaned) {
+        unavailableQuotes.set(sym, expiresAt);
+      }
+    }
+    throw new Error("Quote unavailable");
+  }
   const payload = (await response.json()) as { quotes?: Array<Record<string, unknown>> };
   const map: Record<string, PublicStockQuote> = {};
   if (Array.isArray(payload.quotes)) {
@@ -91,6 +116,7 @@ export async function loadPublicStockQuotesBatch(
       const sym = typeof item.symbol === "string" ? item.symbol.trim().toUpperCase() : "";
       const parsed = sym ? parseQuoteRow(item, sym) : null;
       if (parsed) {
+        unavailableQuotes.delete(parsed.symbol);
         parsedRows.push(parsed);
       }
     }
@@ -98,6 +124,12 @@ export async function loadPublicStockQuotesBatch(
       publishPublicStockQuotes(parsedRows);
       for (const parsed of parsedRows) {
         map[parsed.symbol] = peekCachedPublicStockQuote(parsed.symbol) ?? parsed;
+      }
+    }
+    const expiresAt = Date.now() + UNAVAILABLE_QUOTE_TTL_MS;
+    for (const sym of cleaned) {
+      if (!map[sym]) {
+        unavailableQuotes.set(sym, expiresAt);
       }
     }
   }

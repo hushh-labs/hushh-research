@@ -66,7 +66,7 @@ import { savedDecisionForSymbol, useSavedStockDecisions } from "@/lib/finance/us
 import {
   repriceHoldingWithLiveQuote,
   repricePortfolioWithLiveQuotes,
-  usePortfolioLiveQuotes,
+  usePortfolioLiveQuotesStatus,
 } from "@/lib/finance/use-portfolio-live-quotes";
 import { finiteNumber, holdingsTotalForWeights, toHoldingViewModel } from "@/components/finance/holdings/holding-view-model";
 import { HoldingGainLoss } from "@/components/finance/holdings/holding-gain-loss";
@@ -771,10 +771,11 @@ export function DashboardMasterView({
     statementEditablePortfolio,
   ]);
 
-  const portfolioLiveQuotes = usePortfolioLiveQuotes(
-    workingPortfolioData.holdings,
-    !isHoldingsEditing,
-  );
+  const { quotes: portfolioLiveQuotes, isSettling: isPortfolioLiveQuotesSettling } =
+    usePortfolioLiveQuotesStatus(
+      workingPortfolioData.holdings,
+      !isHoldingsEditing,
+    );
   const livePortfolioValuation = useMemo(
     () =>
       isHoldingsEditing
@@ -2234,6 +2235,16 @@ export function DashboardMasterView({
       displayedPortfolio.account_info?.statement_period_end,
     );
     const isLiveRepriced = livePortfolioValuation.hasLivePricing;
+    if (isPortfolioLiveQuotesSettling && !isLiveRepriced) {
+      return (
+        <div className={cn(financeStyles.detail, "w-full min-w-0 max-w-full")}>
+          <KaiWorkspaceHeader workspace="portfolio" title="Portfolio" />
+          <AppPageContentRegion className="min-w-0 max-w-full space-y-4">
+            <PortfolioDetailPlaceholder />
+          </AppPageContentRegion>
+        </div>
+      );
+    }
     const overviewSourceLabel = isLiveRepriced ? "Live" : sourceDisplayLabel;
     const balanceDate = activeSource === "plaid"
       ? isLiveRepriced

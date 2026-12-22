@@ -274,16 +274,18 @@ export function repricePortfolioWithLiveQuotes(
 
 /**
  * Subscribe to the shared public quote cache and fetch live batch quotes for up to
- * 100 unique non-cash holdings (2 batches of 50) so large portfolios (52+ holdings)
- * render current live market prices across Portfolio, Performance, and Holdings.
+ * 100 unique non-cash holdings (2 batches of 50) while reporting whether the initial
+ * batch quote lookup is still in flight (capped at 1200ms) so UI surfaces never flash
+ * stale statement totals before live quotes arrive.
  */
-export function usePortfolioLiveQuotes(
+export function usePortfolioLiveQuotesStatus(
   holdings: readonly Holding[] | undefined,
   enabled = true,
-): Record<string, PublicStockQuote> {
+): { quotes: Record<string, PublicStockQuote>; isSettling: boolean } {
   const [quotes, setQuotes] = useState<Record<string, PublicStockQuote>>(() =>
     getCachedPublicStockQuotesSnapshot(),
   );
+  const [settledKey, setSettledKey] = useState<string>("");
 
   const symbolsKey = useMemo(() => {
     if (!enabled || !holdings?.length) return "";
@@ -301,6 +303,14 @@ export function usePortfolioLiveQuotes(
       .map(([sym]) => sym)
       .join(",");
   }, [enabled, holdings]);
+
+  const hasAnyCachedForSymbols = useMemo(() => {
+    if (!symbolsKey) return false;
+    return symbolsKey.split(",").some((sym) => {
+      const q = quotes[sym];
+      return Boolean(q && Number.isFinite(q.price) && q.price > 0);
+    });
+  }, [quotes, symbolsKey]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -334,9 +344,16 @@ export function usePortfolioLiveQuotes(
       chunks.push(allSymbols.slice(i, i + 50));
     }
 
+    const fallbackTimer = setTimeout(() => {
+      if (!controller.signal.aborted) {
+        setSettledKey(symbolsKey);
+      }
+    }, 1200);
+
     void Promise.allSettled(
       chunks.map((chunk) => loadPublicStockQuotesBatch(chunk, controller.signal, live)),
     ).then((results) => {
+      clearTimeout(fallbackTimer);
       if (controller.signal.aborted) return;
       setQuotes((current) => {
         let changed = false;
@@ -352,10 +369,29 @@ export function usePortfolioLiveQuotes(
         }
         return changed ? next : current;
       });
+      setSettledKey(symbolsKey);
     });
 
-    return () => controller.abort();
+    return () => {
+      clearTimeout(fallbackTimer);
+      controller.abort();
+    };
   }, [enabled, symbolsKey]);
 
-  return quotes;
+  const isSettling = Boolean(
+    enabled && symbolsKey && !hasAnyCachedForSymbols && settledKey !== symbolsKey,
+  );
+  return { quotes, isSettling };
+}
+
+/**
+ * Subscribe to the shared public quote cache and fetch live batch quotes for up to
+ * 100 unique non-cash holdings (2 batches of 50) so large portfolios (52+ holdings)
+ * render current live market prices across Portfolio, Performance, and Holdings.
+ */
+export function usePortfolioLiveQuotes(
+  holdings: readonly Holding[] | undefined,
+  enabled = true,
+): Record<string, PublicStockQuote> {
+  return usePortfolioLiveQuotesStatus(holdings, enabled).quotes;
 }
