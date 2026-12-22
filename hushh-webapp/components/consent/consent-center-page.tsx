@@ -4702,8 +4702,6 @@ export function ConsentCenterPage() {
                     setPendingStopDialog(null);
                     void handleRevoke(
                       scope,
-                      // The tapped trail's own request names the grant; the
-                      // entry's latest one stands in when the trail has none.
                       requestId ?? historyTrailRequestId(selectedEntry, scope),
                       { counterpartId: selectedEntry?.counterpart_id || null },
                     );
