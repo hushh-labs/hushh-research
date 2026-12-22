@@ -3769,7 +3769,7 @@ export default function ConnectPageClient() {
                                   />
                                 }
                                 title={reqName}
-                                description="Incoming request"
+                                description="Accepting connects you so you can message and request access. Declining quietly removes this request."
                                 voiceLabel={reqName}
                                 trailing={
                                   <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
