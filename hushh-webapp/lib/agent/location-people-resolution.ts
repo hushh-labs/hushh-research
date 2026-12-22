@@ -9,13 +9,34 @@ export type DirectoryPersonMatch = {
   userId: string;
   displayName: string;
   relationship: DirectoryPerson["relationship"];
+  /** Only a different spelling matched, so ask before treating this as the person. */
+  similar?: true;
+};
+
+/**
+ * One answer per named person, with the status names Calendar and Email use
+ * (consent-protocol/hushh_mcp/one_adk/person_lookup.py). Connections are matched
+ * before this runs, so only the outcomes of a directory search appear here.
+ */
+export type LocationPersonLookup = {
+  name: string;
+  status:
+    | "discoverable_unconnected"
+    | "ambiguous"
+    | "similar_name_needs_clarification"
+    | "not_found"
+    | "search_unavailable_or_timeout";
+  matches: DirectoryPersonMatch[];
 };
 
 export type ThreeTierResolutionResult = {
-  /** People found on Hussh in Connect -> Find people (Tier 2). */
+  people: LocationPersonLookup[];
+  /** People found on Hussh in Connect -> Find people (Tier 2), every candidate included. */
   onHussh: DirectoryPersonMatch[];
-  /** People not found in Connections or Find people (Tier 3 — invite to One). */
+  /** People a completed search did not find (Tier 3, invite to One). */
   notOnHussh: string[];
+  /** Names Find people could not check. Never read as "not on Hussh". */
+  unchecked: string[];
 };
 
 const LEARNED_PREFIX = "hussh:loc-people-learned:v1:";
@@ -97,6 +118,7 @@ export function recallLearnedDirectoryPerson(
   const map = readLearnedMap(ownerId);
   const exact = map.get(norm);
   if (exact) return { ...exact, query: formatPersonDisplayCase(rawQuery) };
+  const candidates = new Map<string, DirectoryPersonMatch>();
   for (const [, value] of map.entries()) {
     const candidate = normalizeLookup(value.displayName);
     if (
@@ -105,10 +127,14 @@ export function recallLearnedDirectoryPerson(
       candidate.split(" ").includes(norm) ||
       (norm.length >= 4 && candidate.startsWith(norm))
     ) {
-      return { ...value, query: formatPersonDisplayCase(rawQuery) };
+      candidates.set(value.userId, value);
     }
   }
-  return null;
+  // Two remembered people with this name is a question, never the first one.
+  const [only] = candidates.values();
+  return only && candidates.size === 1
+    ? { ...only, query: formatPersonDisplayCase(rawQuery) }
+    : null;
 }
 
 function similarityScore(query: string, candidate: string): number {
@@ -120,7 +146,8 @@ function similarityScore(query: string, candidate: string): number {
   const qCompact = q.replace(/\s+/g, "");
   const cCompact = c.replace(/\s+/g, "");
   if (cCompact === qCompact) return 0.95;
-  if (cCompact.startsWith(qCompact) || qCompact.startsWith(cCompact)) return 0.85;
+  if (cCompact.startsWith(qCompact)) return 0.85;
+  if (qCompact.startsWith(cCompact)) return 0.8;
   // Bounded Levenshtein ratio for close spelling variants ("Sharukh" -> "Sharu Khan").
   const m = qCompact.length;
   const n = cCompact.length;
@@ -161,10 +188,66 @@ function buildSearchProbes(rawQuery: string): string[] {
   return probes;
 }
 
+/** Whole-word or start-of-word matches; anything lower is only a similar spelling. */
+const DEFINITE_SCORE = 0.85;
+const SIMILAR_SCORE = 0.72;
+
+async function searchPerson(
+  ownerId: string,
+  idToken: string | null,
+  name: string,
+): Promise<LocationPersonLookup> {
+  if (!idToken || typeof ConnectionsService?.searchDirectory !== "function") {
+    return { name, status: "search_unavailable_or_timeout", matches: [] };
+  }
+  const found = new Map<string, { entry: DirectoryPerson; score: number }>();
+  let failed = false;
+  for (const probe of buildSearchProbes(name)) {
+    try {
+      const page = await ConnectionsService.searchDirectory({
+        idToken,
+        query: probe,
+        nameOnly: true,
+        typedSearch: true,
+        limit: 8,
+      });
+      for (const item of page.items ?? []) {
+        if (!item.userId || item.userId === ownerId || !item.displayName?.trim()) continue;
+        const score = similarityScore(name, item.displayName);
+        if (score >= SIMILAR_SCORE) found.set(item.userId, { entry: item, score });
+      }
+      if ([...found.values()].some(({ score }) => score >= DEFINITE_SCORE)) break;
+    } catch {
+      failed = true;
+    }
+  }
+  const ranked = [...found.values()].sort((left, right) => right.score - left.score);
+  // The full name as typed settles it; otherwise every definite match is a choice.
+  const best = ranked.filter(({ score }) => score === 1);
+  const definite = best.length ? best : ranked.filter(({ score }) => score >= DEFINITE_SCORE);
+  const matches = (definite.length ? definite : ranked).map(({ entry }) => ({
+    query: name,
+    userId: entry.userId,
+    displayName: (entry.displayName ?? name).trim(),
+    relationship: entry.relationship,
+    ...(definite.length ? {} : { similar: true as const }),
+  }));
+  const status = definite.length === 1
+    ? "discoverable_unconnected"
+    : definite.length > 1
+      ? "ambiguous"
+      : matches.length
+        ? "similar_name_needs_clarification"
+        : failed
+          ? "search_unavailable_or_timeout"
+          : "not_found";
+  return { name, status, matches };
+}
+
 /**
  * Resolve unmatched location names against Connect -> Find people (Tier 2)
  * while separating off-platform names for One invites (Tier 3).
- * Never throws: gracefully degrades to Tier 3 if Firebase token or directory is unavailable.
+ * Never throws: a failed or skipped search is reported in `unchecked`.
  */
 export async function resolveUnconnectedLocationPeople(
   ownerId: string,
@@ -176,7 +259,7 @@ export async function resolveUnconnectedLocationPeople(
       .filter(Boolean)
       .map((name) => [normalizeLookup(name), formatPersonDisplayCase(name)]),
   ).values()];
-  if (!uniqueNames.length) return { onHussh: [], notOnHussh: [] };
+  if (!uniqueNames.length) return { people: [], onHussh: [], notOnHussh: [], unchecked: [] };
 
   let idToken: string | null = null;
   try {
@@ -187,63 +270,69 @@ export async function resolveUnconnectedLocationPeople(
     idToken = null;
   }
 
-  const onHussh: DirectoryPersonMatch[] = [];
-  const notOnHussh: string[] = [];
-  const seenUserIds = new Set<string>();
-
-  for (const displayQuery of uniqueNames) {
-    // 1. Check in-conversation learned memory first (Row 47).
-    const remembered = recallLearnedDirectoryPerson(ownerId, displayQuery);
-    if (remembered && !seenUserIds.has(remembered.userId)) {
-      seenUserIds.add(remembered.userId);
-      onHussh.push(remembered);
-      continue;
+  const people: LocationPersonLookup[] = [];
+  for (const name of uniqueNames) {
+    // In-conversation learned memory first (Row 47).
+    const remembered = recallLearnedDirectoryPerson(ownerId, name);
+    const person: LocationPersonLookup = remembered
+      ? { name, status: "discoverable_unconnected", matches: [remembered] }
+      : await searchPerson(ownerId, idToken, name);
+    if (!remembered && person.status === "discoverable_unconnected" && person.matches[0]) {
+      rememberDirectoryPerson(ownerId, person.matches[0]);
     }
-
-    if (!idToken || typeof ConnectionsService?.searchDirectory !== "function") {
-      notOnHussh.push(displayQuery);
-      continue;
-    }
-
-    let bestMatch: { entry: DirectoryPerson; score: number } | null = null;
-    for (const probe of buildSearchProbes(displayQuery)) {
-      try {
-        const page = await ConnectionsService.searchDirectory({
-          idToken,
-          query: probe,
-          nameOnly: true,
-          typedSearch: true,
-          limit: 8,
-        });
-        for (const item of page.items ?? []) {
-          if (!item.userId || item.userId === ownerId || !item.displayName?.trim()) continue;
-          const score = similarityScore(displayQuery, item.displayName);
-          if (score >= 0.72 && (!bestMatch || score > bestMatch.score)) {
-            bestMatch = { entry: item, score };
-          }
-        }
-        if (bestMatch && bestMatch.score >= 0.9) break;
-      } catch {
-        // Continue to next probe or gracefully treat as Tier 3.
-      }
-    }
-
-    if (bestMatch && !seenUserIds.has(bestMatch.entry.userId)) {
-      const match: DirectoryPersonMatch = {
-        query: displayQuery,
-        userId: bestMatch.entry.userId,
-        displayName: (bestMatch.entry.displayName ?? displayQuery).trim(),
-        relationship: bestMatch.entry.relationship,
-      };
-      seenUserIds.add(match.userId);
-      rememberDirectoryPerson(ownerId, match);
-      onHussh.push(match);
-    } else if (!bestMatch) {
-      notOnHussh.push(displayQuery);
-    }
+    people.push(person);
   }
 
-  return { onHussh, notOnHussh };
+  const seen = new Set<string>();
+  const named = (status: LocationPersonLookup["status"]) =>
+    people.filter((person) => person.status === status).map((person) => person.name);
+  return {
+    people,
+    onHussh: people
+      .flatMap((person) => person.matches)
+      .filter((match) => !seen.has(match.userId) && seen.add(match.userId)),
+    notOnHussh: named("not_found"),
+    unchecked: named("search_unavailable_or_timeout"),
+  };
+}
+
+function joinNames(names: string[], word: "and" | "or"): string {
+  return names.length < 2
+    ? (names[0] ?? "")
+    : `${names.slice(0, -1).join(", ")} ${word} ${names[names.length - 1]}`;
+}
+
+/** What the review may say about directory matches: certain, one of several, or only similar. */
+export function directoryMatchNote(
+  matches: readonly DirectoryPersonMatch[],
+  nextStep: string,
+): string {
+  const byQuery = new Map<string, DirectoryPersonMatch[]>();
+  for (const match of matches) {
+    byQuery.set(match.query, [...(byQuery.get(match.query) ?? []), match]);
+  }
+  const certain: string[] = [];
+  const questions: string[] = [];
+  for (const [query, group] of byQuery) {
+    const names = group.map((match) => match.displayName);
+    if (group.some((match) => match.similar)) {
+      questions.push(`Did you mean ${joinNames(names, "or")} when you said ${query}?`);
+    } else if (group.length > 1) {
+      questions.push(`More than one person on Hussh matches ${query}: ${joinNames(names, "and")}. Which one?`);
+    } else {
+      certain.push(...names);
+    }
+  }
+  const settled = certain.length
+    ? [`${certain.join(", ")} ${certain.length === 1 ? "is" : "are"} on Hussh${nextStep}`]
+    : [];
+  return [...settled, ...questions].join(" ");
+}
+
+export function uncheckedPeopleNote(names: readonly string[]): string {
+  return names.length
+    ? `I couldn’t check Hussh for ${joinNames([...names], "and")} just now. Try again in a moment.`
+    : "";
 }
 
 /** Send a Connect friend/connection request directly from Chat without leaving the thread. */

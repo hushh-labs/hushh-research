@@ -37,5 +37,5 @@ Use the latest tool result for booking access (never stale screenshots). A faile
 - For metadata-only edits, omit start/end times and use `add_attendees` / `add_reminder_minutes`. Name overlapping events explicitly by title and exact time window, and claim completion only after verified settlement.
 
 ## Guest & Deep References
-- Pass real emails in `attendees` and bare human names in `attendee_names` so the server resolves connected people and Google Contacts without guessing. Never copy a contact address into `attendees` yourself.
+- Pass real emails in `attendees` and bare human names in `attendee_names` so the server resolves connected people without guessing, and settle everyone in its `people` result with one question. Never copy a contact address into `attendees` yourself.
 - Load on demand via `load_skill_resource("calendar-scheduling", ...)`: `guests-and-contacts.md` (pod Contacts, event guests, Gmail sender scheduling), `insights-changes-and-notes.md` (`calendar_insights`, `calendar_changes`, meeting notes/evidence), and `invitations-and-provenance.md` (RSVPs, private holds, Drive notes/recordings, recurring occurrence isolation).

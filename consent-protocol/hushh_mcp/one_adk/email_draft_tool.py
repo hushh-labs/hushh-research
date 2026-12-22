@@ -17,6 +17,8 @@ from hushh_mcp.one_adk.email_draft_recipients import (
     resolve_draft_recipients,
 )
 from hushh_mcp.one_adk.mail_instruction import draft_opened_message, needs_draft_addresses
+from hushh_mcp.one_adk.person_lookup import lookup_people
+from hushh_mcp.services.spoken_name_resolver import split_spoken_names
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +32,15 @@ _FIELD_LIMITS = {
     "cc_names": 512,
     "recipient_choices": MAX_RECIPIENT_FIELD_LENGTH,
 }
+# Refusals about who a name means. The rest are about a malformed field.
+_PERSON_REFUSALS = frozenset(
+    {
+        "recipient_choice_needed",
+        "recipient_not_found",
+        "recipient_email_unavailable",
+        "recipient_lookup_unavailable",
+    }
+)
 _DRIVE_FILE_ID_LIMIT = 256
 _RECIPIENT_FIELDS = ("to", "cc", "bcc", "recipient_names", "cc_names", "recipient_choices")
 _NAME_FIELDS = ("recipient_names", "cc_names", "recipient_choices")
@@ -57,6 +68,35 @@ def draft_field_refusal(fields: dict[str, Any], drive_file_id: Any) -> dict[str,
             "message": "Choose one Drive file to attach and try again.",
         }
     return None
+
+
+async def with_people(
+    user_id: str, envelope: dict[str, Any], names: list[str], *, directory_names: list[str]
+) -> dict[str, Any]:
+    """Add every named person's status to a refusal, which names only the first problem."""
+    if envelope.get("status") not in _PERSON_REFUSALS or not names:
+        return envelope
+    people = await lookup_people(user_id, names, directory_names=directory_names)
+    return {
+        **envelope,
+        "people": [person.public() for person in people],
+        "next_step": (
+            "Settle everyone in people with one short question. Someone on Hussh but not "
+            "connected needs a connection request or an email address from the owner. A source "
+            "in unavailable was not checked, so never say that person is missing."
+        ),
+    }
+
+
+def draft_names(fields: dict[str, str]) -> list[str]:
+    """The people named in the call; addresses and choice refs are not names."""
+    tokens = [
+        name
+        for field in ("to", "recipient_names", "cc", "cc_names", "bcc")
+        for part in fields[field].split(";")
+        for name in split_spoken_names(part)
+    ]
+    return [token for token in tokens if "@" not in token]
 
 
 async def draft_envelope(user_id: str, fields: dict[str, str], state: Any) -> dict[str, Any]:
@@ -102,4 +142,10 @@ async def draft_opened_result(
     }
 
 
-__all__ = ["draft_envelope", "draft_field_refusal", "draft_opened_result"]
+__all__ = [
+    "draft_envelope",
+    "draft_field_refusal",
+    "draft_names",
+    "draft_opened_result",
+    "with_people",
+]
