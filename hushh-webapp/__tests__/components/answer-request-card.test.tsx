@@ -666,10 +666,12 @@ it.each(["cancelled", "declined", "expired", "revoked", "not_found", "answered",
 
 it.each(["pending_resolution", "awaiting_owner", "awaiting_owner_engagement"])(
   "retains owner review for canonical %s requests", async requestStatus => {
-    m.state.mockResolvedValue({ role: "owner", requestStatus, question: "Current request" });
+    m.state.mockResolvedValue({ role: "owner", requestStatus, question: "Current request", requesterDisplayName: "Audit requester", createdAt: "2026-12-20T12:00:00Z", expiresAt: "2026-12-24T12:00:00Z" });
     m.inbox.mockResolvedValue([{ requestId: REQUEST, status: "awaiting_owner", question: "Current request" }]);
     render(<AnswerRequestCard requestId={REQUEST} />);
     expect(await screen.findByText("Owner review")).toBeVisible();
+    expect(screen.getByTestId("answer-request-status-pill")).toHaveTextContent("Pending");
+    expect(screen.getByText(/From Audit requester/)).toHaveTextContent(/Sent.+Expires/);
   },
 );
 
@@ -692,4 +694,63 @@ it("clears stale owner review when a failed inbox refresh finds a cancelled requ
   await waitFor(() => expect(screen.queryByText("Owner review")).not.toBeInTheDocument());
   expect(m.checkout).not.toHaveBeenCalled();
   expect(m.sweep).not.toHaveBeenCalled();
+});
+
+
+it("keeps effective expired status and actions when the payment row awaits the expiry sweep", async () => {
+  m.state.mockResolvedValue({ role: "requester", requestStatus: "expired", question: "Expired question", expiresAt: "2026-12-12T00:00:00Z" });
+  m.payment.mockResolvedValue({ requestStatus: "awaiting_owner", orderStatus: null, preparationStatus: "pending", amountCents: 1000 });
+  render(<AnswerRequestCard requestId={REQUEST} messagesLane />);
+  await screen.findByText("Expired question");
+  expect(screen.getByTestId("answer-request-status-pill")).toHaveTextContent("Expired");
+  expect(screen.queryByRole("button", { name: "Cancel request" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Pay|Unlock answer/ })).not.toBeInTheDocument();
+  expect(m.checkout).not.toHaveBeenCalled();
+});
+
+it("preserves a newer terminal payment status instead of replacing it with expiry", async () => {
+  m.state.mockResolvedValue({ role: "requester", requestStatus: "expired", question: "Closed question" });
+  m.payment.mockResolvedValue({ requestStatus: "revoked", orderStatus: "refunded", preparationStatus: "ready", amountCents: 1000 });
+  render(<AnswerRequestCard requestId={REQUEST} messagesLane />);
+  await screen.findByText("Closed question");
+  expect(screen.getByTestId("answer-request-status-pill")).toHaveTextContent("Revoked");
+  expect(screen.queryByRole("button", { name: "Cancel request" })).not.toBeInTheDocument();
+});
+
+it("shows Cancelled before token lookup and acknowledgement, then rolls back a rejected cancellation", async () => {
+  const state = { role: "requester", requestStatus: "awaiting_owner", question: "Cancellation question" };
+  const payment = { requestStatus: "awaiting_owner", orderStatus: null, preparationStatus: "pending", amountCents: 1000 };
+  m.state.mockResolvedValue(state); m.payment.mockResolvedValue(payment);
+  render(<AnswerRequestCard requestId={REQUEST} messagesLane />);
+  const button = await screen.findByRole("button", { name: "Cancel request" });
+  const token = deferred<string>(); m.token.mockReturnValueOnce(token.promise);
+  let reject!: (error: Error) => void;
+  m.cancel.mockReturnValueOnce(new Promise((_resolve, fail) => { reject = fail; }));
+  fireEvent.click(button);
+  expect(screen.getByTestId("answer-request-status-pill")).toHaveTextContent("Cancelled");
+  expect(m.cancel).not.toHaveBeenCalled();
+  await act(async () => token.resolve("fixture-id-token"));
+  expect(m.cancel).toHaveBeenCalledOnce();
+  expect(screen.getByTestId("answer-request-status-pill")).toHaveTextContent("Cancelled");
+  await act(async () => reject(new Error("Cancellation unavailable")));
+  expect(screen.getByTestId("answer-request-status-pill")).toHaveTextContent("Pending");
+  expect(screen.getByRole("alert")).toHaveTextContent("Cancellation unavailable");
+  expect(screen.getByRole("button", { name: "Cancel request" })).toBeEnabled();
+});
+
+it("does not roll a failed old cancellation into a different request", async () => {
+  m.state.mockResolvedValue({ role: "requester", requestStatus: "awaiting_owner", question: "Cancellation question" });
+  m.payment.mockResolvedValue({ requestStatus: "awaiting_owner", orderStatus: null, preparationStatus: "pending", amountCents: 1000 });
+  const view = render(<AnswerRequestCard requestId={REQUEST} messagesLane />);
+  const button = await screen.findByRole("button", { name: "Cancel request" });
+  let reject!: (error: Error) => void;
+  m.cancel.mockReturnValueOnce(new Promise((_resolve, fail) => { reject = fail; }));
+  await act(async () => fireEvent.click(button));
+  m.state.mockResolvedValue({ role: "requester", requestStatus: "answered", question: "Different request" });
+  m.payment.mockResolvedValue({ requestStatus: "answered", orderStatus: "delivered", preparationStatus: "ready", amountCents: 1000 });
+  view.rerender(<AnswerRequestCard requestId={OTHER_REQUEST} messagesLane />);
+  await screen.findByText("Different request");
+  await act(async () => reject(new Error("Old cancellation failed")));
+  expect(screen.getByTestId("answer-request-status-pill")).toHaveTextContent("Answered");
+  expect(screen.queryByText("Old cancellation failed")).not.toBeInTheDocument();
 });

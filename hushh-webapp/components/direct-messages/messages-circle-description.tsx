@@ -72,7 +72,7 @@ export function MessagesCircleDescription({ circle, busy, onSave }: {
       </div>
       {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
       <div className="grid grid-cols-2 gap-2">
-        <Button type="button" variant="plain" className="min-h-11" disabled={saving || busy}
+        <Button type="button" variant="plain" className="min-h-11 text-muted-foreground hover:text-foreground" disabled={saving || busy}
           onClick={() => setEditing(false)}>Cancel</Button>
         <Button type="button" className="min-h-11" disabled={saving || busy || !dirty}
           onClick={() => void save()}>Save</Button>

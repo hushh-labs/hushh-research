@@ -1905,3 +1905,68 @@ test("draft persistence: account switching erases encrypted drafts before the ow
   await expect(editor).toBeEnabled();
   await expect(editor).toHaveValue("");
 });
+
+for (const width of [390, 1280]) for (const dark of [false, true]) {
+  test(`Circle inbox preview metadata fits at ${width}px in ${dark ? "dark" : "light"}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const errors = await mount(page, dark, false, true, "idle", { workspace: true });
+    await page.getByRole("tab", { name: "Circles 3" }).click();
+    const preview = page.getByText("Circle preview audit", { exact: true });
+    await expect(preview).toBeVisible();
+    const row = preview.locator('xpath=ancestor::button[1]');
+    await expect(row.getByLabel("3 unread messages")).toBeVisible();
+    await expect(row.locator("time")).toBeVisible();
+    const geometry = await row.evaluate(node => ({ width: node.clientWidth, content: node.scrollWidth }));
+    expect(geometry.content).toBeLessThanOrEqual(geometry.width + 1);
+    expect(errors).toEqual([]);
+  });
+}
+
+for (const width of [390, 1280]) for (const dark of [false, true]) {
+  test(`location inbox preview follows stopped sharing at ${width}px in ${dark ? "dark" : "light"}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const errors = await mount(page, dark, false, true, "location-preview");
+    await fixture(page, "fixture.locationPreview('active')");
+    await expect(page.getByText("You: Shared location", { exact: true })).toBeVisible();
+    await fixture(page, "fixture.locationPreview('revoked')");
+    const ended = page.getByText("You: Location sharing ended", { exact: true });
+    await expect(ended).toBeVisible();
+    const box = (await ended.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    expect(errors).toEqual([]);
+  });
+
+  test(`shared media View opens a viewer and Back preserves gallery at ${width}px ${dark ? "dark" : "light"}`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 844 });
+    const errors = await mount(page, dark);
+    await fixture(page, "fixture.addPhoto(); fixture.releasePhotos()");
+    await page.getByRole("button", { name: "Media, links, and docs", exact: true }).click();
+    const media = page.getByRole("list", { name: "Shared media" });
+    await media.getByRole("button", { name: /Photo.png/ }).click();
+    const viewer = page.getByRole("region", { name: "Attachment viewer" });
+    await expect(viewer).toBeVisible();
+    await expect(viewer.getByRole("img", { name: "Photo.png", exact: true })).toBeVisible();
+    await expect(viewer.getByRole("button", { name: "Download", exact: true })).toBeEnabled();
+    await expect(viewer.getByRole("button", { name: "Share", exact: true })).toBeEnabled();
+    await expect(viewer.getByRole("button", { name: "Forward", exact: true })).toBeVisible();
+    const box = (await viewer.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    expect(box.y + box.height).toBeLessThanOrEqual(844);
+    await page.screenshot({ path: testInfo.outputPath("viewer.png") });
+    await page.evaluate(() => (window as any).directChatUnwindBack());
+    await expect(media).toBeVisible();
+    await media.getByRole("button", { name: /Photo.png/ }).click();
+    await page.getByRole("button", { name: "Go to message", exact: true }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.getByRole("button", { name: "Media, links, and docs", exact: true }).click();
+    await page.getByRole("list", { name: "Shared media" }).getByRole("button", { name: /Photo.png/ }).click();
+    await page.getByRole("region", { name: "Attachment viewer" }).getByRole("button", { name: "Forward", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Forward message", exact: true })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Attachment viewer" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Back to chat", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Forward message", exact: true })).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+}

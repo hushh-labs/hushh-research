@@ -489,20 +489,20 @@ html.native-keyboard-inset.kb-open
   --type-large-page-title-line: 34px;
   --type-large-page-title-weight: 600;
   --type-large-page-title-tracking: normal;
-  --type-page-title-size: 28px;
-  --type-page-title-line: 34px;
+  --type-page-title-size: 16px;
+  --type-page-title-line: 22px;
   --type-page-title-weight: 600;
   --type-page-title-tracking: normal;
   --type-agent-title-size: 28px;
   --type-agent-title-line: 34px;
   --type-agent-title-weight: 600;
   --type-agent-title-tracking: normal;
-  --type-navigation-title-size: 17px;
+  --type-navigation-title-size: 16px;
   --type-navigation-title-line: 22px;
   --type-navigation-title-weight: 550;
   --type-navigation-title-tracking: normal;
-  --type-major-section-title-size: 20px;
-  --type-major-section-title-line: 25px;
+  --type-major-section-title-size: 14px;
+  --type-major-section-title-line: 20px;
   --type-major-section-title-weight: 600;
   --type-major-section-title-tracking: normal;
   --type-section-title-weight: 600;
@@ -550,15 +550,15 @@ html.native-keyboard-inset.kb-open
   --type-button-label-size: 13.5px;
   --type-button-label-line: 18px;
   --type-button-label-weight: 560;
-  --type-compact-button-label-size: 12.5px;
+  --type-compact-button-label-size: 12px;
   --type-compact-button-label-line: 16px;
   --type-compact-button-label-weight: 550;
   --type-eyebrow-size: 12px;
   --type-eyebrow-line: 16px;
   --type-eyebrow-weight: 400;
   --type-eyebrow-tracking: 0.04em;
-  --type-tab-label-size: 11px;
-  --type-tab-label-line: 13px;
+  --type-tab-label-size: 12px;
+  --type-tab-label-line: 16px;
   --type-tab-label-weight: 550;
   --type-tab-label-tracking: 0;
   --type-agent-tab-label-size: 15px;
@@ -7404,7 +7404,7 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
     calc(100% - var(--ambient-chrome-top-fade-span))
   );
   --ambient-chrome-tail-wash: 0%;
-  background-color: transparent;
+  background-color: var(--background);
   background-image: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
@@ -8068,6 +8068,28 @@ html.native-android.dark [data-app-top-bar] [data-testid="top-app-bar-one-brand"
     var(--one-chat-canvas, var(--app-grouped-background, #0e0e10)) 90%,
     transparent
   );
+}
+
+[data-app-top-bar][data-plain-top-title] [data-testid="top-app-bar-breadcrumb-trail"] {
+  --type-navigation-title-size: 16px;
+  --profile-type-header-size: 16px;
+  --profile-type-header-line: 22px;
+}
+
+[data-app-top-bar][data-plain-top-title] [data-testid="top-app-bar-breadcrumb-trail"]::before,
+[data-app-top-bar][data-plain-top-title] [data-testid="top-app-bar-one-brand"]::before {
+  content: none;
+}
+
+/* Feed search is portalled into the top bar and uses the shared Input type. */
+[data-testid="feed-sticky-search"] [data-voice-control-id="feed.search.query"] {
+  --type-input-value-size: 16px;
+}
+
+@media (min-width: 640px) {
+  [data-testid="feed-sticky-search"] [data-voice-control-id="feed.search.query"] {
+    --type-input-value-size: 12px;
+  }
 }
 
 /* Top controls consume the same foreground token as the top mask. This is
@@ -9129,7 +9151,8 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
 
 .kai-bottom-nav-pill [role="radio"] {
   color: #6e6e73 !important;
-  min-height: 42px;
+  min-height: 44px;
+  min-width: 44px;
   gap: 1px !important;
   padding: 2px 2px !important;
   letter-spacing: 0;
@@ -9189,7 +9212,7 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
 }
 
 /* Desktop & tablet: keep exact symmetric 48px outer dock height across stacked
-   mobile and inline desktop styles (concentric 42px active pill + 2px inset),
+   mobile and inline desktop styles (concentric 44px active pill + 2px inset),
    matching the 48px Agent Bar capsule cleanly at every viewport width. */
 @media (min-width: 640px) {
   .kai-bottom-nav-pill {
@@ -9199,7 +9222,7 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
 
   .kai-bottom-nav-pill [role="radio"] {
     flex-direction: row !important;
-    min-height: 42px;
+    min-height: 44px;
     gap: 6px !important;
     padding: 0 12px !important;
   }

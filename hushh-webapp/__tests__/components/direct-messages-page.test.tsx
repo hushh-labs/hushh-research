@@ -497,7 +497,8 @@ describe("DirectMessagesPage", () => {
     const group = await screen.findByRole("group", { name: "Ankit Kumar Singh chat" });
     fireEvent.keyDown(within(group).getByRole("button", { name: "Chat options" }), { key: "Enter" });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Mute chat" }));
-    expect(await screen.findByRole("menuitem", { name: "Unmute chat" })).toBeVisible();
+    await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
+    expect(within(group).getByLabelText("Muted chat")).toBeVisible();
     expect(mocks.setChatMuted).toHaveBeenCalledWith(expect.objectContaining({
       idToken: "test-token", conversationId: "conversation-1", muted: true,
     }));
@@ -708,7 +709,7 @@ describe("DirectMessagesPage", () => {
     renderConnectionThread();
     expect(await screen.findByText(visibleMessage.content)).toBeVisible();
     const profileLinks = () => screen.getAllByRole("link", { name: "View Ankit Kumar Singh's profile" });
-    expect(profileLinks()).toHaveLength(2);
+    expect(profileLinks()).toHaveLength(3);
     for (const link of document.querySelectorAll('a[aria-label="View Ankit Kumar Singh\'s profile"]')) {
       expect(link).toHaveAttribute("href", "/people/person-1?from=%2Fone%2Fmessages");
     }
@@ -716,6 +717,7 @@ describe("DirectMessagesPage", () => {
 
   it("keeps avatars noninteractive when no public person reference is available", async () => {
     mocks.search = "conversation=conversation-1";
+    mocks.listConversations.mockResolvedValue({ items: [{ ...mocks.conversation, peerPersonRef: null }], unreadCount: 0 });
     mocks.getConversationMessages.mockResolvedValueOnce({
       conversation: { ...mocks.conversation, peerPersonRef: null },
       items: [visibleMessage], canSend: false,
@@ -805,14 +807,14 @@ describe("DirectMessagesPage", () => {
     expect(screen.getByTestId("direct-message-list")).not.toHaveTextContent(visibleMessage.content);
   });
 
-  it("shows the inbox's latest message immediately without narrowing the first history page", async () => {
+  it("waits for the first history page instead of painting a newest-only transcript", async () => {
     let finish!: (value: unknown) => void;
     mocks.listConversations.mockResolvedValue({ items: [{ ...mocks.conversation, latestMessage: visibleMessage }], unreadCount: 1 });
     mocks.getConversationMessages.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
     renderConnectionThread();
     await waitFor(() => expect(screen.getByRole("textbox", { name: "Message Ankit Kumar Singh" })).toBeDisabled());
-    expect(screen.getByTestId("direct-message-list")).toHaveTextContent(visibleMessage.content);
-    expect(screen.queryByText("Loading messages…")).not.toBeInTheDocument();
+    expect(screen.getByTestId("direct-message-list")).not.toHaveTextContent(visibleMessage.content);
+    expect(screen.getByRole("status", { name: "Loading message history" })).toBeVisible();
     const older = { ...visibleMessage, id: "earlier-message", content: "Earlier history", createdAt: "2026-10-06T10:00:00.000Z" };
     await act(async () => finish({ conversation: mocks.conversation, items: [older, visibleMessage],
       canSend: true, disconnectedNotice: null, nextBefore: null }));
@@ -1277,6 +1279,8 @@ describe("DirectMessagesPage", () => {
       expect(screen.getByRole("button", { name: "Add attachment" })).toHaveAttribute("aria-busy", "true");
       await act(async () => finish([new File(["photo"], "selected.png", { type: "image/png" })]));
       expect(await screen.findByRole("img", { name: "Photo ready to send" })).toHaveAttribute("src", "blob:selected-photo");
+      expect(screen.getByRole("textbox", { name: "Add a caption" })).toBe(draft);
+      expect(draft).toHaveAttribute("placeholder", "Add a caption");
       expect(draft).toHaveValue("Keep my draft");
       expect(mocks.sendMessage).not.toHaveBeenCalled();
       fireEvent.click(photo);
@@ -1919,12 +1923,20 @@ describe("DirectMessagesPage", () => {
   it("keeps the inbox disabled when a pending send finishes after leaving its chat", async () => {
     let finishSend!: (value: unknown) => void;
     mocks.sendMessage.mockImplementationOnce(() => new Promise((resolve) => { finishSend = resolve; }));
+    mocks.listConversations.mockResolvedValue({ items: [{ ...mocks.conversation,
+      latestMessage: { ...visibleMessage, senderIsViewer: true, readAt: "2026-10-06T10:02:00Z" } }], unreadCount: 0 });
     const view = renderConnectionThread();
     const input = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
     await waitFor(() => expect(input).toBeEnabled());
     fireEvent.change(input, { target: { value: "Hello Ankit" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledTimes(1));
+    const feed = screen.getByTestId("direct-message-list");
+    expect(within(feed).getByText("Hello Ankit")).toBeVisible();
+    expect(within(feed).getByRole("status")).toHaveTextContent("Sending");
+    expect(within(feed).queryByRole("button", { name: "Message options" })).not.toBeInTheDocument();
+    const pendingRow = screen.getByRole("group", { name: "Ankit Kumar Singh chat" });
+    expect(within(pendingRow).queryByRole("img", { name: "Read" })).not.toBeInTheDocument();
     mocks.search = "";
     view.rerender(<ConnectionThread />);
     const group = await screen.findByRole("group", { name: "Ankit Kumar Singh chat" });
@@ -2503,6 +2515,23 @@ describe("DirectMessagesPage", () => {
     }));
     expect(screen.queryByText("Old owner connection")).not.toBeInTheDocument();
     expect(mocks.getConversationMessages).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("remembers the People target across lane changes without crossing owners (%s)", async changedOwner => {
+    const original = { kind: "person" as const, ref: "person-1" };
+    const clear = vi.fn(); const select = vi.fn();
+    const frame = (selection: typeof original | null) => <AgentDockProvider>
+      <AgentDockVoiceBoundary><AgentBarSurface data-testid="shared-chat-dock"><span>Talk to One</span></AgentBarSurface></AgentDockVoiceBoundary>
+      <ProductionDirectMessagesPage selection={selection} onSelect={select} onClearSelection={clear} /></AgentDockProvider>;
+    const view = render(frame(original));
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Message Ankit Kumar Singh" })).toBeEnabled());
+    fireEvent.click(screen.getAllByRole("tab", { name: /^Circles/ })[0]!);
+    expect(clear).toHaveBeenCalledOnce();
+    if (changedOwner) { mocks.user = { ...mocks.user, uid: "viewer-2" }; act(() => publishValidatedAuthSessionOwner("viewer-2")); }
+    view.rerender(frame(null));
+    fireEvent.click(screen.getAllByRole("tab", { name: /^People/ })[0]!);
+    if (changedOwner) expect(select).not.toHaveBeenCalled();
+    else expect(select).toHaveBeenCalledWith(original);
   });
 
   it("does not re-admit the previous owner's messages when the new owner's same-route read fails", async () => {

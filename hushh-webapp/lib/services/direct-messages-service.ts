@@ -39,6 +39,23 @@ export function unwrapForwardedMessageContent(raw: string): { content: string; f
   return { content: raw, forwarded: false };
 }
 
+export type DirectMessageAnswerRequestPresentation = {
+  kind: "answer";
+  requestId: string;
+  role: "owner" | "requester";
+  requestStatus: string;
+  question: string;
+  formatPreference?: string | null;
+  ownerDisplayName?: string | null;
+  requesterDisplayName?: string | null;
+  createdAt?: string | null;
+  expiresAt?: string | null;
+  answeredAt?: string | null;
+  cancelledAt?: string | null;
+  declinedAt?: string | null;
+  revokedAt?: string | null;
+};
+
 export type DirectMessage = {
   id: string;
   conversationId: string;
@@ -57,6 +74,7 @@ export type DirectMessage = {
   kind?: DirectMessageKind;
   attachment?: DirectMessageAttachment | null;
   forwarded?: boolean;
+  requestPresentation?: DirectMessageAnswerRequestPresentation | null;
 };
 
 export type DirectMessageConversation = {

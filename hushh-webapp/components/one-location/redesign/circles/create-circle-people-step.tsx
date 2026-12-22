@@ -218,7 +218,7 @@ export function CreateCirclePeopleBody({
           Add people
         </h2>
         <p data-profile-role="description" className="text-[12px] text-muted-foreground">
-          Step 2 of 2 · Choose people for {circleName}, or add them later.
+          Step 2 of 2 · Pick people for <strong className="font-semibold text-foreground">{circleName}</strong>, or add them later.
         </p>
       </Header>
       <Toolbar className={inTaskSurface ? undefined : "contents"}>

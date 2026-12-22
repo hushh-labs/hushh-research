@@ -299,6 +299,8 @@ POST /api/one/world-model/claims
 POST /api/connectors/google_drive/collection/processing
 POST /api/connectors/google_drive/sharing/packets/{packet_id}/listing
 POST /api/one/feed/attention/{case_id}/feedback
+PATCH /api/one/feed/attention/preferences
+DELETE /api/one/feed/attention/preferences/{kind}/{scope_key}
 POST /api/one/feed/clear
 POST /api/one/feed/{item_id}/dismiss
 POST /api/one/feed/{item_id}/restore
@@ -376,6 +378,7 @@ POST /api/one/answer-requests/{request_id}/vault-blob-release
 GET /api/one/answer-requests/{request_id}/answer
 DELETE,PUT /api/one/circles/{circle}/chat/messages/{message}/reactions/{emoji}
 GET /api/one/circles/{circle}/chat
+GET /api/one/circles/chat-inbox
 GET /api/one/circles/{circle}/chat/keys/{key}
 GET,POST /api/one/circles/{circle}/chat/messages
 DELETE,PATCH /api/one/circles/{circle}/chat/messages/{message}

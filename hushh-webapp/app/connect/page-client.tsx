@@ -3665,7 +3665,7 @@ export default function ConnectPageClient() {
                               aria-label="Search people"
                               data-voice-control-id="one-connect-search"
                               className={cn(
-                                "h-11 min-h-11 rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 text-[16px] shadow-none sm:text-[14px]",
+                                "h-11 min-h-11 rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 shadow-none [--connect-input-size:16px] [--type-input-value-size:var(--connect-input-size)] sm:[--connect-input-size:12px]",
                                 query
                                   ? CONNECT_SEARCH_INPUT_CLEARABLE_CLASSNAME
                                   : CONNECT_SEARCH_INPUT_PLAIN_CLASSNAME,
@@ -3769,7 +3769,7 @@ export default function ConnectPageClient() {
                                   />
                                 }
                                 title={reqName}
-                                description="Incoming request"
+                                description="Accepting connects you so you can message and request access. Declining quietly removes this request."
                                 voiceLabel={reqName}
                                 trailing={
                                   <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
@@ -3845,7 +3845,15 @@ export default function ConnectPageClient() {
                       ) : null}
                       <SettingsGroup
                         className="bg-transparent"
-                        titleControl={<span className={styles.listMeta}>{connectionsLoaded && !connectionsEmptyForNewPerson ? `${connectionsTotalCount} ${isAdvisorTab ? connectionsTotalCount === 1 ? "RIA" : "RIAs" : connectionsTotalCount === 1 ? "connection" : "connections"}` : "Connections"}</span>}
+                        titleControl={
+                          <span className={styles.listMeta}>
+                            {connectionsLoaded && !connectionsEmptyForNewPerson
+                              ? connectionSearch.active
+                                ? `${sortedConnections.length} of ${connectionsTotalCount} ${isAdvisorTab ? connectionsTotalCount === 1 ? "RIA" : "RIAs" : connectionsTotalCount === 1 ? "connection" : "connections"}`
+                                : `${connectionsTotalCount} ${isAdvisorTab ? connectionsTotalCount === 1 ? "RIA" : "RIAs" : connectionsTotalCount === 1 ? "connection" : "connections"}`
+                              : "Connections"}
+                          </span>
+                        }
                         titleAction={connectionsEmptyForNewPerson ? undefined :
                           <Button type="button" variant="plain" size="compact"
                             aria-label="Refresh contacts" title="Check for newly accepted connections" aria-busy={connectionsRefreshingFirstPage}
@@ -3910,13 +3918,48 @@ export default function ConnectPageClient() {
                             </div>
                           </div>
                         ) : sortedConnections.length === 0 ? (
-                          <SettingsRow
-                            title={
-                              connectionSearch.active ? "No matches found" : isAdvisorTab ? "No RIAs yet" : "No connections yet"
-                            }
-                            density="compact"
-                            disabled
-                          />
+                          connectionSearch.active ? (
+                            <div
+                              data-testid="connect-connections-no-matches"
+                              className="flex flex-col gap-2 py-2"
+                            >
+                              <p className="text-[14px] font-medium text-foreground">
+                                No matches found
+                              </p>
+                              <p className="text-[12px] text-muted-foreground">
+                                Try another spelling, clear your search, or look in Find people.
+                              </p>
+                              <div className="flex flex-wrap gap-2">
+                                <Button
+                                  type="button"
+                                  size="compact"
+                                  variant="muted"
+                                  className="min-h-11"
+                                  onClick={() => setConnectionsQuery("")}
+                                >
+                                  Clear search
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="compact"
+                                  className="min-h-11"
+                                  onClick={() => {
+                                    setConnectionView("discover");
+                                    setTab("people");
+                                    commitSurface("all");
+                                  }}
+                                >
+                                  Find people
+                                </Button>
+                              </div>
+                            </div>
+                          ) : (
+                            <SettingsRow
+                              title={isAdvisorTab ? "No RIAs yet" : "No connections yet"}
+                              density="compact"
+                              disabled
+                            />
+                          )
                         ) : (
                           sortedConnections.map((connection) => {
                             const connectionName = connectPersonName(connection);
@@ -3942,7 +3985,7 @@ export default function ConnectPageClient() {
                                   !Number.isNaN(
                                     Date.parse(connection.createdAt),
                                   )
-                                    ? formatConnectedDate(new Date(connection.createdAt))
+                                    ? `Connected ${formatConnectedDate(new Date(connection.createdAt))}`
                                     : undefined
                                 }
                                 voiceLabel={connectionName}
@@ -3967,6 +4010,7 @@ export default function ConnectPageClient() {
                                         size="icon-touch"
                                       className="size-11"
                                         aria-label={`Message ${connectionName}`}
+                                        title={`Message ${connectionName}`}
                                         onClick={() => {
                                           void navigateDirectMessage(router, { personRef: connection.publicPersonRef });
                                         }}
