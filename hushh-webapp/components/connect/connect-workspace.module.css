@@ -15,14 +15,14 @@
   --type-section-label-size: 14px;
   --type-section-label-weight: 600;
   --type-section-label-line: 22px;
-  --type-form-label-size: 15px;
+  --type-form-label-size: 14px;
   --type-form-label-weight: 550;
-  --type-form-label-line: 22px;
+  --type-form-label-line: 21px;
   --type-input-value-size: 14px;
   --type-input-value-line: 22px;
-  --foundation-title1-size: 28px;
+  --foundation-title1-size: 16px;
   --foundation-title1-weight: 600;
-  --foundation-title1-line: 36px;
+  --foundation-title1-line: 22px;
   font-family: var(--font-app-body), system-ui, sans-serif;
 }
 .workspace {
@@ -127,9 +127,9 @@
 }
 .connectionViews {
   gap: 9px;
-  --type-form-label-size: 15px;
+  --type-form-label-size: 14px;
   --type-form-label-weight: 550;
-  --type-form-label-line: 22px;
+  --type-form-label-line: 21px;
 }
 .viewTabs {
   width: 100%;
@@ -141,23 +141,24 @@
   padding: 0 4px;
   min-width: 20px;
   color: var(--app-secondary-label);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
   line-height: 18px;
   text-align: center;
 }
 .listMeta {
-  font-size: 13px;
-  line-height: 20px;
+  font-size: 12px;
+  line-height: 18px;
   color: var(--app-secondary-label);
 }
 .utilityAction {
-  --type-compact-button-label-size: 13px;
+  --type-compact-button-label-size: 12px;
   --type-compact-button-label-weight: 550;
-  --type-compact-button-label-line: 21px;
+  --type-compact-button-label-line: 18px;
+  min-height: 44px;
   gap: 7px;
   padding-inline: 0;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 550;
   color: var(--app-accent);
 }
@@ -208,14 +209,14 @@
   line-height: 22px;
 }
 .circleHeading h3 {
-  --foundation-title3-size: 13px;
-  --foundation-title3-weight: 550;
-  --foundation-headline-size: 13px;
+  --foundation-title3-size: 14px;
+  --foundation-title3-weight: 600;
+  --foundation-headline-size: 14px;
   --foundation-headline-line: 22px;
-  --foundation-headline-weight: 550;
+  --foundation-headline-weight: 600;
   --foundation-headline-tracking: normal;
-  font-size: 13px;
-  font-weight: 550;
+  font-size: 14px;
+  font-weight: 600;
   color: var(--app-secondary-label);
 }
 .circleRow {
@@ -281,7 +282,7 @@
   text-align: left;
 }
 .optional {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
   color: var(--app-secondary-label);
 }
@@ -312,13 +313,13 @@
   margin-top: 3px;
 }
 .workspace :global([data-testid="one-location-circle-detail-flow"] h1) {
-  font-size: 28px;
+  font-size: 16px;
   font-weight: 600;
-  line-height: 36px;
+  line-height: 22px;
 }
 @media (max-width: 620px) {
   .workspace {
-    --page-inline-gutter-standard: 20px;
+    --page-inline-gutter-standard: 16px;
     --type-input-value-size: 16px;
   }
   .workspace :global([data-row-layout="person-compact"]) {
@@ -522,15 +523,15 @@
 }
 
 .utilityLabel {
-  --type-section-label-size: 13px;
+  --type-section-label-size: 12px;
   --type-section-label-weight: 550;
-  --type-section-label-line: 21px;
-  --type-compact-button-label-size: 13px;
+  --type-section-label-line: 18px;
+  --type-compact-button-label-size: 12px;
   --type-compact-button-label-weight: 550;
-  --type-compact-button-label-line: 21px;
-  font-size: 13px;
+  --type-compact-button-label-line: 18px;
+  font-size: 12px;
   font-weight: 550;
-  line-height: 21px;
+  line-height: 18px;
 }
 .workspace
   :global(
