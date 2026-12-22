@@ -63,9 +63,9 @@ export const metadata: Metadata = {
     type: "website",
     images: [
       {
-        url: "/quiet-emoji-icon.png",
-        width: 512,
-        height: 512,
+        url: "/brand/share-card.png",
+        width: 1200,
+        height: 630,
         alt: "Hussh One",
       },
     ],
@@ -74,7 +74,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: "Hussh One | Agent One",
     description: "Private AI agents with consent at the core.",
-    images: ["/quiet-emoji-icon.png"],
+    images: ["/brand/share-card.png"],
   },
 };
 

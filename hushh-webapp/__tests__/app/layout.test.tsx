@@ -30,7 +30,7 @@ describe("root layout metadata", () => {
     expect(metadata.openGraph?.siteName).toBe("Hussh");
     expect(metadata.openGraph?.url).toBe("https://one.hussh.si");
     expect(metadata.twitter?.card).toBe("summary_large_image");
-    expect(metadata.twitter?.images).toEqual(["/quiet-emoji-icon.png"]);
+    expect(metadata.twitter?.images).toEqual(["/brand/share-card.png"]);
   });
 
   it.each(["G-H1KGXGZTCF", ""])("configures protected defaults before loaders with measurement ID '%s'", async (measurementId) => {
