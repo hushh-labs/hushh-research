@@ -189,7 +189,7 @@ export function circleRowDescription(circle: OneLocationCircleSummary): string {
     return recipientCount === 0 ? `${lead} · no one yet` : `${lead} · ${recipientsLabel}`;
   }
   if (count <= 0) return "No members yet";
-  return count === 1 ? "Only you" : people;
+  return count === 1 ? "Only you — tap to add people" : people;
 }
 
 /** Circles you own first, with product-managed circles pinned above named ones. */

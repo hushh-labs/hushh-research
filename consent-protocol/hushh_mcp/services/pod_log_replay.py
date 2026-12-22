@@ -6,9 +6,15 @@ has explicit ports and never publishes a partial batch or changes durable state.
 
 from __future__ import annotations
 
+import asyncio
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
+
+#: Longest stretch of decrypting and hashing before other work gets a turn.
+#: Prefetched records are already in memory, so awaiting them never suspends.
+_YIELD_AFTER_SECONDS = 0.02
 
 
 class PodLogTampered(RuntimeError):
@@ -54,7 +60,11 @@ async def replay_chain(
     key: str | None = head["key"]
     expected_sha: str | None = head["sha"]
     expected_seq = head["seq"]
+    slice_started = time.monotonic()
     while key is not None and expected_seq > anchor_seq:
+        if time.monotonic() - slice_started >= _YIELD_AFTER_SECONDS:
+            await asyncio.sleep(0)
+            slice_started = time.monotonic()
         blob = await read_record(key)
         if blob is None:
             raise PodLogTampered(f"the chain references a missing record: {key}")

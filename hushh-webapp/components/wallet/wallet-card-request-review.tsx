@@ -52,11 +52,17 @@ export function WalletCardRequestReview({
   cards,
   getContext,
   onClose,
+  cardsLoading = false,
+  cardsError = false,
+  onRetryCards,
 }: {
   requestId: string;
   cards: readonly WalletCardSummary[];
   getContext: (cardId: string) => CardShareContext | null;
   onClose: () => void;
+  cardsLoading?: boolean;
+  cardsError?: boolean;
+  onRetryCards?: () => void;
 }) {
   const [request, setRequest] = useState<WalletCardRequest | null>(null);
   const [profileId, setProfileId] = useState<string | null>(null);
@@ -335,6 +341,9 @@ export function WalletCardRequestReview({
                   Agent One Profile
                 </label>
               ) : null}
+              {cardsLoading ? <p role="status">Opening your cards…</p> : null}
+              {cardsError ? <div role="alert"><p>Could not load your cards.</p>
+                <Button type="button" variant="secondary" onClick={onRetryCards}>Retry cards</Button></div> : null}
               {cards.map((card) => (
                 <label
                   key={card.cardId}
@@ -371,7 +380,7 @@ export function WalletCardRequestReview({
                   </Button>
                 </div>
               ) : null}
-              {profileState === "ready" && !profileId && !cards.length ? (
+              {profileState === "ready" && !cardsLoading && !cardsError && !profileId && !cards.length ? (
                 <p className="text-one-caption text-[color:var(--app-secondary-label)]">
                   Add a card to Wallet, then reopen this request to share it.
                 </p>

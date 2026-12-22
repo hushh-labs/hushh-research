@@ -17,6 +17,7 @@ import {
   type TodoListState,
   type TodoWriteParams,
 } from "@/lib/services/todo-list-pkm-service";
+import { formatLocalDateTime } from "@/lib/utils/local-date-time";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import connectType from "@hushh/morphy/ui/connect-type-scale.module.css";
 import styles from "./mail-track-dialog.module.css";
@@ -24,6 +25,32 @@ import mailStyles from "./mail-workspace.module.css";
 
 type Rows = z.infer<typeof sourceListSchema>["items"];
 type Row = Rows[number];
+
+function conversations(rows: Rows): Rows[] {
+  const threads = new Map<string, Rows>();
+  for (const row of rows) {
+    const thread = row.thread_ref ?? row.source;
+    threads.set(thread, [...(threads.get(thread) ?? []), row]);
+  }
+  return [...threads.values()];
+}
+
+/** When it arrived, naming the year only when it is not this one. */
+function received(row: Row) {
+  const thisYear = row.received_at && new Date(row.received_at).getFullYear() === new Date().getFullYear();
+  return formatLocalDateTime(row.received_at, {
+    day: "numeric", month: "short", hour: "numeric", minute: "2-digit", ...(thisYear ? {} : { year: "numeric" }),
+  });
+}
+
+function Byline({ row }: { row: Row }) {
+  return (
+    <span className={styles.byline}>
+      <span className={styles.sender}>{row.sender}</span>
+      <span className={styles.date}>{received(row)}</span>
+    </span>
+  );
+}
 
 /** Typing waits this long for a pause before it asks the mailbox. */
 export const TRACK_SEARCH_DELAY_MS = 250;
@@ -176,6 +203,14 @@ export function MailTrackDialog({
     );
   }
 
+  function pick(row: Row) {
+    flight.current?.abort();
+    setPicked(row);
+    setExpectation("");
+    setError("");
+    analyze(row, "", quotesFor(row.source));
+  }
+
   const step = promise ? "review" : picked ? "expect" : "pick";
 
   return (
@@ -228,24 +263,34 @@ export function MailTrackDialog({
               </p>
             ) : (
               <ul className={styles.rows}>
-                {rows.map((row) => (
-                  <li key={row.source}>
-                    <button
-                      type="button"
-                      className={styles.row}
-                      onClick={() => {
-                        flight.current?.abort();
-                        setPicked(row);
-                        setExpectation("");
-                        setError("");
-                        analyze(row, "", quotesFor(row.source));
-                      }}
-                    >
-                      <span className={styles.subject}>{row.subject || "(No subject)"}</span>
-                      <span className={styles.sender}>{row.sender}</span>
-                    </button>
-                  </li>
-                ))}
+                {conversations(rows).map((messages) => {
+                  const subject = messages[0]?.subject || "(No subject)";
+                  const [only] = messages.length === 1 ? messages : [];
+                  return (
+                    <li key={messages[0]?.source}>
+                      {only ? (
+                        <button type="button" className={styles.row} onClick={() => pick(only)}>
+                          <span className={styles.subject}>{subject}</span>
+                          <Byline row={only} />
+                        </button>
+                      ) : (
+                        <>
+                          <p className={styles.thread}>
+                            <span className={styles.subject}>{subject}</span>
+                            <span className={styles.count}>{messages.length} emails</span>
+                          </p>
+                          <div role="group" aria-label={subject} className={styles.messages}>
+                            {messages.map((row) => (
+                              <button key={row.source} type="button" className={`${styles.row} ${styles.message}`} onClick={() => pick(row)}>
+                                <Byline row={row} />
+                              </button>
+                            ))}
+                          </div>
+                        </>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>

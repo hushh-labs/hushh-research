@@ -1591,6 +1591,9 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
               data-testid="person-profile-available"
             >
               <h2 id="available-to-request" className={styles.heading}>Available to request</h2>
+              <p className="text-[12px] text-muted-foreground" data-testid="person-profile-available-explainer">
+                Needs {profile.displayName || "their"} approval first. Paid items are only charged if they accept.
+              </p>
               <fieldset disabled={!viewerProfile} className="min-w-0">
               <ConsentScopeNestedList
                 items={scopeItems}

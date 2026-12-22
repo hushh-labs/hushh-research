@@ -153,13 +153,171 @@ class ConnectionsChatService:
         service = self._service
 
         def list_my_connections(query: str = "", page: int = 1, limit: int = 25) -> dict:
-            """Read one bounded page of active connections; query filters names, page is 1-based and limit is at most 100."""
-            return service.list_connections_page(
+            """Read one bounded page of active connections; query filters names, page is 1-based and limit is at most 100.
+
+            Only exact, whole-word, and start-of-word prefix matches remain in ``items``.
+            Inner-substring hits and spelling or phonetic near-matches are surfaced in
+            ``near_matches`` so One can ask "Did you mean ...?" without guessing.
+            """
+            clean_query = str(query or "").strip()
+            clean_page = max(1, int(page or 1))
+            clean_limit = max(1, min(int(limit or 25), 100))
+            page_result = service.list_connections_page(
                 user_id,
                 query=query,
-                page=max(1, int(page or 1)),
-                limit=max(1, min(int(limit or 25), 100)),
+                page=clean_page,
+                limit=clean_limit,
             )
+            if not (clean_query and clean_page == 1 and isinstance(page_result, dict)):
+                return page_result
+
+            from hushh_mcp.services.phonetic_person_matcher import (
+                TIER_FUZZY,
+                is_definite_name_match,
+                rank_candidates,
+            )
+            from hushh_mcp.services.spoken_name_resolver import (
+                join_names_for_speech,
+                split_spoken_names,
+            )
+
+            def _is_definite_row(spoken: str, row: dict[str, Any]) -> bool:
+                if (
+                    "@" in spoken
+                    and str(row.get("email") or "").strip().casefold() == spoken.casefold()
+                ):
+                    return True
+                display = str(row.get("displayName") or row.get("display_name") or "").strip()
+                return is_definite_name_match(spoken, display)
+
+            def _row_key(row: dict[str, Any]) -> tuple[str, str, str]:
+                return (
+                    str(row.get("connectionId") or ""),
+                    str(row.get("userId") or ""),
+                    str(row.get("displayName") or row.get("display_name") or "").casefold(),
+                )
+
+            def _suggestion_from_row(row: dict[str, Any], *, match_kind: str) -> dict[str, Any]:
+                display = str(row.get("displayName") or row.get("display_name") or "").strip()
+                return {
+                    "displayName": display,
+                    **({"userId": row["userId"]} if row.get("userId") else {}),
+                    **({"connectionId": row["connectionId"]} if row.get("connectionId") else {}),
+                    "match_kind": match_kind,
+                }
+
+            spoken_names = split_spoken_names(clean_query) or [clean_query]
+            raw_items = page_result.get("items")
+            if isinstance(raw_items, list) and raw_items:
+                definite_items: list[dict[str, Any]] = []
+                demoted_items: list[dict[str, Any]] = []
+                for row in raw_items:
+                    if not isinstance(row, dict):
+                        continue
+                    if any(_is_definite_row(spoken, row) for spoken in spoken_names):
+                        definite_items.append(row)
+                    else:
+                        demoted_items.append(row)
+                if not demoted_items:
+                    return page_result
+                near_matches: list[dict[str, Any]] = []
+                prompt_parts: list[str] = []
+                for spoken_name in spoken_names:
+                    if any(_is_definite_row(spoken_name, row) for row in definite_items):
+                        continue
+                    ranked_demoted = rank_candidates(
+                        spoken_name, demoted_items, limit=min(5, len(demoted_items))
+                    )
+                    suggestions = [
+                        _suggestion_from_row(
+                            item.candidate,
+                            match_kind="fuzzy" if item.tier <= TIER_FUZZY else "phonetic",
+                        )
+                        for item in ranked_demoted
+                        if item.display_name
+                    ]
+                    if not suggestions:
+                        suggestions = [
+                            _suggestion_from_row(row, match_kind="fuzzy")
+                            for row in demoted_items[:5]
+                            if str(row.get("displayName") or row.get("display_name") or "").strip()
+                        ]
+                    if suggestions:
+                        near_matches.append({"query": spoken_name, "suggestions": suggestions})
+                        names = join_names_for_speech([s["displayName"] for s in suggestions])
+                        prompt_parts.append(f"Did you mean {names} instead of {spoken_name}?")
+                updated = {**page_result, "items": definite_items}
+                if not page_result.get("hasMore"):
+                    if "total" in updated and isinstance(updated["total"], int):
+                        updated["total"] = len(definite_items)
+                    if "totalCount" in updated and isinstance(updated["totalCount"], int):
+                        updated["totalCount"] = len(definite_items)
+                if near_matches:
+                    prefix = "No exact connection matched. " if not definite_items else ""
+                    updated["near_matches"] = near_matches
+                    updated["suggestion_message"] = (
+                        prefix
+                        + " ".join(prompt_parts)
+                        + " Confirm with the owner before assuming who they meant."
+                    )
+                return updated
+
+            fallback = service.list_connections_page(
+                user_id,
+                query="",
+                page=1,
+                limit=100,
+            )
+            pool = fallback.get("items") if isinstance(fallback, dict) else None
+            if isinstance(pool, list) and pool:
+                matched_items: list[dict[str, Any]] = []
+                seen_matched: set[tuple[str, str, str]] = set()
+                near_matches = []
+                prompt_parts = []
+                for spoken_name in spoken_names:
+                    definite_rows = [
+                        row
+                        for row in pool
+                        if isinstance(row, dict) and _is_definite_row(spoken_name, row)
+                    ]
+                    if definite_rows:
+                        for row in definite_rows:
+                            key = _row_key(row)
+                            if key not in seen_matched:
+                                seen_matched.add(key)
+                                matched_items.append(row)
+                        continue
+                    ranked = rank_candidates(spoken_name, pool, limit=5)
+                    if not ranked:
+                        continue
+                    suggestions = [
+                        _suggestion_from_row(
+                            item.candidate,
+                            match_kind="fuzzy" if item.tier <= TIER_FUZZY else "phonetic",
+                        )
+                        for item in ranked
+                        if item.display_name
+                    ]
+                    if suggestions:
+                        near_matches.append({"query": spoken_name, "suggestions": suggestions})
+                        names = join_names_for_speech([s["displayName"] for s in suggestions])
+                        prompt_parts.append(f"Did you mean {names} instead of {spoken_name}?")
+                if matched_items or near_matches:
+                    updated = {**page_result, "items": matched_items[:clean_limit]}
+                    if "total" in updated and isinstance(updated["total"], int):
+                        updated["total"] = len(matched_items)
+                    if "totalCount" in updated and isinstance(updated["totalCount"], int):
+                        updated["totalCount"] = len(matched_items)
+                    if near_matches:
+                        prefix = "No exact connection matched. " if not matched_items else ""
+                        updated["near_matches"] = near_matches
+                        updated["suggestion_message"] = (
+                            prefix
+                            + " ".join(prompt_parts)
+                            + " Confirm with the owner before assuming who they meant."
+                        )
+                    return updated
+            return page_result
 
         def list_pending_requests(direction: str = "incoming") -> dict:
             """Read pending incoming or outgoing requests. Use returned request ids for proposals."""

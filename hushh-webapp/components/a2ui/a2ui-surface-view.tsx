@@ -157,6 +157,7 @@ import {
   A2uiConnectorSurfaceCard,
   isConnectorStatusSurface,
 } from "@/components/a2ui/a2ui-connector-surface-card";
+import { A2UI_SURFACE_SETTLED_EVENT } from "@/lib/a2ui/intent-registry";
 import { humanizeA2uiCopy } from "@/lib/a2ui/humanize-a2ui";
 
 export type A2uiSurfaceActionHandler = (
@@ -221,7 +222,22 @@ function SurfaceNode({
   if (displayRendered !== undefined) return <>{displayRendered}</>;
 
   const inputRendered = renderA2uiInputPrimitive(node, inputCtx);
-  if (inputRendered !== undefined) return <>{inputRendered}</>;
+  if (inputRendered !== undefined) {
+    const isLatestInteractiveActionRow =
+      !inputCtx.followUpsRetired &&
+      (node.component === "ActionRow" || node.component === "ButtonGroupRow") &&
+      node.actions.some((action) => !action.disabled) &&
+      surface.dataModel?.settledStatus !== "confirmed" &&
+      surface.dataModel?.settledStatus !== "dismissed";
+    if (isLatestInteractiveActionRow) {
+      return (
+        <div data-chat-latest-controls="true" data-a2ui-latest-controls="true">
+          {inputRendered}
+        </div>
+      );
+    }
+    return <>{inputRendered}</>;
+  }
 
   switch (node.component) {
     case "SurfaceCard": {
@@ -677,6 +693,7 @@ export function A2uiSurfaceView({
     defaultFieldValuesForSurface(surface),
   );
   const [pendingIntent, setPendingIntent] = useState<string | null>(null);
+  const [, setSettleRevision] = useState(0);
   const followUpsRetired = useContext(A2uiFollowUpsRetiredContext);
   const pendingIntentRef = useRef<string | null>(null);
   const fieldValuesRef = useRef<A2uiSurfaceFieldValues>(fieldValues);
@@ -688,6 +705,20 @@ export function A2uiSurfaceView({
       mountedRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleSettled = (event: Event) => {
+      const detail = (event as CustomEvent<{ surfaceId?: string }>).detail;
+      if (detail?.surfaceId === surfaceId && mountedRef.current) {
+        setSettleRevision((rev) => rev + 1);
+      }
+    };
+    window.addEventListener(A2UI_SURFACE_SETTLED_EVENT, handleSettled);
+    return () => {
+      window.removeEventListener(A2UI_SURFACE_SETTLED_EVENT, handleSettled);
+    };
+  }, [surfaceId]);
 
   // Client-only in-memory secretRef map: never serialized into A2uiSurface.dataModel or snapshot().
   const secretRefsRef = useRef<Map<string, string>>(new Map());

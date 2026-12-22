@@ -223,7 +223,7 @@ function formatCalendarEventStart(event: Record<string, unknown>, timeZone?: str
   }
 }
 
-function formatCalendarConfirmationMessage(
+export function formatCalendarConfirmationMessage(
   result: Record<string, unknown>,
   surface: A2uiSurface | null | undefined,
 ): string {
@@ -258,75 +258,149 @@ function formatCalendarConfirmationMessage(
   return "Added to your calendar.";
 }
 
-function settleCalendarProposalSurface(
+export const CALENDAR_PROPOSAL_ID_RE = /^gcal_[A-Za-z0-9_-]{16,64}$/;
+
+export function normalizeValidatedCalendarProposalId(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return CALENDAR_PROPOSAL_ID_RE.test(trimmed) ? trimmed : undefined;
+}
+
+export function isPendingCalendarProposalSurface(
   surface: A2uiSurface | null | undefined,
-  options: {
-    calendarAction: string;
-    confirmationMessage: string;
-  },
-): void {
-  if (!surface) return;
-  try {
-    const mutableComponents = surface.components as Map<string, A2uiComponent>;
-    const settledLabel =
-      options.calendarAction === "cancel"
-        ? "Cancelled"
-        : options.calendarAction === "reschedule"
-          ? "Rescheduled"
-          : "Added to Calendar";
-    let actionsComponentId: string | null = null;
-    for (const [id, comp] of mutableComponents.entries()) {
-      if (comp.component === "ActionRow") {
-        const confirmAction = comp.actions.find((item) =>
-          item.intent.startsWith("calendar.confirm_proposal"),
-        );
-        if (confirmAction) {
-          actionsComponentId = id;
-          mutableComponents.set(id, {
-            ...comp,
-            actions: [
-              {
-                ...confirmAction,
-                label: settledLabel,
-                variant: "secondary",
-                semanticRole: "success",
-                disabled: true,
-              },
-            ],
-          });
+  proposalId?: string | null,
+): boolean {
+  if (!surface) return false;
+  const settledStatus = stringDataField(surface, "settledStatus").trim().toLowerCase();
+  if (settledStatus === "confirmed" || settledStatus === "dismissed") return false;
+  const kind = stringDataField(surface, "surfaceKind").trim().toLowerCase();
+  let hasCalendarConfirmAction = false;
+  let actionProposalId = "";
+  for (const comp of surface.components.values()) {
+    if (comp.component === "ActionRow") {
+      for (const item of comp.actions) {
+        if (!item.disabled && item.intent.startsWith("calendar.confirm_proposal")) {
+          hasCalendarConfirmAction = true;
+          const idx = item.intent.indexOf(":");
+          if (idx >= 0) actionProposalId = item.intent.slice(idx + 1).trim();
         }
       }
     }
-    const receiptId = "calendar_confirmation_receipt";
-    mutableComponents.set(receiptId, {
-      id: receiptId,
-      component: "AlertBanner",
-      title: options.confirmationMessage,
-      semanticRole: "success",
-    });
-    const root = mutableComponents.get("root");
-    if (root?.component === "SurfaceCard") {
-      const nextChildren = root.children.filter((childId) => childId !== receiptId);
-      const insertIdx =
-        actionsComponentId !== null ? nextChildren.indexOf(actionsComponentId) : -1;
-      if (insertIdx >= 0) {
-        nextChildren.splice(insertIdx, 0, receiptId);
-      } else {
-        nextChildren.push(receiptId);
+  }
+  if (kind !== "calendar_proposal" && !hasCalendarConfirmAction) return false;
+  const normalizedProposalId = normalizeValidatedCalendarProposalId(proposalId);
+  if (!normalizedProposalId) return false;
+  const surfaceProposalId = stringDataField(surface, "proposalId").trim() || actionProposalId;
+  return Boolean(surfaceProposalId) && surfaceProposalId === normalizedProposalId;
+}
+
+export function createSettledCalendarProposalSurface(
+  surface: A2uiSurface,
+  options: {
+    status: "confirmed" | "dismissed";
+    calendarAction?: string;
+    confirmationMessage: string;
+  },
+): A2uiSurface {
+  const calendarAction =
+    options.calendarAction?.trim().toLowerCase() ||
+    stringDataField(surface, "calendarAction").trim().toLowerCase() ||
+    "create";
+  const nextComponents = new Map<string, A2uiComponent>(surface.components);
+  const settledLabel =
+    options.status === "dismissed"
+      ? "Dismissed"
+      : calendarAction === "cancel"
+        ? "Cancelled"
+        : calendarAction === "reschedule"
+          ? "Rescheduled"
+          : "Added to Calendar";
+  const settledRole = options.status === "dismissed" ? "neutral" : "success";
+  let actionsComponentId: string | null = null;
+  for (const [id, comp] of nextComponents.entries()) {
+    if (comp.component === "ActionRow") {
+      const anchorAction =
+        comp.actions.find((item) => item.intent.startsWith("calendar.confirm_proposal")) ??
+        comp.actions.find((item) => item.intent.startsWith("calendar.dismiss_proposal"));
+      if (anchorAction) {
+        actionsComponentId = id;
+        nextComponents.set(id, {
+          ...comp,
+          actions: [
+            {
+              ...anchorAction,
+              label: settledLabel,
+              variant: "secondary",
+              semanticRole: settledRole,
+              disabled: true,
+            },
+          ],
+        });
       }
-      mutableComponents.set("root", {
-        ...root,
-        semanticRole: "success",
-        children: nextChildren,
-      });
+    }
+  }
+  const receiptId = "calendar_confirmation_receipt";
+  nextComponents.set(receiptId, {
+    id: receiptId,
+    component: "AlertBanner",
+    title: options.confirmationMessage,
+    semanticRole: settledRole,
+  });
+  const root = nextComponents.get("root");
+  if (root?.component === "SurfaceCard") {
+    const nextChildren = root.children.filter((childId) => childId !== receiptId);
+    const insertIdx =
+      actionsComponentId !== null ? nextChildren.indexOf(actionsComponentId) : -1;
+    if (insertIdx >= 0) {
+      nextChildren.splice(insertIdx, 0, receiptId);
+    } else {
+      nextChildren.push(receiptId);
+    }
+    nextComponents.set("root", {
+      ...root,
+      semanticRole: settledRole,
+      children: nextChildren,
+    });
+  }
+  const nextDataModel: A2uiJsonObject = {
+    ...surface.dataModel,
+    settledStatus: options.status,
+    confirmationMessage: options.confirmationMessage,
+  };
+  return {
+    ...surface,
+    components: nextComponents,
+    dataModel: nextDataModel,
+  };
+}
+
+function settleCalendarProposalSurface(
+  surface: A2uiSurface | null | undefined,
+  options: {
+    status?: "confirmed" | "dismissed";
+    calendarAction: string;
+    confirmationMessage: string;
+  },
+): A2uiSurface | null {
+  if (!surface) return null;
+  const settled = createSettledCalendarProposalSurface(surface, {
+    status: options.status ?? "confirmed",
+    calendarAction: options.calendarAction,
+    confirmationMessage: options.confirmationMessage,
+  });
+  try {
+    const mutableComponents = surface.components as Map<string, A2uiComponent>;
+    for (const [id, comp] of settled.components.entries()) {
+      mutableComponents.set(id, comp);
     }
     const mutableDataModel = surface.dataModel as A2uiJsonObject;
-    mutableDataModel.settledStatus = "confirmed";
+    mutableDataModel.settledStatus = options.status ?? "confirmed";
     mutableDataModel.confirmationMessage = options.confirmationMessage;
     notifyActiveA2uiBridgeChanged();
   } catch {
     // Keep confirmation resilient even if a caller passes a frozen surface snapshot.
   }
+  return settled;
 }
 
 function emitSettledCalendarSurface(
@@ -334,17 +408,25 @@ function emitSettledCalendarSurface(
   proposalId: string,
   confirmationMessage: string,
   result: Record<string, unknown>,
+  status: "confirmed" | "dismissed" = "confirmed",
 ): void {
   const calendarAction =
     typeof result.action === "string" && result.action.trim()
       ? result.action.trim().toLowerCase()
       : stringDataField(ctx.surface, "calendarAction").trim().toLowerCase() || "create";
-  settleCalendarProposalSurface(ctx.surface, { calendarAction, confirmationMessage });
+  const settledSurface = settleCalendarProposalSurface(ctx.surface, {
+    status,
+    calendarAction,
+    confirmationMessage,
+  });
+  if (settledSurface) {
+    ctx.onUpdateSurface?.(settledSurface);
+  }
   ctx.onSettleSurface?.({
     surfaceId: ctx.surfaceId,
-    status: "confirmed",
+    status,
     message: confirmationMessage,
-    proposalId,
+    ...(proposalId ? { proposalId } : {}),
   });
   ctx.onAppendConfirmationMessage?.(confirmationMessage);
   if (typeof window !== "undefined" && typeof CustomEvent !== "undefined") {
@@ -354,7 +436,7 @@ function emitSettledCalendarSurface(
           surfaceId: ctx.surfaceId,
           proposalId,
           domain: "calendar",
-          status: "confirmed",
+          status,
           message: confirmationMessage,
           conversationId: ctx.conversationId ?? null,
           messageId: ctx.messageId ?? null,
@@ -1300,6 +1382,28 @@ export async function dispatchA2uiSurfaceIntent(
       }
     }
     if (action === "dismiss_proposal") {
+      const proposalId = target || stringDataField(ctx.surface, "proposalId");
+      if (ctx.surface || ctx.onSettleSurface) {
+        const title = readCalendarSurfaceTitle(ctx.surface);
+        const dismissMessage = title
+          ? `Dismissed calendar proposal: ${title}. Nothing was changed.`
+          : "Calendar proposal dismissed. Nothing was changed.";
+        emitSettledCalendarSurface(
+          ctx,
+          proposalId,
+          dismissMessage,
+          { status: "dismissed" },
+          "dismissed",
+        );
+        return {
+          handled: true,
+          domain: "calendar",
+          action,
+          target: proposalId || target,
+          settled: true,
+          confirmationMessage: dismissMessage,
+        };
+      }
       emitFollowUp(
         ctx,
         target ? `Dismiss calendar proposal ${target}.` : "Dismiss this calendar proposal.",

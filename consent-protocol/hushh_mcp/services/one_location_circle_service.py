@@ -3645,7 +3645,11 @@ class OneLocationCircleService:
                       ELSE 2
                     END AS match_rank
                   FROM candidates
-                  WHERE (:query = '' OR POSITION(:query IN normalized_name) > 0)
+                  WHERE (
+                    :query = ''
+                    OR POSITION(:query IN normalized_name) > 0
+                    OR POSITION(:query IN LOWER(COALESCE(candidates.email, ''))) > 0
+                  )
                     AND NOT EXISTS (
                       SELECT 1 FROM public.account_deletion_tombstones tombstone
                       WHERE tombstone.user_id_hash = 'sha256:' || encode(digest(
