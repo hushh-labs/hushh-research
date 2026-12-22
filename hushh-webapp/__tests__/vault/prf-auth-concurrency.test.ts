@@ -136,4 +136,27 @@ describe("PRF passkey ceremony coordination", () => {
     rejectCredential?.(new DOMException("Aborted", "AbortError"));
     await expect(firstAttempt).rejects.toMatchObject({ name: "AbortError" });
   });
+
+  it("aborts immediately when an external caller signal aborts", async () => {
+    const controller = new AbortController();
+    const get = vi.fn((options: CredentialRequestOptions) =>
+      new Promise<never>((_resolve, reject) => {
+        options.signal?.addEventListener("abort", () => {
+          reject(new DOMException("Aborted", "AbortError"));
+        });
+      }),
+    );
+    Object.defineProperty(navigator, "credentials", {
+      configurable: true,
+      value: { get },
+    });
+
+    const attempt = authenticateWithPrf("user-1", "c2FsdA==", undefined, undefined, {
+      signal: controller.signal,
+      timeoutMs: 6000,
+    });
+    await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+    controller.abort();
+    await expect(attempt).rejects.toMatchObject({ name: "AbortError" });
+  });
 });

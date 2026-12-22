@@ -195,4 +195,82 @@ describe("native cloud chat calendar directives & plain-English polish", () => {
     expect(humanizeToolBadge("confirm_prepared_calendar_proposal")).toBe("Calendar confirmation");
     expect(humanizeToolBadge("calendar_free_slots")).toBe("Free times");
   });
+
+  it("preserves validated proposal_id on confirm_prepared_calendar_proposal adkTrace and drops invalid or non-ok traces", async () => {
+    const validProposalId = "gcal_DesignReview_1234567890";
+    ownerPodRequest.mockResolvedValueOnce(
+      sseResponse([
+        'event: start\ndata: {"sessionId":"conv-cal-confirm-1"}\n\n',
+        `event: activity\ndata: ${JSON.stringify({
+          phase: "result",
+          callId: "call-confirm-ok",
+          tool: "confirm_prepared_calendar_proposal",
+          adk_trace: {
+            tool: "confirm_prepared_calendar_proposal",
+            provider: "calendar",
+            status: "ok",
+            proposal_id: validProposalId,
+          },
+        })}\n\n`,
+        `event: activity\ndata: ${JSON.stringify({
+          phase: "result",
+          callId: "call-confirm-blocked",
+          tool: "confirm_prepared_calendar_proposal",
+          adk_trace: {
+            tool: "confirm_prepared_calendar_proposal",
+            provider: "calendar",
+            status: "blocked",
+            proposal_id: validProposalId,
+          },
+        })}\n\n`,
+        `event: activity\ndata: ${JSON.stringify({
+          phase: "result",
+          callId: "call-confirm-failed",
+          tool: "confirm_prepared_calendar_proposal",
+          adk_trace: {
+            tool: "confirm_prepared_calendar_proposal",
+            provider: "calendar",
+            status: "failed",
+            proposal_id: validProposalId,
+          },
+        })}\n\n`,
+        'event: done\ndata: {}\n\n',
+      ]),
+    );
+
+    const receivedToolResults: AgentChatToolEvent[] = [];
+    await streamNativeCloudChat({
+      request: {
+        method: "POST",
+        headers: { Authorization: "Bearer test-token" },
+        body: JSON.stringify({ prompt: "Confirm Design Review" }),
+      },
+      conversationId: "conv-cal-confirm-1",
+      ownerId: "owner-1",
+      isCurrent: () => true,
+      handlers: {
+        onToolResult: (toolEvent) => {
+          receivedToolResults.push(toolEvent);
+        },
+      },
+    });
+
+    expect(receivedToolResults).toHaveLength(3);
+    expect(receivedToolResults[0]?.adkTrace).toEqual({
+      tool: "confirm_prepared_calendar_proposal",
+      provider: "calendar",
+      status: "ok",
+      proposal_id: validProposalId,
+    });
+    expect(receivedToolResults[1]?.adkTrace).toEqual({
+      tool: "confirm_prepared_calendar_proposal",
+      provider: "calendar",
+      status: "blocked",
+    });
+    expect(receivedToolResults[2]?.adkTrace).toEqual({
+      tool: "confirm_prepared_calendar_proposal",
+      provider: "calendar",
+      status: "failed",
+    });
+  });
 });

@@ -9,7 +9,9 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { toast } from "sonner";
+import { ConnectionsService } from "@/lib/services/connections-service";
 import { usePeriodicTask } from "@/lib/perf/use-periodic-task";
 vi.mock("@/lib/perf/use-periodic-task", async (original) => ({ ...await original<typeof import("@/lib/perf/use-periodic-task")>(), usePeriodicTask: vi.fn() }));
 
@@ -1875,5 +1877,50 @@ describe("PersonProfilePage packets a connection has listed", () => {
     expect(await screen.findByTestId("person-profile-accept-connection")).toHaveTextContent("Accept");
     expect(screen.getByTestId("person-profile-decline-connection")).toHaveTextContent("Decline");
     expect(screen.getByTestId("person-profile-safety-menu")).toBeInTheDocument();
+  });
+
+  it("sends a report for an incoming request and says so only once it is accepted", async () => {
+    mocks.getViewer.mockResolvedValue(viewerProfile({
+      relationship: { status: "pending_incoming", connectionId: null, connectedAt: null, requestId: "req-incoming-1" },
+    }));
+    const report = vi.spyOn(ConnectionsService, "report")
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(undefined);
+    render(<PersonProfilePage personRef="actual-public-ref" initialProfile={null} />);
+    fireEvent.keyDown(await screen.findByTestId("person-profile-safety-menu"), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Report user" }));
+
+    fireEvent.click(screen.getByTestId("person-profile-report-submit"));
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    expect(toast.success).not.toHaveBeenCalled();
+
+    await waitFor(() => expect(screen.getByTestId("person-profile-report-submit")).toBeEnabled());
+    fireEvent.click(screen.getByTestId("person-profile-report-submit"));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Report submitted. Their request is declined and they are blocked."));
+    expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ requestId: "req-incoming-1", reason: "spam" }));
+    report.mockRestore();
+  });
+
+  it.each(["none", "pending_outgoing", "connected"] as const)("offers Block but no Report that cannot be sent (%s)", async (status) => {
+    mocks.getViewer.mockResolvedValue(viewerProfile({
+      relationship: { status, connectionId: status === "connected" ? "c-1" : null, connectedAt: null, requestId: null },
+    }));
+    render(<PersonProfilePage personRef="actual-public-ref" initialProfile={null} />);
+    const trigger = status === "connected"
+      ? await screen.findByRole("button", { name: "Connected, connection options" })
+      : await screen.findByTestId("person-profile-safety-menu");
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    expect(await screen.findByRole("menuitem", { name: "Block user" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Report user" })).toBeNull();
+  });
+
+  it.each([true, false])("says the profile link was copied only when it was (%s)", async (copied) => {
+    const writeText = async () => { if (!copied) throw new Error("denied"); };
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    onTestFinished(() => { delete (navigator as { clipboard?: unknown }).clipboard; });
+    render(<PersonProfilePage personRef="actual-public-ref" initialProfile={null} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Share profile" }));
+    await waitFor(() => expect(copied ? toast.success : toast.error).toHaveBeenCalledTimes(1));
+    expect(copied ? toast.error : toast.success).not.toHaveBeenCalled();
   });
 });

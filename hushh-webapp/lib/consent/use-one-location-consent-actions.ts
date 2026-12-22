@@ -35,9 +35,10 @@ import {
 } from "@/lib/consent/location-consent";
 import { encryptLocationForRecipient } from "@/lib/one-location/encryption";
 import { OneLocationService } from "@/lib/one-location/service";
-import type {
-  ConsentActionKind,
-  ConsentActionState,
+import {
+  isStoppingGrant,
+  type ConsentActionKind,
+  type ConsentActionState,
 } from "@/lib/consent/use-consent-actions";
 import { trackOneLocationJourneyAction } from "@/lib/observability/location-events";
 
@@ -143,13 +144,8 @@ export function useOneLocationConsentActions(
   );
 
   const isScopeBusy = useCallback(
-    (scope?: string | null) => {
-      const normalized = String(scope || "").trim();
-      if (!normalized) return false;
-      return activeActions.some(
-        (action) => action.kind === "revoke" && action.scope === normalized,
-      );
-    },
+    (scope?: string | null, requestId?: string | null) =>
+      activeActions.some((action) => isStoppingGrant(action, scope, requestId)),
     [activeActions],
   );
 
@@ -311,9 +307,15 @@ export function useOneLocationConsentActions(
     (entry: LocationConsentActionEntry): Promise<void> => {
       const ref: LocationConsentEntryRef = parseLocationConsentEntry(entry);
       const scope = String(entry.scope || "").trim();
+      const requestId = entry.request_id || entry.id;
       const actionKey = `revoke:${ref.kind}:${ref.id || scope}`;
       return runWithLock(
-        { key: actionKey, kind: "revoke", scope: scope || ref.id || undefined },
+        {
+          key: actionKey,
+          kind: "revoke",
+          scope: scope || ref.id || undefined,
+          requestId,
+        },
         async () => {
           const vaultOwnerToken = requireToken();
           if (!vaultOwnerToken) return;
@@ -357,7 +359,11 @@ export function useOneLocationConsentActions(
 
           try {
             await promise;
-            emitComplete({ action: "revoke", scope: scope || undefined });
+            emitComplete({
+              action: "revoke",
+              scope: scope || undefined,
+              requestId,
+            });
           } catch (error) {
             console.error("[OneLocationConsent] revoke failed:", error);
             throw error;

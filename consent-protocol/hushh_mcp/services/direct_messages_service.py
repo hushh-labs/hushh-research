@@ -23,6 +23,7 @@ import io
 import json
 import logging
 import os
+import re
 import secrets
 import uuid
 import wave
@@ -37,8 +38,10 @@ from sqlalchemy import text
 
 from db.db_client import get_db
 from hushh_mcp.runtime_settings import get_core_security_settings
+from hushh_mcp.services.answer_request_presentation import answer_request_presentation
 from hushh_mcp.services.connection_graph_service import lock_connection_graph_users
 from hushh_mcp.services.message_reactions import REACTION_EMOJIS
+from hushh_mcp.services.pkm_answer_receiving_queries import PARTICIPANT_PRESENTATIONS
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +55,10 @@ MAX_MESSAGE_PAGE_SIZE = 100
 DIRECT_MESSAGE_ALGORITHM = "aes-256-gcm-aad-v1"
 DIRECT_MESSAGE_KEY_ENV = "DIRECT_MESSAGE_ENCRYPTION_KEY_V1"
 MAX_INBOX_CURSOR_LENGTH = 512
+_ANSWER_REQUEST_REF_RE = re.compile(
+    r"^\[answer-request:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\]$",
+    re.IGNORECASE,
+)
 
 
 def _inbox_cursor_mac(viewer: str, encoded: str) -> str:
@@ -2417,6 +2424,14 @@ class DirectMessagesService:
                     "favorite": row.get("favorite") is True,
                 }
             )
+        self._attach_answer_request_presentations(
+            viewer,
+            [
+                item["latestMessage"]
+                for item in items
+                if isinstance(item.get("latestMessage"), dict)
+            ],
+        )
         unread = self._execute_one(
             """
             SELECT COUNT(*)::INTEGER AS unread_count
@@ -2452,6 +2467,47 @@ class DirectMessagesService:
         "hushh-advisor-review:v1:",
         "hushh-finance:v1:",
     )
+
+    def _attach_answer_request_presentations(
+        self,
+        viewer: str,
+        messages: list[dict[str, Any]],
+    ) -> None:
+        """Batch-hydrate participant-visible answer request metadata on message payloads."""
+        refs: list[tuple[dict[str, Any], str]] = []
+        seen_ids: list[str] = []
+        seen_set: set[str] = set()
+        for message in messages:
+            if not isinstance(message, dict) or message.get("deletedForEveryoneAt"):
+                continue
+            content = str(message.get("content") or "").strip()
+            match = _ANSWER_REQUEST_REF_RE.fullmatch(content)
+            if not match:
+                continue
+            req_id = match.group(1).lower()
+            refs.append((message, req_id))
+            if req_id not in seen_set:
+                seen_set.add(req_id)
+                seen_ids.append(req_id)
+        if not seen_ids:
+            return
+        try:
+            rows = self._execute_many(
+                PARTICIPANT_PRESENTATIONS,
+                {"requests": seen_ids, "user": viewer},
+            )
+        except Exception:
+            return
+        by_id: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            req_id = str(row.get("request_id") or "").lower()
+            if not req_id:
+                continue
+            by_id[req_id] = answer_request_presentation(row, viewer, request_id=req_id)
+        for message, req_id in refs:
+            presentation = by_id.get(req_id)
+            if presentation is not None:
+                message["requestPresentation"] = presentation
 
     def search_conversations(
         self,
@@ -2622,6 +2678,7 @@ class DirectMessagesService:
         # The index wants DESC (newest first); bubbles want chronological order.
         rows.reverse()
         messages = [self._message_projection(row, viewer) for row in rows]
+        self._attach_answer_request_presentations(viewer, messages)
         conversation = self._public_conversation(
             self._conversation_projection(conversation_row, viewer)
         )

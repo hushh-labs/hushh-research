@@ -173,7 +173,7 @@ export function ConnectCircleHeading({
         type="button"
         variant={create ? "blue" : "plain"}
         size="compact"
-        className={create ? "min-h-11 rounded-full" : styles.utilityAction}
+        className={create ? "min-h-11 rounded-full" : `min-h-11 ${styles.utilityAction}`}
         showRipple={create}
         onClick={onAction}
         data-testid={`connect-circle-${action}`}

@@ -231,7 +231,9 @@ FOLLOW_UP_INSTRUCTION = (
     "skip it after greetings, thanks, small talk, errors or anything you could not "
     "do, clarifying questions, consent, approval or review cards, drafts waiting for "
     "a Send or confirm tap, and onboarding or setup steps, which have their own "
-    "choices. Exception for substantive, completed Finance, Portfolio, Stock, Market, "
+    "choices. Never suggest 'Stop sharing my location' when no location share is active, "
+    "and never append unrelated Location actions to a broad holistic status overview. "
+    "Exception for substantive, completed Finance, Portfolio, Stock, Market, "
     "Plaid, or Financial Advisor answers in typed chat (when not waiting for confirmation, "
     "approval, upload, or clarification): ALWAYS end that response by calling "
     "suggest_follow_ups with two crisp, specific next steps (one progressive action such "
@@ -406,16 +408,51 @@ def synthesize_finance_follow_ups(
     return normalize_follow_ups(candidates)[:2]
 
 
+_LOCATION_ZERO_ACTIVE_SHARE_MARKERS = (
+    "all clear",
+    "no active location",
+    "no active share",
+    "no active shares",
+    "not currently sharing",
+    "not sharing your location",
+    "no one has your location",
+    "nothing active",
+    "zero active",
+)
+
+
+def _location_summary_has_active_shares(
+    *,
+    location_meta: Mapping[str, Any] | None,
+    lowered_answer: str,
+) -> bool:
+    """Return whether location_summary reports any active outgoing share to stop."""
+    if isinstance(location_meta, Mapping):
+        if isinstance(location_meta.get("has_active_outgoing_shares"), bool):
+            return bool(location_meta["has_active_outgoing_shares"])
+        if location_meta.get("all_clear") is True:
+            return False
+    if any(marker in lowered_answer for marker in _LOCATION_ZERO_ACTIVE_SHARE_MARKERS):
+        return False
+    return True
+
+
 def synthesize_location_follow_ups(
     location_tools: Sequence[str],
     *,
     answer_text: str = "",
+    location_meta: Mapping[str, Any] | None = None,
+    multi_domain_turn: bool = False,
 ) -> list[str]:
     """Synthesize 2 relevant, non-private Location follow-up chips for read/status turns.
 
-    Never fires on errors, unavailability, permission prompts, or active review cards.
+    Never fires on errors, unavailability, permission prompts, active review cards,
+    or multi-domain holistic status turns where Location was only one background check.
+    Never offers 'Stop sharing my location' when zero active shares exist.
     Always names the emergency feature Save My Soul (never SOS).
     """
+    if multi_domain_turn:
+        return []
     text_clean = (answer_text or "").strip()
     if not text_clean or not location_tools:
         return []
@@ -438,10 +475,25 @@ def synthesize_location_follow_ups(
             "Check who currently has my location",
         ]
     elif "get_my_location_live_summary" in tool_set:
-        candidates = [
-            "Share my location",
-            "Stop sharing my location",
-        ]
+        has_active_shares = _location_summary_has_active_shares(
+            location_meta=location_meta,
+            lowered_answer=lowered,
+        )
+        if has_active_shares:
+            candidates = [
+                "Share my location",
+                "Stop sharing my location",
+            ]
+        elif isinstance(location_meta, Mapping) and location_meta.get("has_pending_requests"):
+            candidates = [
+                "Review my location requests",
+                "Share my location",
+            ]
+        else:
+            candidates = [
+                "Share my location",
+                "Check my location circles",
+            ]
     elif "list_my_public_location_links" in tool_set:
         candidates = [
             "Create a temporary public location link",

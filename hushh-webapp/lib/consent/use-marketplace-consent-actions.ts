@@ -39,9 +39,10 @@ import { ScopeCommerceService, commerceReadinessCopy } from "@/lib/services/scop
 import { prepareAndStagePaidScopeExport } from "@/lib/consent/scope-commerce-export";
 import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
 import { sealSliceForRequest } from "@/lib/one-marketplace/seal-delivery";
-import type {
-  ConsentActionKind,
-  ConsentActionState,
+import {
+  isStoppingGrant,
+  type ConsentActionKind,
+  type ConsentActionState,
 } from "@/lib/consent/use-consent-actions";
 
 /**
@@ -130,13 +131,8 @@ export function useMarketplaceConsentActions(
   );
 
   const isScopeBusy = useCallback(
-    (scope?: string | null) => {
-      const normalized = String(scope || "").trim();
-      if (!normalized) return false;
-      return activeActions.some(
-        (action) => action.kind === "revoke" && action.scope === normalized,
-      );
-    },
+    (scope?: string | null, requestId?: string | null) =>
+      activeActions.some((action) => isStoppingGrant(action, scope, requestId)),
     [activeActions],
   );
 

@@ -398,7 +398,8 @@ async def test_other_contacts_fallback_uses_its_separate_scope(agent, granted):
         assert result["other_contacts_available"] is False
         assert result["attendee_choices"] == []
         assert other_requests == []
-        assert tokens.asks == [("contacts", "read")]
+        assert tokens.asks == [("contacts", "read"), ("contacts", "read")]
+        assert ("contacts", "read_other") not in tokens.asks
 
 
 async def test_multiple_contact_names_require_one_choice_per_guest(agent):
