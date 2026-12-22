@@ -133,14 +133,12 @@ for (const width of [320, 393, 1440]) {
     await expect(trusted).toBeVisible();
     const choose = trusted.getByRole('button', { name: 'Choose trusted people' });
     const picker = page.getByRole('button', { name: 'Close people picker' });
-    // A failure still says so, and opens nothing.
     await page.evaluate(() => { (window as Window & { __trustedFails?: boolean }).__trustedFails = true; });
     await choose.click();
     await expect(page.getByText('Could not open Trusted. Try again.')).toBeVisible();
     await expect(picker).toHaveCount(0);
     await page.evaluate(() => { (window as Window & { __trustedFails?: boolean }).__trustedFails = false; });
     await expect(page.locator('[data-sonner-toast]')).toHaveCount(0, { timeout: 10_000 });
-    // Success opens the picker with nothing over its title.
     await choose.click();
     await expect(picker).toBeVisible();
     expect(await page.locator('[data-sonner-toast]').count()).toBe(0);
