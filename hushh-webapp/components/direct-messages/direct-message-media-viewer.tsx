@@ -18,7 +18,7 @@ export function DirectMessageMediaViewer({ message, peerLabel, loadAttachment, i
   message: DirectMessage; peerLabel: string; onBack: () => void;
   onJump: () => void; onForward?: () => void;
 }) {
-  const access = useRef({ loadAttachment, isCurrentVisit });
+  const access = useRef({ loadAttachment, isCurrentVisit, message });
   const active = useRef(false);
   const [loaded, setLoaded] = useState<{ file: File; url: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -28,12 +28,15 @@ export function DirectMessageMediaViewer({ message, peerLabel, loadAttachment, i
   const attachment = message.attachment!;
   const caption = directMessagePlainText(message.content);
   useEffect(() => {
+    access.current = { loadAttachment, isCurrentVisit, message };
+  }, [loadAttachment, isCurrentVisit, message]);
+  useEffect(() => {
     active.current = true;
     let live = true;
     let url: string | null = null;
     const admitted = () => live && current();
     setLoaded(null); setError(null);
-    void access.current.loadAttachment(message, admitted).then(blob => {
+    void access.current.loadAttachment(access.current.message, admitted).then(blob => {
       if (!admitted()) return;
       const file = new File([blob], attachment.name, { type: blob.type || attachment.mimeType });
       url = URL.createObjectURL(file);
