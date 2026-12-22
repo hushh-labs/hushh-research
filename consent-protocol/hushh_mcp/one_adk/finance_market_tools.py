@@ -367,6 +367,19 @@ async def _enrich_quote_with_company_facts(row: dict[str, Any]) -> dict[str, Any
     return enriched
 
 
+def _shared_session_disclosure(quotes: list[dict[str, Any]]) -> str | None:
+    """Return a top-level session disclosure only when every quote shares the exact same one."""
+    if not quotes:
+        return None
+    per_quote = [
+        str(row.get("session_disclosure") or "").strip() for row in quotes if isinstance(row, dict)
+    ]
+    if not per_quote or any(not item for item in per_quote):
+        return None
+    unique = set(per_quote)
+    return per_quote[0] if len(unique) == 1 else None
+
+
 async def get_market_quotes(tickers: list[str]) -> dict[str, Any]:
     """Get the latest public market price and today's percent change for ticker symbols.
 
@@ -469,13 +482,9 @@ async def get_market_quotes(tickers: list[str]) -> dict[str, Any]:
         "quotes": quotes,
         "unavailable": [symbol for symbol in symbols if symbol not in resolved],
     }
-    disclosures = [
-        str(row["session_disclosure"])
-        for row in quotes
-        if isinstance(row.get("session_disclosure"), str) and row["session_disclosure"]
-    ]
-    if disclosures:
-        result["freshness_note"] = disclosures[0]
+    shared_disclosure = _shared_session_disclosure(quotes)
+    if shared_disclosure:
+        result["freshness_note"] = shared_disclosure
     return result
 
 

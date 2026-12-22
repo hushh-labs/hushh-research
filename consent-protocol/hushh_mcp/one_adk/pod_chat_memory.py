@@ -15,6 +15,7 @@ _WIKI_HYGIENE_MIN_INTERVAL_SECONDS = 300.0
 _LAST_WIKI_HYGIENE_AT: dict[str, float] = {}
 _CATCH_UP_REVIEW_TASK_TIMEOUT_SECONDS = 45.0
 _FRESH_INCARNATION_CATCH_UP_WAIT_SECONDS = 4.0
+_GOALS_GROUNDING_TIMEOUT_SECONDS = 1.5
 _BACKGROUND_REVIEW_TASKS: set[asyncio.Task[Any]] = set()
 _ACTIVE_OWNER_REVIEW_TASKS: dict[str, asyncio.Task[Any]] = {}
 _CAUGHT_UP_INCARNATIONS: set[tuple[str, Any]] = set()
@@ -67,16 +68,23 @@ async def _hydrate_pod_goals_grounding(context: Any) -> str:
     if log is None:
         return ""
     try:
-        plan, _ = await read_pod_goals_projection(
-            log,
-            hushh_id=hushh_id,
-            owner_user_id=owner,
-            background=False,
+        plan, _ = await asyncio.wait_for(
+            read_pod_goals_projection(
+                log,
+                hushh_id=hushh_id,
+                owner_user_id=owner,
+                background=False,
+            ),
+            timeout=_GOALS_GROUNDING_TIMEOUT_SECONDS,
         )
         return format_pod_goals_grounding(plan) or ""
     except PodLogFenced:
         raise
-    except Exception:  # noqa: BLE001 - ordinary missing/unreadable goals projection degrades safely
+    except Exception as exc:  # noqa: BLE001 - ordinary missing/unreadable goals projection degrades safely
+        logger.warning(
+            "pod_chat.goals_grounding_failed kind=%s",
+            type(exc).__name__,
+        )
         return ""
 
 
