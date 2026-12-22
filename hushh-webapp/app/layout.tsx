@@ -1,7 +1,9 @@
+import { EnvironmentBanner } from "@/components/system/environment-banner";
 import { NetworkStatusBanner } from "@/components/system/network-status-banner";
 import { BootSurface } from "@/components/app-ui/boot-surface";
 import { JsonLd } from "@/components/seo/json-ld";
 import { ThemeProvider } from "@/components/theme-provider";
+import { resolveEnvironmentNotice } from "@/lib/app-env";
 import { SITE_URL } from "@/lib/seo/site";
 import { buildOrganizationGraph } from "@/lib/seo/structured-data";
 import type { Metadata, Viewport } from "next";
@@ -26,10 +28,17 @@ const webReleaseSha = (() => {
   const value = String(process.env.HUSHH_DEPLOY_SHA || "").trim();
   return /^[a-f0-9]{40}$/.test(value) ? value : "";
 })();
+// Only an explicit production build looks like production: every other build
+// is labelled in the page, in the title, and to crawlers.
+const environmentNotice = resolveEnvironmentNotice();
+const ROOT_TITLE = "Hussh One | Agent One";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
-  title: "Hussh One | Agent One",
+  title: environmentNotice
+    ? { default: `${environmentNotice.titlePrefix} ${ROOT_TITLE}`, template: `${environmentNotice.titlePrefix} %s` }
+    : ROOT_TITLE,
+  ...(environmentNotice ? { robots: { index: false, follow: false } } : {}),
   description:
     "Private AI agents with consent at the core. Your information, your control.",
   keywords: [
@@ -101,7 +110,12 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" suppressHydrationWarning className="h-full">
+    <html
+      lang="en"
+      suppressHydrationWarning
+      className="h-full"
+      data-app-environment={environmentNotice?.environment}
+    >
       <head>
         {webReleaseSha ? (
           <meta name="x-hushh-web-release" content={webReleaseSha} />
@@ -190,6 +204,7 @@ export default function RootLayout({
               every Suspense boundary, so it is in each route's static HTML
               and continues the native splash from the first frame. */}
           <BootSurface />
+          <EnvironmentBanner notice={environmentNotice} />
           <NetworkStatusBanner />
           <RootLayoutClient fontClasses="">
             {children}

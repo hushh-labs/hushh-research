@@ -32,6 +32,43 @@ export function resolveAppEnvironment(): AppEnvironment {
   return process.env.NODE_ENV === "production" ? "production" : "development";
 }
 
+export type DisplayEnvironment = AppEnvironment | "unknown";
+
+/**
+ * The environment a person is told they are using. Production requires the
+ * exact deploy declaration that also permits indexing; a missing
+ * or unrecognised declaration is "unknown", never production. Feature gates
+ * keep using resolveAppEnvironment().
+ */
+export function resolveDisplayEnvironment(): DisplayEnvironment {
+  const declared = process.env.NEXT_PUBLIC_APP_ENV;
+  if (declared === "production") return "production";
+  const environment = declared?.trim()
+    ? normalizeEnvironment(declared)
+    : normalizeEnvironment(process.env.NEXT_PUBLIC_OBSERVABILITY_ENV) ??
+      normalizeEnvironment(process.env.NEXT_PUBLIC_ENVIRONMENT_MODE);
+  return environment === "uat" || environment === "development" ? environment : "unknown";
+}
+
+export type EnvironmentNotice = {
+  environment: Exclude<DisplayEnvironment, "production">;
+  titlePrefix: string;
+  message: string;
+};
+
+const ENVIRONMENT_NOTICES: Record<EnvironmentNotice["environment"], EnvironmentNotice> = {
+  uat: { environment: "uat", titlePrefix: "[UAT]", message: "UAT test environment. Not production." },
+  development: { environment: "development", titlePrefix: "[Dev]", message: "Dev environment. Not production." },
+  unknown: { environment: "unknown", titlePrefix: "[Unknown env]", message: "Unknown environment. Not production." },
+};
+
+/** Every build except an explicit production build carries a visible notice. */
+export function resolveEnvironmentNotice(
+  environment: DisplayEnvironment = resolveDisplayEnvironment(),
+): EnvironmentNotice | null {
+  return environment === "production" ? null : ENVIRONMENT_NOTICES[environment];
+}
+
 /** Console diagnostics need an explicit build identity, with no fallback. */
 export function resolveDiagnosticEnvironment(): "development" | "uat" | null {
   const environment = normalizeEnvironment(process.env.NEXT_PUBLIC_APP_ENV);

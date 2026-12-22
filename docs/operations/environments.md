@@ -100,6 +100,7 @@ Doctor status meanings:
 - Dev frontend runtime must talk only to the dev backend
 - Production frontend runtime must talk only to the production backend
 - Hosted runtimes must fail fast if the backend origin is missing instead of guessing
+- Only a web build with `NEXT_PUBLIC_APP_ENV=production` looks like production. Every other build, including one with no declaration, shows a persistent environment banner (`UAT`, `Dev` or `Unknown environment`), a matching title prefix, and page-level `noindex, nofollow`. Feature gates still use `resolveAppEnvironment()`; the label comes from `resolveDisplayEnvironment()` in `hushh-webapp/lib/app-env.ts`
 
 ## Contributor Rules
 
