@@ -1275,9 +1275,22 @@ describe("ConsentCenterPage requestId deep links", () => {
       errorMessage: "Could not decline the connection request. Try again.",
       mutate: mocks.connectionReject,
     },
+    {
+      action: "Allow",
+      successMessage: "You're connected with Rohan.",
+      mutate: mocks.connectionAccept,
+    },
+    {
+      action: "Decline",
+      successMessage: "Declined Rohan's connection request.",
+      mutate: mocks.connectionReject,
+    },
   ])(
-    "surfaces a failed $action connection decision",
-    async ({ action, errorMessage, mutate }) => {
+    "reports a $action connection decision (error: $errorMessage)",
+    async ({ action, errorMessage, successMessage, mutate }) => {
+      // Cache fan-out has its own tests; this file mocks only the consent keys.
+      vi.spyOn(CacheSyncService, "onConnectionGraphMutated").mockReturnValue();
+      vi.spyOn(CacheSyncService, "onConnectionCapabilityMutated").mockReturnValue();
       mocks.search = "tab=pending&requestId=connection-1";
       mocks.listEntries.mockResolvedValue({
         ...emptyListResponse(),
@@ -1300,7 +1313,9 @@ describe("ConsentCenterPage requestId deep links", () => {
           },
         ],
       });
-      mutate.mockRejectedValueOnce(new Error("network unavailable"));
+      if (errorMessage) {
+        mutate.mockRejectedValueOnce(new Error("network unavailable"));
+      }
       installMobileMediaQuery();
 
       render(<ConsentCenterPage />);
@@ -1319,53 +1334,15 @@ describe("ConsentCenterPage requestId deep links", () => {
       }
 
       await waitFor(() =>
-        expect(mocks.toastError).toHaveBeenCalledWith(errorMessage),
+        expect(
+          errorMessage ? mocks.toastError : mocks.toastSuccess,
+        ).toHaveBeenCalledWith(errorMessage ?? successMessage),
       );
       expect(mutate).toHaveBeenCalledWith(
         expect.objectContaining({ requestId: "connection-1" }),
       );
     },
   );
-
-  it.each([
-    ["Allow", "You're connected with Rohan."],
-    ["Decline", "Declined Rohan's connection request."],
-  ])("says what %s did to a connection request", async (action, message) => {
-    // Cache fan-out has its own tests; this file mocks only the consent keys.
-    vi.spyOn(CacheSyncService, "onConnectionGraphMutated").mockReturnValue();
-    vi.spyOn(CacheSyncService, "onConnectionCapabilityMutated").mockReturnValue();
-    mocks.search = "tab=pending&requestId=connection-1";
-    mocks.listEntries.mockResolvedValue({
-      ...emptyListResponse(),
-      total: 1,
-      items: [
-        {
-          id: "connection-1",
-          request_id: "connection-1",
-          kind: "connection_request",
-          status: "pending",
-          action: "connection_request",
-          scope: "cap.connections.trusted",
-          scope_description: "Trusted connection",
-          counterpart_type: "investor",
-          counterpart_id: "user-rohan",
-          counterpart_label: "Rohan",
-          issued_at: "2026-07-24T09:00:00.000Z",
-          metadata: { request_source: "connection_request" },
-        },
-      ],
-    });
-    render(<ConsentCenterPage />);
-
-    fireEvent.click(await screen.findByRole("button", { name: action }));
-    if (action === "Decline") {
-      fireEvent.click(screen.getByRole("button", { name: "Confirm Decline" }));
-    }
-
-    await waitFor(() =>
-      expect(mocks.toastSuccess).toHaveBeenCalledWith(message),
-    );
-  });
 
   it("shows marketplace requested duration as read-only request context", async () => {
     mocks.search = "tab=pending&requestId=marketplace-1";
@@ -2152,55 +2129,6 @@ describe("ConsentCenterPage requestId deep links", () => {
     ).toBeTruthy();
   });
 
-  it("declines from the sheet with the same five-second Undo as the row", async () => {
-    mocks.vaultKey = "vault-key";
-    const { unmount } = render(<ConsentCenterPage />);
-
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Decline" }),
-    );
-
-    // One tap, no "Sure?": nothing has been sent, and Undo is on offer.
-    await waitFor(() =>
-      expect(mocks.toastShow).toHaveBeenCalledWith(
-        expect.stringMatching(/^Declined .+'s request\.$/),
-        expect.objectContaining({
-          duration: 5000,
-          action: expect.objectContaining({ label: "Undo" }),
-        }),
-      ),
-    );
-    expect(mocks.handleDeny).not.toHaveBeenCalled();
-    expect(mocks.handleDenyBundle).not.toHaveBeenCalled();
-
-    // Leaving inside the window still sends the decline.
-    unmount();
-    expect(mocks.handleDenyBundle).toHaveBeenCalledWith(
-      ["req_deep"],
-      expect.objectContaining({ quiet: true }),
-    );
-  });
-
-  it("sends nothing when a sheet decline is undone", async () => {
-    mocks.vaultKey = "vault-key";
-    mocks.search = "tab=pending&requestId=req_food";
-    mocks.listEntries.mockResolvedValue(pendingListResponse(foodRequestEntry()));
-    const { unmount } = render(<ConsentCenterPage />);
-    const sheet = await screen.findByRole("dialog");
-    fireEvent.click(
-      await within(sheet).findByRole("button", { name: "Decline" }),
-    );
-    await waitFor(() => expect(mocks.toastShow).toHaveBeenCalled());
-    expect(screen.queryByTestId("consent-entry-row")).toBeNull();
-
-    act(() => mocks.toastShow.mock.calls.at(-1)![1].action.onClick());
-    expect(await screen.findByTestId("consent-entry-row")).toBeTruthy();
-
-    unmount();
-    expect(mocks.handleDenyBundle).not.toHaveBeenCalled();
-    expect(mocks.handleDeny).not.toHaveBeenCalled();
-  });
-
   // Regression (localhost run 2026-09-28): one allowed request showed as one
   // Active row per field ("Food preferences kind", "Health dietary ...").
   it.each([false, true])("shows one Active request with individually reachable fields (native=%s)", async (native) => {
@@ -2723,6 +2651,7 @@ describe("ConsentCenterPage requestId deep links", () => {
   // ✗ and ✓ on its row, and the row itself opens the sheet.
   describe("Requests row decisions", () => {
     const ROW_NAME = "Kushal Trivedi, Food preferences, review";
+    const waiting = Array.from({ length: 10 }, (_, index) => `request-${index + 3}`);
 
     function renderFoodRequestRow() {
       mocks.search = "tab=pending";
@@ -2894,7 +2823,6 @@ describe("ConsentCenterPage requestId deep links", () => {
       mocks.listEntries.mockResolvedValue(pendingListResponse(twelveItemBundle()));
       const { unmount } = render(<ConsentCenterPage />);
       const shell = await screen.findByTestId("consent-bundle-row");
-      const waiting = Array.from({ length: 10 }, (_, index) => `request-${index + 3}`);
 
       fireEvent.click(within(shell).getByRole("button", { name: "Allow" }));
       await waitFor(() =>
@@ -2920,25 +2848,60 @@ describe("ConsentCenterPage requestId deep links", () => {
       );
     });
 
-    it("declines every waiting item of a grouped request from its sheet", async () => {
+    async function declineFromSheet(query: string, list: object) {
       mocks.vaultKey = "vault-key";
-      mocks.search = "tab=pending&bundleId=bundle-professional&requestId=request-3";
-      mocks.listEntries.mockResolvedValue(pendingListResponse(twelveItemBundle()));
-      const { unmount } = render(<ConsentCenterPage />);
+      mocks.search = `tab=pending&${query}`;
+      mocks.listEntries.mockResolvedValue(list);
+      const view = render(<ConsentCenterPage />);
       const sheet = await screen.findByRole("dialog");
       fireEvent.click(
         await within(sheet).findByRole("button", { name: "Decline" }),
       );
-
-      await waitFor(() =>
-        expect(screen.queryByTestId("consent-bundle-row")).toBeNull(),
-      );
+      await waitFor(() => expect(mocks.toastShow).toHaveBeenCalled());
+      expect(screen.queryByTestId(/^consent-(entry|bundle)-row$/)).toBeNull();
+      expect(mocks.handleDeny).not.toHaveBeenCalled();
       expect(mocks.handleDenyBundle).not.toHaveBeenCalled();
+      return view;
+    }
+
+    it.each([
+      // Opened by link alone: the listed page does not carry it.
+      ["one request", "requestId=req_deep", emptyListResponse(), ["req_deep"]],
+      [
+        "every waiting item of a grouped request",
+        "bundleId=bundle-professional&requestId=request-3",
+        pendingListResponse(twelveItemBundle()),
+        waiting,
+      ],
+    ])("declines %s from the sheet with the row's five-second Undo", async (_name, query, list, declined) => {
+      const { unmount } = await declineFromSheet(query, list);
+      expect(mocks.toastShow).toHaveBeenCalledWith(
+        expect.stringMatching(/^Declined .+'s request\.$/),
+        expect.objectContaining({
+          duration: 5000,
+          action: expect.objectContaining({ label: "Undo" }),
+        }),
+      );
+
+      // Leaving inside the window still sends the decline.
       unmount();
       expect(mocks.handleDenyBundle).toHaveBeenCalledWith(
-        Array.from({ length: 10 }, (_, index) => `request-${index + 3}`),
+        declined,
         expect.objectContaining({ quiet: true }),
       );
+    });
+
+    it("sends nothing when a sheet decline is undone", async () => {
+      const { unmount } = await declineFromSheet(
+        "requestId=req_food",
+        pendingListResponse(foodRequestEntry()),
+      );
+      act(() => lastUndoAction().onClick());
+      expect(await screen.findByTestId("consent-entry-row")).toBeTruthy();
+
+      unmount();
+      expect(mocks.handleDenyBundle).not.toHaveBeenCalled();
+      expect(mocks.handleDeny).not.toHaveBeenCalled();
     });
 
     it("shows Start Date, End Date, and an inline Stop button on Active consent list rows", async () => {

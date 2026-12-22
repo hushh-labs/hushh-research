@@ -3629,22 +3629,6 @@ export function ConsentCenterPage() {
     );
     return members.length ? { ...request, members } : null;
   }, [locallyHandledRequestIds, pendingItems, selectedEntry]);
-  // The same Undo the row's ✗ gives, for every row this request occupies.
-  const declineSelectedRequest = () => {
-    if (!selectedRequest) return;
-    const rowIds = pendingItems
-      .filter(
-        (row) =>
-          groupPendingConsentRequests([row])[0]?.key === selectedRequest.key,
-      )
-      .map((row) => row.id);
-    const setDecided = (decided: boolean) =>
-      rowIds.forEach((rowId) => setRowDecided(rowId, decided));
-    void declineRowRequest(selectedRequest, {
-      onHide: () => setDecided(true),
-      onRestore: () => setDecided(false),
-    });
-  };
   const isPanelOpen =
     Boolean(selectedId || selectedEntry) && !panelCloseRequested;
   const isQuerySelection =
@@ -3951,6 +3935,21 @@ export function ConsentCenterPage() {
       });
     });
   }, [setParam, startPanelUrlSync]);
+  // The same Undo the row's ✗ gives, for every row this request occupies.
+  const declineSelectedRequest = () => {
+    if (!selectedRequest) return;
+    closeDetailPanel();
+    const setDecided = (decided: boolean) => {
+      for (const row of pendingItems) {
+        const [request] = groupPendingConsentRequests([row]);
+        if (request?.key === selectedRequest.key) setRowDecided(row.id, decided);
+      }
+    };
+    void declineRowRequest(selectedRequest, {
+      onHide: () => setDecided(true),
+      onRestore: () => setDecided(false),
+    });
+  };
 
   useEffect(() => {
     const normalizedRoute = routeQuery.trim();
@@ -4676,12 +4675,7 @@ export function ConsentCenterPage() {
                 approveBundleEntries(members, durationHours, modelProcessingAllowed, negativeNetAcknowledgements);
               }}
               onDeclineWithUndo={
-                selectedRequest
-                  ? () => {
-                      closeDetailPanel();
-                      declineSelectedRequest();
-                    }
-                  : undefined
+                selectedRequest ? declineSelectedRequest : undefined
               }
               onDecideBundle={(allow, decline, durationHours, modelProcessingAllowed, negativeNetAcknowledgements) => {
                 closeDetailPanel();
