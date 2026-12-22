@@ -278,7 +278,7 @@ export function DurationSelector({
                 aria-checked={active}
                 onClick={() => onChange(option.value)}
                 className={cn(
-                  "h-9 rounded-full border px-4 transition-colors touch-manipulation",
+                  "min-h-[44px] min-w-[44px] rounded-full border px-4 transition-colors touch-manipulation",
                   equalWidthButtons && DURATION_EQUAL_BUTTON_CLASSNAME,
                   active
                     ? (activeClassName ??
