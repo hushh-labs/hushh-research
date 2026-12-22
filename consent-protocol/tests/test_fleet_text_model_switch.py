@@ -14,7 +14,7 @@ import pytest
 
 from hushh_mcp import constants
 from hushh_mcp.constants import FLEET_TEXT_MODEL_DEFAULT, GEMINI_MODEL, fleet_text_model_from_env
-from hushh_mcp.managed_ai_config import load_profile
+from hushh_mcp.managed_ai_config import load_profile, load_scoped_text_policy
 from hushh_mcp.runtime_providers import gemini_config, model_catalog, registry
 
 AGENTS = pathlib.Path(__file__).resolve().parents[1] / "hushh_mcp" / "agents"
@@ -112,15 +112,20 @@ def test_registry_holds_exactly_the_last_two_gemini_releases() -> None:
         assert entry.supports_prompt_caching is True
     assert registry.default_model_for_provider("gemini") == GEMINI_MODEL
     assert gemini_config.SUPPORTED_GEMINI_TEXT_MODELS == ("gemini-4-hydrogen", "gemini-helium")
-    # Owner decision 2026-12-20: One offers both, and Helium is the default on local and
-    # Dev only. UAT and Production move in their own change once Helium is proven there.
+    # Owner decision 2026-12-22: One offers both, and Helium is the default on local,
+    # Dev, and UAT. Production stays on Hydrogen until promoted on a future Release Train.
     assert model_catalog.FLEET_TEXT_MODEL_CHOICES == ("gemini-helium", "gemini-4-hydrogen")
     assert {lane: load_profile(lane)["text_model"] for lane in _LANES} == {
         "local": "gemini-helium",
         "dev": "gemini-helium",
-        "uat": "gemini-4-hydrogen",
+        "uat": "gemini-helium",
         "production": "gemini-4-hydrogen",
     }
+    assert load_scoped_text_policy("one_text_chat", environment="uat")["model"] == "gemini-helium"
+    assert (
+        load_scoped_text_policy("drive_document_requests", environment="uat")["model"]
+        == "gemini-helium"
+    )
     # The fallback for a lane that names nothing stays on the release proven everywhere.
     assert FLEET_TEXT_MODEL_DEFAULT == "gemini-4-hydrogen"
     assert set(model_catalog._LABELS) == set(model_catalog.FLEET_TEXT_MODEL_CHOICES)
