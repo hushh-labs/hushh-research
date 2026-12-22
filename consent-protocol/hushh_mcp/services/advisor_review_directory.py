@@ -372,35 +372,29 @@ def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=
             try:
                 with database.engine.connect() as conn:
                     caps = _get_schema_capabilities(conn, database.engine)
-                    mp_join = (
-                        "LEFT JOIN marketplace_public_profiles mp ON mp.user_id = r.user_id"
-                        if caps.get("has_mp")
-                        else ""
-                    )
-                    mp_filter = (
-                        "AND COALESCE(to_jsonb(mp)->'metadata'->>'is_test_profile', 'false') <> 'true'"
-                        if caps.get("has_mp")
-                        else ""
-                    )
-                    verified_ids = (
-                        conn.execute(
-                            text(
-                                f"""SELECT r.user_id FROM ria_profiles r
-                                {mp_join}
-                                WHERE COALESCE(NULLIF(to_jsonb(r)->>'advisory_status', ''), r.verification_status)
-                                      IN ('active', 'verified', 'finra_verified')
-                                  AND LOWER(COALESCE(to_jsonb(r)->>'advisory_status', '')) <> 'bypassed'
-                                  AND LOWER(COALESCE(NULLIF(to_jsonb(r)->>'individual_crd', ''), NULLIF(to_jsonb(r)->>'finra_crd', ''), '')) NOT LIKE 'dev_uat%'
-                                  AND LOWER(COALESCE(NULLIF(to_jsonb(r)->>'individual_crd', ''), NULLIF(to_jsonb(r)->>'finra_crd', ''), '')) NOT LIKE 'dev-uat%'
-                                  AND LOWER(COALESCE(NULLIF(to_jsonb(r)->>'individual_crd', ''), NULLIF(to_jsonb(r)->>'finra_crd', ''), '')) NOT LIKE 'uat-qa%'
-                                  AND LOWER(COALESCE(r.display_name, '')) NOT LIKE '%dev/uat%'
-                                  {mp_filter}
-                                LIMIT 60"""
-                            )
-                        )
-                        .scalars()
-                        .all()
-                    )
+                    if caps.get("has_mp"):
+                        verified_sql = """SELECT r.user_id FROM ria_profiles r
+                            LEFT JOIN marketplace_public_profiles mp ON mp.user_id = r.user_id
+                            WHERE COALESCE(NULLIF(to_jsonb(r)->>'advisory_status', ''), r.verification_status)
+                                  IN ('active', 'verified', 'finra_verified')
+                              AND LOWER(COALESCE(to_jsonb(r)->>'advisory_status', '')) <> 'bypassed'
+                              AND LOWER(COALESCE(NULLIF(to_jsonb(r)->>'individual_crd', ''), NULLIF(to_jsonb(r)->>'finra_crd', ''), '')) NOT LIKE 'dev_uat%'
+                              AND LOWER(COALESCE(NULLIF(to_jsonb(r)->>'individual_crd', ''), NULLIF(to_jsonb(r)->>'finra_crd', ''), '')) NOT LIKE 'dev-uat%'
+                              AND LOWER(COALESCE(NULLIF(to_jsonb(r)->>'individual_crd', ''), NULLIF(to_jsonb(r)->>'finra_crd', ''), '')) NOT LIKE 'uat-qa%'
+                              AND LOWER(COALESCE(r.display_name, '')) NOT LIKE '%dev/uat%'
+                              AND COALESCE(to_jsonb(mp)->'metadata'->>'is_test_profile', 'false') <> 'true'
+                            LIMIT 60"""
+                    else:
+                        verified_sql = """SELECT r.user_id FROM ria_profiles r
+                            WHERE COALESCE(NULLIF(to_jsonb(r)->>'advisory_status', ''), r.verification_status)
+                                  IN ('active', 'verified', 'finra_verified')
+                              AND LOWER(COALESCE(to_jsonb(r)->>'advisory_status', '')) <> 'bypassed'
+                              AND LOWER(COALESCE(NULLIF(to_jsonb(r)->>'individual_crd', ''), NULLIF(to_jsonb(r)->>'finra_crd', ''), '')) NOT LIKE 'dev_uat%'
+                              AND LOWER(COALESCE(NULLIF(to_jsonb(r)->>'individual_crd', ''), NULLIF(to_jsonb(r)->>'finra_crd', ''), '')) NOT LIKE 'dev-uat%'
+                              AND LOWER(COALESCE(NULLIF(to_jsonb(r)->>'individual_crd', ''), NULLIF(to_jsonb(r)->>'finra_crd', ''), '')) NOT LIKE 'uat-qa%'
+                              AND LOWER(COALESCE(r.display_name, '')) NOT LIKE '%dev/uat%'
+                            LIMIT 60"""
+                    verified_ids = conn.execute(text(verified_sql)).scalars().all()
                 ids = list(dict.fromkeys([*ids, *verified_ids]))
             except Exception:  # noqa: BLE001 - preserve directory_search results on minimal test DBs
                 pass
