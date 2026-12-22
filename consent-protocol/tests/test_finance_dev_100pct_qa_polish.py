@@ -326,3 +326,89 @@ async def test_mark_portfolio_read_live_preserves_already_live_priced_pennies(
     assert result["total_value"] == 24274.88
     assert result["valuation"]["basis"] == "live"
     assert result["valuation"]["priced_live"] == 1
+
+
+@pytest.mark.asyncio
+async def test_reconcile_freshest_symbol_quotes_upgrades_older_batch_from_picks_cache(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """N5: Single-symbol stale blobs (SPY $730.72, META $724.28) upgrade to newer picks:us:* observations."""
+    from api.routes import market_quotes
+    from api.routes.finance import market_insights
+
+    seeded: dict[str, dict[str, Any]] = {}
+
+    class _FakeL1:
+        def peek(self, key: str) -> Any:
+            return None
+
+        def items_with_prefix(self, prefixes: tuple[str, ...]) -> list[tuple[str, Any]]:
+            assert prefixes == ("picks:us:",)
+            return [
+                (
+                    "picks:us:test:v1",
+                    SimpleNamespace(
+                        fetched_at=1_798_000_000.0,
+                        value={
+                            "quotes": {
+                                "SPY": {
+                                    "symbol": "SPY",
+                                    "price": 731.82,
+                                    "change_percent": 0.61,
+                                    "quoted_at": "2026-12-21T20:55:00Z",
+                                },
+                                "META": {
+                                    "symbol": "META",
+                                    "price": 723.81,
+                                    "change_percent": 1.59,
+                                    "quoted_at": "2026-12-21T20:44:00Z",
+                                },
+                            }
+                        },
+                    ),
+                )
+            ]
+
+        def seed_entry(self, key: str, value: dict[str, Any], _ts: float) -> None:
+            seeded[key] = dict(value)
+
+    class _FakeStore:
+        async def get_entry(self, _key: str) -> Any:
+            return None
+
+        async def find_latest_by_prefix(self, _prefix: str, limit: int = 6) -> list[Any]:
+            assert limit >= 1
+            return []
+
+        async def set_entry(self, **_kwargs: Any) -> None:
+            return None
+
+    monkeypatch.setattr(market_insights, "market_insights_cache", _FakeL1())
+    monkeypatch.setattr(market_insights, "get_market_cache_store_service", lambda: _FakeStore())
+
+    resolved = {
+        "SPY": {
+            "symbol": "SPY",
+            "price": 730.72,
+            "change_percent": 0.46,
+            "quoted_at": "2026-12-21T18:00:00Z",
+        },
+        "META": {
+            "symbol": "META",
+            "price": 724.28,
+            "change_percent": 1.66,
+            "quoted_at": "2026-12-21T18:07:00Z",
+        },
+    }
+    await market_quotes._reconcile_freshest_symbol_quotes(
+        ["SPY", "META"],
+        resolved,
+        fresh_ttl=120,
+        stale=True,
+    )
+    assert resolved["SPY"]["price"] == 731.82
+    assert resolved["SPY"]["change_percent"] == 0.61
+    assert resolved["META"]["price"] == 723.81
+    assert resolved["META"]["change_percent"] == 1.59
+    assert seeded["quotes:sym:v1:SPY"]["price"] == 731.82
+    assert seeded["quotes:sym:v1:META"]["price"] == 723.81
