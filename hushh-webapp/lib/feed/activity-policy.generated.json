@@ -1055,6 +1055,11 @@
       "expiry_warning_days": [
         7,
         1
+      ],
+      "digest_times": [
+        "09:00",
+        "14:00",
+        "19:00"
       ]
     },
     "required_fields": [
