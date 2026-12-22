@@ -708,7 +708,7 @@ describe("DirectMessagesPage", () => {
     renderConnectionThread();
     expect(await screen.findByText(visibleMessage.content)).toBeVisible();
     const profileLinks = () => screen.getAllByRole("link", { name: "View Ankit Kumar Singh's profile" });
-    expect(profileLinks()).toHaveLength(2);
+    expect(profileLinks()).toHaveLength(3);
     for (const link of document.querySelectorAll('a[aria-label="View Ankit Kumar Singh\'s profile"]')) {
       expect(link).toHaveAttribute("href", "/people/person-1?from=%2Fone%2Fmessages");
     }
@@ -716,6 +716,7 @@ describe("DirectMessagesPage", () => {
 
   it("keeps avatars noninteractive when no public person reference is available", async () => {
     mocks.search = "conversation=conversation-1";
+    mocks.listConversations.mockResolvedValue({ items: [{ ...mocks.conversation, peerPersonRef: null }], unreadCount: 0 });
     mocks.getConversationMessages.mockResolvedValueOnce({
       conversation: { ...mocks.conversation, peerPersonRef: null },
       items: [visibleMessage], canSend: false,
