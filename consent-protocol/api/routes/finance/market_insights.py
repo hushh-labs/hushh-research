@@ -2370,6 +2370,105 @@ def _us_mover_response(value: Any, stale: bool) -> tuple[dict[str, Any], dict[st
     return (stale_movers(payload) if stale else payload), statuses
 
 
+async def _load_canonical_symbol_quotes(symbols: set[str]) -> dict[str, dict[str, Any]]:
+    """Return freshest canonical quotes:sym:v1:{SYM} records across L1 and L2."""
+    from hushh_mcp.services.market_provider_cache import _quote_observation_ts
+
+    normalized = sorted(
+        {str(sym or "").strip().upper() for sym in symbols if str(sym or "").strip()}
+    )
+    if not normalized:
+        return {}
+
+    best_by_symbol: dict[str, tuple[float, dict[str, Any]]] = {}
+    keys_by_symbol = {sym: f"quotes:sym:v1:{sym}" for sym in normalized}
+
+    for sym, sym_key in keys_by_symbol.items():
+        l1_sym = market_insights_cache.peek(sym_key)
+        if (
+            l1_sym is not None
+            and isinstance(l1_sym.value, dict)
+            and (_safe_float(l1_sym.value.get("price")) or 0) > 0
+        ):
+            best_by_symbol[sym] = (_quote_observation_ts(l1_sym.value), dict(l1_sym.value))
+
+    sym_store = get_market_cache_store_service()
+    l2_entries: dict[str, Any] = {}
+    if hasattr(sym_store, "get_entries"):
+        try:
+            l2_entries = await sym_store.get_entries(list(keys_by_symbol.values()))
+        except Exception:  # noqa: BLE001
+            l2_entries = {}
+    elif hasattr(sym_store, "get_entry"):
+
+        async def _safe_get(key: str) -> tuple[str, Any]:
+            try:
+                return key, await sym_store.get_entry(key)
+            except Exception:  # noqa: BLE001
+                return key, None
+
+        fetched = await asyncio.gather(*(_safe_get(key) for key in keys_by_symbol.values()))
+        l2_entries = {key: entry for key, entry in fetched if entry is not None}
+
+    for sym, sym_key in keys_by_symbol.items():
+        l2_sym = l2_entries.get(sym_key)
+        if (
+            l2_sym is not None
+            and isinstance(l2_sym.payload, dict)
+            and (_safe_float(l2_sym.payload.get("price")) or 0) > 0
+        ):
+            l2_obs = _quote_observation_ts(l2_sym.payload)
+            current = best_by_symbol.get(sym)
+            if current is None or l2_obs > current[0] + 0.5:
+                best_by_symbol[sym] = (l2_obs, dict(l2_sym.payload))
+
+    return {sym: row for sym, (_obs, row) in best_by_symbol.items()}
+
+
+def _reconcile_row_list_from_canonical_quotes(
+    rows: Any,
+    canonical_by_symbol: dict[str, dict[str, Any]],
+) -> list[Any] | None:
+    """Monotonically upgrade cached pick/watchlist/spotlight rows from canonical quotes:sym:v1:{SYM}."""
+    if not isinstance(rows, list) or not rows or not canonical_by_symbol:
+        return None
+    from hushh_mcp.services.market_provider_cache import _quote_observation_ts
+
+    updated: list[Any] = []
+    changed = False
+    for item in rows:
+        if not isinstance(item, dict):
+            updated.append(item)
+            continue
+        sym_upper = str(item.get("quote_symbol") or item.get("symbol") or "").strip().upper()
+        canonical = canonical_by_symbol.get(sym_upper) if sym_upper else None
+        if not canonical:
+            updated.append(item)
+            continue
+        canonical_price = _safe_float(canonical.get("price"))
+        if canonical_price is None or canonical_price <= 0:
+            updated.append(item)
+            continue
+        row_price = _safe_float(item.get("price"))
+        row_obs = _quote_observation_ts(item)
+        canonical_obs = _quote_observation_ts(canonical)
+        if row_price is None or row_price <= 0 or canonical_obs > row_obs + 0.5:
+            next_change = _safe_float(canonical.get("change_percent"))
+            if next_change is None:
+                next_change = _safe_float(canonical.get("change_pct"))
+            next_row = {
+                **item,
+                "price": canonical_price,
+                **({"change_pct": next_change} if next_change is not None else {}),
+                **quote_observation_fields(canonical, "ok"),
+            }
+            updated.append(next_row)
+            changed = True
+        else:
+            updated.append(item)
+    return updated if changed else None
+
+
 async def _overlay_us_priority_snapshots(payload: dict[str, Any], warm_source: str) -> None:
     index_read, movers_read = await asyncio.gather(
         _shared_quotes().load_indices(warm_source), _load_us_movers(warm_source)
@@ -2401,6 +2500,31 @@ async def _overlay_us_priority_snapshots(payload: dict[str, Any], warm_source: s
         or (complete_movers(movers) and not mover_refresh_regressed(saved_movers, movers, now))
     ):
         payload["movers"] = movers
+    # Reconcile cached pick_rows/renaissance_list/watchlist/spotlights against canonical
+    # per-symbol quotes:sym:v1:{SYM} on home cache hits so Stocks List rows match Quick View
+    # and One Chat to the penny even while the 30-minute closed-market home blob stays warm (N5).
+    row_symbols: set[str] = set()
+    for field_name in ("pick_rows", "renaissance_list", "watchlist", "spotlights"):
+        entries = payload.get(field_name)
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if isinstance(entry, dict):
+                sym_upper = (
+                    str(entry.get("quote_symbol") or entry.get("symbol") or "").strip().upper()
+                )
+                if sym_upper:
+                    row_symbols.add(sym_upper)
+    if row_symbols:
+        canonical_by_symbol = await _load_canonical_symbol_quotes(row_symbols)
+        if canonical_by_symbol:
+            for field_name in ("pick_rows", "renaissance_list", "watchlist", "spotlights"):
+                reconciled = _reconcile_row_list_from_canonical_quotes(
+                    payload.get(field_name),
+                    canonical_by_symbol,
+                )
+                if reconciled is not None:
+                    payload[field_name] = reconciled
     payload["provider_status"] = {**provider_status, **statuses}
     payload["meta"] = {**(payload.get("meta") or {}), "provider_status": payload["provider_status"]}
 
@@ -2693,6 +2817,29 @@ async def _get_market_insights_payload(
         quote_bundle = shared_last_close.merge_quote_bundles(
             quotes_read[0], index_read[0], picks_read[0]
         )
+        # Reconcile home/picks quotes against canonical per-symbol quotes:sym:v1:{SYM}
+        # across both L1 and L2 so the Stocks List never starts behind Quick View or One Chat (N5).
+        bundle_quotes = quote_bundle.get("quotes")
+        if isinstance(bundle_quotes, dict) and bundle_quotes:
+            from hushh_mcp.services.market_provider_cache import _quote_observation_ts
+
+            candidate_syms = {
+                str(sym).strip().upper()
+                for sym, raw_q in bundle_quotes.items()
+                if isinstance(raw_q, dict)
+                and (_safe_float(raw_q.get("price")) or 0) > 0
+                and str(sym).strip()
+            }
+            canonical_by_symbol = await _load_canonical_symbol_quotes(candidate_syms)
+            for sym, raw_q in list(bundle_quotes.items()):
+                if not isinstance(raw_q, dict) or (_safe_float(raw_q.get("price")) or 0) <= 0:
+                    continue
+                sym_upper = str(sym).strip().upper()
+                best_row = canonical_by_symbol.get(sym_upper) if sym_upper else None
+                if best_row is not None and (
+                    _quote_observation_ts(best_row) > _quote_observation_ts(raw_q) + 0.5
+                ):
+                    bundle_quotes[sym] = {**raw_q, **best_row}
         quote_map = quote_bundle["quotes"]
         if index_read[1]:
             for symbol in shared_last_close.INDEX_SYMBOLS:

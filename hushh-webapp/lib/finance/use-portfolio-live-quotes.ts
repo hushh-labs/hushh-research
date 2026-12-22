@@ -348,7 +348,7 @@ export function usePortfolioLiveQuotesStatus(
       if (!controller.signal.aborted) {
         setSettledKey(symbolsKey);
       }
-    }, 1200);
+    }, 2500);
 
     void Promise.allSettled(
       chunks.map((chunk) => loadPublicStockQuotesBatch(chunk, controller.signal, live)),

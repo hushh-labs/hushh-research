@@ -20,7 +20,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, memo } from "react";
 import { stripTransientOverlaySearchString } from "@/lib/navigation/route-query-without-overlays";
 import { TopBarRouteAccessoryHost } from "./top-bar-route-accessory";
-import { TopBarRouteExtensionHost } from "./top-bar-route-extension";
+import {
+  resolveTopShellFrameMaxWidth,
+  TopBarRouteExtensionHost,
+  useActiveTopBarRouteExtensionWidth,
+} from "./top-bar-route-extension";
 import { visitFeedSearchRoute } from "@/lib/feed/feed-search-memory";
 import { OnboardingRouteActions } from "@/components/onboarding/onboarding-route-actions";
 import { useNativePresentationRegions } from "@/lib/capacitor/native-presentation-regions";
@@ -43,7 +47,6 @@ import { OneAgentPresence } from "@/components/dashboard/one-agent-presence";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   APP_SHELL_FRAME_CLASSNAME,
-  APP_MEASURE_STYLES,
 } from "@/components/app-ui/app-page-shell";
 import { HushhMark } from "@hushh/morphy/ui/hushh-mark";
 import { Icon } from "@hushh/morphy/ui";
@@ -377,7 +380,7 @@ function TopShellBreadcrumbTrail({
                   requestInternalAppNavigation({
                     href: item.href!,
                     scroll: false,
-                    source: "tap",
+                    source: "back",
                     transitionMode: "full",
                   })
                 }
@@ -908,7 +911,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
           href: action.href,
           replace: action.mode === "replace",
           scroll: false,
-          source: "tap",
+          source: "back",
           transitionMode: action.transitionMode,
           feedback: "light",
         });
@@ -997,6 +1000,13 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
     ],
   );
 
+  const activeExtensionWidth = useActiveTopBarRouteExtensionWidth();
+  const resolvedFrameMaxWidth = resolveTopShellFrameMaxWidth({
+    extensionWidth: activeExtensionWidth,
+    breadcrumbWidth: topShellBreadcrumb?.width,
+    pathname: normalizedPathname,
+  });
+
   const nativeRegionRef = useRef<HTMLDivElement>(null);
   useNativePresentationRegions(nativeRegionRef, !hideChrome);
   if (hideChrome) return null;
@@ -1048,20 +1058,17 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
         </div>
 
         <div
+          data-top-shell-frame-width={
+            activeExtensionWidth ??
+            topShellBreadcrumb?.width ??
+            (normalizedPathname === ROUTES.ONE_HOME ? "reading" : "default")
+          }
           className={cn(
             APP_SHELL_FRAME_CLASSNAME,
             "app-top-shell-frame pointer-events-none relative flex w-full flex-col",
           )}
           style={{
-            maxWidth: `var(--app-workspace-frame-max-width, ${
-              topShellBreadcrumb?.width === "agent"
-                ? APP_MEASURE_STYLES.agent.maxWidth
-                : topShellBreadcrumb?.width === "profile"
-                  ? APP_MEASURE_STYLES.reading.maxWidth
-                  : topShellBreadcrumb?.width === "mutuals"
-                    ? "70rem"
-                    : "80rem"
-            })`,
+            maxWidth: `var(--app-workspace-frame-max-width, ${resolvedFrameMaxWidth})`,
           }}
         >
           <div
