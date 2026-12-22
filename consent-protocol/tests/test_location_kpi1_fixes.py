@@ -50,13 +50,15 @@ def test_function_declarations_include_search_and_open_map():
 
 @pytest.mark.asyncio
 async def test_open_map_returns_route_client_action():
+    fn = getattr(open_map, "__wrapped__", open_map)
     with patch("hushh_mcp.agents.location.tools._ctx", return_value=_mock_context()):
-        result = await open_map()
+        result = await fn()
     assert result == {"clientAction": {"type": "route", "path": "/one/location/map"}}
 
 
 @pytest.mark.asyncio
 async def test_search_places_returns_coordinate_free_results():
+    fn = getattr(search_places, "__wrapped__", search_places)
     fake_results = [
         {"placeId": "p1", "text": "Blue Bottle Coffee, San Francisco"},
         {"placeId": "p2", "text": "Third Wave Coffee, Koramangala, Bengaluru"},
@@ -68,7 +70,7 @@ async def test_search_places_returns_coordinate_free_results():
             new=AsyncMock(return_value=fake_results),
         ),
     ):
-        result = await search_places("coffee")
+        result = await fn("coffee")
     assert len(result["places"]) == 2
     assert result["places"][0] == {
         "placeId": "p1",
