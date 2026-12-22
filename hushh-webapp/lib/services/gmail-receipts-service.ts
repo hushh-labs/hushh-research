@@ -10,6 +10,7 @@ import { snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { CACHE_TTL, CacheService } from "@/lib/services/cache-service";
 import { clearCachedGmailReceipts } from "@/lib/profile/gmail-receipts-cache";
 import { type NoticeCheck, type NoticeSource, parseNoticeResponse, parseNoticeSource } from "@/lib/mail/receipt-notice";
+import { OWNER_SETTLEMENTS, type OwnerSettlement } from "@/lib/mail/receipt-settlement";
 import { DECIMAL_AMOUNT_PATTERN, isValidIso4217Currency } from "@/lib/mail/receipt-money";
 import {
   isReceiptIconHint,
@@ -166,13 +167,18 @@ export interface ReceiptLineItem {
 }
 
 export type ReceiptExtractionTier = "tier0_structured" | "tier1_adk_fast" | "tier2_adk_deep";
-export type ReceiptAmountProvenance =
+export type SavedReceiptAmountProvenance =
   | "structured_jsonld"
   | "pdf_attachment"
   | "email_body"
   | "subject"
   | "thread"
   | "attachment_ocr";
+/** Live sources include attachment formats outside the closed v3 snapshot enum. */
+export type ReceiptAmountProvenance =
+  | SavedReceiptAmountProvenance
+  | "docx_attachment"
+  | "txt_attachment";
 export type ReceiptResolvableSignal =
   | "thread_context"
   | "attachment_ocr"
@@ -195,6 +201,7 @@ export interface ReceiptListItem {
   /** Stable, account-bound identity used for backend detail selection. */
   source_id?: string;
   receipt_key?: string;
+  owner_settlement?: OwnerSettlement | null;
   invoice_pdf_count?: number;
   source_kind?: "gmail_live" | "gmail_device" | "legacy_read_only";
   sender_domain?: string | null;
@@ -649,6 +656,9 @@ function parseLiveReceiptItem(value: unknown): GmailLiveReceiptItem {
     value.source_id.length > 340 ||
     value.receipt_key !== value.source_id ||
     value.source_kind !== "gmail_live" ||
+    (value.owner_settlement != null &&
+      (!OWNER_SETTLEMENTS.includes(value.owner_settlement as OwnerSettlement) ||
+       (value.owner_settlement !== value.status && value.owner_settlement !== `${value.status}_unpriced`))) ||
     "invoice_pdf" in value ||
     (value.invoice_pdf_count !== undefined && !isIntegerInRange(value.invoice_pdf_count, 0, 2)) ||
     typeof value.gmail_message_id !== "string" ||
@@ -681,7 +691,16 @@ function parseLiveReceiptItem(value: unknown): GmailLiveReceiptItem {
   ) {
     throw invalidLiveReceiptResponse();
   }
-  return value as unknown as GmailLiveReceiptItem;
+  // The wire keeps the legacy enum closed for older clients. Normalize once
+  // so scan, detail and resolution use the same source and settlement checks.
+  const { amount_document_format: format, ...item } = value;
+  if (format != null) {
+    if ((format !== "docx" && format !== "txt") || item.amount_provenance != null) {
+      throw invalidLiveReceiptResponse();
+    }
+    item.amount_provenance = `${format}_attachment`;
+  }
+  return item as unknown as GmailLiveReceiptItem;
 }
 
 function parseLiveReceiptScanResponse(

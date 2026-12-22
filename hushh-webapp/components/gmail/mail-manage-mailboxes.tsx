@@ -94,6 +94,7 @@ export function MailManageMailboxes({
         <TaskAlertDialogContent
           taskSize="confirm"
           data-testid="mail-disconnect-confirm"
+          className={`${mailStyles.typography} ${mailStyles.portal}`}
           onCloseAutoFocus={event => {
             event.preventDefault();
             // The last mailbox may have removed the manager and its row.

@@ -24,7 +24,7 @@ export function ReceiptBanner({ snapshot }: { snapshot: ReceiptSnapshot | null }
             </div>
             <button
               type="button"
-              className="inline-flex min-h-11 shrink-0 items-center text-[14px] font-medium"
+              className="inline-flex min-h-11 shrink-0 items-center text-[12px] leading-[18px] font-medium"
               onClick={() => setOpen(true)}
             >
               Breakdown
