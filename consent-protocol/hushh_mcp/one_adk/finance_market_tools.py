@@ -174,6 +174,34 @@ def _quote_row(symbol: str, payload: Any) -> dict[str, Any] | None:
 
 
 async def _fetch_quote(symbol: str) -> dict[str, Any] | None:
+    if fetch_market_data.__module__ == "hushh_mcp.operons.finance.fetchers":
+        # Prefer the single-source-of-truth public /api/market/quotes resolver so
+        # open and closed markets match Finance Stocks List, Quick View, and Analysis
+        # Header to the exact penny (N5 single-price parity).
+        try:
+            if pod_mode():
+                hub_payload = await asyncio.wait_for(
+                    _fetch_hub_public_quotes([symbol]),
+                    timeout=_FETCH_TIMEOUT_SECONDS,
+                )
+                parsed_hub = _quote_row(
+                    symbol,
+                    (hub_payload or {}).get(symbol) if isinstance(hub_payload, dict) else None,
+                )
+                if parsed_hub is not None:
+                    return parsed_hub
+            else:
+                from api.routes.market_quotes import resolve_public_market_quote
+
+                public_row = await asyncio.wait_for(
+                    resolve_public_market_quote(symbol, live=True),
+                    timeout=_FETCH_TIMEOUT_SECONDS,
+                )
+                parsed_public = _quote_row(symbol, public_row)
+                if parsed_public is not None:
+                    return parsed_public
+        except Exception:  # noqa: BLE001 - fall through to direct provider lookup
+            pass
     try:
         payload = await asyncio.wait_for(
             fetch_market_data(symbol, PUBLIC_MARKET_AUDIENCE, None, allow_slow_fallbacks=False),
@@ -595,8 +623,16 @@ def screening_view(ctx: Any) -> dict[str, Any] | None:
     quality_verdict = (
         "avoid" if is_avoid else "investable" if is_investable else "unrated_public_equity"
     )
+    quality_label = (
+        "Flagged for business or balance-sheet risk"
+        if is_avoid
+        else "Strong business and cash-flow quality"
+        if is_investable
+        else "Not yet rated in our quality list"
+    )
     return {
         "quality_verdict": quality_verdict,
+        "quality_label": quality_label,
         "is_investable": is_investable,
         "is_avoid": is_avoid,
         "tier": ctx.get("tier") if is_investable else None,
@@ -692,7 +728,7 @@ def _build_preliminary_decision(
 
     if is_avoid:
         stance = "AVOID"
-        headline = f"Avoid {symbol} — flagged on fundamental quality risk."
+        headline = f"Sell {symbol}, or skip buying it. Its business quality raised red flags."
     elif (implied_upside_pct is not None and implied_upside_pct <= -10.0 and not is_investable) or (
         pe_ratio is not None
         and pe_ratio >= 55.0
@@ -701,62 +737,75 @@ def _build_preliminary_decision(
         and not is_investable
     ):
         stance = "REDUCE"
-        headline = f"Reduce {symbol} — valuation looks stretched relative to upside."
+        headline = f"Sell {symbol}. Its price looks high for the upside left."
     elif (
-        (
-            bias in {"STRONG_BUY", "BUY"}
-            or (implied_upside_pct is not None and implied_upside_pct >= 12.0)
+        bias in {"STRONG_BUY", "BUY"}
+        or (
+            implied_upside_pct is not None
+            and implied_upside_pct >= 12.0
+            and (change_pct is None or change_pct < 3.0)
         )
-        and (change_pct is None or change_pct < 3.0)
-        and (is_investable or pe_ratio is None or pe_ratio <= 38.0)
-    ):
+    ) and (is_investable or pe_ratio is None or pe_ratio <= 38.0):
         stance = "BUY"
-        headline = (
-            f"Buy {symbol} in staged tranches — supported by fundamentals and target upside."
-            if staged_pullback_level is None
-            else f"Buy {symbol} — strong fundamentals; consider staged adds near ${staged_pullback_level:,.2f}."
-        )
+        if change_pct is not None and change_pct >= 2.5 and staged_pullback_level is not None:
+            headline = (
+                f"Buy {symbol}. Strong business and cash-flow profile; consider buying gradually "
+                f"or near ${staged_pullback_level:,.2f} after today's {change_pct:+.2f}% move."
+            )
+        elif staged_pullback_level is None:
+            headline = f"Buy {symbol}. Strong business and cash-flow profile supported by its target price."
+        else:
+            headline = (
+                f"Buy {symbol}. Strong business and cash-flow profile; if it dips near "
+                f"${staged_pullback_level:,.2f}, that is an even better entry price."
+            )
     else:
         stance = "HOLD"
         if change_pct is not None and change_pct >= 2.5 and staged_pullback_level is not None:
             headline = (
                 f"Hold {symbol}. Do not chase today's {change_pct:+.2f}% move; "
-                f"staged buys make more sense on a pullback toward ${staged_pullback_level:,.2f}."
+                f"buying more makes more sense if it falls back toward ${staged_pullback_level:,.2f}."
             )
         elif staged_pullback_level is not None:
             headline = (
-                f"Hold {symbol} — maintain existing exposure and look for staged adds near "
-                f"${staged_pullback_level:,.2f} if fundamentals stay intact."
+                f"Hold {symbol}. Keep what you have, and consider buying more near "
+                f"${staged_pullback_level:,.2f} if the business stays strong."
             )
         else:
-            headline = (
-                f"Hold {symbol} — keep position sized sensibly while tracking upcoming catalysts."
-            )
+            headline = f"Hold {symbol}. Keep what you have and watch its next earnings and news."
 
     return {
         "stance": stance,
         "action_headline": headline,
         "pct_from_52w_high": pct_from_52w_high,
         "implied_target_upside_pct": implied_upside_pct,
+        "pullback_entry_price": staged_pullback_level,
         "staged_pullback_level": staged_pullback_level,
         "key_positives": positives[:3],
         "key_risks": risks[:3],
         "basis": "preliminary_public_research",
+        "plain_wording_rule": (
+            "Lead directly with the exact stance matching preliminary_decision.stance (Buy, Hold, "
+            "or Sell). When stance is BUY, lead with Buy (never hedge with 'Hold (or Buy...)'). "
+            "Explain the view using only plain Buy, Hold, or Sell language and a plain pullback "
+            "price to watch. Never use phrases like staged adds, staged entry level, staged level, "
+            "Reduce, Trimming, conviction, or internal ACE/KING/QUEEN/JACK/CAUTION tier names."
+        ),
         "disclaimer": (
             "Preliminary research view based on your portfolio and public market data "
-            "(not a completed 3-specialist committee debate or personal financial advice)."
+            "(not a full stock analysis or personal financial advice)."
         ),
     }
 
 
 async def get_cached_stock_verdict(ticker: str) -> dict[str, Any]:
-    """Get instant public research screening, valuation, and a decisive preliminary Buy/Hold/Reduce view for one ticker.
+    """Get instant public research screening, valuation, and a decisive preliminary Buy/Hold/Sell view for one ticker.
 
     Use this for buy/hold/sell questions, stock comparisons, investment thesis,
     free-cash-flow quality, avoid-list status, and valuation snapshots.
     Pass one ticker symbol only, for example "NVDA"; never pass personal details.
     This returns a grounded preliminary view without running a full multi-agent debate.
-    For a full 3-specialist committee debate, offer the stock preview in typed Chat or use
+    For a full stock analysis, offer the stock preview in typed Chat or use
     start_app_goal for the app journey.
     """
     symbols = normalize_tickers(ticker, limit=1)

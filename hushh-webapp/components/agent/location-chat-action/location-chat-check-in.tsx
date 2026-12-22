@@ -12,6 +12,9 @@ import { resolveCircleRecipientSelection, sourceCircleIdForRecipient } from "@/l
 import { executePrivateCheckIn } from "@/lib/one-location/command-private-check-in";
 import { ONE_LOCATION_SHARE_NOTE_MAX_LENGTH } from "@/lib/one-location/message-limits";
 import { isOneLocationNearbyCheckInAvailable } from "@/lib/one-location/nearby-check-in-availability";
+import { LocationBus } from "@/lib/one-location/location-bus";
+import { haversineMeters } from "@/lib/one-location/marker-interpolation";
+import { loadSavedLocations, type SavedLocation } from "@/lib/one-location/saved-locations";
 import { OneLocationService } from "@/lib/one-location/service";
 import { isShareReadyRecipient } from "@/lib/one-location/share-recipient-selection";
 import { isShareableLocationCircle, isSmsSystemCircle } from "@/lib/one-location/system-circles";
@@ -81,7 +84,7 @@ function formatRemainingTime(expiresAt?: string | null): string | null {
   return rem ? `${hrs}h ${rem}m left` : `${hrs} ${hrs === 1 ? "hour" : "hours"} left`;
 }
 
-export function LocationChatCheckIn({ proposal, ownerId, token, capturePoint, sendHost, onBack, onChanged, onFinished, onContinuationChange, renderPoint, onConversationText, onConversationReply }: {
+export function LocationChatCheckIn({ proposal, ownerId, token, vaultKey, capturePoint, sendHost, onBack, onChanged, onFinished, onContinuationChange, renderPoint, onConversationText, onConversationReply }: {
   proposal: MainLocationProposal;
   ownerId: string;
   token: string;
@@ -101,6 +104,8 @@ export function LocationChatCheckIn({ proposal, ownerId, token, capturePoint, se
       <NearbyCheckout
         ownerId={ownerId}
         token={token}
+        proposalId={proposal.id}
+        autoExecute={proposal.autoExecute === true}
         sendHost={sendHost}
         onBack={onBack}
         onChanged={onChanged}
@@ -113,15 +118,17 @@ export function LocationChatCheckIn({ proposal, ownerId, token, capturePoint, se
   if (proposal.action === "nearby_check_in") {
     return <NearbyReview token={token} onBack={onBack} onChanged={onChanged} onFinished={onFinished} onConversationText={onConversationText} />;
   }
-  return <PrivateCheckIn proposal={proposal} ownerId={ownerId} token={token}
+  return <PrivateCheckIn proposal={proposal} ownerId={ownerId} token={token} vaultKey={vaultKey}
     capturePoint={capturePoint} onBack={onBack} onChanged={onChanged} onFinished={onFinished}
     onContinuationChange={onContinuationChange}
     renderPoint={renderPoint} onConversationText={onConversationText} onConversationReply={onConversationReply} />;
 }
 
-function NearbyCheckout({ ownerId, token, sendHost, onBack, onChanged, onFinished, onConversationText, onConversationReply }: {
+function NearbyCheckout({ ownerId, token, proposalId, autoExecute, sendHost, onBack, onChanged, onFinished, onConversationText, onConversationReply }: {
   ownerId: string;
   token: string;
+  proposalId?: string;
+  autoExecute?: boolean;
   sendHost?: HTMLElement | null;
   onBack: () => void;
   onChanged: () => void;
@@ -139,8 +146,11 @@ function NearbyCheckout({ ownerId, token, sendHost, onBack, onChanged, onFinishe
   const [error, setError] = useState<string>();
   const [reloadSeq, setReloadSeq] = useState(0);
   const mountedRef = useRef(true);
+  const autoExecutedRef = useRef(false);
   const onConversationTextRef = useRef(onConversationText);
   onConversationTextRef.current = onConversationText;
+  const onChangedRef = useRef(onChanged);
+  onChangedRef.current = onChanged;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -185,28 +195,54 @@ function NearbyCheckout({ ownerId, token, sendHost, onBack, onChanged, onFinishe
         );
         setActivePrivateCheckInNames(privateNames);
 
-        if (isNearbyLive && presence) {
-          const label = presence.placeLabel?.trim() || "your current venue";
-          setPlaceLabel(label);
-          setExpiresAt(presence.expiresAt ?? null);
-          setPhase("active");
-          const rem = formatRemainingTime(presence.expiresAt);
-          const privateExtra = privateNames.length
-            ? ` and an active private check-in with ${privateNames.join(", ")}`
-            : "";
-          onConversationTextRef.current?.(
-            `You’re currently checked in at ${label}${rem ? ` (${rem})` : ""}${privateExtra}. Ending it stops your check-in right away.`,
+        if (isNearbyLive || livePrivateCheckIns.length > 0) {
+          const resolvedPlaceLabel =
+            isNearbyLive && presence
+              ? presence.placeLabel?.trim() || "your current venue"
+              : `private check-in with ${privateNames.join(", ")}`;
+          setPlaceLabel(resolvedPlaceLabel);
+          setExpiresAt(
+            isNearbyLive && presence
+              ? presence.expiresAt ?? null
+              : livePrivateCheckIns[0]?.expiresAt ?? null,
           );
-        } else if (livePrivateCheckIns.length > 0) {
-          const firstGrant = livePrivateCheckIns[0]!;
-          const label = `private check-in with ${privateNames.join(", ")}`;
-          setPlaceLabel(label);
-          setExpiresAt(firstGrant.expiresAt ?? null);
-          setPhase("active");
-          const rem = formatRemainingTime(firstGrant.expiresAt);
-          onConversationTextRef.current?.(
-            `You have an active private check-in with ${privateNames.join(", ")}${rem ? ` (${rem})` : ""}. Ending it stops sharing your check-in right away.`,
-          );
+          if (autoExecute && !autoExecutedRef.current) {
+            autoExecutedRef.current = true;
+            if (isNearbyLive) {
+              await OneLocationService.checkoutNearby({ vaultOwnerToken: token });
+            }
+            for (const grant of livePrivateCheckIns) {
+              await OneLocationService.revokeGrant({ vaultOwnerToken: token, grantId: grant.id });
+            }
+            if (!active) return;
+            const summary = isNearbyLive
+              ? privateNames.length
+                ? `Checked out of ${resolvedPlaceLabel} and ended your private check-in with ${privateNames.join(", ")}. Nobody can see your check-in now.`
+                : `Checked out of ${resolvedPlaceLabel}. Nobody can see your check-in now.`
+              : `Ended your private check-in with ${privateNames.join(", ")}. Nobody can see your check-in now.`;
+            if (proposalId) {
+              markLocationProposalSettled(ownerId, proposalId, { title: "Check-in ended", status: summary });
+            }
+            setPhase("checked-out");
+            onChangedRef.current();
+            onConversationTextRef.current?.(summary);
+          } else if (isNearbyLive && presence) {
+            setPhase("active");
+            const rem = formatRemainingTime(presence.expiresAt);
+            const privateExtra = privateNames.length
+              ? ` and an active private check-in with ${privateNames.join(", ")}`
+              : "";
+            onConversationTextRef.current?.(
+              `You’re currently checked in at ${resolvedPlaceLabel}${rem ? ` (${rem})` : ""}${privateExtra}. Ending it stops your check-in right away.`,
+            );
+          } else {
+            const firstGrant = livePrivateCheckIns[0]!;
+            setPhase("active");
+            const rem = formatRemainingTime(firstGrant.expiresAt);
+            onConversationTextRef.current?.(
+              `You have an active private check-in with ${privateNames.join(", ")}${rem ? ` (${rem})` : ""}. Ending it stops sharing your check-in right away.`,
+            );
+          }
         } else {
           setPhase("none");
           onConversationTextRef.current?.("You’re not checked in anywhere right now.");
@@ -220,7 +256,7 @@ function NearbyCheckout({ ownerId, token, sendHost, onBack, onChanged, onFinishe
       }
     })();
     return () => { active = false; };
-  }, [ownerId, reloadSeq, token]);
+  }, [autoExecute, ownerId, proposalId, reloadSeq, token]);
 
   useEffect(() => {
     onFinished?.(phase === "none" || phase === "checked-out" || phase === "kept");
@@ -675,10 +711,14 @@ function significantPlaceTokens(raw: string): string[] {
     .filter((token) => token.length >= 3 && !CHECK_IN_PLACE_STOP_WORDS.has(token));
 }
 
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 /**
  * Verifies whether a user-typed check-in place name (e.g. "Taj Hotel") plausibly
  * aligns with the device's reverse-geocoded GPS address before sending a check-in.
- * Generic labels like "Office" or "Home" always pass without warning.
+ * Generic labels like "Office" or "Home" pass unless matched against a distant saved place.
  */
 export function checkInPlaceMatchesAddress(
   typedPlace: string,
@@ -688,10 +728,36 @@ export function checkInPlaceMatchesAddress(
   if (!detectedNorm.trim()) return true;
   const typedTokens = significantPlaceTokens(typedPlace);
   if (!typedTokens.length) return true;
-  return typedTokens.some((token) => detectedNorm.includes(token));
+  return typedTokens.some((token) => new RegExp(`\\b${escapeRegex(token)}\\b`, "i").test(detectedNorm));
 }
 
-function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChanged, onFinished, onContinuationChange, renderPoint, onConversationText, onConversationReply }: Omit<Parameters<typeof LocationChatCheckIn>[0], "vaultKey">) {
+function evaluateCheckInPlaceMismatch(
+  typedPlace: string,
+  detectedAddress: string,
+  hasGeocodedAddress: boolean,
+  point: PlainLocationPoint,
+  savedLocations: readonly SavedLocation[],
+): boolean {
+  const normalizedTyped = normalizeName(typedPlace);
+  if (!normalizedTyped) return false;
+  const matchingSaved = savedLocations.find((loc) => {
+    const labelNorm = normalizeName(loc.label);
+    if (labelNorm && labelNorm === normalizedTyped) return true;
+    if (loc.category === "home" && normalizedTyped === "home") return true;
+    if (loc.category === "work" && (normalizedTyped === "work" || normalizedTyped === "office")) return true;
+    return false;
+  });
+  if (matchingSaved) {
+    const distance = haversineMeters(
+      { lat: matchingSaved.latitude, lng: matchingSaved.longitude },
+      { lat: point.latitude, lng: point.longitude },
+    );
+    return distance > 300;
+  }
+  return Boolean(hasGeocodedAddress && !checkInPlaceMatchesAddress(typedPlace, detectedAddress));
+}
+
+function PrivateCheckIn({ proposal, ownerId, token, vaultKey, capturePoint, onBack, onChanged, onFinished, onContinuationChange, renderPoint, onConversationText, onConversationReply }: Parameters<typeof LocationChatCheckIn>[0]) {
   const initialNote = proposal.checkInMessage?.trim()
     || (proposal.checkInPlace?.trim() ? `Checked in at ${proposal.checkInPlace.trim()}` : "");
   const savedSettlement = readLocationProposalSettlement(ownerId, proposal.id);
@@ -766,10 +832,13 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
     return () => onConversationReply(null);
   });
   const [error, setError] = useState<string>();
+  const [missingCircles, setMissingCircles] = useState<string[]>([]);
+  const [contextualCircles, setContextualCircles] = useState<Array<{ id: string; name: string; isTrustedCircle?: boolean }>>([]);
   const [permissionIssue, setPermissionIssue] = useState<ChatLocationPermissionIssue>(null);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const activeSession = useRef(0);
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const envelopeCache = useRef(new Map<string, OneLocationEncryptedEnvelope>());
   const noteId = useId();
   useLayoutEffect(() => () => {
@@ -777,6 +846,19 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
     envelopeCache.current.clear();
   }, [ownerId, token]);
   useEffect(() => () => { busyRef.current = false; }, []);
+  useEffect(() => {
+    if (resolvingSuggested) return;
+    const el = containerRef.current;
+    if (!el || typeof el.scrollIntoView !== "function") return;
+    const frame = window.requestAnimationFrame(() => {
+      try {
+        el.scrollIntoView({ block: "end", behavior: "auto" });
+      } catch {
+        // Ignore non-browser environments.
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [resolvingSuggested, choices.length, emptyCircle, missingCircles.length, showManualPicker]);
 
   // Auto-resolve explicit suggested recipients or Circles (e.g. LOC-046, LOC-048, LOC-049)
   // so the owner gets a direct 1-tap check-in review card without manually re-picking.
@@ -809,7 +891,10 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
         }
         const circleQueries = wantedCircles.length ? wantedCircles : hasPlaceDefault ? ["family"] : [];
         let matchedEmptyCircle: { id: string; name: string } | null = null;
-        for (const query of circleQueries) {
+        const unresolvedCircleNames: string[] = [];
+        for (let idx = 0; idx < circleQueries.length; idx += 1) {
+          const query = circleQueries[idx]!;
+          const rawLabel = proposal.circles?.[idx]?.trim() || query;
           const isSmsAlias = ["sms", "emergency", "emergency contacts"].includes(query);
           const hit =
             (isSmsAlias
@@ -819,7 +904,12 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
               const norm = normalizeName(circle.name.replace(/\s+circle$/i, ""));
               return norm === query;
             });
-          if (!hit) continue;
+          if (!hit) {
+            if (wantedCircles.length > 0) {
+              unresolvedCircleNames.push(rawLabel);
+            }
+            continue;
+          }
           if (typeof hit.memberCount === "number" && hit.memberCount <= 1) {
             matchedEmptyCircle = { id: hit.id, name: hit.name };
             continue;
@@ -832,14 +922,47 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
         }
         if (matched.length && active) {
           setEmptyCircle(null);
+          setMissingCircles([]);
+          setContextualCircles([]);
           setShowManualPicker(false);
           setChoices((prev) => (prev.length ? prev : matched));
         } else if (matchedEmptyCircle && !wantedPeople.length && active) {
           setEmptyCircle(matchedEmptyCircle);
+          setMissingCircles([]);
+          setContextualCircles([]);
           setShowManualPicker(false);
           onConversationText?.(
             `${matchedEmptyCircle.name} doesn’t have any other members yet. Add members to ${matchedEmptyCircle.name} in Circles, or choose someone else below.`,
           );
+        } else if (unresolvedCircleNames.length > 0 && !wantedPeople.length && active) {
+          setEmptyCircle(null);
+          setMissingCircles(unresolvedCircleNames);
+          setContextualCircles([]);
+          setShowManualPicker(false);
+          const nameList = unresolvedCircleNames.join(", ");
+          onConversationText?.(
+            `You don’t have a Circle named ${nameList}. Nothing was sent. Choose an existing Circle or connection below, or cancel.`,
+          );
+        } else if (hasPlaceDefault && active) {
+          const relevant = shareableCircles
+            .filter((circle) => typeof circle.memberCount !== "number" || circle.memberCount > 1)
+            .sort((a, b) => {
+              const aCustom = !a.systemKind ? 0 : a.systemKind === "trusted" ? 1 : 2;
+              const bCustom = !b.systemKind ? 0 : b.systemKind === "trusted" ? 1 : 2;
+              return aCustom - bCustom;
+            })
+            .slice(0, 3)
+            .map((circle) => ({
+              id: circle.id,
+              name: circle.name,
+              ...(circle.systemKind === "trusted" ? { isTrustedCircle: true } : {}),
+            }));
+          setContextualCircles(relevant);
+          if (relevant.length > 0 && proposal.checkInPlace?.trim()) {
+            onConversationText?.(
+              `You have ${relevant[0]!.name} — inform them you reached ${proposal.checkInPlace.trim()}, or choose who gets your check-in below.`,
+            );
+          }
         }
       } catch {
         // Fall back gracefully to the manual picker if directory resolution fails.
@@ -851,13 +974,11 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ownerId, proposal.checkInPlace, proposal.circles, proposal.people, token]);
 
-  // Resolve individual recipient names for Circle targets (Sheet Row 7) and run a
-  // lightweight mount-time GPS pin-vs-place pre-check (Sheet Row 21 / 29) before tap.
+  // Resolve individual recipient names for Circle targets (Sheet Row 7).
   useEffect(() => {
     if (!choices.length) {
       setExpandedRecipientNames([]);
       setExpandingAudience(false);
-      setPrecheckGps(null);
       return;
     }
     let active = true;
@@ -879,38 +1000,113 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
       setExpandingAudience(false);
       setExpandedRecipientNames(choices.map((choice) => choice.label));
     }
+    return () => { active = false; };
+  }, [choices, ownerId, token]);
+
+  // Mount-time GPS pin-vs-place pre-check (Sheet Row 21 / 29): runs immediately
+  // whenever a check-in place is named (even before recipient/circle selection)
+  // and compares against saved places + reverse-geocoded device GPS without
+  // hard-failing on strict measurement freshness gates.
+  useEffect(() => {
     const typedPlace = proposal.checkInPlace?.trim();
-    if (typeof OneLocationService.getPermissionState === "function") {
-      void OneLocationService.getPermissionState()
-        .then(async (perm) => {
-          if (!active || perm?.state !== "granted") return;
-          const pt = await capturePoint().catch(() => null);
-          if (!active || !pt) return;
-          let detected = `${pt.latitude.toFixed(4)}, ${pt.longitude.toFixed(4)}`;
-          let hasGeocodedAddress = false;
-          if (typeof OneLocationService.reverseGeocode === "function") {
-            const geocoded = await OneLocationService.reverseGeocode({
+    if (!typedPlace && !choices.length) {
+      setPrecheckGps(null);
+      return;
+    }
+    let active = true;
+    const resolvePreviewPoint = async (): Promise<PlainLocationPoint | null> => {
+      const recentSos =
+        typeof OneLocationService.getRecentSosPosition === "function"
+          ? OneLocationService.getRecentSosPosition(ownerId)
+          : null;
+      if (recentSos) return recentSos;
+      const busSnap =
+        typeof LocationBus.getState === "function" ? LocationBus.getState().snapshot : null;
+      if (busSnap) {
+        const snapMs = Date.parse(busSnap.capturedAt);
+        if (Number.isFinite(snapMs) && Date.now() - snapMs <= 15 * 60_000) {
+          return {
+            latitude: busSnap.latitude,
+            longitude: busSnap.longitude,
+            accuracyM: busSnap.accuracyM ?? null,
+            capturedAt: busSnap.capturedAt,
+            sourcePlatform: busSnap.sourcePlatform ?? "web",
+          };
+        }
+      }
+      if (typeof OneLocationService.getPermissionState === "function") {
+        const perm = await OneLocationService.getPermissionState().catch(() => null);
+        if (!active || perm?.state !== "granted") return null;
+      }
+      if (typeof OneLocationService.captureCurrentPosition === "function") {
+        const fastPt = await OneLocationService.captureCurrentPosition({
+          maxAgeMs: 45_000,
+          fastNetworkFallback: true,
+        }).catch(() => null);
+        if (fastPt) return fastPt;
+      }
+      return capturePoint().catch(() => null);
+    };
+    void (async () => {
+      const pt = await resolvePreviewPoint();
+      if (!active || !pt) return;
+      const ptAgeMs = Date.now() - Date.parse(pt.capturedAt);
+      if (
+        Number.isFinite(ptAgeMs) &&
+        ptAgeMs > 25_000 &&
+        typeof OneLocationService.getPermissionState === "function" &&
+        typeof OneLocationService.captureCurrentPosition === "function"
+      ) {
+        void OneLocationService.getPermissionState()
+          .then((perm) => {
+            if (!active || perm?.state !== "granted") return;
+            return OneLocationService.captureCurrentPosition({
+              maxAgeMs: 25_000,
+              fastNetworkFallback: true,
+            }).then((refreshed) => {
+              if (!active || !refreshed) return;
+              setPrecheckGps((prev) => (prev ? { ...prev, point: refreshed } : prev));
+            });
+          })
+          .catch(() => undefined);
+      }
+      let detected = `${pt.latitude.toFixed(4)}, ${pt.longitude.toFixed(4)}`;
+      let hasGeocodedAddress = false;
+      const [geocoded, savedLocations] = await Promise.all([
+        typeof OneLocationService.reverseGeocode === "function"
+          ? OneLocationService.reverseGeocode({
               vaultOwnerToken: token,
               lat: pt.latitude,
               lng: pt.longitude,
-            }).catch(() => null);
-            if (!active) return;
-            const addr = (geocoded?.formattedAddress || geocoded?.name || "").trim();
-            if (addr) {
-              detected = addr;
-              hasGeocodedAddress = true;
-            }
-          }
-          const mismatch = Boolean(
-            typedPlace && hasGeocodedAddress && !checkInPlaceMatchesAddress(typedPlace, detected),
-          );
-          setPrecheckGps({ detected, point: pt, mismatch });
-        })
-        .catch(() => undefined);
-    }
+            }).catch(() => null)
+          : Promise.resolve(null),
+        vaultKey
+          ? loadSavedLocations({
+              userId: ownerId,
+              vaultKey,
+              vaultOwnerToken: token,
+            }).catch(() => [] as SavedLocation[])
+          : Promise.resolve([] as SavedLocation[]),
+      ]);
+      if (!active) return;
+      const addr = (geocoded?.formattedAddress || geocoded?.name || "").trim();
+      if (addr) {
+        detected = addr;
+        hasGeocodedAddress = true;
+      }
+      const mismatch = typedPlace
+        ? evaluateCheckInPlaceMismatch(typedPlace, detected, hasGeocodedAddress, pt, savedLocations)
+        : false;
+      setPrecheckGps({ detected, point: pt, mismatch });
+      if (mismatch && typedPlace) {
+        onConversationText?.(
+          `Your device GPS is near ${detected}, which doesn’t look like “${typedPlace}”. Check-ins always pin your real device location. Review and tap Send check-in anyway or Cancel.`,
+        );
+      }
+    })();
     return () => { active = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [choices, ownerId, proposal.checkInPlace, token]);
+  }, [choices.length, ownerId, proposal.checkInPlace, token, vaultKey]);
 
   function clearReview() {
     envelopeCache.current.clear();
@@ -1090,10 +1286,16 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
           <strong className="text-foreground">Pin:</strong>{" "}
           {precheckGps?.detected
             ? precheckGps.detected
-            : proposal.checkInPlace?.trim()
-              ? `${proposal.checkInPlace.trim()} (device GPS pin attached on Send)`
-              : "Your current device GPS pin will be attached when you tap Send check-in"}
+            : "Your current device GPS pin will be attached when you tap Send check-in"}
         </p>
+        {precheckGps?.mismatch && proposal.checkInPlace?.trim() ? (
+          <div
+            role="alert"
+            className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-800 dark:text-amber-200"
+          >
+            Location mismatch: your current device GPS is near {precheckGps.detected}, which doesn’t look like “{proposal.checkInPlace.trim()}”. Check-ins always pin your real device location.
+          </div>
+        ) : null}
         {note.trim() ? (
           <p className="text-muted-foreground">
             <strong className="text-foreground">Message:</strong> {note.trim()}
@@ -1119,8 +1321,8 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
     </div>
   );
 
-  return <div className="pb-24">
-    {resolvingSuggested && !choices.length && !emptyCircle ? (
+  return <div ref={containerRef} className="scroll-mb-64 pb-36">
+    {resolvingSuggested && !choices.length && !emptyCircle && !missingCircles.length ? (
       <LocationChatActionCard
         model={{
           phase: "result",
@@ -1128,6 +1330,74 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
           status: "Checking recipients…",
         }}
         busy
+      />
+    ) : null}
+    {missingCircles.length > 0 && !choices.length && !showManualPicker ? (
+      <LocationChatActionCard
+        model={{
+          phase: "recovery",
+          title: `Circle “${missingCircles.join(", ")}” doesn’t exist`,
+          description: `You don’t have a Circle named ${missingCircles.join(", ")}. Nothing was sent. You can pick an existing Circle or connection instead.`,
+          actions: [
+            { id: "choose-other", label: "Pick an existing circle or connection", variant: "primary" },
+            { id: "cancel", label: "Cancel" },
+          ],
+        }}
+        onRecover={(action) => {
+          if (action === "choose-other") {
+            setShowManualPicker(true);
+            return;
+          }
+          if (action === "cancel") {
+            setCancelled(true);
+            setMissingCircles([]);
+            onConversationText?.("Cancelled. No check-in was sent.");
+          }
+        }}
+      />
+    ) : null}
+    {contextualCircles.length > 0 && !choices.length && !emptyCircle && !missingCircles.length && !showManualPicker && !resolvingSuggested ? (
+      <LocationChatActionCard
+        model={{
+          phase: "recovery",
+          title: precheckGps?.mismatch && proposal.checkInPlace?.trim()
+            ? `Check your check-in location (${proposal.checkInPlace.trim()})`
+            : proposal.checkInPlace?.trim()
+              ? `Check in at ${proposal.checkInPlace.trim()}`
+              : "Private check-in",
+          description: precheckGps?.mismatch && proposal.checkInPlace?.trim()
+            ? `Heads up: your current device GPS is near ${precheckGps.detected}, which doesn’t look like “${proposal.checkInPlace.trim()}”. Check-ins always pin your real device location. Tap below if you still want to inform ${contextualCircles[0]!.name}, or pick someone else.`
+            : `You have ${contextualCircles[0]!.name}. Tap below to inform them you reached ${proposal.checkInPlace?.trim() || "this place"}, or pick someone else.`,
+          actions: [
+            ...contextualCircles.map((circle, idx) => ({
+              id: `circle:${circle.id}`,
+              label: `Inform ${circle.name}`,
+              variant: idx === 0 ? ("primary" as const) : ("secondary" as const),
+            })),
+            { id: "choose-other", label: "Choose someone else", variant: "secondary" },
+            { id: "cancel", label: "Cancel" },
+          ],
+        }}
+        onRecover={(action) => {
+          if (action === "choose-other") {
+            setShowManualPicker(true);
+            return;
+          }
+          if (action === "cancel") {
+            setCancelled(true);
+            setContextualCircles([]);
+            onConversationText?.("Cancelled. No check-in was sent.");
+            return;
+          }
+          if (action.startsWith("circle:")) {
+            const circleId = action.slice("circle:".length);
+            const chosen = contextualCircles.find((item) => item.id === circleId);
+            if (chosen) {
+              setContextualCircles([]);
+              setChoices([{ label: chosen.name, circleId: chosen.id, isTrustedCircle: chosen.isTrustedCircle }]);
+            }
+          }
+        }}
       />
     ) : null}
     {emptyCircle && !choices.length ? (
@@ -1160,7 +1430,7 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
         }}
       />
     ) : null}
-    <div hidden={Boolean(choices.length) || resolvingSuggested || (Boolean(emptyCircle) && !showManualPicker)}>
+    <div hidden={Boolean(choices.length) || resolvingSuggested || ((Boolean(emptyCircle) || missingCircles.length > 0 || contextualCircles.length > 0) && !showManualPicker)}>
       <LocationChatSharePicker checkIn token={token} ownerId={ownerId} busy={busy}
         suggestedPeople={proposal.people} suggestedCircles={proposal.circles}
         onBack={() => { setCancelled(true); onConversationText?.("Cancelled. No check-in was sent."); onBack(); }}
@@ -1268,12 +1538,16 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
       setDraftMinutes(minutes);
       void run(async (isCurrent) => {
         const precheckCapturedMs = precheckGps?.point ? Date.parse(precheckGps.point.capturedAt) : NaN;
-        const canReusePrecheck = Boolean(
-          precheckGps?.mismatch &&
-          precheckGps.point &&
+        let canReusePrecheck = Boolean(
+          precheckGps?.point &&
           Number.isFinite(precheckCapturedMs) &&
           Date.now() - precheckCapturedMs <= 45_000,
         );
+        if (canReusePrecheck && typeof OneLocationService.getPermissionState === "function") {
+          const perm = await OneLocationService.getPermissionState().catch(() => null);
+          if (!isCurrent()) return;
+          if (perm && perm.state !== "granted") canReusePrecheck = false;
+        }
         const point = canReusePrecheck ? precheckGps!.point : await capturePoint();
         if (!isCurrent()) return;
         const typedPlace = proposal.checkInPlace?.trim();
@@ -1308,11 +1582,22 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
       if (!event.nativeEvent.isTrusted) return;
       void run(async (isCurrent) => {
         const confirmedAt = review.confirmedAt ?? new Date().toISOString();
-        if (!review.confirmedAt && Date.now() - Date.parse(review.point.capturedAt) > 55_000) {
+        const reviewAgeMs = Date.now() - Date.parse(review.point.capturedAt);
+        if (!review.confirmedAt && (!Number.isFinite(reviewAgeMs) || reviewAgeMs > 55_000)) {
           clearReview();
           throw new Error("The preview expired. Capture your current location again.");
         }
-        const [, fresh] = await Promise.all([captureChatLocation(), loadAudience(token, ownerId, choices)]);
+        const needsRecapture = !Number.isFinite(reviewAgeMs) || reviewAgeMs > 45_000;
+        const [, fresh] = await Promise.all([
+          needsRecapture
+            ? captureChatLocation()
+            : typeof OneLocationService.getPermissionState === "function"
+              ? OneLocationService.getPermissionState().then((perm) => {
+                  if (perm?.state === "denied") throw new Error("Location permission was denied.");
+                })
+              : Promise.resolve(),
+          loadAudience(token, ownerId, choices),
+        ]);
         if (!isCurrent()) return;
         const freshById = new Map(fresh.map((entry) => [entry.person.userId, entry]));
         if (review.audience.some(({ person, circleId }) => {

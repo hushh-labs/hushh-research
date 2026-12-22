@@ -1,6 +1,8 @@
+import { settledReceipt } from "@/__tests__/fixtures/receipt-proof";
 import { AppPageShell, AppPageContentRegion } from '@/components/app-ui/app-page-shell';
 import { TopShellTabs } from '@/components/app-ui/top-shell-tabs';
 import { TOP_SHELL_TAB_REGISTRY } from '@/lib/navigation/top-shell-tabs';
+import { resolveAppRouteLayout } from '@/lib/navigation/app-route-layout';
 import { LocationPrimaryShareCard } from '@/components/one-location/redesign/location-hub-summary';
 import React from 'react';
 import { MailWhySheet } from '../../components/gmail/mail-brief-why';
@@ -44,14 +46,14 @@ const sealedKeys = document.documentElement.dataset.notice === '1';
 const sealedKey = (index: number) => `grs1_reference_source_${index}`.padEnd(48, 'x');
 const referenceReceipts = referenceRows.map(([merchant, date, amount, detail, category], index) => ({
  id: 100 + index, source_id: `reference-source-${index}`, receipt_key: `reference-source-${index}`, ...(sealedKeys ? { durable_source_ref: sealedKey(index) } : {}), source_kind: 'gmail_live' as const,
- source_evidence: [], gmail_message_id: `reference-message-${index}`, merchant_name: merchant, merchant_domain: `${merchant.toLowerCase().replace(/[^a-z]/g, '')}.example`,
+ ...settledReceipt(`INR ${amount}`), gmail_message_id: `reference-message-${index}`, merchant_name: merchant, merchant_domain: `${merchant.toLowerCase().replace(/[^a-z]/g, '')}.example`,
  category, category_confidence: 1, transaction_date: date, amount, currency: 'INR', short_detail: detail,
  status: 'paid' as const, document_kind: 'receipt' as const, event_type: 'purchase' as const, recurrence: category === 'Food' ? 'one_time' as const : 'recurring' as const,
 }));
 const overflowChaosReceipts = [
  {
   id: 301, source_id: 'overflow-source-1', receipt_key: 'overflow-source-1', durable_source_ref: sealedKey(301), source_kind: 'gmail_live' as const,
-  source_evidence: [{ kind: 'amount' as const, text: 'VERIFICATION_TOKEN_' + 'X'.repeat(60) }],
+  ...settledReceipt('INR 24899 VERIFICATION_TOKEN_' + 'X'.repeat(60)),
   gmail_message_id: 'overflow-msg-1', merchant_name: 'M'.repeat(90), merchant_domain: 'overflow.example',
   category: 'HyperUnbrokenCategoryNameForOverflowTest', icon_hint: 'cloud' as const, category_confidence: 1,
   transaction_date: '2026-12-08', amount: 24899, amount_decimal: '24899.00', currency: 'INR', short_detail: 'Annual plan',
@@ -60,21 +62,21 @@ const overflowChaosReceipts = [
  },
  {
   id: 302, source_id: 'overflow-source-2', receipt_key: 'overflow-source-2', source_kind: 'gmail_live' as const,
-  source_evidence: [], gmail_message_id: 'overflow-msg-2', merchant_name: 'M'.repeat(90), merchant_domain: 'overflow.example',
+  ...settledReceipt('USD 199.50'), gmail_message_id: 'overflow-msg-2', merchant_name: 'M'.repeat(90), merchant_domain: 'overflow.example',
   category: 'HyperUnbrokenCategoryNameForOverflowTest', icon_hint: 'cloud' as const, category_confidence: 1,
   transaction_date: '2026-12-07', amount: 199.5, amount_decimal: '199.50', currency: 'USD', short_detail: 'Seat addon',
   status: 'paid' as const, document_kind: 'receipt' as const, event_type: 'purchase' as const, recurrence: 'one_time' as const,
  },
  {
   id: 303, source_id: 'overflow-source-3', receipt_key: 'overflow-source-3', source_kind: 'gmail_live' as const,
-  source_evidence: [], gmail_message_id: 'overflow-msg-3', merchant_name: 'Northwind\u202EBank', merchant_domain: 'northwind.example',
+  ...settledReceipt('EUR 89.25'), gmail_message_id: 'overflow-msg-3', merchant_name: 'Northwind\u202EBank', merchant_domain: 'northwind.example',
   category: 'Finance', icon_hint: 'finance' as const, category_confidence: 1,
   transaction_date: '2026-12-06', amount: 89.25, amount_decimal: '89.25', currency: 'EUR', short_detail: 'Wire fee',
   status: 'paid' as const, document_kind: 'receipt' as const, event_type: 'purchase' as const, recurrence: 'one_time' as const,
  },
  {
   id: 304, source_id: 'overflow-source-4', receipt_key: 'overflow-source-4', source_kind: 'gmail_live' as const,
-  source_evidence: [], gmail_message_id: 'overflow-msg-4', merchant_name: 'Kuwait Roasters', merchant_domain: 'roasters.example',
+  ...settledReceipt('KWD 12.345'), gmail_message_id: 'overflow-msg-4', merchant_name: 'Kuwait Roasters', merchant_domain: 'roasters.example',
   category: 'Food', icon_hint: 'food' as const, category_confidence: 1,
   transaction_date: '2026-12-05', amount: 12.345, amount_decimal: '12.345', currency: 'KWD', short_detail: 'Coffee beans',
   status: 'paid' as const, document_kind: 'receipt' as const, event_type: 'purchase' as const, recurrence: 'one_time' as const,
@@ -129,7 +131,7 @@ const syntheticReceipts = stressMode === 'receipts-ref'
    ? resolverChaosReceipts
    : ['Amazon','Apple','Myntra','Udemy','Plaid'].map((merchant, i) => ({
  id: i + 1, source_id: `synthetic-source-${i}`, receipt_key: `synthetic-source-${i}`, source_kind: 'gmail_live' as const,
- source_evidence: [], gmail_message_id: `synthetic-message-${i}`, merchant_name: merchant, merchant_domain: `${merchant.toLowerCase()}.com`,
+ ...settledReceipt(`INR ${stressMode === "long" && i === 0 ? 2450000000 : [2450, 199, 1299, 849, 750][i]}`), gmail_message_id: `synthetic-message-${i}`, merchant_name: merchant, merchant_domain: `${merchant.toLowerCase()}.com`,
  category: stressMode === 'categories'
   ? ['Other', 'Shopping', 'Cloud & Infra', 'Software & Subscriptions', 'Travel'][i]
   : i === 1 ? 'Software & Subscriptions' : 'Shopping', category_confidence: 1,
@@ -143,8 +145,11 @@ function Fixture() {
  const reference = document.documentElement.dataset.reference === 'location';
  const route = reference ? '/one/location' : workspace === 'setup' || workspace === 'intro' ? '/one/setup/gmail' : workspace.startsWith('callback') ? '/one/profile/gmail/oauth/return' : workspace === 'kyc' ? '/one/kyc' : '/one/gmail';
  const style = {...resolveSignedInShellContentOffset({shellVisible:true, routeLayoutMode:'standard'}).style,...resolveTopShellGeometryStyle({hasTabs:false})} as React.CSSProperties;
- return <div data-app-shell-root="true" style={style}>
-  <div data-app-scroll-root="true" style={{position:'fixed',inset:0,overflowY:'auto',paddingBottom:'120px'}}>
+ const inlineMeasure = document.documentElement.dataset.dockWidthProof === '1'
+  ? resolveAppRouteLayout(route, 'web').inlineMeasure
+  : undefined;
+ return <div data-app-shell-root="true" data-app-inline-measure={inlineMeasure} style={style}>
+  <div data-app-scroll-root="true" data-app-scroll-mode="standard" style={{position:'fixed',inset:0,overflowY:'auto',paddingBottom:'120px'}}>
    <div data-app-shell-top-spacer="true" aria-hidden="true" />
    <div data-app-shell-content="true">{reference ? <AppPageShell width="reading" fitContent data-location-page headerContentSpacing="compact">
      <AppPageContentRegion className="min-w-0 space-y-4 overflow-x-hidden"><TopShellTabs tabSet={{...TOP_SHELL_TAB_REGISTRY.location, activeValue: 'now'}}/><LocationPrimaryShareCard onClick={() => {}}/></AppPageContentRegion>

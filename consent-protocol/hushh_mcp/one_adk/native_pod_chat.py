@@ -36,6 +36,7 @@ from hushh_mcp.one_adk.native_chat_output import STATE_NATIVE_VISUAL_CHAT
 from hushh_mcp.one_adk.native_chat_stream import native_chat_frames
 from hushh_mcp.one_adk.pod_artifact_service import PodEncryptedArtifactService
 from hushh_mcp.one_adk.pod_mcp_restore import resolve_pending_mcp_reviews
+from hushh_mcp.one_adk.workspace_toolsets import prefetch_pod_workspace_providers
 from hushh_mcp.services.action_directive_ledger import ActionDirectiveAuthorityError
 from hushh_mcp.services.pod_upgrade_admission import ADMISSION, PodUpgradeAdmission
 from hushh_mcp.services.sandbox_timing import pod_phase
@@ -143,7 +144,12 @@ async def run_native_pod_chat(
         turn.state[STATE_NATIVE_VISUAL_CHAT] = True
         invocation_id = None
         expected_handle = None
-        with owner.runtime_scope(), native_turn_reads(owner, app, turn):
+        with (
+            owner.runtime_scope(),
+            native_turn_reads(owner, app, turn),
+            # Overlaps the connected-apps check with session setup (workspace_toolsets.py).
+            prefetch_pod_workspace_providers(turn.state),
+        ):
             started = time.monotonic()
             resources = await private_chat_mcp_resources(
                 turn.thread_id,

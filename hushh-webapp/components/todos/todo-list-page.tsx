@@ -12,6 +12,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Input } from "@/components/ui/input";
 import { GoalsPkmService } from "@/lib/services/goals-pkm-service";
+import { trackRouteReadinessCompleted } from "@/lib/observability/client";
 import { goalHref, readGoalLinkId } from "@/lib/goals/goal-navigation";
 import type { Goal } from "@/lib/goals/goal-model";
 import { todoDueDateError } from "@/lib/todos/todo-due-date";
@@ -355,6 +356,7 @@ function OwnerTodoListPage({
       setItemsLoadError(false);
       return;
     }
+    const startedAt = performance.now();
     setItemsLoading(true);
     setItemsLoaded(false);
     setItemsLoadError(false);
@@ -369,9 +371,29 @@ function OwnerTodoListPage({
       setScopeGoal(goalWorkspace?.goals.find(goal => goal.id === requestedGoal && goal.status !== "deleted") ?? null);
       setSelected(state.selectedCapabilities ?? taskCapabilitySchema.options);
       setChoicesLoaded(true);
+      trackRouteReadinessCompleted({
+        routeId: "one_todos",
+        result: "success",
+        renderPath: "cold_loader",
+        cacheTier: "secure_device",
+        resourceClass: "pkm_projection",
+        durationMs: Math.max(0, performance.now() - startedAt),
+        blockingLoaderShown: true,
+        staleRendered: false,
+      });
     } catch {
       if (revision !== itemsLoadRevision.current) return;
       setItemsLoadError(true);
+      trackRouteReadinessCompleted({
+        routeId: "one_todos",
+        result: "error",
+        renderPath: "cold_loader",
+        cacheTier: "secure_device",
+        resourceClass: "pkm_projection",
+        durationMs: Math.max(0, performance.now() - startedAt),
+        blockingLoaderShown: true,
+        staleRendered: false,
+      });
       morphyToast.error("Your list couldn’t load. Try refreshing the page.");
     } finally {
       if (revision === itemsLoadRevision.current) {
@@ -850,7 +872,8 @@ function OwnerTodoListPage({
             >
               {completedOpen ? (
                 <TodoRows
-            workspaceGroups
+                  workspaceGroups
+                  hideGroupHeaders
                   tasks={completed}
                   savingTaskIds={savingTaskIds}
                   readOnly={!writeReady}

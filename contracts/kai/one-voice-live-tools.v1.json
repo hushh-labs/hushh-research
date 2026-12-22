@@ -1065,7 +1065,7 @@
     },
     {
       "circle_args": [],
-      "description": "Create an expiring public location link anyone can open, for at most two hours. Returns the URL and a client_step to open the share sheet.",
+      "description": "Create an expiring public location link anyone can open, for at most three hours. Returns the URL and a client_step to open the share sheet.",
       "firebase_plane": false,
       "gateway_action_id": "location.create_public_link",
       "name": "create_public_link",
@@ -1074,9 +1074,9 @@
         "properties": {
           "duration_hours": {
             "default": 1,
-            "description": "How long the link stays live, in hours: 0.25, 1, or 2 (at most two hours). Default 1.",
+            "description": "How long the link stays live, in hours: 0.25, 1, 2, or 3 (at most three hours). Default 1.",
             "exclusiveMinimum": 0,
-            "maximum": 2,
+            "maximum": 3,
             "title": "Duration Hours",
             "type": "number"
           }
@@ -2292,7 +2292,8 @@
               "manage_geofences",
               "block_location_peer",
               "refer_location_share",
-              "stop_viewing"
+              "stop_viewing",
+              "invite_to_one"
             ],
             "title": "Action",
             "type": "string"

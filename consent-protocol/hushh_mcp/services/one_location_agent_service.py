@@ -706,9 +706,9 @@ def _hash_public_value(value: str) -> str:
 #
 # Rejected rather than clamped: silently shortening what was asked for is how
 # the client-side clamp hid this in the first place, and no shipped client can
-# reach this branch -- every public-link caller already clamps to two hours
+# reach this branch -- every public-link caller already clamps to three hours
 # before it posts.
-PUBLIC_INVITE_MAX_DURATION_HOURS = 2.0
+PUBLIC_INVITE_MAX_DURATION_HOURS = 3.0
 
 _PUBLIC_INVITE_TOKEN_DOMAIN = b"one-location-public-invite-token:v1:"
 _PUBLIC_INVITE_CODE_VERSION = "derived-v1"
@@ -5777,10 +5777,18 @@ class OneLocationAgentService:
             check_deadline()
             for row in rows:
                 uid = str(row.get("user_id") or "")
+                exact_email_lookup = (
+                    typed_search
+                    and "@" in raw_query
+                    and bool(row.get("contact_listed"))
+                    and str(row.get("email") or "").strip().lower() == raw_query
+                )
                 if (
                     uid in active_user_ids
                     and uid not in seen_user_ids
-                    and label_from_identity_row(row, allow_email_handle=False)
+                    and (
+                        label_from_identity_row(row, allow_email_handle=False) or exact_email_lookup
+                    )
                     and match_rank(row) is not None
                 ):
                     seen_user_ids.add(uid)
@@ -9476,7 +9484,7 @@ class OneLocationAgentService:
         if duration > PUBLIC_INVITE_MAX_DURATION_HOURS:
             raise OneLocationAgentError(
                 "LOCATION_DURATION_INVALID",
-                "A public location link can stay live for at most 2 hours.",
+                "A public location link can stay live for at most 3 hours.",
                 status_code=422,
             )
         # Validated before either branch below: a malformed snapshot is a 422
@@ -14829,10 +14837,18 @@ class OneLocationAgentService:
                 "remainingLabel": remaining_label,
                 "expiresAt": str(expires_raw or "") or None,
             }
-            if invite.get("linkLabel"):
-                link_entry["linkLabel"] = str(invite.get("linkLabel"))
-            if invite.get("intendedAudience"):
-                link_entry["intendedAudience"] = str(invite.get("intendedAudience"))
+            label_str = str(invite.get("linkLabel") or "").strip()
+            audience_str = str(invite.get("intendedAudience") or "").strip()
+            if label_str:
+                link_entry["linkLabel"] = label_str
+            if audience_str:
+                link_entry["intendedAudience"] = audience_str
+            if label_str and audience_str:
+                link_entry["displayLabel"] = f'"{label_str}" for {audience_str}'
+            elif label_str:
+                link_entry["displayLabel"] = f'"{label_str}"'
+            elif audience_str:
+                link_entry["displayLabel"] = f"for {audience_str}"
             links.append(link_entry)
         return {"activeCount": len(links), "links": links}
 

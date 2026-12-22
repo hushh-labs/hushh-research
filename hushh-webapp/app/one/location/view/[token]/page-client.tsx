@@ -496,7 +496,7 @@ export default function PublicLocationViewPageClient() {
 
   return (
     <main data-location-type-scale="connect" data-location-type-context="flow" className="w-full text-foreground">
-      <div className="mx-auto flex w-full max-w-[760px] flex-col px-3 pb-5 pt-[max(16px,calc(env(safe-area-inset-top)+12px))] sm:px-6 sm:pt-[max(32px,calc(env(safe-area-inset-top)+20px))]">
+      <div className="mx-auto flex w-full max-w-[760px] flex-col px-3 pb-[max(2rem,calc(env(safe-area-inset-bottom)+1.25rem))] pt-[max(16px,calc(env(safe-area-inset-top)+12px))] sm:px-6 sm:pt-[max(32px,calc(env(safe-area-inset-top)+20px))]">
         <div className="rounded-[24px] border border-[color:var(--app-separator)] bg-[color:var(--app-card-surface-default-solid)] p-4 shadow-[var(--app-card-shadow-standard)] sm:p-6">
           <div className="space-y-4">
             <div>

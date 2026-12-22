@@ -290,3 +290,19 @@ def test_the_app_is_told_before_it_asks_and_a_connector_decision_never_reads(cli
         NativePodChatRequest.model_validate(
             {**turn, "decision": {"interruptId": "i", "confirmed": False}}
         )
+
+
+def test_a_pasted_document_fits_in_one_message_and_a_longer_one_is_refused():
+    from pydantic import ValidationError
+
+    from api.routes.one.pod_native_chat_request import NativePodChatRequest
+    from api.routes.one.pod_turn import PodTurnRequest
+
+    turn = {"transport": "native-adk-v1", "threadId": THREAD, "runId": RUN}
+    pasted = "Synthetic profile line about robotics and football.\n" * 450  # about 23 KB
+    assert NativePodChatRequest.model_validate({**turn, "message": pasted}).message == pasted
+    assert PodTurnRequest.model_validate({"message": pasted}).message == pasted
+    with pytest.raises(ValidationError):
+        NativePodChatRequest.model_validate({**turn, "message": "x" * 64_001})
+    with pytest.raises(ValidationError):
+        PodTurnRequest.model_validate({"message": "x" * 64_001})

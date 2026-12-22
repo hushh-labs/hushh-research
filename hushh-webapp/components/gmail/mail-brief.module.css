@@ -30,7 +30,7 @@
 .who { display: flex; min-width: 0; align-items: center; gap: 10px; }
 /* Beside the app bar's own avatar: compact, and never wider than the room the bar leaves. */
 .accessory { display: flex; min-width: 0; max-width: min(66vw, 460px); align-items: center; gap: 6px; }
-.accessory .chip { min-height: 40px; font-size: 15px; line-height: 20px; }
+.accessory .chip { min-height: 40px; font-size: var(--one-type-label-size); line-height: 20px; }
 .accessory .chipEmail { max-width: min(44vw, 260px); }
 .accessory .addAccount { min-height: 40px; }
 .chip {
@@ -199,7 +199,7 @@
   gap: 6px;
   padding-inline: 12px;
   border: 1px solid var(--app-card-border-standard);
-  border-radius: 999px;
+  border-radius: var(--app-radius-pill, 9999px);
   background: var(--app-card-surface-default-solid);
   color: var(--app-accent);
   font: inherit;
@@ -407,7 +407,7 @@
 }
 .rule { height: 1px; margin: 0; border: 0; background: var(--app-separator); }
 /* One finished line under the title: who asked, what is owed, the stated amount and date. */
-.cardSummary { margin: 0; color: var(--app-secondary-label); font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
+.cardSummary { margin: 0; color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 20px; overflow-wrap: anywhere; }
 /* The compact card keeps both footer lines aligned with the avatars. */
 .cardMeta { display: flex; min-width: 0; flex-direction: column; align-items: flex-start; }
 .cardMeta .fact > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -475,7 +475,7 @@
   align-self: flex-start;
   padding-inline: 20px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--app-radius-pill, 9999px);
   background: var(--app-accent-tint);
   color: var(--app-accent);
   font: inherit;
@@ -548,7 +548,7 @@
   min-height: 52px;
   border-top: 1px solid var(--app-separator);
 }
-.pagerCount { color: var(--app-secondary-label); font-size: 13px; line-height: 18px; font-variant-numeric: tabular-nums; }
+.pagerCount { color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 18px; font-variant-numeric: tabular-nums; }
 .pagerActions { display: flex; align-items: center; gap: 4px 16px; margin-inline-start: auto; }
 .pagerActions .link { white-space: nowrap; }
 .rowIcon {
@@ -630,7 +630,7 @@
   gap: 8px;
   padding-inline: 16px;
   border: 1px solid var(--app-card-border-standard);
-  border-radius: 999px;
+  border-radius: var(--app-radius-pill, 9999px);
   background: var(--app-card-surface-default-solid);
   color: var(--app-accent);
   font: inherit;
@@ -668,7 +668,7 @@
   color: var(--app-secondary-label);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-size: 14px;
+  font-size: var(--one-type-caption-size);
   line-height: 20px;
 }
 /* Attachments as plain rows: the name, then its size. */
@@ -739,7 +739,7 @@
   background: var(--app-card-surface-default-solid);
   color: inherit;
   font: inherit;
-  font-size: var(--one-type-body-size);
+  font-size: var(--mail-input-size, var(--one-type-caption-size));
 }
 .searchInput:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; }
 .listTitle { margin: 4px 0 0; font-size: var(--one-type-heading-size); line-height: 22px; font-weight: 600; color: var(--app-secondary-label); }
@@ -792,7 +792,7 @@
   align-items: baseline; gap: 2px 12px;
   margin: 0; padding-bottom: 12px;
   border-bottom: 1px solid var(--app-separator);
-  font-size: 14px; line-height: 1.5;
+  font-size: var(--one-type-caption-size); line-height: 1.5;
 }
 .draftEnvelope dt { color: var(--app-secondary-label); }
 .draftEnvelope dd { margin: 0; overflow-wrap: anywhere; }
@@ -801,22 +801,28 @@
 /* Mirror the subject's wrapping so it grows with long mail titles on WebKit as well. */
 .subjectLine > span, .subjectLine > textarea {
   grid-area: 1 / 1; min-width: 0; padding: 4px 0; margin: 0;
-  font: inherit; font-size: clamp(17px, 2.4vw, 20px); font-weight: 600;
-  line-height: 1.35; letter-spacing: -.015em; overflow-wrap: anywhere; white-space: pre-wrap;
+  font: inherit; font-size: var(--one-type-heading-size); font-weight: 600;
+  line-height: var(--one-type-heading-line); letter-spacing: -.015em; overflow-wrap: anywhere; white-space: pre-wrap;
 }
 .subjectLine > span { visibility: hidden; }
 .subjectLine > textarea, .letterBody {
   width: 100%; border: 0; border-radius: 4px; background: transparent; color: var(--app-label);
 }
 .subjectLine > textarea { resize: none; overflow: hidden; }
+/* Keep the hidden sizing copy aligned with the app's mobile textarea zoom floor. */
+@media (max-width: 767px) {
+  .subjectLine > :is(span, textarea) {
+    font-size: var(--one-type-input-mobile-floor);
+  }
+}
 .letterBody {
   field-sizing: content;
   min-height: min(24dvh, 10rem); max-height: min(36dvh, 22rem); padding: 3px 0; resize: vertical;
-  font: inherit; font-size: 16px; line-height: 1.6;
+  font: inherit; font-size: var(--mail-input-size, var(--one-type-caption-size)); line-height: 1.6;
 }
 .letter textarea:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 3px; }
 .draftFooter { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px 16px; }
-.draftFooter small { flex: 1 1 10rem; color: var(--app-secondary-label); font-size: 13px; line-height: 1.4; }
+.draftFooter small { flex: 1 1 10rem; color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 1.4; }
 .draftFooter button [data-slot="mail-action-pill"] { border-color: transparent; color: var(--app-accent-fg); background: var(--app-accent); }
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
   .draftFooter button { transition: transform 160ms ease; }
@@ -879,7 +885,7 @@
   border: 1px solid var(--app-card-border-standard);
   border-radius: .75rem;
   padding: .625rem;
-  font-size: var(--type-input-value-size);
+  font-size: var(--mail-input-size, var(--one-type-caption-size));
   background: var(--app-card-surface-default-solid);
 }
 
@@ -937,7 +943,7 @@
   background: transparent;
   color: var(--app-label);
   font: inherit;
-  font-size: 15px;
+  font-size: var(--one-type-caption-size);
   line-height: 22px;
   text-align: left;
   cursor: pointer;
@@ -955,7 +961,7 @@
   min-width: 0;
   max-width: 50%;
   color: var(--app-secondary-label);
-  font-size: 13px;
+  font-size: var(--one-type-caption-size);
   line-height: 22px;
   overflow-wrap: anywhere;
 }

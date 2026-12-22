@@ -120,6 +120,8 @@ class GmailLiveReceiptScanRequest(BaseModel):
 class GmailLiveReceiptDetailRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    invoice_index: int | None = Field(default=None, ge=0, le=1, strict=True)
+
     account_id: str = Field(default="default", min_length=1, max_length=128)
     user_id: str = Field(min_length=1, max_length=128)
     source_id: str = Field(min_length=1, max_length=340)
@@ -217,6 +219,10 @@ class GmailLiveReceiptItem(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: int
+    invoice_pdf_count: int = Field(default=0, ge=0, le=2)
+    owner_settlement: Literal["paid", "refunded", "paid_unpriced", "refunded_unpriced"] | None = (
+        None
+    )
     source_id: str = Field(min_length=1, max_length=340)
     event_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     durable_source_ref: str | None = Field(
@@ -253,6 +259,7 @@ class GmailLiveReceiptItem(BaseModel):
     currency: str | None = Field(default=None, max_length=3)
     line_items: list[GmailLiveReceiptLineItem] = Field(default_factory=list, max_length=25)
     extraction_tier: Literal["tier0_structured", "tier1_adk_fast", "tier2_adk_deep"] | None = None
+    amount_document_format: Literal["docx", "txt"] | None = None
     amount_provenance: (
         Literal[
             "structured_jsonld",
@@ -394,8 +401,17 @@ class GmailLiveReceiptExcerpt(BaseModel):
     truncated: bool
 
 
+class ReceiptInvoicePdf(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    index: int = Field(ge=0, le=1)
+    base64: str = Field(min_length=8, max_length=2_796_204, repr=False)
+
+
 class GmailLiveReceiptDetailResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+    invoice_pdf: ReceiptInvoicePdf | None = None
 
     item: GmailLiveReceiptItem
     email_excerpt: GmailLiveReceiptExcerpt | None
@@ -1043,6 +1059,11 @@ async def gmail_live_receipt_detail(
         result = await _live_receipts_service().detail(
             user_id=owner,
             source_id=payload.source_id,
+            **(
+                {"invoice_index": payload.invoice_index}
+                if payload.invoice_index is not None
+                else {}
+            ),
             consent_token=str(token_data.get("token") or ""),
             require_access=require_current_access,
             **({"account_id": payload.account_id} if payload.account_id != "default" else {}),

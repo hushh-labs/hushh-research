@@ -1859,4 +1859,21 @@ describe("PersonProfilePage packets a connection has listed", () => {
     expect(screen.queryByRole("region", { name: "Available document packets" })).toBeNull();
     expect(mocks.packets).not.toHaveBeenCalled();
   });
+
+  it("renders inline Accept/Decline for pending_incoming and Block/Report controls", async () => {
+    mocks.getViewer.mockResolvedValue(
+      viewerProfile({
+        relationship: {
+          status: "pending_incoming",
+          connectionId: null,
+          connectedAt: null,
+          requestId: "req-incoming-1",
+        },
+      }),
+    );
+    render(<PersonProfilePage personRef="actual-public-ref" initialProfile={null} />);
+    expect(await screen.findByTestId("person-profile-accept-connection")).toHaveTextContent("Accept");
+    expect(screen.getByTestId("person-profile-decline-connection")).toHaveTextContent("Decline");
+    expect(screen.getByTestId("person-profile-safety-menu")).toBeInTheDocument();
+  });
 });

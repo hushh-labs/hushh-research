@@ -31,8 +31,8 @@
   color: var(--app-secondary-label);
 }
 .itemText { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 1px; }
-.itemLabel { font-size: 16px; line-height: 22px; font-weight: 550; overflow-wrap: anywhere; }
-.itemNote { color: var(--app-secondary-label); font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
+.itemLabel { font-size: var(--one-type-label-size); line-height: 22px; font-weight: 550; overflow-wrap: anywhere; }
+.itemNote { color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 20px; overflow-wrap: anywhere; }
 .itemChevron { flex: none; width: 18px; height: 18px; color: var(--app-secondary-label); }
 
 .custom { display: flex; flex-direction: column; gap: 10px; }
@@ -47,7 +47,7 @@
   background: var(--app-card-surface-default-solid);
   color: inherit;
   font: inherit;
-  font-size: 16px;
+  font-size: var(--mail-input-size, var(--one-type-caption-size));
   line-height: 24px;
 }
 .field:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; }
@@ -60,9 +60,9 @@
   justify-content: center;
   padding-inline: 22px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--app-radius-pill, 9999px);
   font: inherit;
-  font-size: 15px;
+  font-size: var(--one-type-action-size);
   line-height: 22px;
   font-weight: 600;
   cursor: pointer;

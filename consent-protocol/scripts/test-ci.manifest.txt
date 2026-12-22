@@ -231,6 +231,7 @@ tests/test_one_external_read_projection.py
 # Mail routing has one owner per request kind; named recipients resolve only from active connections.
 tests/test_one_mail_instruction.py
 tests/test_pod_workspace_providers_settled.py
+tests/test_finance_chat_live_prices.py
 tests/test_pod_first_reads_off_event_loop.py
 tests/test_one_email_draft_recipients.py
 tests/test_one_email_draft_readiness.py
@@ -685,6 +686,12 @@ tests/services/test_location_chat_plans_postgres.py
 # Agent Chat measurement instruments: AG-UI turn timing, the first-tool harness
 # and latency driver (offline math only), ADK EvalSet shape, conformance replay.
 tests/test_agui_turn_timing.py
+tests/test_premodel_session_writes.py
+tests/test_workspace_settle_prefetch.py
+tests/test_market_calendar_prewarm.py
+tests/test_portfolio_read_route_reason.py
+tests/test_boot_log_key_rewarm.py
+tests/test_portfolio_repeat_read.py
 tests/test_pod_agui_lifetime.py
 # Startup warmup: a worker's first chat turn imports nothing before its model call.
 tests/test_one_turn_warmup.py
@@ -693,6 +700,7 @@ tests/test_one_follow_up_suggestions.py
 # Shutdown drain: a stream cut by SIGTERM still ends with a terminal RUN_ERROR.
 tests/test_agent_chat_drain.py
 tests/test_encrypted_adk_session_service.py
+tests/test_chat_list_decode_off_loop.py
 # A sealed pod config naming a retired model resolves to the lane default.
 tests/test_retired_model_normalization.py
 # The owner's model choice lives in the agent's own record and decides every turn.
@@ -1323,6 +1331,7 @@ tests/test_azure_upgrade_admission.py
 # owner-access erasure through a typed capability, heal through the backend, and
 # read-only recovery of a crashed owner Azure upgrade.
 tests/test_pod_crypto_erase.py
+tests/test_pod_log_key_cache.py
 tests/test_owner_access_erasure.py
 tests/test_owner_access_erasure_migration.py
 tests/test_azure_upgrade_recovery.py

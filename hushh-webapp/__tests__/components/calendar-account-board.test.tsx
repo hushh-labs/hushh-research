@@ -16,8 +16,9 @@ const mocks = vi.hoisted(() => ({
   boardDay: vi.fn(), reviewBoardBooking: vi.fn(), executeProposal: vi.fn(), reviewWorkspaceConflict: vi.fn(), confirmWorkspaceConflict: vi.fn(),
   reviewWorkspaceAttendance: vi.fn(), confirmWorkspaceAttendance: vi.fn(),
   onChat: vi.fn(), onMailConnect: vi.fn(), onDisconnect: vi.fn(),
-  nativeEnabled: false, nativeProjection: vi.fn(), openBrowser: vi.fn(), privateOwner: false,
+  mailSession: vi.fn(), nativeEnabled: false, nativeProjection: vi.fn(), openBrowser: vi.fn(), privateOwner: false,
 }));
+vi.mock("@/lib/mail/private-mail-session", () => ({ usePrivateMailSession: mocks.mailSession, useMailOnScreen: vi.fn() }));
 vi.mock("@capacitor/browser", () => ({ Browser: { open: mocks.openBrowser } }));
 vi.mock("@/components/calendar/native-calendar-workspace", async importOriginal => {
   const original = await importOriginal<typeof import("@/components/calendar/native-calendar-workspace")>();
@@ -103,7 +104,7 @@ const openMeeting = async (title: RegExp | string) => {
 };
 /** Free time is collapsed by default under "Find free time" (Screenshot 7); click to expand it. */
 const showFreeTime = async () => {
-  await screen.findByRole("heading", { level: 2, name: "October 2026" });
+  await screen.findByRole("heading", { level: 2, name: "Oct 2026" });
   const existing = screen.queryByRole("region", { name: "Free time" });
   if (!existing) {
     fireEvent.click(await screen.findByRole("button", { name: /Find free time/ }));
@@ -112,7 +113,7 @@ const showFreeTime = async () => {
 };
 /** Move the Schedule to a day through the Choose date dialog opened from the month. */
 const chooseDate = async (day: string) => {
-  fireEvent.click(within(await screen.findByRole("heading", { level: 2, name: "October 2026" })).getByRole("button"));
+  fireEvent.click(within(await screen.findByRole("heading", { level: 2, name: "Oct 2026" })).getByRole("button"));
   const dialog = await screen.findByRole("dialog", { name: "Choose date" });
   fireEvent.click(dialog.querySelector(`[data-date="${day}"]`)!);
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Choose date" })).toBeNull());
@@ -149,6 +150,7 @@ describe("three-account Calendar board", () => {
     vi.setSystemTime(new Date(`${date}T08:00:00Z`));
     vi.clearAllMocks();
     mocks.nativeEnabled = false;
+    mocks.mailSession.mockReset();
     mocks.privateOwner = false;
     mocks.readMeetingMail.mockResolvedValue([]);
     mocks.openBrowser.mockResolvedValue(undefined);
@@ -215,7 +217,7 @@ describe("three-account Calendar board", () => {
       accounts: Array.from({ length: count }, (_, index) => status.accounts[index] ?? { account_id: `extra${index}`, google_email: `extra${index}@example.com`, google_email_verified: false, status: "connected" as const, connected: true, access_level: "manage" as const, calendar_list_access: true }),
     });
     const view = render(page(withAccounts(1)));
-    await screen.findByRole("heading", { name: "October 2026" });
+    await screen.findByRole("heading", { name: "Oct 2026" });
     await openAccounts();
     expect(screen.getByRole("menuitemradio", { name: /default@example\.com/ })).toHaveAttribute("aria-checked", "true");
     expect(screen.getByRole("menuitem", { name: "Add account" })).toBeInTheDocument();
@@ -245,7 +247,7 @@ describe("three-account Calendar board", () => {
 
   it("lists the accounts under \"Show schedule for\" and manages them in \"Your calendars\"", async () => {
     render(page());
-    await screen.findByRole("heading", { name: "October 2026" });
+    await screen.findByRole("heading", { name: "Oct 2026" });
     openMenu(/Show schedule for/);
     expect(await screen.findByText("Show schedule for", { selector: "[role=\"menu\"] *" })).toBeInTheDocument();
     expect(screen.getByRole("menuitemradio", { name: /All calendars/ })).toHaveTextContent("3 accounts");
@@ -262,7 +264,7 @@ describe("three-account Calendar board", () => {
   it("lists every connected account in \"Your calendars\" with its label, and offers Add account until three are connected", async () => {
     const two = { ...status, accounts: status.accounts.slice(0, 2) };
     const view = render(page(two));
-    await screen.findByRole("heading", { name: "October 2026" });
+    await screen.findByRole("heading", { name: "Oct 2026" });
     openMenu(/Show schedule for/);
     fireEvent.click(await screen.findByRole("menuitem", { name: "Manage calendars" }));
     let dialog = await screen.findByRole("dialog", { name: "Your calendars" });
@@ -283,6 +285,42 @@ describe("three-account Calendar board", () => {
   describe("a private agent with several Calendar accounts", () => {
     beforeEach(() => { mocks.privateOwner = true; });
 
+    it("reuses the active Mail read and isolates each ask by account and owner", async () => {
+      const evidence = [{ sourceId: "msg", quote: "Can we meet?", on: "2030-10-14" }];
+      const card = { id: "thread", person: "Alex", action: { sourceId: "msg" }, evidence, obligations: [
+        { id: "a", title: "Discuss plans", summary: "Wednesday or Thursday", status: "open", kind: "reply", requestType: "meeting_request", evidence },
+        { id: "b", title: "Bring documents", status: "open", kind: "reply", requestType: "document_or_information", evidence },
+        { id: "c", title: "Settled", status: "resolved", kind: "reply", requestType: "meeting_request", evidence },
+      ] };
+      const lane = { mailbox: { accountId: "mail-slot", email: "SECOND@example.com", credentialId: "grant", status: "connected", capabilities: { read: true } },
+        brief: { account: "mail-slot", attention: [card] } };
+      const session = { owner: "owner", private: true, decisionsReady: true, readableLanes: [lane], mailItems: [] };
+      mocks.mailSession.mockReturnValue(session);
+      const view = render(page());
+      fireEvent.click(await screen.findByText("Discuss plans"));
+      const sheet = within(await screen.findByRole("dialog", { name: "Meeting from email" }));
+      expect(sheet.getByText(/Wednesday or Thursday/)).toBeVisible();
+      expect(mocks.reviewBoardBooking).not.toHaveBeenCalled();
+      fireEvent.keyDown(sheet.getByText(/Wednesday or Thursday/), { key: "Escape" });
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Meeting from email" })).toBeNull());
+      fireEvent.click(screen.getByRole("tab", { name: "Insights" }));
+      fireEvent.click(await screen.findByText("My actions"));
+      const actions = within(await screen.findByRole("dialog"));
+      expect(actions.getByText("Bring documents")).toBeVisible();
+      expect(actions.getByText("Discuss plans")).toBeVisible();
+      expect(actions.queryByText("Settled")).toBeNull();
+      fireEvent.click(actions.getAllByRole("button", { name: "View request" })[1]!);
+      const review = within(await screen.findByRole("dialog", { name: "Mail follow-up" }));
+      const search = review.getByRole("button", { name: "Search Drive with One" });
+      expect(search).toBeDisabled();
+      fireEvent.change(review.getByRole("searchbox"), { target: { value: "application" } });
+      expect(search).toBeEnabled();
+      mocks.mailSession.mockReturnValue({ ...session, owner: "another-owner" });
+      view.rerender(page());
+      expect(screen.queryByText("Bring documents")).toBeNull();
+      expect(screen.queryByText("Discuss plans")).toBeNull();
+    });
+
     it("reads every account the agent names, not only the first", async () => {
       render(page());
       await waitFor(() => expect(mocks.readRange).toHaveBeenCalled());
@@ -292,7 +330,7 @@ describe("three-account Calendar board", () => {
     it("reads Insights for the selected private account", async () => {
       render(page());
       fireEvent.click(screen.getByRole("tab", { name: "Insights" }));
-      await screen.findByRole("heading", { name: "After meetings" });
+      await screen.findByRole("heading", { name: "Past meetings" });
       openMenu(/Show schedule for All calendars/);
       fireEvent.click(await screen.findByRole("menuitemradio", { name: /second@example\.com/ }));
       await waitFor(() => expect(mocks.readActivity).toHaveBeenCalledWith(expect.objectContaining({ accountId: "second" })));
@@ -311,7 +349,7 @@ describe("three-account Calendar board", () => {
 
   it("keeps one account selection when moving across Calendar tabs", async () => {
     render(page());
-    await screen.findByRole("heading", { name: "October 2026" });
+    await screen.findByRole("heading", { name: "Oct 2026" });
     fireEvent.click(screen.getByRole("tab", { name: "Insights" }));
     openMenu(/Show schedule for All calendars/);
     expect(screen.getByRole("menuitemradio", { name: /All calendars/ })).toBeVisible();
@@ -437,20 +475,20 @@ describe("three-account Calendar board", () => {
 
   it("renders one curated Insights view while switching among three accounts", async () => {
     render(page());
-    await screen.findByRole("heading", { name: "October 2026" });
+    await screen.findByRole("heading", { name: "Oct 2026" });
     fireEvent.click(screen.getByRole("tab", { name: "Insights" }));
     const insights = screen.getByRole("region", { name: "Calendar insights" });
     expect(within(insights).queryByRole("button", { name: /^Calendar account:/ })).toBeNull();
     // The hero banner names what is pending; the page's own sections follow it, each once.
     expect(within(insights).getAllByRole("heading", { level: 2 }).map(heading => heading.textContent)).toEqual([
-      expect.stringMatching(/pending actions?$|all caught up$/), "After meetings", "Follow-ups", "Past meetings",
+      expect.stringMatching(/tasks? for you$/), "Past meetings",
     ]);
     expect(within(insights).getByRole("button", { name: "This week" })).toHaveAttribute("aria-haspopup", "dialog");
     for (const account of status.accounts) {
       openMenu(/Show schedule for/);
       fireEvent.click(await screen.findByRole("menuitemradio", { name: new RegExp(account.google_email) }));
       expect(await screen.findByRole("button", { name: `Show schedule for ${account.google_email}` })).toBeVisible();
-      expect(within(insights).getAllByRole("heading", { name: "After meetings" })).toHaveLength(1);
+      expect(within(insights).getAllByRole("heading", { name: "Past meetings" })).toHaveLength(1);
       await waitFor(() => expect(screen.queryByRole("menuitemradio")).toBeNull());
     }
   });
@@ -467,7 +505,7 @@ describe("three-account Calendar board", () => {
     expect(screen.getByTestId("calendar-account-chip")).toHaveTextContent("third@example.com");
     view.rerender(page({ ...status, accounts: status.accounts.filter(account => account.account_id !== "third") }));
     await screen.findByRole("button", { name: "Show schedule for All calendars" });
-    expect(screen.getByRole("heading", { name: "After meetings" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Past meetings" })).toBeVisible();
   });
 
   it("uses each account's current Hussh profile across pickers and booking, including empty accounts", async () => {
@@ -484,7 +522,7 @@ describe("three-account Calendar board", () => {
       ["second@example.com", { userId: "stale-connection", displayName: null, photoUrl: ownerPhoto }],
       ["guest@example.com", { userId: "guest", displayName: "Known Guest", photoUrl: null }],
     ])));
-    await screen.findByRole("heading", { name: "October 2026" });
+    await screen.findByRole("heading", { name: "Oct 2026" });
     fireEvent.click(screen.getByRole("tab", { name: "Insights" }));
     openMenu(/Show schedule for All calendars/);
     fireEvent.click(await screen.findByRole("menuitemradio", { name: /third@example.com/ }));
@@ -494,7 +532,7 @@ describe("three-account Calendar board", () => {
     // The hero banner holds Booking (once) beside the illustration and names what needs a reply; links open in a dialog from that control.
     const hero = document.querySelector<HTMLElement>('[data-calendar-hero-banner="invitations"]')!;
     expect(hero.closest('[role="tabpanel"]')).toHaveAttribute("id", "top-shell-calendar-panel-invitations");
-    expect(within(hero).getByRole("heading", { level: 2 })).toHaveTextContent(/need your reply$|All caught up$/);
+    expect(within(hero).getByRole("heading", { level: 2 })).toHaveTextContent(/invitations?$/);
     expect(within(hero).getByRole("button", { name: "Booking" })).toHaveAttribute("aria-haspopup", "dialog");
     expect(screen.getAllByRole("button", { name: "Booking" })).toHaveLength(1);
     expect(screen.queryByText(/Time requests/)).toBeNull();
@@ -526,7 +564,7 @@ describe("three-account Calendar board", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Insights" }));
     // The one-time return is spent: Insights now shows its own page, not the library again.
     expect(screen.queryByTestId("insights-account")).toBeNull();
-    expect(screen.getByRole("heading", { name: "After meetings" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Past meetings" })).toBeVisible();
   });
 
   it("books an account's free time into that account without asking for an account", async () => {
@@ -813,18 +851,18 @@ describe("three-account Calendar board", () => {
   });
 
   // First frame vs settled frame: while the day loads, the placeholder is the
-  // timeline card itself, and the Schedule Pacifico hero banner shows the live meeting count + earliest time.
-  it("loads the day inside the timeline card and shows Pacifico summary in the Schedule hero banner", async () => {
+  // timeline card itself, and the Schedule hero banner shows the live meeting count + earliest time.
+  it("loads the day inside the timeline card and shows summary in the Schedule hero banner", async () => {
     let finish: (value: CalendarBoardDay) => void = () => {};
     mocks.boardDay.mockImplementation(() => new Promise<CalendarBoardDay>(resolve => { finish = resolve; }));
     render(page());
     const loading = await screen.findByRole("status", { name: "Checking all connected calendars" });
     expect(loading.querySelector("[data-calendar-timeline-skeleton]")).not.toBeNull();
     expect(loading.querySelector("ul li")).toBeNull();
-    // Plain subtitle under "Today's schedule" is removed; summary lives inside the Pacifico hero banner.
+    // Plain subtitle under "Today's schedule" is removed; summary lives inside the hero banner.
     expect(document.querySelector("[data-calendar-agenda-summary]")).toBeNull();
     const banner = document.querySelector('[data-calendar-hero-banner="schedule"]');
-    expect(banner?.querySelector("[data-calendar-pacifico-banner]")).not.toBeNull();
+    expect(banner?.querySelector("[data-calendar-summary]")).not.toBeNull();
     await act(async () => { finish({ ...board, time_zone: calendarTimeZone() }); });
     await screen.findByText("Planning review");
     expect(banner?.textContent).toMatch(/meeting/);
@@ -1013,7 +1051,7 @@ describe("three-account Calendar board", () => {
       // The day already has an overlap, so there is something to ask about before the tasks arrive.
       mocks.readBrief.mockResolvedValue({ model_ran: true, items: [] });
       const view = render(page(status, new Map(), { tasks: [], settled: false }));
-      await screen.findByRole("heading", { name: "October 2026" });
+      await screen.findByRole("heading", { name: "Oct 2026" });
       await new Promise(resolve => setTimeout(resolve, 900));
       expect(mocks.readBrief).not.toHaveBeenCalled();
       view.rerender(page(status, new Map(), { tasks: [{ id: "task-1", title: "Invite customers", dueDate: date }], settled: true }));
@@ -1235,7 +1273,7 @@ describe("three-account Calendar board", () => {
     it("opens the month as a centred Choose date dialog: Cancel keeps the day, a day or Today chooses it", async () => {
       render(page());
       await screen.findByText("Planning review");
-      const month = () => within(screen.getByRole("heading", { level: 2, name: "October 2026" })).getByRole("button");
+      const month = () => within(screen.getByRole("heading", { level: 2, name: "Oct 2026" })).getByRole("button");
       // The Day menu, the stepper, the Today pill and the time zone are gone; the month itself is the one control.
       expect(month()).toHaveAttribute("aria-haspopup", "dialog");
       fireEvent.click(month());
@@ -1257,9 +1295,6 @@ describe("three-account Calendar board", () => {
     });
 
     it("scrolls the days sideways over several weeks and the timeline inside its own fixed frame", async () => {
-      // jsdom has no element scrolling: record the one smooth scroll the timeline makes toward the next meeting.
-      const scrollTo = vi.fn();
-      Object.defineProperty(HTMLElement.prototype, "scrollTo", { configurable: true, value: scrollTo });
       const view = render(page());
       await screen.findByText("Planning review");
       const strip = view.container.querySelector("[data-calendar-day-strip]")!;
@@ -1270,12 +1305,11 @@ describe("three-account Calendar board", () => {
       const scroller = view.container.querySelector("[data-calendar-timeline] [data-calendar-timeline-scroll]")!;
       expect(scroller).toHaveAttribute("aria-label", "Day timeline");
       expect(scroller).toHaveAttribute("tabindex", "0");
-      // It opens on the next meeting, not at the top of the day, once per day.
-      const timelineScrolls = () => scrollTo.mock.calls.filter((_call, index) => (scrollTo.mock.contexts[index] as HTMLElement).hasAttribute("data-calendar-timeline-scroll"));
-      await waitFor(() => expect(timelineScrolls()).toContainEqual([{ top: expect.any(Number), behavior: expect.stringMatching(/^(smooth|auto)$/) }]));
-      // Once for the empty day and once when its meetings arrive; a later tick of the clock does not move it again.
-      expect(timelineScrolls().length).toBeLessThanOrEqual(2);
-      delete (HTMLElement.prototype as { scrollTo?: unknown }).scrollTo;
+      // Initial positioning is immediate. The owner's scroll position survives a re-render.
+      expect(scroller.scrollTop).toBeGreaterThan(0);
+      scroller.scrollTop = 73;
+      view.rerender(page());
+      expect(scroller.scrollTop).toBe(73);
     });
 
     it("lays every account row on one left axis: an icon, the text, then the tick or count", async () => {

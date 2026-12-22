@@ -1,4 +1,4 @@
-import { LEGACY_BRIEF_WINDOW, legacyBriefNeedsWindow, parseMailBrief } from "@/lib/mail/mail-brief-client";
+import { LEGACY_BRIEF_WINDOW, legacyBriefNeedsWindow, parseMailBrief, type MailHistoryChoice } from "@/lib/mail/mail-brief-client";
 import { parseSSEBlocks } from "@/lib/streaming/sse-parser";
 import { z } from "zod";
 import { notifyMailGrantsChanged, readOwnerConnectorWithWake } from "./private-google-connections";
@@ -6,6 +6,7 @@ import { ApiService } from "./api-service";
 import { chosenFiles, fileToBase64, replyReviewHash } from "@/lib/mail/mail-attachments";
 import {
   attachmentSchema,
+  type draftTones,
   type MailAttachment,
   evidenceSchema,
   followupSchema,
@@ -15,6 +16,9 @@ import {
   type FollowupMailbox,
   type MailFollowup,
 } from "@/lib/mail/mail-followup-model";
+
+export type DraftTone = (typeof draftTones)[number];
+export type DraftWriting = { tone: DraftTone; purpose: "reply" | "follow_up"; note?: string };
 
 /** What One already worked out about a conversation, handed to the reply writer as context. */
 export type DraftObligation = {
@@ -156,6 +160,7 @@ export type DraftProgress = {
   ms?: { reading?: number; firstWords?: number; firstWrite?: number; total?: number };
 };
 type DraftExtra = {
+  writing?: DraftWriting;
   obligations?: DraftObligation[];
   onNotes?: (notes: DraftNotes) => void;
   /** Hears each real stage and the words so far. Only ever informs the screen. */
@@ -169,7 +174,7 @@ type DraftExtra = {
 type WrittenDraft = { draft: DraftShape; notes: DraftNotes };
 
 function draftKey(box: FollowupMailbox, source: string, expectation: string, extra: DraftExtra): string {
-  return JSON.stringify([box.account, box.connection, source, expectation, extra.obligations ?? [], extra.replyAll === true, extra.signer ?? ""]);
+  return JSON.stringify([box.account, box.connection, source, expectation, extra.obligations ?? [], extra.replyAll === true, extra.signer ?? "", extra.writing]);
 }
 
 /**
@@ -346,6 +351,11 @@ function mailFollowupsClient() {
       expectation,
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       ...(extra.obligations?.length ? { obligations: extra.obligations } : {}),
+      ...(extra.writing ? {
+        tone: extra.writing.tone,
+        purpose: extra.writing.purpose,
+        ...(extra.writing.note ? { owner_note: extra.writing.note } : {}),
+      } : {}),
       ...(extra.replyAll ? { reply_all: true } : {}),
       ...(extra.signer?.trim() ? { signer: extra.signer.trim().slice(0, 80) } : {}),
       // "Write a new draft": the pod keeps what it wrote for a conversation and ask, and this replaces it.
@@ -369,8 +379,9 @@ function mailFollowupsClient() {
     try {
       // An older pod refuses fields it does not know; the draft is then asked for as it always was,
       // and that is remembered for a while so mixed revisions never cost the owner a failed draft.
-      result = await readDraft(Date.now() < olderPodUntil ? { ...selection(box), source, expectation } : full, answer, signal, extra.onProgress);
+      result = await readDraft(!extra.writing && Date.now() < olderPodUntil ? { ...selection(box), source, expectation } : full, answer, signal, extra.onProgress);
     } catch (error) {
+      if (extra.writing && error instanceof OlderPodRefusedRequest) throw new Error(DRAFT_FAILED);
       if (!(error instanceof OlderPodRefusedRequest) || Date.now() < olderPodUntil) throw error;
       olderPodUntil = Date.now() + OLDER_POD_MEMORY_MS;
       result = await readDraft({ ...selection(box), source, expectation }, answer, signal, extra.onProgress);
@@ -587,7 +598,7 @@ function mailFollowupsClient() {
       box: FollowupMailbox,
       signal: AbortSignal,
       onVerified?: (wire: unknown, partial?: boolean) => void,
-      extendSince?: number,
+      history?: number | MailHistoryChoice,
     ) => {
       const fetchBrief = async (fields: ReturnType<typeof selection> & Partial<typeof LEGACY_BRIEF_WINDOW>) => {
         signal.throwIfAborted();
@@ -643,12 +654,18 @@ function mailFollowupsClient() {
         }
       };
 
-      if (extendSince !== undefined && (!Number.isSafeInteger(extendSince) || extendSince <= 0 || extendSince >= Date.now() / 1000))
+      const since = typeof history === "number" ? history : history && "since" in history ? history.since : undefined;
+      if (since !== undefined && (!Number.isSafeInteger(since) || since <= 0 || since >= Date.now() / 1000))
         throw new Error("Choose an earlier date.");
-      const fields = { ...selection(box), ...(extendSince !== undefined && { extend_since: extendSince }) };
+      const fields = {
+        ...selection(box),
+        ...(typeof history === "number" ? { extend_since: history }
+          : history && "days" in history ? { history_days: history.days }
+          : history ? { history_since: history.since } : {}),
+      };
       const first = await fetchBrief(fields);
       if (first) return first;
-      if (extendSince !== undefined) throw new Error("Mail history could not be extended.");
+      if (history !== undefined) throw new Error("Mail history could not be changed.");
       // A predecessor asks for one choice and closes before reading Gmail. Keep the retry
       // scoped to this mailbox until all supported owner pod images auto-start the scan.
       const retried = await fetchBrief({ ...fields, ...LEGACY_BRIEF_WINDOW });
@@ -657,6 +674,22 @@ function mailFollowupsClient() {
     },
     recent: (box: FollowupMailbox, signal: AbortSignal) =>
       read("recent", selection(box), sourceListSchema, signal),
+    folderCounts: async (box: FollowupMailbox, signal: AbortSignal) => {
+      const count = z.number().int().nonnegative().safe();
+      const result = await read("account", { ...selection(box), folder_counts: true }, z.object({
+        account: z.literal(box.account),
+        connection: z.literal(box.connection),
+        counts: z.object({
+          inbox: count.nullable(),
+          drafts: count,
+          inbox_after: count.positive().optional(),
+          inbox_days: count.positive().nullish(),
+        }),
+      }), signal);
+      // Older pods returned lifetime unread totals without a range. Keep only their drafts.
+      const counts = result.counts;
+      return counts.inbox_after ? counts : { ...counts, inbox: null };
+    },
     account: (account: string, connection: string, signal: AbortSignal) =>
       read("account", { account, connection }, mailboxSchema, signal),
     search: (box: FollowupMailbox, query: string, signal: AbortSignal) =>
@@ -720,6 +753,22 @@ function mailFollowupsClient() {
         z.object({ content: z.string().min(1) }),
         signal,
       ),
+    /** Read-only choices for the selected thread. A missing pair never becomes canned suggestions. */
+    directions: async (
+      box: FollowupMailbox,
+      source: string,
+      expectation: string,
+      writing: Pick<DraftWriting, "tone" | "purpose">,
+      signal: AbortSignal,
+    ): Promise<string[]> => {
+      const option = z.string().trim().min(5).max(140);
+      const { directions } = await read("draft", {
+        ...selection(box), source, expectation: expectation.slice(0, 500), guidance: true,
+        tone: writing.tone, purpose: writing.purpose, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      }, z.object({ directions: z.tuple([option, option]) }), signal);
+      if (directions[0].toLowerCase() === directions[1].toLowerCase()) throw new Error(DRAFT_FAILED);
+      return directions;
+    },
     /**
      * A reply written from the whole conversation, today's date in the owner's time zone, and what One
      * already worked out. `onNotes` hears anything the writer wants the owner to see beside the draft,
@@ -733,7 +782,7 @@ function mailFollowupsClient() {
       extra: DraftExtra = {},
     ) => {
       const memoKey = draftKey(box, source, expectation, extra);
-      const remembered = extra.fresh ? undefined : draftMemory.recall(memoKey);
+      const remembered = extra.fresh || extra.writing ? undefined : draftMemory.recall(memoKey);
       if (remembered) {
         extra.onProgress?.({ stage: "ready", again: false, text: remembered.draft.body });
         extra.onNotes?.(remembered.notes);

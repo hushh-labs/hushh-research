@@ -14,7 +14,7 @@ import {
 registerCalendarConnectedFixture();
 
 /** The Invitations hero's headline: the count and what it asks, or the all-clear. It is on screen before any read lands. */
-const invitationsHeadline = (page: Page) => page.locator('[data-calendar-hero-banner="invitations"]').getByRole("heading", { level: 2, name: /needs? your reply$|^All caught up$/ });
+const invitationsHeadline = (page: Page) => page.locator('[data-calendar-hero-banner="invitations"]').getByRole("heading", { level: 2, name: /invitations?$/ });
 
 /** Move the Schedule to a day the way a person does: the month opens the Choose date dialog, and a day in its grid is the choice. */
 async function chooseDay(page: Page, day: string) {
@@ -410,8 +410,10 @@ for (const width of [320, 375, 390, 1440]) {
     await expect(card).toContainText(/10:00.{1,3}10:30 AM\s+with\s+Priya Mehta/i);
     await expect(card).not.toContainText(/@|From One|Compare times|free for all|works for you|\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\b/);
     await expect(card.getByText(/UTC|IST|GMT/)).toHaveCount(0);
+    await expect(card.getByText("Today", { exact: true })).toHaveCount(0);
+    await expect(card.getByRole("button", { name: "Accept", exact: true })).toHaveCSS("border-radius", "9px");
     // Horizontal white rounded invitation row (Screenshot 9): amber Overlaps warning, Offer action, Decline left of Accept.
-    expect(await card.evaluate(element => [getComputedStyle(element).backgroundColor, getComputedStyle(element).borderTopLeftRadius])).toEqual(["rgb(255, 255, 255)", "20px"]);
+    expect(await card.evaluate(element => [getComputedStyle(element).backgroundColor, getComputedStyle(element).borderTopLeftRadius])).toEqual(["rgb(255, 255, 255)", "18px"]);
     const [acceptBox, declineBox] = [(await card.getByRole("button", { name: "Accept", exact: true }).boundingBox())!, (await card.getByRole("button", { name: "Decline QA Product Sync", exact: true }).boundingBox())!];
     expect(declineBox.x + declineBox.width, "Decline on the left, Accept on the right").toBeLessThanOrEqual(acceptBox.x);
     expect(Math.min(acceptBox.height, declineBox.height)).toBeGreaterThanOrEqual(40);
@@ -452,7 +454,11 @@ for (const width of [320, 375, 390, 1440]) {
     await expect(sheet).toBeHidden();
     expect(calls.filter(call => call.path.endsWith("/attendance/rsvp/confirm"))).toHaveLength(1);
     await expect(page.getByRole("heading", { name: "Responded" })).toBeVisible();
-    await expect(page.getByRole("article", { name: "QA Product Sync" }).getByText("Accepted", { exact: true })).toBeVisible();
+    const accepted = page.getByRole("article", { name: "QA Product Sync" });
+    await expect(accepted.getByText("Accepted", { exact: true })).toHaveCSS("color", "rgb(8, 115, 77)");
+    const view = accepted.getByRole("button", { name: "View in Schedule" });
+    await expect(view).toHaveCSS("border-radius", "9px");
+    await expect(view).toHaveCSS("background-color", "rgb(8, 115, 77)");
     expect(errors).toEqual([]); expect(unexpectedRequests).toEqual([]);
   });
 }
@@ -483,16 +489,22 @@ for (const width of [390, 820, 1200]) {
       await page.evaluate(value => document.documentElement.classList.toggle("dark", value), dark);
       for (const tab of ["Schedule", "Invitations", "Insights"]) {
         await page.getByRole("tab", { name: tab, exact: true }).click();
-        const banner = page.locator("[data-calendar-pacifico-banner]");
+        const banner = page.locator("[data-calendar-summary]");
+        await expect(page.locator('[role="tab"][aria-selected="true"] [data-ui-role="agent-tab-label"]').first())
+          .toHaveCSS("color", dark ? "rgb(145, 201, 255)" : "rgb(7, 85, 168)");
         await expect(banner.locator("h2")).toHaveCSS("font-size", "14px");
-        await expect(banner.locator("h2")).toHaveCSS("color", dark ? "rgb(251, 113, 133)" : "rgb(184, 20, 72)");
+        await expect(banner.locator("h2")).toHaveCSS("color", dark ? "rgb(235, 250, 244)" : "rgb(23, 56, 43)");
         await expect(banner.locator("p")).toHaveCSS("font-size", "12px");
-        for (const line of ["h2", "p"]) await expect(banner.locator(line)).toHaveCSS("font-family", /Pacifico/i);
+        for (const line of ["h2", "p"]) await expect(banner.locator(line)).toHaveCSS("font-family", /Jakarta|Google Sans|sans-serif/i);
         const canvas = await page.locator("body").evaluate(body => getComputedStyle(body).backgroundColor);
         await expect(page.locator("[data-app-top-bar]")).toHaveCSS("background-color", canvas);
         await expect(page.locator("[data-app-shell-root]")).toHaveCSS("background-color", canvas);
         expect((await page.locator("[data-calendar-hero-banner]").boundingBox())!.width).toBeLessThanOrEqual(880);
         if (tab !== "Schedule") continue;
+        const hero = (await page.locator("[data-calendar-hero-banner]").boundingBox())!;
+        const selected = (await page.locator("button[data-date][aria-pressed=true]").boundingBox())!;
+        expect(selected.y).toBeGreaterThanOrEqual(hero.y + hero.height);
+        await expect(page.locator("[data-calendar-timeline]")).toHaveCSS("height", "232px");
         const toggle = page.getByRole("button", { name: "Find free time" });
         await expect(toggle).toHaveAttribute("aria-expanded", "false");
         await toggle.click();
@@ -555,9 +567,9 @@ for (const width of [390, 1280]) {
     });
     await page.getByRole("tab", { name: "Invitations", exact: true }).click();
     const cards = page.getByRole("article");
-    // Default Today view shows all upcoming pending invitations across the 60-day window (10 today + 1 tomorrow).
-    await expect(cards).toHaveCount(11);
-    await expect(page.getByRole("article", { name: "QA Tomorrow" })).toBeVisible();
+    // The response includes tomorrow, but the board and its count are for today only.
+    await expect(cards).toHaveCount(10);
+    await expect(page.getByRole("article", { name: "QA Tomorrow" })).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Needs your reply" })).toHaveCount(1);
     await expect(page.getByRole("tablist", { name: "Invitation filters" })).toHaveCount(0);
     await page.screenshot({ path: path.join(screenshotDirectory, `invitations-day-list-${width}.png`) });
@@ -576,7 +588,7 @@ for (const width of [390, 1280]) {
     const before = reads;
     await page.getByRole("tab", { name: "Schedule", exact: true }).click();
     await page.getByRole("tab", { name: "Invitations", exact: true }).click();
-    await expect(cards).toHaveCount(11);
+    await expect(cards).toHaveCount(10);
     await expect(page.getByRole("status", { name: "Invitations loading" })).toHaveCount(0);
     expect(reads).toBe(before);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -765,7 +777,7 @@ test("Calendar Follow-ups carries Connect roles through pagination, Review, Sche
     return route.abort();
   });
   await page.getByRole("tab", { name: "Insights", exact: true }).click();
-  await page.getByRole("button", { name: /^Follow-ups, \d+ open$/ }).click();
+  await page.getByRole("button", { name: /^My actions, \d+ open$/ }).click();
   await page.getByRole("button", { name: "Follow-ups from email", exact: true }).click();
   const next = page.getByRole("button", { name: "Go to next page" });
   await expect(next).toHaveCSS("font-size", "12px");
@@ -835,4 +847,44 @@ test("Schedule marks today and returns to a remembered day without a loading sta
   await expect.poll(() => requested).toBeGreaterThan(0);
   release();
   expect(errors).toEqual([]);
+});
+
+test("Insights keeps both libraries below From One and filters notes by participant", async ({ page }) => {
+  await openFixture(page, 1280, false, "standard", false, true);
+  await page.route("**/api/one/calendar/meetings", route => {
+    const { account_id, date, time_zone, mode } = route.request().postDataJSON();
+    const event = {
+      id: "review", calendar_id: "primary", title: "QA review", status: "confirmed",
+      start: { dateTime: "2026-10-13T06:00:00Z" }, end: { dateTime: "2026-10-13T06:30:00Z" },
+      attendees: [{ display_name: "Ari", email: "ari@example.test" }],
+    };
+    if (mode) return route.fulfill({ json: { account_id, complete: true, memory_complete: true,
+      next_offset: null, events: mode === "archive" && account_id === "default" ? [event] : [] } });
+    return route.fulfill({ json: {
+      account_id, date, time_zone, complete: true, calendar_complete: true, next_cursor: null,
+      limitations: [], checked_events: 1, meeting_file_access: "ready",
+      meetings: date === "2026-10-13" && account_id === "default" ? [{
+        ...event, grant_id: "b".repeat(64), occurrence_id: "a".repeat(64), sources: [],
+        discovery: "checked", availability: {}, file_state: "available", artifact_kinds: ["notes", "recording"],
+      }] : [],
+    } });
+  });
+  await page.getByRole("tab", { name: "Insights" }).click();
+  const notes = page.getByRole("button", { name: "Notes, 1 meeting" });
+  const recordings = page.getByRole("button", { name: "Recordings, 1 meeting" });
+  await expect(notes).toBeVisible();
+  const header = (await page.getByRole("region", { name: "From One" }).boundingBox())!;
+  const left = (await notes.boundingBox())!, right = (await recordings.boundingBox())!;
+  expect(left.y).toBeGreaterThan(header.y + header.height);
+  expect(left.y).toBe(right.y);
+  expect(left.width).toBe(right.width);
+  await notes.click();
+  const dialog = page.getByRole("dialog", { name: "Notes", exact: true });
+  await expect(dialog).toBeVisible();
+  await expect.poll(async () => (await dialog.boundingBox())?.width).toBeCloseTo(720, 0);
+  await expect(dialog.getByText("QA review · 13 Oct 2026")).toBeVisible();
+  await dialog.getByRole("searchbox").fill("unmatched");
+  await expect(dialog.getByText("Nothing matches that search.")).toBeVisible();
+  await dialog.getByRole("searchbox").fill("Ari");
+  await expect(dialog.getByText("QA review · 13 Oct 2026")).toBeVisible();
 });

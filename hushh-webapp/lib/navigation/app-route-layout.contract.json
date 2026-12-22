@@ -2,6 +2,7 @@
   {
     "route": "/",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "persistentChrome": "standard",
     "shellVerification": {
       "file": "app/page.tsx",
@@ -685,6 +686,7 @@
   {
     "route": "/one/location",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "interactionLayerPolicy": {
       "allowedFamilies": [
         "vault_setup"
@@ -1556,6 +1558,7 @@
   {
     "route": "/one/location/view/[token]",
     "mode": "hidden",
+    "persistentChrome": "none",
     "exemptionReason": "Public one-location live-location view is a standalone recipient page outside the signed-in app shell.",
     "voicePlaybook": {
       "playbookId": "route.one.location.view.token",
@@ -1668,6 +1671,7 @@
   {
     "route": "/one/gmail",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "pageTopLocalOffset": "-24px",
     "shellVerification": {
       "file": "components/gmail/gmail-receipts-page.tsx",
@@ -1718,6 +1722,7 @@
   {
     "route": "/one/kyc",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/gmail/gmail-receipts-page.tsx",
       "includes": [
@@ -1824,6 +1829,7 @@
   {
     "route": "/one/email",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "app/one/email/email-agent-page-client.tsx",
       "includes": [
@@ -1873,6 +1879,7 @@
   {
     "route": "/one/calendar",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/calendar/calendar-connected-workspace.tsx",
       "includes": [
@@ -1923,6 +1930,7 @@
   {
     "route": "/one/goals",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/goals/goals-workspace.tsx",
       "includes": [
@@ -2135,6 +2143,7 @@
   {
     "route": "/one/pkm",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/profile/pkm-settings-shell.tsx",
       "includes": [
@@ -2193,6 +2202,7 @@
   {
     "route": "/one/pkm/recent",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/profile/pkm-settings-shell.tsx",
       "includes": [
@@ -2341,6 +2351,7 @@
   {
     "route": "/one/pkm/location",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/profile/pkm-settings-shell.tsx",
       "includes": [
@@ -2392,6 +2403,7 @@
   {
     "route": "/one/pkm/location/detail",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/profile/pkm-settings-shell.tsx",
       "includes": [
@@ -2541,6 +2553,7 @@
   {
     "route": "/one/wallet",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/profile/pkm-settings-shell.tsx",
       "includes": [
@@ -2603,6 +2616,7 @@
   {
     "route": "/one/files",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/files/files-workspace.tsx",
       "includes": [
@@ -2872,6 +2886,7 @@
   {
     "route": "/one/connect",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "app/connect/page-client.tsx",
       "includes": [
@@ -3135,6 +3150,7 @@
   {
     "route": "/one/consent",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "pageTopLocalOffset": "16px",
     "shellVerification": {
       "file": "app/one/consent/page.tsx",
@@ -3186,6 +3202,7 @@
   {
     "route": "/one/feed",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "app/one/feed/page.tsx",
       "includes": [
@@ -3355,6 +3372,7 @@
   {
     "route": "/one/finance",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/finance/finance-market-hub-page.tsx",
       "includes": [
@@ -3560,6 +3578,7 @@
   {
     "route": "/one/finance/news",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/finance/finance-market-news-page.tsx",
       "includes": [
@@ -3724,6 +3743,7 @@
   {
     "route": "/one/finance/analysis",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "app/one/finance/analysis/page.tsx",
       "includes": [
@@ -5244,6 +5264,7 @@
   {
     "route": "/one/finance/portfolio/holdings",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/finance/finance-portfolio-detail-page.tsx",
       "includes": [
@@ -5333,6 +5354,7 @@
   {
     "route": "/one/finance/portfolio/allocation",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/finance/finance-portfolio-detail-page.tsx",
       "includes": [
@@ -5422,6 +5444,7 @@
   {
     "route": "/one/finance/portfolio/performance",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/finance/finance-portfolio-detail-page.tsx",
       "includes": [
@@ -5511,6 +5534,7 @@
   {
     "route": "/one/finance/portfolio/analysis",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/finance/finance-portfolio-detail-page.tsx",
       "includes": [
@@ -5601,6 +5625,7 @@
   {
     "route": "/one/finance/portfolio/sources",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/finance/finance-portfolio-detail-page.tsx",
       "includes": [
@@ -7922,6 +7947,7 @@
   {
     "route": "/ria/clients",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "app/ria/clients/page.tsx",
       "includes": [
@@ -7973,6 +7999,7 @@
   {
     "route": "/ria/clients/[userId]",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/ria/ria-client-workspace.tsx",
       "includes": [
@@ -8023,6 +8050,7 @@
   {
     "route": "/ria/clients/[userId]/accounts/[accountId]",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/ria/ria-client-account-detail.tsx",
       "includes": [
@@ -8073,6 +8101,7 @@
   {
     "route": "/ria/clients/[userId]/requests/[requestId]",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/ria/ria-client-request-detail.tsx",
       "includes": [
@@ -8220,6 +8249,7 @@
   {
     "route": "/ria/picks",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "components/ria/ria-page-shell.tsx",
       "includes": [
@@ -8635,6 +8665,7 @@
   {
     "route": "/ria/profile",
     "mode": "standard",
+    "inlineMeasure": "bottom-chrome",
     "shellVerification": {
       "file": "app/ria/profile/page.tsx",
       "includes": [

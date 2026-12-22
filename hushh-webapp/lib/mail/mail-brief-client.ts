@@ -71,6 +71,7 @@ export type DueRole = "promised" | "needed_by" | "due";
 export type Obligation = {
   autoTrack?: boolean;
   rescheduleMissed?: boolean;
+  requestType?: "meeting_request" | "document_or_information" | "other";
   id: string;
   kind: AttentionKind;
   title: string;
@@ -178,6 +179,9 @@ export type BriefReminder = {
   revised?: { from: string; fromText: string | null };
 };
 
+export type SharedMailHistoryDays = 7 | 30 | 90;
+export type MailHistoryChoice = { days: SharedMailHistoryDays | 180 | 365 } | { since: number };
+
 export type MailBrief = {
   account: string;
   generatedAt: string;
@@ -192,6 +196,9 @@ export type MailBrief = {
   lastSyncedAt?: number | null;
   coverage: {
     messages: number; windowDays: number; mayBePartial: boolean;
+    syncComplete?: boolean;
+    historySince?: number | null;
+    mixedWindows?: boolean;
     initialBootstrapCompleted?: boolean;
     coveredSince?: number | null;
     extendingSince?: number | null;
@@ -321,6 +328,8 @@ function parseObligation(value: unknown): Obligation {
     term,
     status: item.status,
     ...(item.auto_track === true && item.status === "open" && { autoTrack: true }),
+    ...(item.request_type === "meeting_request" || item.request_type === "document_or_information" || item.request_type === "other"
+      ? { requestType: item.request_type } : {}),
     ...(item.reschedule_missed === true && { rescheduleMissed: true }),
     evidence: parseEvidenceList(item.evidence),
     resolution,
@@ -601,6 +610,11 @@ export function parseMailBrief(body: unknown): MailBrief {
       messages: coverage.messages,
       windowDays: coverage.window_days,
       mayBePartial: coverage.may_be_partial,
+      ...(record(root.scan)?.stored === false ? { syncComplete: false }
+        : typeof coverage.sync_complete === "boolean" && {
+            syncComplete: coverage.sync_complete && record(root.scan)?.complete !== false,
+          }),
+      ...(typeof coverage.history_since === "number" && { historySince: coverage.history_since }),
       ...(typeof coverage.initial_bootstrap_completed === "boolean" && {
         initialBootstrapCompleted: coverage.initial_bootstrap_completed,
         coveredSince: typeof coverage.covered_since === "number" ? coverage.covered_since : null,
@@ -687,9 +701,10 @@ const BRIEF_STAGES: ReadonlySet<string> = new Set(["connecting", "reading", "ass
  * second model run.
  */
 export async function fetchMailBrief(
-  input: Auth & { onStage?: (stage: BriefStage) => void },
+  input: Auth & { onStage?: (stage: BriefStage) => void; historyDays?: SharedMailHistoryDays },
 ): Promise<MailBrief> {
-  const body = accountField(input);
+  if (input.historyDays !== undefined && !input.expectedAccount) throw new MailOverviewError("account_changed");
+  const body = { ...accountField(input), ...(input.historyDays !== undefined && { history_days: input.historyDays }) };
   const onStage = input.onStage;
   const plainBrief = async (fields: Record<string, unknown>, auth: Auth) =>
     briefResponse(
@@ -698,6 +713,9 @@ export async function fetchMailBrief(
     );
   const streamed = onStage ? await streamBrief(body, input, onStage) : null;
   const first = streamed ?? await plainBrief(body, input);
+  if (input.historyDays !== undefined && (first.needsLegacyWindow || first.brief.coverage.windowDays !== input.historyDays)) {
+    throw malformed();
+  }
   if (!first.needsLegacyWindow) return first.brief;
 
   // The older hub has read nothing. Retry once on the same transport and mailbox.

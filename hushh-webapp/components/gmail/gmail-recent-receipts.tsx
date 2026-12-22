@@ -51,6 +51,7 @@ import type { ReceiptInsight } from "@/lib/mail/receipt-insights";
 import { summarizeMonth } from "@/lib/mail/receipt-month-summary";
 import { calendarDatePattern, parseReceiptDate } from "@/lib/mail/receipt-date";
 import { InsightCard, InsightReviewSheet, InsightsSheet, useCancellationConfirmation, useNoticeInsights } from "./receipts/receipt-insights-ui";
+import { ReceiptInvoice } from "./receipts/receipt-invoice";
 import { MonthHeader, ReceiptControls, ReceiptRowButton } from "./receipts/receipt-list-ui";
 import {
   useReceiptAutoEnrich,
@@ -397,6 +398,7 @@ export function GmailRecentReceipts({
   savedRows,
   sourceKeyAliases,
   loadReceiptDetail,
+  mailboxEmail,
   onReceiptDetailLoaded,
   title = "Recent receipts",
   showOverview = false,
@@ -442,10 +444,13 @@ export function GmailRecentReceipts({
   receipts: readonly ReceiptListItem[];
   savedRows?: readonly RecentReceiptRow[];
   sourceKeyAliases?: Readonly<Record<string, string>>;
+  mailboxEmail?: string | null;
   loadReceiptDetail: (
     sourceId: string,
     signal: AbortSignal,
+    invoiceIndex?: number,
   ) => Promise<{
+    invoice_pdf?: { index: number; base64: string };
     item: ReceiptListItem;
     email_excerpt?: {
       kind?: string;
@@ -865,10 +870,14 @@ export function GmailRecentReceipts({
       .catch((error) => {
         if (controller.signal.aborted) return;
         setDetailError(
-          error instanceof Error && error.message.trim()
-            ? error.message
-            : "We couldn't load this receipt right now.",
+          error instanceof Error && error.name === "TimeoutError"
+            ? "Opening the original receipt took too long."
+            : error instanceof Error && error.message.trim()
+              ? error.message
+              : "We couldn't load this receipt right now.",
         );
+        setDetailLoading(false);
+        controller.abort();
       })
       .finally(() => {
         if (!controller.signal.aborted) setDetailLoading(false);
@@ -958,6 +967,11 @@ export function GmailRecentReceipts({
       )
     : null;
   const detailIdentity = receiptDetail ? resolveReceiptMerchant(receiptDetail) : null;
+  const detailKind = selectedRow?.documentKind || receiptDetail?.document_kind;
+  const detailStatus = selectedRow?.status || receiptDetail?.status || null;
+  const settlementUnconfirmed =
+    (detailStatus === "paid" && selectedRow?.paymentConfirmed !== true) ||
+    (detailStatus === "refunded" && selectedRow?.refundConfirmed !== true);
   // A saved detail has no live sender/domain evidence. Keep its reviewed key
   // authoritative instead of promoting a formerly rejected label-only match.
   const detailBrand = liveUnavailable && savedRows
@@ -995,12 +1009,21 @@ export function GmailRecentReceipts({
       (resolvingSet.has(selectedReceiptKey) || (selectedRow && isRowResolving(selectedRow))),
   );
 
+  const openRow = (row: RecentReceiptRow, trigger: HTMLButtonElement) => {
+    selectedRowTriggerRef.current = trigger;
+    setSelectedRowId(row.id);
+    setSelectedReceiptKey(row.primaryReceiptKey);
+  };
+
   const fallback = (
     <ReceiptScrollContinuity scope={scope}>
       {showOverview ? <ReceiptCollectionOverview rows={rows} /> : null}
       {headingId ? <SectionHeader id={headingId} title={title} /> : null}
       {showInsights && (insights[0] || waiting.length) ? (
         <InsightCard
+          key={insights[0]?.id}
+          rows={rows}
+          onOpenReceipt={openRow}
           insight={insights[0] ?? null}
           total={insights.length}
           onSeeAll={() => setInsightsOpen(true)}
@@ -1014,6 +1037,7 @@ export function GmailRecentReceipts({
         />
       ) : null}
       <ReceiptControls
+        compact={showInsights && Boolean(tracking)}
         search={search}
         onSearch={(value) => { setSearch(value); setDisplayPage(1); }}
         selection={selection}
@@ -1038,17 +1062,13 @@ export function GmailRecentReceipts({
                 key={group.key}
               >
                 <MonthHeader headingId={headingId} label={group.label} summary={monthSummaries.get(group.key) ?? summarizeMonth(group.rows)} />
-                <ul className="w-full min-w-0 max-w-full border-t border-border/60">
+                <ul className="mx-5 min-w-0 border-t border-border/60">
                   {group.rows.map((row) => (
                     <ReceiptRowButton
                       key={row.id}
                       resolving={isRowResolving(row)}
                       filed={row.sourceReceiptKeys.some(key => filed.has(key))}
-                      onSelect={(selected, trigger) => {
-                        selectedRowTriggerRef.current = trigger;
-                        setSelectedRowId(selected.id);
-                        setSelectedReceiptKey(selected.primaryReceiptKey);
-                      }}
+                      onSelect={openRow}
                       row={row}
                     />
                   ))}
@@ -1060,7 +1080,7 @@ export function GmailRecentReceipts({
           <div
             className={cn(
               surfaceDataTableShellClassName,
-              "px-4 py-8 text-center text-sm text-muted-foreground",
+              "px-4 py-8 text-center text-[12px] leading-[18px] text-muted-foreground",
             )}
             role="status"
           >
@@ -1071,7 +1091,7 @@ export function GmailRecentReceipts({
       {pageCount > 1 ? (
         <nav
           aria-label="Receipt pagination"
-          className="flex items-center justify-between gap-3 pt-3 text-sm"
+          className="flex items-center justify-between gap-3 pt-3 text-[12px] leading-[18px]"
         >
           <MorphyButton
             variant="none" effect="fade"
@@ -1125,18 +1145,28 @@ export function GmailRecentReceipts({
         desktopMaxWidthClassName="sm:!max-w-[520px]"
         bodyClassName="py-3"
       >
-        {liveUnavailable ? <p className="text-sm text-muted-foreground" role="status">{liveUnavailable}</p> : null}
-        {detailLoading ? (
-          <p className="text-sm text-muted-foreground" role="status">
-            Loading receipt details…
+        {liveUnavailable ? <p className="text-[12px] leading-[18px] text-muted-foreground" role="status">{liveUnavailable}</p> : null}
+        {selectedRow && (detailLoading || !receiptDetail) ? (
+          <dl className="divide-y divide-border/60 rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] px-4">
+            <ReceiptDetailRow
+              label="Saved amount"
+              value={formatReceiptAmount(selectedRow.currency, selectedRow.amount, selectedRow.amountDecimal).replace("—", "Not available")}
+            />
+            <ReceiptDetailRow label="Date" value={formatReceiptRowDate(selectedRow.receiptDate)} />
+          </dl>
+        ) : null}
+        {(detailLoading || (selectedReceiptAvailable && !receiptDetail && !detailError)) ? (
+          <p className="text-[12px] leading-[18px] text-muted-foreground" role="status">
+            Opening the original receipt…
           </p>
         ) : null}
         {detailError ? (
-          <div className="space-y-3 text-sm">
+          <div className="space-y-3 text-[12px] leading-[18px]">
             <p className="text-destructive">{detailError}</p>
             <Button
               onClick={() => setDetailAttempt((attempt) => attempt + 1)}
               type="button"
+              className="!rounded-[var(--app-radius-pill)]"
             >
               Try again
             </Button>
@@ -1144,9 +1174,23 @@ export function GmailRecentReceipts({
         ) : null}
         {receiptDetail && !detailLoading ? (
           <div className="space-y-4" data-testid="receipt-detail">
+            {selectedReceiptKey && receiptDetail.source_kind === "gmail_live" ? (
+              <ReceiptInvoice
+                key={`${accountKey}:${selectedReceiptKey}:${receiptDetail.gmail_message_id}`}
+                receipt={receiptDetail}
+                mailboxEmail={mailboxEmail}
+                loadDetail={loadReceiptDetail}
+                sourceId={selectedReceiptKey}
+              />
+            ) : null}
+            {settlementUnconfirmed ? (
+              <p className="text-[12px] leading-[18px] text-muted-foreground">
+                Spending totals use source-confirmed payments and refunds for this mailbox holder.
+              </p>
+            ) : null}
             <dl className="divide-y divide-border/60 rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] px-4">
               <ReceiptDetailRow
-                label="Amount"
+                label={detailKind === "invoice" && !selectedRow?.paymentConfirmed ? "Invoice total" : "Amount"}
                 value={formatReceiptAmount(
                   receiptDetail.currency,
                   receiptDetail.amount,
@@ -1156,7 +1200,7 @@ export function GmailRecentReceipts({
               <ReceiptDetailRow label="Source" value={detailSourceLabel} />
               <ReceiptDetailRow
                 label="Status"
-                value={receiptStatusLabel(selectedRow?.status || receiptDetail.status)}
+                value={settlementUnconfirmed ? "Needs confirmation" : receiptStatusLabel(detailStatus)}
               />
               <ReceiptDetailRow
                 label="Attention"
@@ -1201,7 +1245,7 @@ export function GmailRecentReceipts({
               )}
               <ReceiptDetailRow
                 label="Document"
-                value={receiptDocumentLabel(selectedRow?.documentKind || receiptDetail.document_kind)}
+                value={receiptDocumentLabel(detailKind)}
               />
               <ReceiptDetailRow
                 label="Recurrence"
@@ -1246,7 +1290,7 @@ export function GmailRecentReceipts({
                 <ul className="divide-y divide-border/60">
                   {detailLineItems.map((lineItem, index) => (
                     <li
-                      className="flex items-baseline justify-between gap-3 py-2 text-sm first:pt-0 last:pb-0"
+                      className="flex items-baseline justify-between gap-3 py-2 text-[12px] leading-[18px] first:pt-0 last:pb-0"
                       key={`${lineItem.description}:${index}`}
                     >
                       <span className="min-w-0 break-words text-foreground [overflow-wrap:anywhere] [unicode-bidi:isolate]">
@@ -1309,7 +1353,7 @@ export function GmailRecentReceipts({
                 <p className={`${mailStyles.sourceGroup} text-muted-foreground`}>
                   {emailExcerpt.label}
                 </p>
-                <p className="whitespace-pre-wrap break-words text-sm leading-6 text-foreground [overflow-wrap:anywhere] [unicode-bidi:isolate]">
+                <p className="whitespace-pre-wrap break-words text-[12px] leading-[18px] text-foreground [overflow-wrap:anywhere] [unicode-bidi:isolate]">
                   {formatReceiptPassage(emailExcerpt.text)}
                 </p>
               </div>
@@ -1323,7 +1367,7 @@ export function GmailRecentReceipts({
                 <ul className="space-y-2">
                   {sourceEvidence.map((evidence, index) => (
                     <li
-                      className="break-words text-sm leading-5 text-foreground [overflow-wrap:anywhere] [unicode-bidi:isolate]"
+                      className="break-words text-[12px] leading-[18px] text-foreground [overflow-wrap:anywhere] [unicode-bidi:isolate]"
                       key={`${evidence.kind}:${index}`}
                     >
                       <span className="font-normal capitalize">
@@ -1449,7 +1493,7 @@ function ReceiptDetailRow({
   return (
     <div className="grid grid-cols-[minmax(0,0.36fr)_minmax(0,0.64fr)] gap-3 py-3">
       <dt className={`${mailStyles.support} text-muted-foreground`}>{label}</dt>
-      <dd className={`${mailStyles.rowName} min-w-0 break-words text-right text-foreground [overflow-wrap:anywhere] [unicode-bidi:isolate]`}>
+      <dd className={`min-w-0 break-words text-right text-[12px] leading-[18px] font-[550] text-foreground [overflow-wrap:anywhere] [unicode-bidi:isolate]`}>
         {normalizedValue}
       </dd>
     </div>

@@ -57,6 +57,7 @@ import {
 import { cn } from "@/lib/utils";
 import { toInvestorLoading, toInvestorMessage } from "@/lib/copy/investor-language";
 import { useStockPreview } from "@/lib/finance/use-stock-preview";
+import { useSavedStockDecisions } from "@/lib/finance/use-saved-stock-decisions";
 import { CacheService } from "@/lib/services/cache-service";
 import {
   deriveAnalysisRouteIntent,
@@ -148,6 +149,11 @@ export function KaiAnalysisPageContent() {
   const [showHistoryWhileActive, setShowHistoryWhileActive] = useState(false);
   const [historyCount, setHistoryCount] = useState(0);
   const [selectedStockSymbol, setSelectedStockSymbol] = useState<string | null>(null);
+  const savedStockDecisions = useSavedStockDecisions(
+    userId,
+    vaultKey,
+    `${historyCount}:${liveEntry?.timestamp ?? ""}:${stocksLanding ? 1 : 0}`,
+  );
   // Landing shows the summary "table"; debate is its own ?view=debate route.
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>("summary");
   const workspaceTabRef = useRef<WorkspaceTab>("summary");
@@ -1193,7 +1199,7 @@ export function KaiAnalysisPageContent() {
           <KaiWorkspaceHeader
               workspace="analysis"
               title="Analysis"
-              description="Review the live debate and detailed recommendation."
+              description="Review the stock analysis and plain-English recommendation."
               actions={
                 <>
                   {!liveIntentReady ? (
@@ -1310,60 +1316,43 @@ export function KaiAnalysisPageContent() {
                 ) : liveStreamState !== "error" &&
                   (activeRunTask ?? focusedRunTask)?.status !== "failed" &&
                   (activeRunTask ?? focusedRunTask)?.status !== "canceled" ? (
-                  <SurfaceCard data-testid="analysis-initial-verdict-first">
+                  <SurfaceCard data-testid="analysis-in-progress-card">
                     <SurfaceCardContent className="space-y-3 p-4">
                       {(() => {
-                        const rawBias = String(stockPreview?.list_match?.recommendation_bias || "").trim().toLowerCase();
-                        const initialAction: "Buy" | "Hold" | "Sell" =
-                          rawBias.includes("buy") || rawBias.includes("bull") || rawBias.includes("outperform")
-                            ? "Buy"
-                            : rawBias.includes("sell") || rawBias.includes("reduce") || rawBias.includes("bear") || rawBias.includes("avoid")
-                              ? "Sell"
-                              : "Hold";
-                        const initialThesis =
-                          stockPreview?.list_match?.investment_thesis?.trim() ||
-                          (hasHeaderPrice && headerChangePct !== null
-                            ? `${activeCompanyName || activeTicker} is trading at ${headerPriceLabel} (${headerChangePct >= 0 ? "+" : ""}${headerChangePct.toFixed(2)}% today). Wait for the 3 specialist desks below to confirm fair value and risk sizing.`
+                        const progressSummary =
+                          hasHeaderPrice && headerChangePct !== null
+                            ? `${activeCompanyName || activeTicker} is trading at ${headerPriceLabel} (${headerChangePct >= 0 ? "+" : ""}${headerChangePct.toFixed(2)}% today). Checking filings, news, and valuation before issuing one final Buy, Hold, or Sell call.`
                             : hasHeaderPrice
-                              ? `${activeCompanyName || activeTicker} is currently trading at ${headerPriceLabel}. The 3 specialist desks are verifying fundamentals, sentiment, and valuation below.`
-                              : `The 3 specialist desks are checking live market pricing, fundamentals, sentiment, and valuation for ${activeCompanyName || activeTicker} below.`);
+                              ? `${activeCompanyName || activeTicker} is trading at ${headerPriceLabel}. Checking filings, news, and valuation before issuing one final Buy, Hold, or Sell call.`
+                              : `Checking live pricing, filings, news, and valuation for ${activeCompanyName || activeTicker} before issuing one final Buy, Hold, or Sell call.`;
                         return (
                           <div className="space-y-2">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="space-y-0.5">
                                 <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                                  Initial Verdict · {activeTicker || "Stock"}
+                                  Analysis in progress · {activeTicker || "Stock"}
                                 </p>
                                 <p className="text-base font-semibold leading-snug text-foreground">
-                                  {initialAction === "Buy"
-                                    ? `Lean Buy on ${activeTicker || "this stock"}`
-                                    : initialAction === "Sell"
-                                      ? `Lean Sell on ${activeTicker || "this stock"}`
-                                      : `Hold ${activeTicker || "this stock"} while specialists verify`}
+                                  Preparing your verdict on {activeTicker || "this stock"}
                                 </p>
                               </div>
                               <span
-                                data-testid="analysis-initial-verdict-badge"
-                                className={cn(
-                                  "inline-flex shrink-0 items-center rounded-full border px-3 py-1 text-xs font-bold tracking-wide",
-                                  initialAction === "Buy" && "border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
-                                  initialAction === "Sell" && "border-rose-500/30 bg-rose-500/15 text-rose-700 dark:text-rose-300",
-                                  initialAction === "Hold" && "border-amber-500/30 bg-amber-500/15 text-amber-800 dark:text-amber-300",
-                                )}
+                                data-testid="analysis-pending-badge"
+                                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border/70 bg-muted/60 px-3 py-1 text-xs font-semibold text-muted-foreground"
                               >
-                                {initialAction}
+                                <Icon
+                                  icon={Loader2}
+                                  size="xs"
+                                  className="shrink-0 animate-spin"
+                                  aria-hidden="true"
+                                />
+                                Checking
                               </span>
                             </div>
-                            <p className="text-sm leading-relaxed text-foreground/90">{initialThesis}</p>
+                            <p className="text-sm leading-relaxed text-foreground/90">{progressSummary}</p>
                             <div className="flex items-center gap-2 border-t border-border/60 pt-2 text-xs text-muted-foreground">
-                              <Icon
-                                icon={Loader2}
-                                size="xs"
-                                className="shrink-0 animate-spin text-muted-foreground"
-                                aria-hidden="true"
-                              />
                               <span>
-                                Analyzing {activeTicker || "stock"} across 3 specialist desks - full detail streaming below.
+                                Reviewing {activeTicker || "stock"} fundamentals, sentiment, and valuation - your final call will appear here once checks complete.
                               </span>
                             </div>
                           </div>
@@ -1491,7 +1480,7 @@ export function KaiAnalysisPageContent() {
           <AppPageContentRegion className="min-w-0 max-w-full">
             <SurfaceStack compact className="min-w-0 max-w-full">
           {startingPreviewDebate ? <p role="status" className="py-2 text-sm text-muted-foreground">Preparing analysis…</p> : null}
-          <KaiStocksView browseStocks={showStockBrowser} historyRequested={showHistoryWhileActive} onHistoryClose={() => setShowHistoryWhileActive(false)} onAnalyze={handleSelectTicker} onSelectedSymbolChange={setSelectedStockSymbol} history={<AnalysisHistoryDashboard
+          <KaiStocksView savedDecisions={savedStockDecisions} browseStocks={showStockBrowser} historyRequested={showHistoryWhileActive} onHistoryClose={() => setShowHistoryWhileActive(false)} onAnalyze={handleSelectTicker} onSelectedSymbolChange={setSelectedStockSymbol} history={<AnalysisHistoryDashboard
             userId={userId}
             vaultKey={vaultKey}
             vaultOwnerToken={vaultOwnerToken || ""}

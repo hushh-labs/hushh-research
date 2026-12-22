@@ -27,7 +27,7 @@ class UncertainSave extends Error {
 
 /** Booking links for the Invitations tab: one quiet row to make a link, then the links people can use. */
 /** The Booking control inside the hero banner: a plain 14px semibold blue link, no fill and no border, 44px tall to touch. */
-const BOOKING_BANNER_CLASS = "inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-1 text-[14px] font-semibold leading-[1.4] text-[#0a58ca] hover:text-[#0044a8] active:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a58ca] disabled:opacity-60 dark:text-[#8ec5ff] dark:hover:text-[#b4d6ff]";
+const BOOKING_BANNER_CLASS = "inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-[9px] px-1 text-[14px] font-semibold leading-[1.4] text-[#0a58ca] hover:text-[#0044a8] active:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0a58ca] disabled:opacity-60 dark:text-[#8ec5ff] dark:hover:text-[#b4d6ff]";
 
 export function BookingLinksCard({ getIdToken, status, preferredAccountId, close, variant = "card" }: {
   getIdToken: () => Promise<string>;
@@ -171,7 +171,7 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
   const manageBody = <>
     {loadError ? <div className={`flex flex-wrap items-center gap-2 border-t border-[color:var(--app-separator)] px-4 py-3 ${secondary}`}>
       <p role="alert" className="min-w-0 flex-1">{loadError}</p>
-      <Button variant="outline" size="compact" onClick={() => setRevision(value => value + 1)}>Try again</Button>
+      <Button className="rounded-[9px] text-[14px]" variant="outline" size="compact" onClick={() => setRevision(value => value + 1)}>Try again</Button>
     </div> : null}
     {links.length ? <ul aria-label="Your booking links" className="divide-y divide-[color:var(--app-separator)] border-t border-[color:var(--app-separator)]">
       {links.map(link => {
@@ -189,15 +189,15 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
               {state ? <span>{state}</span> : null}
             </p>
           </div>
-          {shareable ? <Button variant="outline" size="compact" disabled={busy} aria-label={`Copy link for ${link.event.title}`} onClick={() => void copyExisting(link)}>
+          {shareable ? <Button className="rounded-[9px] text-[14px]" variant="outline" size="compact" disabled={busy} aria-label={`Copy link for ${link.event.title}`} onClick={() => void copyExisting(link)}>
             {copied === link.id ? <><Check aria-hidden="true" />Copied</> : "Copy link"}
           </Button> : null}
-          {shareable ? <Button variant="ghost" size="compact" disabled={busy} aria-haspopup="dialog" aria-label={`Share link for ${link.event.title}`}
+          {shareable ? <Button className="rounded-[9px] text-[14px]" variant="ghost" size="compact" disabled={busy} aria-haspopup="dialog" aria-label={`Share link for ${link.event.title}`}
             onClick={event => { trigger.current = event.currentTarget; setSharingExisting(true); setReadyLink(link); }}>
             <Share2 aria-hidden="true" />Share
           </Button> : null}
           {link.event.is_active ? <DropdownMenu>
-            <DropdownMenuTrigger asChild><Button variant="ghost" size="icon-touch" disabled={busy} aria-label={`More actions for ${link.event.title}`}><MoreHorizontal aria-hidden="true" className="size-5" /></Button></DropdownMenuTrigger>
+            <DropdownMenuTrigger asChild><Button className="rounded-[9px] text-[14px]" variant="ghost" size="icon-touch" disabled={busy} aria-label={`More actions for ${link.event.title}`}><MoreHorizontal aria-hidden="true" className="size-5" /></Button></DropdownMenuTrigger>
             <DropdownMenuContent align="end" data-one-type-scale="16-14-12">
               {shareable ? <DropdownMenuItem asChild><a href={linkAddress(link)} target="_blank" rel="noopener noreferrer">Open guest page</a></DropdownMenuItem> : null}
               {shareable ? <DropdownMenuItem onSelect={() => void singleUse(link)}>Copy single-use link</DropdownMenuItem> : null}
@@ -216,8 +216,8 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
         <p>{guest.guest_name} · {guest.guest_email}</p>
         <p>{[guest.guest_notes, ...guest.custom_answers].join(" ")}</p>
         <div className="flex flex-wrap gap-2">
-          <Button size="compact" disabled={busy} onClick={() => void answer(booking.id, "approve")}>{verifying ? "Check booking" : "Approve"}</Button>
-          {!verifying && <Button variant="outline" size="compact" disabled={busy} onClick={() => void answer(booking.id, "decline")}>Decline</Button>}
+          <Button className="rounded-[9px] text-[14px]" size="compact" disabled={busy} onClick={() => void answer(booking.id, "approve")}>{verifying ? "Check booking" : "Approve"}</Button>
+          {!verifying && <Button className="rounded-[9px] text-[14px]" variant="outline" size="compact" disabled={busy} onClick={() => void answer(booking.id, "decline")}>Decline</Button>}
         </div>
       </section>;
     })}
@@ -232,7 +232,7 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
 
   if (variant === "pill" || variant === "banner") return <>
     <button type="button" aria-haspopup="dialog" disabled={busy} data-calendar-booking-trigger={variant}
-      className={variant === "banner" ? BOOKING_BANNER_CLASS : "inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border border-[#bfdbfe] bg-[#eff6ff] px-3.5 text-[14px] font-semibold leading-5 text-[#0071e3] transition-[background-color,opacity] duration-150 hover:bg-[#dbeafe] active:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0071e3] disabled:opacity-60 dark:border-[#2f8ff0]/40 dark:bg-[#2f8ff0]/15 dark:text-[#8ec5ff] dark:hover:bg-[#2f8ff0]/25"}
+      className={variant === "banner" ? BOOKING_BANNER_CLASS : "inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-[9px] border border-[#bfdbfe] bg-[#eff6ff] px-3.5 text-[14px] font-semibold leading-5 text-[#0071e3] transition-[background-color,opacity] duration-150 hover:bg-[#dbeafe] active:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0071e3] disabled:opacity-60 dark:border-[#2f8ff0]/40 dark:bg-[#2f8ff0]/15 dark:text-[#8ec5ff] dark:hover:bg-[#2f8ff0]/25"}
       onClick={event => { trigger.current = event.currentTarget; setFormError(""); setCreating(true); }}>
       <Link2 aria-hidden="true" size={16} strokeWidth={1.75} />Booking
       {pending.length ? <span className="ml-0.5 grid min-w-5 place-items-center rounded-full bg-[#0071e3] px-1.5 text-[12px] font-semibold leading-5 text-white" aria-label={`${pending.length} booking ${pending.length === 1 ? "request needs" : "requests need"} your approval`}>{pending.length}</span> : null}
@@ -249,8 +249,8 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
         <h2 className="text-one-title font-semibold">Booking Links</h2>
         <p className={`text-one-caption ${secondary}`}>Share a link so guests can book a time</p>
       </div>
-      {close ? <Button variant="outline" size="compact" onClick={close}>Close</Button> : null}
-      <Button size="flow" aria-haspopup="dialog" disabled={busy} onClick={event => { trigger.current = event.currentTarget; setFormError(""); setCreating(true); }}><Plus aria-hidden="true" />New link</Button>
+      {close ? <Button className="rounded-[9px] text-[14px]" variant="outline" size="compact" onClick={close}>Close</Button> : null}
+      <Button className="rounded-[9px] text-[14px]" size="flow" aria-haspopup="dialog" disabled={busy} onClick={event => { trigger.current = event.currentTarget; setFormError(""); setCreating(true); }}><Plus aria-hidden="true" />New link</Button>
     </div>
     {manageBody}
     {dialog}

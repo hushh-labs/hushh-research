@@ -331,12 +331,12 @@ class ReferralRequest(_CamelModel):
 
 
 class CreatePublicInviteRequest(_CamelModel):
-    # `le=2`, not `le=24`. A public link is readable by anyone holding it, which
+    # `le=3`, not `le=24`. A public link is readable by anyone holding it, which
     # is a different promise from a private share to a named person who can be
     # un-shared -- and 24 was the private ceiling, copied. The service checks it
     # again (PUBLIC_INVITE_MAX_DURATION_HOURS): this stops the request at the
     # edge with a field-level error, that one holds for every other caller.
-    duration_hours: float = Field(default=1, alias="durationHours", gt=0, le=2)
+    duration_hours: float = Field(default=1, alias="durationHours", gt=0, le=3)
     location_snapshot: dict[str, Any] | None = Field(default=None, alias="locationSnapshot")
     link_label: str | None = Field(default=None, alias="linkLabel", max_length=80)
     intended_audience: str | None = Field(default=None, alias="intendedAudience", max_length=120)

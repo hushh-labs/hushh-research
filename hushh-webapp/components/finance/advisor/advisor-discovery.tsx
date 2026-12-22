@@ -125,7 +125,13 @@ export function AdvisorDiscovery({
     failed.current = null;
     if (page === 1) setResult(null);
     try {
-      const value = await advisorRequest<Result>(context, "/candidates", "POST", { ...criteria, page }, controller.signal);
+      const value = await advisorRequest<Result>(
+        context,
+        "/candidates",
+        "POST",
+        { ...criteria, page },
+        controller.signal,
+      );
       if (context.isCurrent() && run.current === version && !controller.signal.aborted) {
         setResult(previous => ({
           ...value,

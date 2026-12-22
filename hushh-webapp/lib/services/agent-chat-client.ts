@@ -475,6 +475,11 @@ function isVisibleWorkEvent(type: string): boolean {
   return type === "CUSTOM" || VISIBLE_WORK_EVENT_PREFIXES.some((prefix) => type.startsWith(prefix));
 }
 
+/** A message (with its pasted text) is longer than the agent reads in one turn. */
+export function messageTooLongError(maxChars: number): string {
+  return `This message is too long for One to read at once (${maxChars.toLocaleString("en-US")} characters at most). Split it into parts, or attach it as a .txt file.`;
+}
+
 /** Shown when a turn failed and no safer, more specific cause is known. */
 export const GENERIC_AGENT_CHAT_ERROR =
   "One couldn't complete that response. Please try again.";
@@ -597,7 +602,13 @@ export function parseNativeClientDirectiveToToolEvent(
   if (payload.undo && typeof payload.undo === "object") {
     slots.__undo = payload.undo;
   }
-  const label = action?.label ?? localActionLabel ?? "Run action";
+  const explicitConfirmLabel =
+    typeof payload?.confirmLabel === "string" && payload.confirmLabel.trim()
+      ? payload.confirmLabel.trim()
+      : typeof slots.confirmLabel === "string" && slots.confirmLabel.trim()
+        ? slots.confirmLabel.trim()
+        : null;
+  const label = explicitConfirmLabel ?? action?.label ?? localActionLabel ?? "Run action";
   const needsConfirmation =
     directive.kind === "confirm_action" ||
     directive.kind === "navigate" ||
@@ -657,7 +668,13 @@ export function parseStateActionDirective(
     slots.__undo = payload.undo;
   }
 
-  const label = action?.label ?? localActionLabel ?? "Run action";
+  const explicitConfirmLabel =
+    typeof payload?.confirmLabel === "string" && payload.confirmLabel.trim()
+      ? payload.confirmLabel.trim()
+      : typeof slots.confirmLabel === "string" && slots.confirmLabel.trim()
+        ? slots.confirmLabel.trim()
+        : null;
+  const label = explicitConfirmLabel ?? action?.label ?? localActionLabel ?? "Run action";
 
   const needsConfirmation =
     payload?.needsConfirmation === true ||
@@ -909,19 +926,19 @@ const SERVER_TOOL_PRESENTATION: Record<
     activity: "Reading stock headlines",
   },
   get_cached_stock_verdict: {
-    label: "Stock verdict",
-    message: "Checking stock thesis and valuation.",
-    activity: "Checking stock verdict",
+    label: "Stock view",
+    message: "Checking the stock's price, value and outlook.",
+    activity: "Checking the stock",
   },
   get_stock_verdict: {
-    label: "Stock verdict",
-    message: "Checking stock quality tier and live quote.",
-    activity: "Checking stock verdict",
+    label: "Stock view",
+    message: "Checking the stock's quality and today's price.",
+    activity: "Checking the stock",
   },
   read_portfolio_snapshot: {
-    label: "Portfolio snapshot",
-    message: "Reading your encrypted portfolio mirror.",
-    activity: "Reading portfolio snapshot",
+    label: "Your portfolio",
+    message: "Reading your saved portfolio.",
+    activity: "Reading your portfolio",
   },
   read_plaid_financial_posture: {
     label: "Linked accounts",
@@ -929,9 +946,9 @@ const SERVER_TOOL_PRESENTATION: Record<
     activity: "Reading linked balances",
   },
   run_portfolio_optimizer: {
-    label: "Portfolio optimizer",
-    message: "Evaluating portfolio diversification and optimization actions.",
-    activity: "Optimizing portfolio",
+    label: "Portfolio review",
+    message: "Reviewing how your money is spread and what to do first.",
+    activity: "Reviewing your portfolio",
   },
   run_stock_debate: {
     label: "Stock research",
@@ -940,7 +957,7 @@ const SERVER_TOOL_PRESENTATION: Record<
   },
   read_advisor_brochure_fees: {
     label: "Advisor fees",
-    message: "Reading Form ADV Part 2A brochure fee schedules.",
+    message: "Reading each advisor's published fees.",
     activity: "Reading advisor fees",
   },
   import_portfolio_artifact: {
@@ -1192,6 +1209,11 @@ const SERVER_TOOL_PRESENTATION: Record<
     label: "Google Calendar",
     message: "Preparing a cancellation for your confirmation.",
     activity: "Preparing a cancellation",
+  },
+  confirm_prepared_calendar_proposal: {
+    label: "Google Calendar",
+    message: "Confirming your calendar change.",
+    activity: "Confirming calendar change",
   },
   calendar_schedules: {
     label: "Google Calendar",
@@ -1483,9 +1505,9 @@ const SERVER_TOOL_PRESENTATION: Record<
     activity: "Checking Drive access",
   },
   load_tools: {
-    label: "Capabilities",
-    message: "Loaded the tools for this request.",
-    activity: "Loading tools",
+    label: "Getting ready",
+    message: "Got ready for this request.",
+    activity: "Getting ready",
   },
   edit_file: {
     label: "Private Files",
@@ -2655,6 +2677,7 @@ async function streamAgentChatAttempt(input: {
     let agentSupportsSingleMemory = false;
     let agentSupportsPendingEmailDraft = false;
     let agentReadsReceipts = false;
+    let agentMessageMaxChars = 8_000;
     try {
       admitted = await admitsNativeCloudChat(headers, turnSessionCurrent, admissionSignal,
         !nativeResume && input.locationChatReview, !nativeResume && Boolean(input.locationChatReview && input.locationChatConversation),
@@ -2663,6 +2686,7 @@ async function streamAgentChatAttempt(input: {
           agentSupportsSingleMemory = capabilities.singleMemory;
           agentSupportsPendingEmailDraft = capabilities.pendingEmailDraft;
           agentReadsReceipts = capabilities.receiptReads;
+          agentMessageMaxChars = capabilities.messageMaxChars;
         },
       );
       admissionSignal.throwIfAborted();
@@ -2721,6 +2745,10 @@ async function streamAgentChatAttempt(input: {
             .filter(Boolean)
             .join("\n\n")
         : input.message;
+      // The agent refuses a longer message outright; say so before sending it.
+      if (mergedUserText.length > agentMessageMaxChars) {
+        throw new Error(messageTooLongError(agentMessageMaxChars));
+      }
       const ownerMemory = input.pkmContext?.trim() ?? "";
       const emailMemory = input.emailMemoryProjection?.markdown?.trim();
       const emailSection = emailMemory ? `# email_memory.md\n${emailMemory}` : "";
@@ -2854,6 +2882,12 @@ async function streamAgentChatAttempt(input: {
         if (error instanceof OwnerPodEnrollmentError) throw new ChatEnrollmentRefusal(error);
         const explanation = error instanceof Error ? ownerPodTurnErrorMessage(error.message) : null;
         if (explanation) throw new Error(explanation, { cause: error });
+        // The pod refused the request itself (an HTTP error with a code). Its bare
+        // code is not a sentence: map it like any other terminal chat code.
+        const refusedCode = error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : null;
+        if (refusedCode && error instanceof Error && error.message === refusedCode) {
+          throw new Error(formatAgentChatErrorMessage("", refusedCode), { cause: error });
+        }
         throw error;
       } finally {
         input.signal?.removeEventListener("abort", cancel);

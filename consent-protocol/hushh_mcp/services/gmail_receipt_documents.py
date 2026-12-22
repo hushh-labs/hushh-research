@@ -5,11 +5,14 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from hushh_mcp.operons.mail.currency import VALID_ISO4217_CODES, currency_matches_source
+from hushh_mcp.services.drive_document_parser import DOCX
 from hushh_mcp.services.gmail_message_text import message_text
 
 MAX_PDF_BYTES = 2 * 1024 * 1024
 MAX_RESOLVER_ATTACHMENT_BYTES = 3 * 1024 * 1024
-_MAX_PDF_CANDIDATES = 2
+_MAX_DOCUMENTS = 2
+INVOICE_FORMATS = {DOCX: "docx", "text/plain": "txt", "application/pdf": "pdf"}
 _MAX_RESOLVER_ATTACHMENTS = 4
 _RESOLVER_MIME_MAP: dict[str, str] = {
     "application/pdf": "application/pdf",
@@ -84,27 +87,80 @@ def html_fallback(payload: Any, *, preserve_tables: bool = True) -> str:
     return message_text({"parts": parts}, preserve_tables=preserve_tables)
 
 
-def pdf_candidates(payload: Any) -> list[dict[str, Any]]:
-    # A transport prefilter, not receipt classification. The dedicated extractor
-    # must still establish transaction evidence from any parsed document.
-    primary: list[dict[str, Any]] = []
-    fallback: list[dict[str, Any]] = []
+def pdf_candidates(
+    payload: Any, *, allow_generic: bool = False, named_only: bool = False
+) -> list[dict[str, Any]]:
+    """Keep the original PDF-only indexing for explicitly requested previews."""
+    return [
+        body
+        for _, body in invoice_candidates(
+            payload, allow_generic=allow_generic, named_only=named_only, pdf_only=True
+        )
+    ]
+
+
+def invoice_candidates(
+    payload: Any, *, allow_generic: bool = False, named_only: bool = False, pdf_only: bool = False
+) -> list[tuple[str, dict[str, Any]]]:
+    # Admit only named Word and text invoices with matching MIME types. An
+    # ordinary message body or a .txt signature must never be opened as an invoice.
+    primary: list[tuple[str, dict[str, Any]]] = []
+    fallback: list[tuple[str, dict[str, Any]]] = []
     for part in receipt_parts(payload):
-        filename = str(part.get("filename") or "").lower()
-        body = part.get("body")
-        if (
-            part.get("mimeType") != "application/pdf"
-            or not isinstance(body, dict)
-            or type(body.get("size")) is not int
-            or not 0 < body["size"] <= MAX_PDF_BYTES
-            or any(word in filename for word in _EXCLUDED_PDF_WORDS)
+        filename = str(part.get("filename") or "").strip().lower()
+        mime = str(part.get("mimeType") or "").split(";", 1)[0].strip().lower()
+        if mime in {"application/octet-stream", ""} and filename.endswith(".pdf"):
+            mime = "application/pdf"
+        if mime != "application/pdf" and (
+            pdf_only
+            or mime not in INVOICE_FORMATS
+            or not filename.endswith("." + INVOICE_FORMATS[mime])
+            or not any(word in filename for word in ("invoice", "receipt"))
         ):
             continue
+        body = part.get("body")
+        if not isinstance(body, dict) or any(word in filename for word in _EXCLUDED_PDF_WORDS):
+            continue
+        size = body.get("size")
+        if size is None and isinstance(body.get("data"), str):
+            size = len(body["data"].rstrip("=")) * 3 // 4
+        if type(size) is not int or not 0 < size <= MAX_PDF_BYTES:
+            continue
         if any(word in filename for word in _PRIMARY_PDF_WORDS):
-            primary.append(body)
-        elif _OPAQUE_PDF_ID.search(filename):
-            fallback.append(body)
-    return (primary + fallback)[:_MAX_PDF_CANDIDATES]
+            primary.append((mime, body))
+        elif (
+            mime == "application/pdf"
+            and not named_only
+            and (allow_generic or _OPAQUE_PDF_ID.search(filename))
+        ):
+            fallback.append((mime, body))
+    return (primary + fallback)[:_MAX_DOCUMENTS]
+
+
+def invoice_currency(text: str) -> str | None:
+    """Only a unique, explicit currency header in this document can price a bare total."""
+    codes = {code.upper() for code in re.findall(r"\bcurrency\s*:?\s*([a-z]{3})\b", text, re.I)}
+    if len(codes) != 1:
+        return None
+    code = codes.pop()
+    if code not in VALID_ISO4217_CODES or not currency_matches_source(code, "", text)[0]:
+        return None
+    return code
+
+
+def invoice_excerpt(text: str) -> str:
+    """Keep the header and final totals of long invoices inside the extraction budget."""
+    raw = text.encode("utf-8")
+    if len(raw) <= 8_000:
+        return text
+    # Never stitch partial amount tokens across the omitted middle of a document.
+    head = raw[:3_800].decode("utf-8", "ignore").rpartition("\n")[0]
+    if not head:
+        head = raw[:3_800].decode("utf-8", "ignore").rpartition(" ")[0]
+    tail = raw[-4_100:].decode("utf-8", "ignore").partition("\n")[2]
+    if not tail:
+        tail = raw[-4_100:].decode("utf-8", "ignore").partition(" ")[2]
+    return f"{head}\n[… pages omitted …]\n{tail}"
 
 
 def resolvable_attachments(payload: Any) -> list[dict[str, Any]]:

@@ -1,3 +1,4 @@
+import { settledReceipt } from "@/__tests__/fixtures/receipt-proof";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -27,6 +28,7 @@ const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISO
 const sealed = (seed: string) => `grs1_${seed.padEnd(44, "x")}`;
 
 const item = (id: number, merchant: string, daysBack: number, over: Partial<ReceiptListItem> = {}): ReceiptListItem => ({
+  ...settledReceipt(`${over.currency ?? "INR"} ${over.amount ?? 499}`, over.status), source_kind: "gmail_live",
   id, gmail_message_id: `m${id}`, source_id: sealed(`s${id}`), receipt_key: sealed(`s${id}`), merchant_name: merchant, merchant_domain: `${merchant.toLowerCase()}.example`,
   status: "paid", currency: "INR", amount: 499, receipt_date: daysAgo(daysBack), transaction_date: daysAgo(daysBack).slice(0, 10), category: "Subscription", category_confidence: 0.95, recurrence: "recurring", ...over,
 }) as ReceiptListItem;
@@ -199,7 +201,9 @@ describe("the card on Receipts", () => {
     });
     mount();
     const card = await screen.findByTestId("insight-card");
-    fireEvent.click(within(card).getByRole("button", { name: "View email" }));
+    fireEvent.click(within(card).getByRole("button", { name: "View emails" }));
+    expect(open).not.toHaveBeenCalled();
+    fireEvent.click(within(card).getAllByRole("button", { name: "View email" })[1]!);
     expect(await screen.findByTestId("notice-source-excerpt")).toHaveTextContent("you haven't watched anything on this account in 60 days");
     expect(open).toHaveBeenCalledWith(expect.objectContaining({ openKey: sealed("note") }));
     // Nothing was decided by looking: the finding is still there, and so is the primary action.

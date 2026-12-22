@@ -1,13 +1,33 @@
 "use client";
 
-import { createContext, memo, useContext, useId, type ReactNode } from "react";
+import { createContext, memo, useContext, useId, useMemo, type ReactNode } from "react";
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
+import { AgentMath } from "@/components/agent/agent-math";
+import { AgentMermaidBlock } from "@/components/agent/agent-mermaid-block";
 import { AgentChatActionContext, ChatMarkdownLink, useCopyConfirmation } from "@/components/agent/chat-markdown-link";
-import { Check, Copy } from "@/components/icons";
+import {
+  Check,
+  ChevronDown,
+  CircleAlert,
+  Copy,
+  Info,
+  Lightbulb,
+  ShieldAlert,
+  TriangleAlert,
+} from "@/components/icons";
 import { chatUrlTransform, remarkChatPhoneLinks } from "@/lib/agent/chat-links";
 import { remarkChatTextSpacing } from "@/lib/agent/chat-text-spacing";
+import { tokenizeCode } from "@/lib/agent/code-highlight";
+import {
+  remarkCalloutAdmonitions,
+  remarkSafeMath,
+  remarkSoftLineBreaks,
+  splitMarkdownCollapsibles,
+  type CalloutKind,
+} from "@/lib/agent/markdown-extensions";
+import { getUnclosedFenceInfo, stabilizeStreamingMarkdown } from "@/lib/agent/streaming-markdown";
 import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { cn } from "@/lib/utils";
 
@@ -31,7 +51,23 @@ function hasProperty(node: HastElement | undefined, name: string): boolean {
   return node?.properties?.[name] !== undefined && node?.properties?.[name] !== null;
 }
 
-/* ── Code ─────────────────────────────────────────────────────────────── */
+function stringProperty(node: HastElement | undefined, name: string): string | null {
+  const props = node?.properties;
+  if (!props) return null;
+  const direct = props[name];
+  if (typeof direct === "string" && direct.length > 0) return direct;
+  const kebab = name.replace(/[A-Z]/g, (ch) => `-${ch.toLowerCase()}`);
+  const alt = props[kebab];
+  return typeof alt === "string" && alt.length > 0 ? alt : null;
+}
+
+/**
+ * Tracks trailing unclosed Mermaid fence content from raw input so Mermaid
+ * blocks render a quiet neutral placeholder until their closing fence arrives.
+ */
+const UnclosedMermaidContext = createContext<string | null>(null);
+
+/* ── Code & Mermaid ───────────────────────────────────────────────────── */
 
 const LANGUAGE_LABELS: Record<string, string> = {
   bash: "Bash",
@@ -52,46 +88,65 @@ const LANGUAGE_LABELS: Record<string, string> = {
   yml: "YAML",
   sql: "SQL",
   html: "HTML",
+  xml: "XML",
   css: "CSS",
   md: "Markdown",
   markdown: "Markdown",
   swift: "Swift",
   kotlin: "Kotlin",
+  kt: "Kotlin",
   go: "Go",
   rust: "Rust",
+  rs: "Rust",
   java: "Java",
   csv: "CSV",
+  mermaid: "Mermaid",
 };
 
-function languageOf(code: HastElement | undefined): string | null {
+function rawLanguageOf(code: HastElement | undefined): string | null {
   const className = code?.properties?.className;
   const classes = Array.isArray(className) ? className.map(String) : [];
   const language = classes.find((name) => name.startsWith("language-"))?.slice("language-".length);
-  if (!language) return null;
-  return LANGUAGE_LABELS[language.toLowerCase()] ?? language;
+  return language ? language.toLowerCase() : null;
+}
+
+function languageLabelOf(rawLang: string | null): string | null {
+  if (!rawLang) return null;
+  return LANGUAGE_LABELS[rawLang] ?? rawLang;
 }
 
 /**
- * A fenced block: a header with the language and a copy action, then the code
- * in the platform monospace, scrolling sideways inside its own box so a long
+ * A fenced block: a header with the language and a copy action, then syntax-highlighted
+ * code in the platform monospace, scrolling sideways inside its own box so a long
  * line never widens the answer or the page. The header renders from the first
  * streamed line, so the block does not jump when the fence closes.
  */
 function AgentCodeBlock({ node }: { node: HastElement | undefined }) {
   const code = firstElement(node, "code");
   const text = hastText(code ?? node).replace(/\n$/, "");
-  const language = languageOf(code);
+  const rawLang = rawLanguageOf(code);
+  const unclosedMermaid = useContext(UnclosedMermaidContext);
+  const language = languageLabelOf(rawLang);
   const { copied, copy } = useCopyConfirmation(text);
+
+  const tokens = useMemo(() => tokenizeCode(text, rawLang), [text, rawLang]);
+
+  if (rawLang === "mermaid") {
+    const isStreamingMermaid =
+      unclosedMermaid !== null && text.trim() === unclosedMermaid.trim();
+    return <AgentMermaidBlock code={text} streaming={isStreamingMermaid} />;
+  }
 
   return (
     <div
       data-agent-code-block
+      data-agent-code-lang={rawLang ?? undefined}
       className="my-3 overflow-hidden rounded-2xl border border-[color:var(--agent-md-rule)] bg-[color:var(--agent-md-well)] shadow-[0_1px_4px_rgba(15,23,42,0.04)] first:mt-0 last:mb-0 dark:bg-[#0A0A0C] dark:shadow-none"
     >
-      <div className="flex h-9 items-center justify-between border-b border-[color:var(--agent-md-rule)] bg-[color:color-mix(in_srgb,var(--app-accent)_4%,var(--agent-md-well))] px-2.5 dark:bg-white/[0.025]">
+      <div className="flex h-10 items-center justify-between border-b border-[color:var(--agent-md-rule)] bg-[color:color-mix(in_srgb,var(--app-accent)_4%,var(--agent-md-well))] px-3 dark:bg-white/[0.025]">
         <span
           data-agent-code-language
-          className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold tracking-[0.01em] text-[color:var(--agent-md-muted)]"
+          className="inline-flex items-center gap-2 text-[12px] font-semibold leading-5 tracking-[0.01em] text-[color:var(--agent-md-muted)]"
         >
           <span
             aria-hidden="true"
@@ -105,12 +160,12 @@ function AgentCodeBlock({ node }: { node: HastElement | undefined }) {
           aria-label={copied ? "Code copied" : "Copy code"}
           title={copied ? "Copied" : "Copy code"}
           data-agent-copy-code
-          className="relative grid size-7 cursor-pointer place-items-center rounded-full text-[color:var(--agent-md-muted)] transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
+          className="relative grid size-8 cursor-pointer place-items-center rounded-full text-[color:var(--agent-md-muted)] transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
         >
           {copied ? (
-            <Check aria-hidden className="size-3.5 text-[color:var(--app-success-deep)] dark:text-[color:var(--app-success-bright)]" />
+            <Check aria-hidden className="size-4 text-[color:var(--app-success-deep)] dark:text-[color:var(--app-success-bright)]" />
           ) : (
-            <Copy aria-hidden className="size-3.5" />
+            <Copy aria-hidden className="size-4" />
           )}
           <span aria-live="polite" className="sr-only">
             {copied ? "Code copied to clipboard" : ""}
@@ -124,15 +179,72 @@ function AgentCodeBlock({ node }: { node: HastElement | undefined }) {
         aria-label={language ? `${language} code` : "Code"}
         // Keyboard users can scroll a long line into view.
         tabIndex={0}
-        className="m-0 overflow-x-auto p-3.5 text-[13px] leading-5 text-foreground [tab-size:2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-accent-ring)]"
+        className="m-0 overflow-x-auto p-4 text-[13px] leading-5 text-foreground [tab-size:2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-accent-ring)]"
       >
         {/* The font sits on <code>: preflight gives every code element the app's
             mono token, which is the product sans, and would undo it on <pre>. */}
         <code className="whitespace-pre font-[ui-monospace,SFMono-Regular,Menlo,Consolas,monospace] [font-variant-ligatures:none]">
-          {text}
+          {tokens.map((token, idx) =>
+            token.kind === "plain" ? (
+              token.value
+            ) : (
+              <span key={idx} className={`agent-md-tok-${token.kind}`}>
+                {token.value}
+              </span>
+            ),
+          )}
         </code>
       </pre>
     </div>
+  );
+}
+
+/* ── Callouts / Admonitions ───────────────────────────────────────────── */
+
+const CALLOUT_META: Record<
+  CalloutKind,
+  { label: string; Icon: typeof Info }
+> = {
+  note: { label: "Note", Icon: Info },
+  tip: { label: "Tip", Icon: Lightbulb },
+  important: { label: "Important", Icon: CircleAlert },
+  warning: { label: "Warning", Icon: TriangleAlert },
+  caution: { label: "Caution", Icon: ShieldAlert },
+};
+
+function AgentBlockquote({ children, node }: { children?: ReactNode; node: HastElement | undefined }) {
+  const rawCallout = stringProperty(node, "dataCallout");
+  const calloutKind =
+    rawCallout && rawCallout in CALLOUT_META ? (rawCallout as CalloutKind) : null;
+
+  if (calloutKind) {
+    const { label, Icon } = CALLOUT_META[calloutKind];
+    return (
+      <aside
+        dir="auto"
+        data-agent-callout={calloutKind}
+        aria-label={label}
+        className={cn(
+          "agent-md-callout my-3 rounded-2xl border px-4 py-3 first:mt-0 last:mb-0",
+          `agent-md-callout-${calloutKind}`,
+        )}
+      >
+        <div className="agent-md-callout-title mb-1 flex items-center gap-2 text-[13px] font-semibold leading-5">
+          <Icon aria-hidden className="size-4 shrink-0" />
+          <span>{label}</span>
+        </div>
+        <div className="min-w-0 leading-6 text-foreground/90">{children}</div>
+      </aside>
+    );
+  }
+
+  return (
+    <blockquote
+      dir="auto"
+      className="my-3 rounded-r-2xl border-l-[3px] border-[color:var(--app-accent)] bg-[color:var(--app-accent-tint)]/55 px-4 py-3 leading-6 text-[color:var(--agent-md-quote)] dark:bg-[color:var(--app-accent-tint)]/40 first:mt-0 last:mb-0"
+    >
+      {children}
+    </blockquote>
   );
 }
 
@@ -168,36 +280,43 @@ function TaskCheck({ checked }: { checked: boolean }) {
  */
 const SourcesLabel = createContext<string | null>(null);
 
-function headingRenderer(level: 1 | 2 | 3 | 4) {
-  // The answer's type scale tops out at 17px, below any page title.
-  // Sizes and line boxes live in globals.css: the base layer locks h2-h6 to
-  // the app title scale with !important, which no utility class can beat.
+function headingRenderer(level: 1 | 2 | 3 | 4 | 5 | 6) {
+  // The answer's type scale tops out at 18px, below any page title.
+  // Sizes and 4px-grid line boxes live in globals.css: the base layer locks
+  // h2-h6 to the app title scale with !important, which no utility class can beat.
   const styles = {
-    1: "mb-2 mt-4 flex items-center gap-2 tracking-[-0.018em]",
-    2: "mb-1.5 mt-4 flex items-center gap-2 tracking-[-0.015em]",
-    3: "mb-1 mt-3 text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)] tracking-[-0.01em]",
-    4: "mb-1 mt-2.5 text-[color:var(--agent-md-muted)]",
+    1: "mb-2 mt-5 flex items-stretch gap-2 tracking-[-0.02em]",
+    2: "mb-2 mt-5 flex items-stretch gap-2 tracking-[-0.015em]",
+    3: "mb-2 mt-4 text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)] tracking-[-0.01em]",
+    4: "mb-1 mt-4 text-foreground",
+    5: "mb-1 mt-3 text-[color:var(--agent-md-muted)]",
+    6: "mb-1 mt-3 text-[color:var(--agent-md-muted)]",
   } as const;
-  const TAGS = { 1: "h2", 2: "h3", 3: "h4", 4: "h5" } as const;
+  const TAGS = { 1: "h2", 2: "h3", 3: "h4", 4: "h5", 5: "h6", 6: "h6" } as const;
   const Tag = TAGS[level];
   function Heading({ children, id }: { children?: ReactNode; id?: string }) {
     const sources = useContext(SourcesLabel);
     if (sources && level === 2) {
       return (
-        <h2 id={id} data-agent-sources-label className="mb-1 text-[color:var(--agent-md-muted)]">
+        <h2 id={id} data-agent-sources-label className="mb-2 text-[color:var(--agent-md-muted)]">
           {children}
         </h2>
       );
     }
     return (
-      <Tag dir="auto" className={cn("text-foreground", styles[level], "first:mt-0")}>
+      <Tag
+        dir="auto"
+        data-md-heading-level={String(level)}
+        className={cn("text-foreground", styles[level], "first:mt-0")}
+      >
         {level === 1 || level === 2 ? (
           <span
             aria-hidden="true"
-            className="inline-block h-[13px] w-[3px] shrink-0 rounded-full bg-[color:var(--app-accent)]"
+            data-md-heading-accent
+            className="my-1 block w-[3px] shrink-0 self-stretch rounded-full bg-[color:var(--app-accent)]"
           />
         ) : null}
-        <span>{children}</span>
+        <span className="min-w-0 flex-1">{children}</span>
       </Tag>
     );
   }
@@ -208,7 +327,7 @@ function Paragraph({ children }: { children?: ReactNode }) {
   const sources = useContext(SourcesLabel);
   if (sources) return <span className="min-w-0">{children}</span>;
   return (
-    <p dir="auto" className="my-2 leading-[1.6] tabular-nums first:mt-0 last:mb-0">
+    <p dir="auto" className="my-3 leading-6 tabular-nums first:mt-0 last:mb-0">
       {children}
     </p>
   );
@@ -226,7 +345,7 @@ function OrderedList({ children, start }: { children?: ReactNode; start?: number
   return (
     <ol
       start={start}
-      className="my-2.5 list-decimal space-y-1.5 pl-7 leading-[1.6] tabular-nums marker:font-semibold marker:tabular-nums marker:text-[color:var(--app-accent-deep)] dark:marker:text-[color:var(--app-accent-bright)] first:mt-0 last:mb-0"
+      className="my-3 list-decimal space-y-2 pl-7 leading-6 tabular-nums marker:font-semibold marker:tabular-nums marker:text-[color:var(--app-accent-deep)] dark:marker:text-[color:var(--app-accent-bright)] first:mt-0 last:mb-0"
     >
       {children}
     </ol>
@@ -244,7 +363,7 @@ function ListItem({ children, className, id }: { children?: ReactNode; className
   }
   const task = className?.includes("task-list-item");
   return (
-    <li dir="auto" className={cn("pl-1", task && "flex list-none items-start gap-2 pl-0")}>
+    <li dir="auto" className={cn("pl-1 leading-6", task && "flex list-none items-start gap-2 pl-0")}>
       {children}
     </li>
   );
@@ -262,15 +381,44 @@ function isNumericCell(node: HastElement | undefined): boolean {
   return raw.length > 0 && NUMERIC_CELL_RE.test(raw);
 }
 
-function cellClassName(node: HastElement | undefined): string {
+function resolveCellAlignment(
+  style: React.CSSProperties | undefined,
+  node: HastElement | undefined,
+): "left" | "center" | "right" | null {
+  const fromStyle = style?.textAlign;
+  if (fromStyle === "left" || fromStyle === "center" || fromStyle === "right") {
+    return fromStyle;
+  }
+  const fromProp = stringProperty(node, "align");
+  if (fromProp === "left" || fromProp === "center" || fromProp === "right") {
+    return fromProp;
+  }
+  return null;
+}
+
+const ALIGN_CLASS: Record<"left" | "center" | "right", string> = {
+  left: "text-left",
+  center: "text-center",
+  right: "text-right",
+};
+
+function cellClassName(
+  node: HastElement | undefined,
+  explicitAlign: "left" | "center" | "right" | null,
+): string {
   const raw = hastText(node).trim();
+  const alignClass = explicitAlign ? ALIGN_CLASS[explicitAlign] : null;
+
   if (isNumericCell(node)) {
-    return "whitespace-nowrap text-right font-semibold tabular-nums text-foreground";
+    return cn(
+      "whitespace-nowrap font-semibold tabular-nums text-foreground",
+      alignClass ?? "text-right",
+    );
   }
   if (raw.length <= SHORT_LABEL_CHARACTERS) {
-    return "whitespace-nowrap";
+    return cn("whitespace-nowrap", alignClass);
   }
-  return "min-w-[8rem] max-w-[16rem] whitespace-normal leading-[1.45]";
+  return cn("min-w-[8rem] max-w-[16rem] whitespace-normal leading-5", alignClass);
 }
 
 // Module scope on purpose: a components map rebuilt per render gives every
@@ -281,14 +429,20 @@ const components: Components = {
   h2: headingRenderer(2),
   h3: headingRenderer(3),
   h4: headingRenderer(4),
-  h5: headingRenderer(4),
-  h6: headingRenderer(4),
+  h5: headingRenderer(5),
+  h6: headingRenderer(6),
   p: Paragraph,
   strong: ({ children }) => <strong className="font-semibold text-foreground">{children}</strong>,
+  em: ({ children }) => <em className="italic text-foreground/95">{children}</em>,
+  del: ({ children }) => (
+    <del className="text-[color:var(--agent-md-muted)] line-through decoration-[color:var(--agent-md-muted)]/75">
+      {children}
+    </del>
+  ),
   ul: ({ children, className: listClass }) => (
     <ul
       className={cn(
-        "my-2.5 list-disc space-y-1.5 pl-5 leading-[1.6] tabular-nums marker:text-[color:var(--app-accent)] first:mt-0 last:mb-0",
+        "my-3 list-disc space-y-2 pl-5 leading-6 tabular-nums marker:text-[color:var(--app-accent)] first:mt-0 last:mb-0",
         listClass?.includes("contains-task-list") && "list-none pl-0",
       )}
     >
@@ -341,6 +495,22 @@ const components: Components = {
       </SourcesLabel.Provider>
     );
   },
+  div: ({ children, node, className }) => {
+    const mathKind = stringProperty(node, "dataAgentMath");
+    const mathExpr = stringProperty(node, "dataMathExpr");
+    if (mathKind === "block" && mathExpr) {
+      return <AgentMath expression={mathExpr} display />;
+    }
+    return <div className={className}>{children}</div>;
+  },
+  span: ({ children, node, className }) => {
+    const mathKind = stringProperty(node, "dataAgentMath");
+    const mathExpr = stringProperty(node, "dataMathExpr");
+    if (mathKind === "inline" && mathExpr) {
+      return <AgentMath expression={mathExpr} display={false} />;
+    }
+    return <span className={className}>{children}</span>;
+  },
   // An image in an answer is never fetched: a remote image is a tracking
   // pixel, and model output can quote untrusted mail or pages. It is shown
   // as a link the person can choose to open.
@@ -351,19 +521,12 @@ const components: Components = {
       <span>{alt}</span>
     ),
   code: ({ children }) => (
-    <code className="rounded-md border border-[color:var(--app-accent-border)]/35 bg-[color:color-mix(in_srgb,var(--app-accent)_5%,var(--agent-md-well))] px-1.5 py-[1px] font-[ui-monospace,SFMono-Regular,Menlo,Consolas,monospace] text-[0.85em] text-foreground [font-variant-ligatures:none] [overflow-wrap:anywhere]">
+    <code className="rounded-md border border-[color:var(--app-accent-border)]/35 bg-[color:color-mix(in_srgb,var(--app-accent)_5%,var(--agent-md-well))] px-1 py-0 font-[ui-monospace,SFMono-Regular,Menlo,Consolas,monospace] text-[0.85em] text-foreground [font-variant-ligatures:none] [overflow-wrap:anywhere]">
       {children}
     </code>
   ),
   pre: ({ node }) => <AgentCodeBlock node={node} />,
-  blockquote: ({ children }) => (
-    <blockquote
-      dir="auto"
-      className="my-3 rounded-r-2xl border-l-[3px] border-[color:var(--app-accent)] bg-[color:var(--app-accent-tint)]/55 py-2.5 pl-3.5 pr-3.5 text-[color:var(--agent-md-quote)] dark:bg-[color:var(--app-accent-tint)]/40 first:mt-0 last:mb-0"
-    >
-      {children}
-    </blockquote>
-  ),
+  blockquote: ({ children, node }) => <AgentBlockquote node={node}>{children}</AgentBlockquote>,
   hr: () => (
     <hr className="my-4 h-px border-0 bg-gradient-to-r from-transparent via-[color:var(--app-accent-border)] to-transparent" />
   ),
@@ -375,26 +538,111 @@ const components: Components = {
       tabIndex={0}
       className="my-3 max-w-full overflow-x-auto rounded-2xl border border-[color:var(--agent-md-rule)] border-t-[1.5px] border-t-[color:var(--app-accent)]/45 bg-[color:var(--app-card-surface-default-solid)]/90 shadow-[0_2px_10px_-6px_rgba(15,23,42,0.08)] first:mt-0 last:mb-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] dark:bg-[#0A0A0C]/95 dark:shadow-none"
     >
-      <table className="agent-md-table w-full min-w-max border-separate border-spacing-0 text-left text-[13px] leading-[19px] tabular-nums [&_tbody_tr]:transition-colors [&_tbody_tr:hover]:bg-[color:var(--app-accent-tint)]/35 [&_tbody_tr:not(:last-child)_td]:border-b [&_tbody_tr:not(:last-child)_td]:border-[color:var(--agent-md-rule)]">
+      <table className="agent-md-table w-full min-w-max border-separate border-spacing-0 text-left text-[13px] leading-5 tabular-nums [&_tbody_tr]:transition-colors [&_tbody_tr:hover]:bg-[color:var(--app-accent-tint)]/35 [&_tbody_tr:not(:last-child)_td]:border-b [&_tbody_tr:not(:last-child)_td]:border-[color:var(--agent-md-rule)]">
         {children}
       </table>
     </div>
   ),
-  th: ({ children, style }) => (
-    <th
-      dir="auto"
-      style={style}
-      className="whitespace-nowrap bg-[color:color-mix(in_srgb,var(--app-accent)_7%,var(--agent-md-well))] px-3.5 py-2.5 text-[11px] font-semibold uppercase tracking-[0.05em] text-[color:var(--agent-md-muted)] shadow-[inset_0_-1px_0_var(--agent-md-rule)]"
-    >
-      {children}
-    </th>
-  ),
-  td: ({ children, style, node }) => (
-    <td dir="auto" style={style} className={cn("px-3.5 py-2.5 align-top", cellClassName(node))}>
-      {children}
-    </td>
-  ),
+  th: ({ children, style, node }) => {
+    const explicitAlign = resolveCellAlignment(style, node);
+    return (
+      <th
+        dir="auto"
+        style={explicitAlign ? { ...style, textAlign: explicitAlign } : style}
+        className={cn(
+          "whitespace-nowrap bg-[color:color-mix(in_srgb,var(--app-accent)_7%,var(--agent-md-well))] px-3 py-2 text-[11px] font-semibold uppercase leading-4 tracking-[0.05em] text-[color:var(--agent-md-muted)] shadow-[inset_0_-1px_0_var(--agent-md-rule)]",
+          explicitAlign ? ALIGN_CLASS[explicitAlign] : null,
+        )}
+      >
+        {children}
+      </th>
+    );
+  },
+  td: ({ children, style, node }) => {
+    const explicitAlign = resolveCellAlignment(style, node);
+    return (
+      <td
+        dir="auto"
+        style={explicitAlign ? { ...style, textAlign: explicitAlign } : style}
+        className={cn("px-3 py-2 align-top leading-5", cellClassName(node, explicitAlign))}
+      >
+        {children}
+      </td>
+    );
+  },
 };
+
+const REMARK_PLUGINS = [
+  remarkGfm,
+  remarkCalloutAdmonitions,
+  remarkSafeMath,
+  remarkChatTextSpacing,
+  remarkChatPhoneLinks,
+  remarkSoftLineBreaks,
+];
+
+function AgentMarkdownSection({
+  content,
+  clobberPrefix,
+}: {
+  content: string;
+  clobberPrefix: string;
+}) {
+  return (
+    <ReactMarkdown
+      remarkPlugins={REMARK_PLUGINS}
+      remarkRehypeOptions={{
+        clobberPrefix,
+        footnoteLabel: "Sources",
+        footnoteLabelProperties: {},
+      }}
+      urlTransform={chatUrlTransform}
+      components={components}
+    >
+      {content}
+    </ReactMarkdown>
+  );
+}
+
+function AgentDetailsBlock({
+  summary,
+  body,
+  defaultOpen,
+  clobberPrefix,
+}: {
+  summary: string;
+  body: string;
+  defaultOpen: boolean;
+  clobberPrefix: string;
+}) {
+  return (
+    <details
+      open={defaultOpen}
+      data-agent-details
+      className="agent-md-details my-3 overflow-hidden rounded-2xl border border-[color:var(--agent-md-rule)] bg-[color:var(--agent-md-well)]/60 first:mt-0 last:mb-0 dark:bg-[#0A0A0C]/80"
+    >
+      <summary
+        data-agent-details-summary
+        className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-[14px] font-semibold leading-5 text-foreground transition-colors hover:bg-foreground/[0.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-accent-ring)]"
+      >
+        <span className="min-w-0 truncate">{summary}</span>
+        <ChevronDown
+          aria-hidden
+          data-agent-details-chevron
+          className="size-4 shrink-0 text-[color:var(--agent-md-muted)] transition-transform"
+        />
+      </summary>
+      {body ? (
+        <div
+          data-agent-details-body
+          className="border-t border-[color:var(--agent-md-rule)] px-4 py-3 leading-6"
+        >
+          <AgentMarkdownSection content={body} clobberPrefix={clobberPrefix} />
+        </div>
+      ) : null}
+    </details>
+  );
+}
 
 export const AgentMarkdown = memo(function AgentMarkdown({
   text,
@@ -409,26 +657,45 @@ export const AgentMarkdown = memo(function AgentMarkdown({
   // to answer one's source list.
   const clobberPrefix = `am-${useId().replace(/[^a-zA-Z0-9]/g, "")}-`;
 
+  const { segments, unclosedMermaid } = useMemo(() => {
+    const unclosed = getUnclosedFenceInfo(text);
+    const stabilized = stabilizeStreamingMarkdown(text);
+    return {
+      segments: splitMarkdownCollapsibles(stabilized),
+      unclosedMermaid: unclosed?.lang === "mermaid" ? unclosed.content : null,
+    };
+  }, [text]);
 
   return (
     <AgentChatActionContext.Provider value={onChatAction}>
-      <div
-        data-slot="markdown"
-        className={cn("agent-markdown min-w-0 break-words", className)}
-      >
-        <ReactMarkdown
-          remarkPlugins={[remarkGfm, remarkChatTextSpacing, remarkChatPhoneLinks]}
-          remarkRehypeOptions={{
-            clobberPrefix,
-            footnoteLabel: "Sources",
-            footnoteLabelProperties: {},
-          }}
-          urlTransform={chatUrlTransform}
-          components={components}
+      <UnclosedMermaidContext.Provider value={unclosedMermaid}>
+        <div
+          data-slot="markdown"
+          className={cn("agent-markdown min-w-0 break-words", className)}
         >
-          {text}
-        </ReactMarkdown>
-      </div>
+          {segments.length === 1 && segments[0]!.type === "markdown" ? (
+            <AgentMarkdownSection content={segments[0]!.content} clobberPrefix={clobberPrefix} />
+          ) : (
+            segments.map((segment, index) =>
+              segment.type === "details" ? (
+                <AgentDetailsBlock
+                  key={`details-${index}`}
+                  summary={segment.summary}
+                  body={segment.body}
+                  defaultOpen={segment.defaultOpen}
+                  clobberPrefix={`${clobberPrefix}d${index}-`}
+                />
+              ) : (
+                <AgentMarkdownSection
+                  key={`md-${index}`}
+                  content={segment.content}
+                  clobberPrefix={`${clobberPrefix}m${index}-`}
+                />
+              ),
+            )
+          )}
+        </div>
+      </UnclosedMermaidContext.Provider>
     </AgentChatActionContext.Provider>
   );
 });

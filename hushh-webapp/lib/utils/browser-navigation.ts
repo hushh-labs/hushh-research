@@ -11,7 +11,7 @@ export type InternalAppNavigationRequest = {
   href: string;
   replace?: boolean;
   scroll?: boolean;
-  source?: "tap" | "voice" | "search" | "native_back" | "programmatic";
+  source?: "tap" | "back" | "voice" | "search" | "native_back" | "programmatic";
   transitionMode?: "full" | "contextual";
   feedback?: "selection" | "light";
 };

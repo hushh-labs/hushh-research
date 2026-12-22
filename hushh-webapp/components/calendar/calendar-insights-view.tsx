@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, type ReactNode } from "react";
-import { CameraIcon, ChevronDown, ChevronRight, FileText, Search, TrendingUp } from "@/components/icons";
+import { CameraIcon, FileText, Search, TrendingUp } from "@/components/icons";
 import { Input } from "@/components/ui/input";
 import { Button as MorphyButton } from "@hushh/morphy/ui/button";
 import { HushhMark } from "@hushh/morphy/ui/hushh-mark";
@@ -15,7 +15,7 @@ import { CalendarNotesIllustration, CalendarRecordingsIllustration } from "./cal
 import palette from "./calendar-insights-palette.module.css";
 import styles from "./calendar-insights-view.module.css";
 
-export type NextStep = { id: string; title: string; detail: string };
+export type NextStep = { id: string; title: string; detail: string; fromMail?: boolean };
 
 /** The meetings shown on first sight. `View all meetings` opens every meeting loaded, ten to a page. */
 export const PAST_PREVIEW = 8;
@@ -43,7 +43,7 @@ function MeetingCard({ row, zone, onOpen }: { row: PastRow; zone: string; onOpen
         </span> : null}
       </span>
       {row.cancelled ? <span className={styles.pill} data-tone="rose">Cancelled</span>
-        : row.openActions ? <span className={styles.pill} data-tone="amber">{noun(row.openActions, "action")}</span> : null}
+        : row.openActions ? <span className={styles.pill} data-tone="amber">{noun(row.openActions, "action")} open</span> : null}
     </button>
   </li>;
 }
@@ -54,12 +54,12 @@ function MeetingCard({ row, zone, onOpen }: { row: PastRow; zone: string; onOpen
  * page renders with Calendar alone and gains files and email context only where they already exist.
  */
 export function CalendarInsightsView({
-  zone, next, nextBusy, followupsChecking, openCount, dueToday, notesCount, recordingsCount, filesChecking, week,
+  zone, next, nextBusy, partialMail, followupsChecking, openCount, waitingCount, onOpenWaiting, dueToday, notesCount, recordingsCount, filesChecking, week,
   groups, shown, total, query, expanded, historyChecking, canLoadEarlier, earlierBusy, emptyText,
   paging, onPage, onQuery, onToggleAll, onLoadEarlier, onViewRequest, onMarkDone, onOpenFollowups, onOpenNotes, onOpenRecordings, onOpenWeek, onOpenMeeting, banner,
 }: {
   zone: string;
-  next: NextStep | null; nextBusy: boolean; followupsChecking: boolean; openCount: number;
+  next: NextStep | null; nextBusy: boolean; partialMail?: boolean; followupsChecking: boolean; openCount: number; waitingCount: number; onOpenWaiting: () => void;
   /** Of the open steps, those due today or already past due. The rest are due later or have no date. */
   dueToday: number;
   notesCount: number; recordingsCount: number; filesChecking: boolean;
@@ -79,36 +79,29 @@ export function CalendarInsightsView({
   // The list changes under the reader's thumb on every page: bring its top back into view.
   const turnPage = (next: number) => { onPage(next); pastTop.current?.scrollIntoView?.({ block: "start" }); };
   return <div className={`${palette.palette} ${styles.page} ${connectTypography.surface}`} data-one-type-scale="16-14-12" data-connect-type-scale="page">
-    <CalendarHeroBanner kind="insights" trailing={<CalendarBannerLink aria-haspopup="dialog" onClick={onOpenWeek}>This week<ChevronDown aria-hidden size={16} strokeWidth={2} /></CalendarBannerLink>}>
+    <CalendarHeroBanner kind="insights" trailing={<CalendarBannerLink aria-haspopup="dialog" onClick={onOpenWeek}>This week</CalendarBannerLink>}>
       <CalendarBannerSummary busy={followupsChecking}
-        headline={followupsChecking ? <>You have <CalendarBannerFigure value={null} /> pending actions</> : openCount === 0 ? "You're all caught up" : `You have ${openCount} pending ${openCount === 1 ? "action" : "actions"}`}
-        detail={followupsChecking ? <><CalendarBannerFigure value={null} /> due today · <CalendarBannerFigure value={null} /> due later</> : openCount === 0 ? "Nothing is waiting on you" : `${dueToday} due today · ${openCount - dueToday} due later`} />
+        headline={followupsChecking ? <><CalendarBannerFigure value={null} /> tasks for you</> : `${noun(openCount, "task")} for you`}
+        detail={followupsChecking ? <><CalendarBannerFigure value={null} /> due today</> : `${dueToday} due today`} />
     </CalendarHeroBanner>
     {banner}
-    <div className={styles.hero}>
-      <h2 className={styles.afterTitle} id="insights-after-meetings">After meetings</h2>
-      <div className={styles.followHead}>
-        <h2 id="insights-followups">Follow-ups</h2>
-        <button type="button" className={styles.openLink} onClick={onOpenFollowups} aria-label={`Follow-ups, ${openCount} open`}>
-          {followupsChecking ? "Checking" : `${openCount} open`}<ChevronRight aria-hidden size={16} strokeWidth={2} />
-        </button>
+    <section className={styles.fromOne} aria-labelledby="insights-from-one-label">
+      <div className={styles.request}>
+        <div>
+          <div className={styles.fromOneHead}><HushhMark aria-hidden="true" className="size-5" priority /><span id="insights-from-one-label">From One</span></div>
+          <p className={styles.fromOneTitle}>{next?.title ?? (followupsChecking ? "Checking your follow-ups" : partialMail ? "Some Mail requests couldn’t be checked." : "Nothing needs you right now.")}</p>
+          {next?.detail ? <p className={styles.fromOneDetail}>{next.detail}</p> : null}
+        </div>
+        {next ? <div className={styles.fromOneActions}>
+          <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.cta} ${styles.primary}`} disabled={nextBusy} onClick={() => onViewRequest(next.id)}>View request</MorphyButton>
+          {!next.fromMail ? <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.cta} ${styles.secondary}`} disabled={nextBusy} onClick={() => onMarkDone(next.id)}>Mark done</MorphyButton> : null}
+        </div> : null}
       </div>
-
-      <section className={styles.fromOne} aria-labelledby="insights-from-one-label" data-empty={!next || undefined}>
-        <div className={styles.fromOneHead}><HushhMark aria-hidden="true" className="h-10 w-10" priority /><span id="insights-from-one-label">From One</span></div>
-        {next ? <>
-          <p className={styles.fromOneTitle}>{next.title}</p>
-          <p className={styles.fromOneDetail}>{next.detail}</p>
-          <div className={styles.fromOneActions}>
-            <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.cta} ${styles.primary}`} disabled={nextBusy} onClick={() => onViewRequest(next.id)}>View request</MorphyButton>
-            <MorphyButton type="button" variant="none" effect="fade" size="compact" className={`${styles.cta} ${styles.secondary}`} disabled={nextBusy} onClick={() => onMarkDone(next.id)}>Mark done</MorphyButton>
-          </div>
-        </> : <>
-          <p className={styles.fromOneTitle}>{followupsChecking ? "Checking your follow-ups" : "Nothing needs you right now."}</p>
-          <p className={styles.fromOneDetail}>{followupsChecking ? "One is reading the steps your meetings left." : "When a meeting leaves you a next step, One puts it here."}</p>
-        </>}
-      </section>
-
+      <div className={styles.followHead}>
+        <button type="button" className={styles.openLink} onClick={onOpenFollowups} aria-label={`My actions, ${openCount} open`}>My actions</button>
+        <button type="button" className={styles.openLink} onClick={onOpenWaiting}>Waiting on others ({waitingCount})</button>
+      </div>
+    </section>
       <div className={styles.tiles}>
         <button type="button" className={styles.tile} data-kind="notes" onClick={onOpenNotes} aria-label={`Notes, ${meetings(notesCount)}`}>
           <CalendarNotesIllustration />
@@ -121,15 +114,9 @@ export function CalendarInsightsView({
           <span className={styles.tileCount}>{meetings(recordingsCount)}</span>
         </button>
       </div>
-    </div>
-
-    <button type="button" className={styles.week} onClick={onOpenWeek} aria-label={`This week, ${week.missed} missed, ${week.closed.length} waiting closed, ${savedLabel(week.minutesSaved)} saved. Details`}>
-      <span className={styles.weekIcon} aria-hidden="true"><TrendingUp size={22} strokeWidth={1.75} /></span>
-      <span className={styles.weekCopy}>
-        <span className={styles.weekTitle}>This week</span>
-        <span className={styles.weekMetrics}>{week.missed} missed · {week.closed.length} waiting closed · {savedLabel(week.minutesSaved)} saved</span>
-      </span>
-      <span className={styles.weekDetails}>Details<ChevronRight aria-hidden size={16} strokeWidth={2} /></span>
+    <button type="button" className={styles.week} onClick={onOpenWeek}>
+      <TrendingUp aria-hidden size={16} strokeWidth={2} />
+      {week.missed} missed · {noun(week.closed.length, "request")} resolved · {savedLabel(week.minutesSaved)} saved
     </button>
 
     <section className={styles.past} aria-labelledby="insights-past-meetings" ref={pastTop}>

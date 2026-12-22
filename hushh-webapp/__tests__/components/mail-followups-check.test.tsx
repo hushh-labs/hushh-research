@@ -4,7 +4,7 @@
  * read and confirmed completes it with no review to do.
  */
 
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MailFollowupDocument } from "@/components/gmail/mail-followup-document";
@@ -144,6 +144,7 @@ describe("how the owner sees it", () => {
     const toDo = screen.getByRole("region", { name: "To Do" });
     expect(within(toDo).getByText("A file arrived. Check it is the right one.")).toBeVisible();
     expect(within(toDo).getByRole("button", { name: "Review docs" })).toBeVisible();
+    fireEvent.click(screen.getByRole("tab", { name: "Done" }));
     expect(within(screen.getByRole("region", { name: "Done" })).queryByText("A file arrived. Check it is the right one.")).toBeNull();
   });
 

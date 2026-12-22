@@ -9,8 +9,14 @@ import financeStyles from "@/components/finance/shared/finance-workspace.module.
 import { Button as MorphyButton } from "@hushh/morphy/ui/button";
 import { formatSavedPortfolioMoney } from "@/lib/finance/market-value-format";
 import { buildHoldingPlainVerdict } from "@/lib/finance/holding-verdict";
+import {
+  peekCachedPublicStockQuote,
+  subscribePublicStockQuotes,
+} from "@/lib/finance/public-quote-cache";
 import { resolveEquitySector } from "@/lib/finance/sector-classification";
+import { isMarketSessionOpen } from "@/lib/finance/use-live-market-quotes";
 import { buildKaiAnalysisPreviewRoute, ROUTES } from "@/lib/navigation/routes";
+import { loadPublicStockQuote, type PublicStockQuote } from "@/lib/services/public-stock-quote";
 import { cn } from "@/lib/utils";
 import type { HoldingMobileCardViewModel } from "@/components/finance/holdings/holding-mobile-card";
 import { SymbolAvatar } from "@/components/finance/shared/symbol-avatar";
@@ -82,22 +88,80 @@ export function HoldingDetailsDrawer({
     date: string;
     isLive: boolean;
   } | null>(null);
-
-  useEffect(() => {
-    setLatestMarketPoint(null);
-  }, [holding?.symbol, open]);
+  const [spotLiveQuote, setSpotLiveQuote] = useState<PublicStockQuote | null>(() =>
+    holding?.symbol ? peekCachedPublicStockQuote(holding.symbol) : null,
+  );
 
   const hasHistory = Boolean(holding && !holding.isCash && holding.identifierType !== "cusip"
     && /^[A-Z][A-Z0-9.-]{0,15}$/.test(holding.symbol));
 
+  useEffect(() => {
+    setLatestMarketPoint(null);
+    if (!open || !holding?.symbol || !hasHistory) {
+      setSpotLiveQuote(null);
+      return;
+    }
+    const sym = holding.symbol.trim().toUpperCase();
+    setSpotLiveQuote(peekCachedPublicStockQuote(sym));
+    const unsubscribe = subscribePublicStockQuotes(() => {
+      const next = peekCachedPublicStockQuote(sym);
+      if (next) setSpotLiveQuote(next);
+    });
+    const controller = new AbortController();
+    const fetcher = isMarketSessionOpen("US") && loadPublicStockQuote.live
+      ? loadPublicStockQuote.live
+      : loadPublicStockQuote;
+    void fetcher(sym, controller.signal)
+      .then((quote) => {
+        if (!controller.signal.aborted && quote && quote.price > 0) {
+          setSpotLiveQuote(quote);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      unsubscribe();
+      controller.abort();
+    };
+  }, [hasHistory, holding?.symbol, open]);
+
+  const effectiveLatestMarketPoint = useMemo(() => {
+    if (spotLiveQuote && Number.isFinite(spotLiveQuote.price) && spotLiveQuote.price > 0) {
+      return {
+        price: spotLiveQuote.price,
+        date: spotLiveQuote.quotedAt || new Date().toISOString(),
+        isLive: !spotLiveQuote.stale,
+      };
+    }
+    if (latestMarketPoint && Number.isFinite(latestMarketPoint.price) && latestMarketPoint.price > 0) {
+      return latestMarketPoint;
+    }
+    if (holding?.priceBasis === "live" && holding.currentPrice !== null && holding.currentPrice > 0) {
+      return {
+        price: holding.currentPrice,
+        date: holding.quoteAsOf || new Date().toISOString(),
+        isLive: true,
+      };
+    }
+    return null;
+  }, [holding, latestMarketPoint, spotLiveQuote]);
+
   const plainVerdict = useMemo(() => {
     if (!holding || holding.isCash) return null;
-    return buildHoldingPlainVerdict(holding, savedDecision, latestMarketPoint);
-  }, [holding, savedDecision, latestMarketPoint]);
+    return buildHoldingPlainVerdict(holding, savedDecision, effectiveLatestMarketPoint);
+  }, [holding, savedDecision, effectiveLatestMarketPoint]);
   const analyzed = plainVerdict !== null && plainVerdict.action !== "UNANALYZED" && plainVerdict.action !== "UNAVAILABLE";
   const nextStep = plainVerdict?.action === "UNANALYZED" && !hasHistory
     ? "Analysis needs a listed ticker symbol, so it is not available for this holding."
     : plainVerdict?.whatToWatch;
+  const chartDecision = useMemo(() => {
+    if (!plainVerdict || !analyzed) return null;
+    const action: "Buy" | "Hold" | "Sell" =
+      plainVerdict.action === "BUY" ? "Buy" : plainVerdict.action === "REDUCE" ? "Sell" : "Hold";
+    return {
+      action,
+      detail: plainVerdict.headline,
+    };
+  }, [analyzed, plainVerdict]);
 
   const canonicalSector = useMemo(() => {
     if (!holding) return "Unclassified";
@@ -118,15 +182,29 @@ export function HoldingDetailsDrawer({
     }
     return {
       ...holding,
-      currentPrice: latestMarketPoint?.price ?? holding.currentPrice,
+      currentPrice: effectiveLatestMarketPoint?.price ?? holding.currentPrice,
       marketValue: plainVerdict.liveMarketValue,
       gainLossValue: plainVerdict.liveGainLossValue,
       gainLossPct: plainVerdict.liveGainLossPct,
     };
-  }, [holding, latestMarketPoint, plainVerdict]);
+  }, [holding, effectiveLatestMarketPoint, plainVerdict]);
+
+  const statementHoldingForDisplay = useMemo(() => {
+    if (!holding) return null;
+    if (holding.priceBasis === "live" && holding.statementPrice != null) {
+      return {
+        ...holding,
+        currentPrice: holding.statementPrice,
+        marketValue: holding.statementMarketValue ?? holding.marketValue,
+        gainLossValue: holding.statementGainLossValue ?? holding.gainLossValue,
+        gainLossPct: holding.statementGainLossPct ?? holding.gainLossPct,
+      };
+    }
+    return holding;
+  }, [holding]);
 
   const statementDateLabel = formatObservationDate(holding?.quoteAsOf || holding?.statementAsOf);
-  const marketDateLabel = latestMarketPoint ? formatObservationDate(latestMarketPoint.date) : null;
+  const marketDateLabel = effectiveLatestMarketPoint ? formatObservationDate(effectiveLatestMarketPoint.date) : null;
 
   const handleAnalyzeClick = () => {
     if (!holding || holding.isCash) return;
@@ -262,10 +340,10 @@ export function HoldingDetailsDrawer({
           <div className={cn(financeStyles.holdingLayout, hasHistory && financeStyles.holdingWithHistory)}>
             <div className="min-w-0">
               <div className="px-5 py-4">
-                {liveHeadlineHolding && latestMarketPoint ? (
+                {liveHeadlineHolding && effectiveLatestMarketPoint ? (
                   <div data-testid="holding-live-headline">
                     <p className={financeStyles.description}>
-                      {latestMarketPoint.isLive
+                      {effectiveLatestMarketPoint.isLive
                         ? "Live value (today)"
                         : `Live value (${marketDateLabel})`}
                     </p>
@@ -275,19 +353,19 @@ export function HoldingDetailsDrawer({
                     <p className="ui-text-row-description mt-2 tabular-nums" data-testid="holding-live-gain-loss">
                       Live gain / loss · <HoldingGainLoss holding={liveHeadlineHolding} showPercentage />
                     </p>
-                    {holding ? (
+                    {statementHoldingForDisplay ? (
                       <div
                         data-testid="holding-statement-subline"
                         className="mt-3 rounded-lg border border-border/60 bg-muted/40 px-3 py-2 text-xs leading-relaxed text-muted-foreground"
                       >
                         <p className="font-semibold text-foreground">
                           Statement value ({statementDateLabel}):{" "}
-                          <span className="tabular-nums">{money(holding.marketValue, holding.currency)}</span>
+                          <span className="tabular-nums">{money(statementHoldingForDisplay.marketValue, statementHoldingForDisplay.currency)}</span>
                         </p>
                         <p className="mt-0.5 tabular-nums">
-                          Statement gain / loss · <HoldingGainLoss holding={holding} showPercentage /> (at{" "}
-                          {money(holding.currentPrice, holding.currency)} vs live{" "}
-                          {money(latestMarketPoint.price, holding.currency)})
+                          Statement gain / loss · <HoldingGainLoss holding={statementHoldingForDisplay} showPercentage /> (at{" "}
+                          {money(statementHoldingForDisplay.currentPrice, statementHoldingForDisplay.currency)} vs live{" "}
+                          {money(effectiveLatestMarketPoint.price, statementHoldingForDisplay.currency)})
                         </p>
                       </div>
                     ) : null}
@@ -312,6 +390,9 @@ export function HoldingDetailsDrawer({
                   symbol={holding.symbol}
                   loadHistory={loadHistory}
                   active={open}
+                  liveQuote={spotLiveQuote}
+                  enableLiveIntraday
+                  decision={chartDecision}
                   onLatestPoint={setLatestMarketPoint}
                 />
               </div> : null}
@@ -326,12 +407,12 @@ export function HoldingDetailsDrawer({
                       ? `Statement price (${statementDateLabel})`
                       : "Reported price"
                   }
-                  value={money(holding?.currentPrice ?? null, holding?.currency)}
+                  value={money(statementHoldingForDisplay?.currentPrice ?? null, holding?.currency)}
                 />
-                {latestMarketPoint && holding && !holding.isCash ? (
+                {effectiveLatestMarketPoint && holding && !holding.isCash ? (
                   <DetailRow
-                    label={latestMarketPoint.isLive ? "Live market price (today)" : `Latest market price (${marketDateLabel})`}
-                    value={money(latestMarketPoint.price, holding.currency)}
+                    label={effectiveLatestMarketPoint.isLive ? "Live market price (today)" : `Latest market price (${marketDateLabel})`}
+                    value={money(effectiveLatestMarketPoint.price, holding.currency)}
                   />
                 ) : null}
                 <DetailRow label="Cost basis" value={money(holding?.costBasis ?? null, holding?.currency)} />

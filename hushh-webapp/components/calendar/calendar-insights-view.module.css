@@ -1,19 +1,15 @@
-/*
- * Insights page. Three sizes only: 16px for headings and tile titles, 14px for the main line of a
- * row or button, 12px for everything quieter. One column on a phone; from 768px a twelve-column
- * bento inside the 880px Calendar shell. Colours come from the shared palette class.
- */
 .page {
   display: grid;
-  gap: 16px;
+  gap: 10px;
   min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
   color: var(--ins-ink);
   font-family: var(--font-app-body);
   font-size: 14px;
   line-height: 20px;
 }
 
-.page h2 {
+.pastHead h2 {
   --foundation-title2-size: 16px; --foundation-title2-line: 22px; --foundation-title2-weight: 700; --foundation-title2-tracking: 0;
   --foundation-title3-size: 16px; --foundation-title3-line: 22px; --foundation-title3-weight: 700; --foundation-title3-tracking: 0;
   margin: 0;
@@ -31,18 +27,6 @@
   font-weight: 600;
   color: var(--ins-group);
 }
-
-.hero {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-areas: "after" "one" "follow" "tiles";
-  gap: 12px 16px;
-  align-items: stretch;
-}
-.afterTitle { grid-area: after; align-self: center; }
-.followHead { grid-area: follow; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; }
-.fromOne { grid-area: one; }
-.tiles { grid-area: tiles; }
 
 .openLink, .seeAll {
   display: inline-flex;
@@ -73,20 +57,16 @@
 .feedback { margin: 0; padding: 10px 14px; border-radius: 14px; background: var(--ins-soft); color: var(--ins-group); font-size: 12px; line-height: 17px; }
 
 /* From One: the next step a meeting left the owner, or a calm line when there is none. */
-.fromOne {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 4px;
-  min-width: 0;
-  padding: 20px;
-  border-radius: 22px;
-  background: var(--ins-one);
-}
-.fromOneHead { display: flex; align-items: center; gap: 12px; color: var(--ins-one-ink); font-size: 14px; line-height: 20px; font-weight: 600; }
-.fromOneTitle { margin: 12px 0 0; font-size: 14px; line-height: 20px; font-weight: 700; overflow-wrap: anywhere; }
-.fromOneDetail { margin: 0; font-size: 12px; line-height: 17px; color: var(--ins-muted); }
-.fromOneActions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 16px; }
+.fromOne { min-width: 0; padding: 16px 18px 10px; border-radius: 18px; background: var(--ins-card); }
+.request, .fromOneActions, .followHead, .fromOneHead { display: flex; align-items: center; gap: 10px; }
+.request { justify-content: space-between; }
+.request > div { min-width: 0; }
+.fromOneHead { font-size: 16px; color: var(--ins-blue); font-weight: 700; }
+.fromOneTitle { font-size: 14px; margin: 8px 0 0; font-weight: 700; overflow-wrap: anywhere; }
+.fromOneDetail { margin: 2px 0 0; font-size: 12px; line-height: 17px; color: var(--ins-muted); overflow-wrap: anywhere; }
+.fromOneActions { flex-shrink: 0; flex-wrap: wrap; }
+.followHead { flex-wrap: wrap; gap: 4px 24px; margin-top: 16px; padding-top: 6px; border-top: 1px solid var(--ins-line); }
+.fromOneActions .secondary { background: var(--ins-soft) !important; }
 
 /* Pill actions. The Morphy button brings the press ripple; these set the reference colours over it. */
 .page .cta {
@@ -95,7 +75,7 @@
   height: auto;
   padding: 0 20px;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: 9px;
   box-shadow: none;
   /* Inside the 16-14-12 scale a button's text comes from the action rung (12px); the reference sets these actions at 14px. */
   --one-type-action-size: 14px;
@@ -117,60 +97,20 @@
 .pagerNav { display: flex; align-items: center; gap: 12px; }
 .pagerPage { font-size: 12px; line-height: 17px; color: var(--ins-muted); white-space: nowrap; }
 
-.tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .tile {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  min-width: 0;
-  min-height: 148px;
-  padding: 16px 8px;
-  border: 0;
-  border-radius: 22px;
-  color: var(--ins-ink);
-  font: inherit;
-  cursor: pointer;
-  transition: background-color 120ms cubic-bezier(0.22, 1, 0.36, 1);
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: center; gap: 4px 14px;
+  min-height: 76px; background: var(--ins-card); color: var(--ins-ink); border-radius: 18px;
+  padding: 10px 18px; text-align: start; cursor: pointer;
 }
-.tile[data-kind="notes"] { background: var(--ins-notes); }
-.tile[data-kind="recordings"] { background: var(--ins-recordings); }
-.tile[data-kind="notes"]:active { background: var(--ins-notes-hover); }
-.tile[data-kind="recordings"]:active { background: var(--ins-recordings-hover); }
-.tileTitle { margin-top: 8px; font-size: 16px; line-height: 22px; font-weight: 700; }
-.tileCount { font-size: 12px; line-height: 17px; color: var(--ins-muted); }
-
+.tile svg { grid-row: span 2; align-self: center; }
+.tileTitle { font-weight: 700; font-size: 14px; }
+.tileCount { color: var(--ins-muted); font-size: 12px; line-height: 17px; }
 .week {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  width: 100%;
-  min-width: 0;
-  padding: 16px 20px;
-  border: 0;
-  border-radius: 20px;
-  background: var(--ins-week);
-  text-align: left;
-  font: inherit;
-  cursor: pointer;
-  transition: background-color 120ms cubic-bezier(0.22, 1, 0.36, 1);
+  display: flex; align-items: center; justify-self: start; gap: 8px; min-height: 34px;
+  font-size: 12px; line-height: 17px; color: var(--ins-week-sub); text-align: start; cursor: pointer;
 }
-.week:active { background: var(--ins-week-hover); }
-.weekIcon {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 40px;
-  height: 40px;
-  border-radius: 12px;
-  background: var(--ins-card);
-  color: var(--ins-week-icon);
-}
-.weekCopy { display: grid; gap: 2px; min-width: 0; }
-.weekTitle { font-size: 14px; line-height: 20px; font-weight: 700; color: var(--ins-week-title); }
-.weekMetrics { font-size: 12px; line-height: 17px; color: var(--ins-week-sub); }
-.weekDetails { display: none; align-items: center; gap: 2px; margin-inline-start: auto; font-size: 14px; line-height: 20px; font-weight: 600; color: var(--ins-week-sub); }
+.week svg { flex: none; color: var(--ins-week-title); }
 
 .past { display: grid; gap: 12px; min-width: 0; }
 .pastHead {
@@ -196,7 +136,7 @@
   box-shadow: none;
   transition: background-color 120ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 120ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.search input::placeholder { color: var(--ins-muted); }
+.search input::placeholder, .search svg { color: var(--ins-blue); font-weight: 600; }
 .search input:focus-visible { background: var(--ins-card); border-color: var(--ins-blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ins-blue) 24%, transparent); }
 
 .group { display: grid; gap: 8px; margin-top: 4px; }
@@ -209,7 +149,7 @@
   gap: 12px;
   width: 100%;
   min-width: 0;
-  padding: 16px 20px;
+  padding: 16px;
   border: 1px solid transparent;
   border-radius: 20px;
   background: var(--ins-card);
@@ -230,7 +170,7 @@
 .link { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; line-height: 17px; font-weight: 600; }
 .link[data-kind="recording"] svg { color: var(--ins-recording-icon); }
 .link[data-kind="notes"] svg { color: var(--ins-notes-icon); }
-.pill { flex: none; padding: 6px 12px; border-radius: 999px; font-size: 12px; line-height: 17px; font-weight: 600; white-space: nowrap; }
+.pill { flex: none; padding: 3px 7px; border-radius: 8px; font-size: 12px; line-height: 17px; font-weight: 600; white-space: nowrap; }
 .pill[data-tone="amber"] { background: var(--ins-action-bg); color: var(--ins-action-ink); }
 .pill[data-tone="rose"] { background: var(--ins-rose-bg); color: var(--ins-rose-ink); }
 .status { margin: 0; font-size: 12px; line-height: 17px; color: var(--ins-muted); }
@@ -247,21 +187,20 @@
   .card:hover { background: var(--ins-soft); }
 }
 
-@media (min-width: 768px) {
-  .hero {
-    grid-template-columns: repeat(12, minmax(0, 1fr));
-    grid-template-areas:
-      "after after after after after after after follow follow follow follow follow"
-      "one one one one one one one tiles tiles tiles tiles tiles";
-  }
-  .page .cta { min-height: 40px; }
-  .week { padding-block: 16px; }
-  .weekDetails { display: inline-flex; }
+@media (max-width: 639px) {
+  .request { flex-direction: column; align-items: flex-start; }
+  .tile { gap: 2px 8px; padding-inline: 10px; }
+  .tile svg { width: 32px; }
+  .followHead { column-gap: 16px; }
+}
+@media (max-width: 365px) {
+  .tile { grid-template-columns: 1fr; justify-items: center; }
+}
+@media (min-width: 640px) {
+  .fromOneActions .cta { min-height: 32px; padding-inline: 14px; }
   .pastHead { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "title search"; gap: 16px; }
   .pastHead[data-all] { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "title search all"; }
-  .search { justify-self: end; width: 100%; max-width: 22rem; }
-  .search input { height: 40px; border-radius: 999px; }
-  .tile { min-height: 0; }
+  .search { justify-self: end; width: 100%; max-width: 224px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

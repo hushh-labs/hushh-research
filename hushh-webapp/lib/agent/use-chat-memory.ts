@@ -1,14 +1,23 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
-import { createChatMemoryRuntime, EXPLICIT_MEMORY_DELETE_CUE_RE, type ChatMemoryMessage } from "./chat-memory-runtime";
+import {
+  createChatMemoryRuntime,
+  EXPLICIT_MEMORY_DELETE_CUE_RE,
+  hasImmediateMemoryMutationCue,
+  type ChatMemoryMessage,
+} from "./chat-memory-runtime";
 import { ownerChatMemory } from "./chat-memory-owner";
 
 const EXPLICIT_REMEMBER_OR_SAVE_CUE_RE =
   /\b(remember|memorize|forget|save (?:this|that|my|these|it|into|to)|add (?:this|that|these|it) to (?:my )?(?:wiki|memory|notes|profile)|(?:create|make|build|organize)(?: [\w-]+){0,4} (?:wiki|scope|scopes|memory)|in a wiki format|keep (?:this|that) in mind)\b/i;
 
 export function hasExplicitChatMemoryCue(text: string): boolean {
-  return EXPLICIT_REMEMBER_OR_SAVE_CUE_RE.test(text) || EXPLICIT_MEMORY_DELETE_CUE_RE.test(text);
+  return (
+    EXPLICIT_REMEMBER_OR_SAVE_CUE_RE.test(text) ||
+    EXPLICIT_MEMORY_DELETE_CUE_RE.test(text) ||
+    hasImmediateMemoryMutationCue(text)
+  );
 }
 
 type SourceMessage = {
@@ -67,6 +76,10 @@ export function useChatMemory(input: {
       await registration.current;
       await inFlightExplicitCommit.current.catch(() => undefined);
       await runtimeRef.current?.waitForCommit?.();
+    },
+    awaitSettled: async (maxWaitMs = 12_000) => {
+      await registration.current;
+      return (await runtimeRef.current?.awaitSettled?.(maxWaitMs)) ?? true;
     },
     withdrawConversation: async (targetConversationId: string) => {
       const instance = runtimeRef.current;

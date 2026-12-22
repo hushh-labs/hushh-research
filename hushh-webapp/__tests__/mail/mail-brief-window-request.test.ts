@@ -46,3 +46,14 @@ describe("the shared brief request", () => {
   });
 
 });
+
+it("requires the selected shared account for an explicit change and keeps normal checks unchanged", async () => {
+  const input = { vaultOwnerToken: "HCT:t", expectedAccount: "acct-1" };
+  post.mockResolvedValue({ ...answer, coverage: { ...answer.coverage, window_days: 30 } });
+  await expect(fetchMailBrief({ vaultOwnerToken: "HCT:t", historyDays: 30 })).rejects.toMatchObject({ reason: "account_changed" });
+  await fetchMailBrief({ ...input, historyDays: 30 });
+  await fetchMailBrief(input);
+  expect(post.mock.calls.map(([, body]) => body)).toEqual([
+    { expected_account: "acct-1", history_days: 30 }, { expected_account: "acct-1" },
+  ]);
+});

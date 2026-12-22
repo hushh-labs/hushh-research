@@ -210,6 +210,7 @@ def test_universal_a2ui_and_finance_visual_capabilities_across_environments(monk
         caps = client.get(f"{path}/capabilities").json()
         assert caps["nativeAdkChatVersion"] == 1
         assert caps["singleMemoryVersion"] == 1
+        assert caps["chatMessageMaxChars"] == 64_000
         assert caps["pendingEmailDraftVersion"] == 1
         assert caps["nativeA2uiVersion"] == 1
         assert caps["nativeA2uiCatalogId"] == "hussh.ai:morphy-one/v1"

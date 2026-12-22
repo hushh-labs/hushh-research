@@ -1288,3 +1288,89 @@ async def test_closing_a_draft_stream_stops_the_work():
     await asyncio.sleep(0.05)  # the work has begun
     await stream.aclose()
     await asyncio.wait_for(stopped.wait(), 2)
+
+
+@pytest.mark.parametrize(
+    "counts,days,since",
+    [
+        (False, None, None),
+        (True, None, None),
+        (True, 30, None),
+        (True, None, 1_700_000_123),
+    ],
+)
+async def test_account_reads_only_requested_grant_projection(monkeypatch, counts, days, since):
+    from api.routes.one.pod_mail_followups import REQUEST_TYPES
+    from hushh_mcp.services import pod_mail_sync_state as sync
+
+    now = 1_800_000_000
+    box = {"account": "mail-c", "connection": "slot-c"}
+    held = SimpleNamespace(
+        account_id="mail-c",
+        credential_id="slot-c",
+        gmail_mailbox_id="lineage-c",
+        account_subject="subject-c",
+        status="connected",
+    )
+    ledger = sync.MailboxLedger(held.gmail_mailbox_id, held.account_subject, "version")
+    ledger.start_window(now)
+    if days or since:
+        ledger.choose_history(now, days=days, since=since)
+    load = AsyncMock(return_value=ledger)
+    monkeypatch.setattr(mail, "time", SimpleNamespace(time=lambda: now))
+    monkeypatch.setattr(mail.credentials, "active_mail_account", lambda slot: held)
+    monkeypatch.setattr(
+        sync, "resolve_store", lambda owner, require_durable: SimpleNamespace(load=load)
+    )
+    profile = AsyncMock(return_value={"email_address": "maya@example.test"})
+    floor = since or now - (days or 7) * 86400
+    labels = AsyncMock(return_value={"inbox": 15, "drafts": 2, "inbox_after": floor})
+    monkeypatch.setattr(
+        mail,
+        "GmailMetadataReader",
+        lambda **kwargs: SimpleNamespace(
+            get_profile_and_history=profile,
+            folder_counts=labels,
+        ),
+    )
+    selection = REQUEST_TYPES["account"].model_validate(
+        {**box, **({"folder_counts": True} if counts else {})}
+    )
+    result = await mail.run_mail(
+        "account",
+        selection,
+        owner="owner",
+        check=AsyncMock(),
+        consent_token=None,
+        model_factory=None,
+    )
+    if counts:
+        assert load.await_args.args[:2] == ("lineage-c", "subject-c")
+        labels.assert_awaited_once_with(inbox_after=floor)
+        assert result == {
+            **box,
+            "counts": {**labels.return_value, "inbox_days": None if since else days or 7},
+        }
+        profile.assert_not_awaited()
+
+        # Even if the provider returns valid counts, a changed grant must discard them.
+        def disconnect(**kwargs):
+            monkeypatch.setattr(mail.credentials, "active_mail_account", lambda slot: None)
+            return labels.return_value
+
+        labels.side_effect = disconnect
+        with pytest.raises(HTTPException) as error:
+            await mail.run_mail(
+                "account",
+                selection,
+                owner="owner",
+                check=AsyncMock(),
+                consent_token=None,
+                model_factory=None,
+            )
+        assert error.value.detail["code"] == "MAIL_CONNECTION_CHANGED"
+    else:
+        assert result == {**box, "address": "maya@example.test"}
+        profile.assert_awaited_once()
+        labels.assert_not_awaited()
+        load.assert_not_awaited()

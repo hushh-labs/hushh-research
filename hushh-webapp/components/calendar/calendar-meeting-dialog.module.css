@@ -1,14 +1,14 @@
 /* Centered Meeting Detail Dialog (Screenshots 4 & 5) — strict 16 / 14 / 12 type scale, Apple-HIG surface polish. */
 .dialogRoot {
-  --md-surface: #ffffff;
-  --md-ink: #0f172a;
-  --md-muted: #64748b;
+  --md-surface: #f0f4f9;
+  --md-ink: #1d1d1f;
+  --md-muted: #595e69;
   --md-line: #e6eaf0;
-  --md-soft: #f1f5f9;
+  --md-soft: #e7ebf1;
   --md-soft-hover: #e2e8f0;
   --md-blue: var(--app-accent);
   --md-blue-hover: #0062c4;
-  --md-banner-bg: #d6ecd8;
+  --md-banner-bg: #d2e8d6;
   --md-brief-bg: #ebf3fe;
   --md-brief-ink: #1e3a8a;
   --md-rose-bg: #feecee;
@@ -25,7 +25,7 @@
   color: var(--md-ink);
   font-family: var(--font-app-body), system-ui, sans-serif;
   overflow: hidden;
-  border-radius: 24px;
+  border-radius: 18px;
 }
 
 :global(.dark) .dialogRoot {
@@ -84,7 +84,7 @@
   border: 0;
   border-radius: 999px;
   background: transparent;
-  color: #ffffff;
+  color: #f0f4f9;
   cursor: pointer;
 }
 
@@ -112,7 +112,7 @@
 }
 
 .circleBtn:focus-visible {
-  outline: 2px solid #ffffff;
+  outline: 2px solid #f0f4f9;
   outline-offset: 2px;
 }
 
@@ -121,12 +121,15 @@
   flex: 1 1 auto;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 18px 20px 16px;
+  padding: 18px;
   display: flex;
   flex-direction: column;
   gap: 16px;
   min-width: 0;
 }
+
+.row:has(.reminderRow) { align-items: center; }
+.row:has(.reminderRow) .rowIcon { margin-top: 0; }
 
 .row {
   display: grid;
@@ -209,9 +212,9 @@
   min-height: 44px;
   padding: 0 20px;
   border: 0;
-  border-radius: 999px;
+  border-radius: 9px;
   background: var(--md-blue);
-  color: #ffffff;
+  color: #f0f4f9;
   font-size: var(--one-type-label-size, 14px);
   line-height: 1.35;
   font-weight: 600;
@@ -307,7 +310,7 @@
   min-height: 44px;
   padding: 0 4px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 9px;
   background: transparent;
   color: var(--md-blue);
   font-size: var(--one-type-caption-size, 12px);
@@ -383,7 +386,7 @@
   min-height: 32px;
   padding: 6px 14px;
   border: 0;
-  border-radius: 999px;
+  border-radius: 9px;
   background: var(--md-soft);
   color: var(--md-ink);
   font-size: var(--one-type-caption-size, 12px);
@@ -425,15 +428,15 @@
 }
 
 .seriesList {
-  list-style: none;
-  margin: 0;
-  padding: 0 0 4px 16px;
-  display: grid;
-  gap: 4px;
-  color: var(--md-muted);
-  font-size: var(--one-type-caption-size, 12px);
+  list-style: none; margin: 8px 0 0; padding: 0; max-height: min(28dvh, 216px);
+  overflow-y: auto; border-radius: 18px; background: var(--card, white);
+  font-size: 14px; line-height: 21px; font-weight: 600;
 }
-
+.seriesList li { padding: 16px 12px; }
+.seriesList li + li { border-top: 1px solid var(--md-line); }
+.seriesList li[aria-current] { color: var(--md-blue); }
+.body > * { flex-shrink: 0; }
+.body { overflow-wrap: anywhere; }
 /* Action pills row */
 .actionPills {
   display: flex;
@@ -453,8 +456,8 @@
   min-height: 36px;
   padding: 6px 14px;
   border: 0;
-  border-radius: 999px;
-  font-size: var(--one-type-caption-size, 12px);
+  border-radius: 9px;
+  font-size: var(--one-type-label-size, 14px);
   line-height: 1.35;
   font-weight: 600;
   cursor: pointer;
@@ -471,7 +474,7 @@
 
 .pillPrimary {
   background: var(--md-blue);
-  color: #ffffff;
+  color: #f0f4f9;
 }
 
 .pillPrimary:hover:not(:disabled) {

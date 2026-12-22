@@ -6,6 +6,10 @@ import { chatTasksAvailable } from "@/lib/agent/chat-tasks-availability";
 import { locationReviewActionForLegacyDirective, MAIN_CHAT_LOCATION_ENABLED, parseMainLocationProposal, type MainLocationContinuation } from "@/lib/agent/main-chat-location-contract";
 import { directLocationShareTerms, isNaturalCancelReply, ownsLocationTranscript, preserveLiveLocationMessages, sanitizeHistoricalLocationText, typedLocationEnableAuthority, usesLocationChildConversation, usesLocationConversation, type DirectLocationShare, type LocationConversationReply } from "@/lib/agent/main-chat-location-conversation";
 import { warmLocationChatCache } from "@/lib/agent/location-chat-cache";
+import {
+  isLocationProposalDismissed,
+  isLocationProposalSettled,
+} from "@/lib/agent/location-chat-cache-store";
 import { LocationChatConversationText } from "@/components/agent/location-chat-action/location-chat-conversation-text";
 import { beginLocationChatSetup, consumeLocationChatSetup, getPendingLocationChatSetupId } from "@/lib/agent/location-chat-setup-handoff";
 import { consumePendingChatLaunch, subscribePendingChatLaunch } from "@/lib/agent/pending-chat-launch";
@@ -406,6 +410,7 @@ import {
   getWelcomePromptSetIndex,
   getWelcomePrompts,
 } from "@/lib/agent/agent-welcome-prompts";
+import { readPostSetupStarterPrompts } from "@/lib/onboarding/value-first-onboarding-state";
 import type { ClientPrompt } from "@/lib/one-location/types";
 import { AgentBar } from "@/components/agent/agent-bar";
 import { AgentBarSurface } from "@/components/agent/agent-bar-surface";
@@ -488,6 +493,13 @@ import type { PodScheduleReview } from "@/lib/agent/pod-schedule-proposal";
 import { calendarSlotInstruction, calendarSlotProposalError, calendarSlotStarts, type CalendarSlotHandoff } from "@/lib/calendar/calendar-slot-handoff";
 import { isCalendarDaySearchRequest } from "@/lib/calendar/calendar-day-search-request";
 import { clearInAppChatSelection, rememberInAppChat, selectedInAppChat } from "@/lib/agent/in-app-chat-selection";
+import { awaitOwnerChatMemorySettled } from "@/lib/agent/chat-memory-owner";
+import {
+  removeChatTaskFromTodoList,
+  syncChatCompletedTaskToTodoList,
+  syncChatCreatedTaskToTodoList,
+  type ChatPodTaskPayload,
+} from "@/lib/todos/chat-task-sync";
 import {
   AGENT_TURN_DETACH_REASON,
   AGENT_TURN_STOP_SENT_REASON,
@@ -2356,44 +2368,92 @@ export function AgentChatWorkspace({
   }, [openingOnboardingRoute]);
   const [settledLocationReview, setSettledLocationReview] = useState<string | null>(null);
   const markLocationReviewFinished = useCallback(
-    (proposalId: string, finished: boolean, outcome?: "settled" | "cancelled" | "completed-all") => {
+    (
+      proposalId: string,
+      finished: boolean,
+      outcome?: "settled" | "cancelled" | "completed-all",
+      consumedIds?: readonly string[],
+      remainingProposals?: readonly NonNullable<AgentMessage["locationChatProposal"]>[],
+    ) => {
       if (finished && outcome !== "cancelled" && outcome !== "completed-all") {
         const hostMessage = messagesRef.current.find(
-          (message) =>
-            message.locationChatProposal?.id === proposalId &&
-            Array.isArray(message.locationChatProposals) &&
-            message.locationChatProposals.length > 1,
+          (message) => message.locationChatProposal?.id === proposalId,
         );
-        if (hostMessage?.locationChatProposals) {
-          const currentIndex = hostMessage.locationChatProposals.findIndex(
-            (item) => item.id === proposalId,
-          );
-          const nextProposal =
-            currentIndex >= 0 ? hostMessage.locationChatProposals[currentIndex + 1] : undefined;
-          if (nextProposal) {
-            if (liveLocationOrigin.current?.id === proposalId) {
-              liveLocationOrigin.current = {
-                id: nextProposal.id,
-                current: liveLocationOrigin.current.current,
-              };
+        const skip = new Set<string>([proposalId, ...(consumedIds ?? [])]);
+        const queueFromHost =
+          hostMessage?.locationChatProposals && hostMessage.locationChatProposals.length > 1
+            ? (() => {
+                const currentIndex = hostMessage.locationChatProposals.findIndex(
+                  (item) => item.id === proposalId,
+                );
+                return currentIndex >= 0
+                  ? hostMessage.locationChatProposals.slice(currentIndex + 1)
+                  : hostMessage.locationChatProposals;
+              })()
+            : [];
+        const candidates = queueFromHost.length
+          ? queueFromHost
+          : [...(remainingProposals ?? [])];
+        const remainingQueue = candidates.filter((item) => !skip.has(item.id));
+        const nextProposal = remainingQueue[0];
+        if (hostMessage && nextProposal) {
+          const nextMessageId = `${hostMessage.id}:compound:${nextProposal.id}`;
+          const prevOriginCurrent = liveLocationOrigin.current?.current;
+          liveLocationOrigin.current = {
+            id: nextProposal.id,
+            current:
+              prevOriginCurrent ??
+              (() => locationChatScreenActive.current && isWorkspaceMountedRef.current),
+          };
+          const appendFollowUp = (current: AgentMessage[]) => {
+            if (
+              current.some(
+                (item) =>
+                  item.id === nextMessageId ||
+                  item.locationChatProposal?.id === nextProposal.id,
+              )
+            ) {
+              return current;
             }
-            setMessages((current) =>
-              current.map((item) =>
-                item.id === hostMessage.id
-                  ? { ...item, locationChatProposal: nextProposal }
-                  : item,
-              ),
+            const hostIndex = current.findIndex((item) => item.id === hostMessage.id);
+            const followUp: AgentMessage = {
+              id: nextMessageId,
+              role: "assistant",
+              text: "",
+              ...stampNow(),
+              status: "done",
+              locationChatProposal: nextProposal,
+              locationChatProposals: remainingQueue,
+              locationComposerProposal: true,
+              restoredFromHistory: false,
+            };
+            if (hostIndex < 0) return [...current, followUp];
+            return [
+              ...current.slice(0, hostIndex + 1),
+              followUp,
+              ...current.slice(hostIndex + 1),
+            ];
+          };
+          const activeSession = applicationOwnerId
+            ? peekActiveAgentTurnSession<AgentMessage>(applicationOwnerId, vaultSessionEpoch)
+            : null;
+          if (activeSession && applicationOwnerId) {
+            applyActiveAgentTurnMessages<AgentMessage>(
+              applicationOwnerId,
+              activeSession.turnToken,
+              appendFollowUp,
             );
-            setSettledLocationReview((current) => (current === nextProposal.id ? null : current));
-            return;
           }
+          setMessages(appendFollowUp);
+          setSettledLocationReview((current) => (current === nextProposal.id ? null : current));
+          return;
         }
       }
       setSettledLocationReview((current) =>
         finished ? proposalId : current === proposalId ? null : current,
       );
     },
-    [],
+    [applicationOwnerId, vaultSessionEpoch],
   );
   const [isEmailDrafting, setIsEmailDrafting] = useState(false);
   const [emailDraftInstruction, setEmailDraftInstruction] = useState("");
@@ -4186,10 +4246,13 @@ export function AgentChatWorkspace({
     return () => unsubscribe();
   }, [applicationOwnerId]);
 
-  const welcomePrompts = useMemo(
-    () => getWelcomePrompts(welcomePromptSetIndex),
-    [welcomePromptSetIndex],
-  );
+  const welcomePrompts = useMemo(() => {
+    if (welcomePromptSetIndex === 0) {
+      const curated = readPostSetupStarterPrompts(applicationOwnerId);
+      if (curated && curated.length > 0) return curated;
+    }
+    return getWelcomePrompts(welcomePromptSetIndex);
+  }, [applicationOwnerId, welcomePromptSetIndex]);
   // One's conversational onboarding replaces the old post-setup tile card.
   const chatOnboarding = useChatOnboarding({
     userId: applicationOwnerId ?? undefined,
@@ -4657,7 +4720,12 @@ export function AgentChatWorkspace({
       if (!answer || answer.locationChatText === text || answer.receiptRedacted) return current;
       return current.map(message => message === answer ? { ...message, locationChatText: text,
         locationTextScope: scope,
-        ...(message.locationReplyFor ? { text } : {}) } : message);
+        ...(message.locationReplyFor ||
+          (message.locationChatProposal?.action === "stop" &&
+            message.locationChatProposal?.stopAll &&
+            message.locationChatProposal?.autoExecute)
+          ? { text }
+          : {}) } : message);
     };
     const activeSession = applicationOwnerId
       ? peekActiveAgentTurnSession<AgentMessage>(applicationOwnerId, vaultSessionEpoch)
@@ -6455,12 +6523,15 @@ export function AgentChatWorkspace({
         // turns before the server thread exists); never overwrite it.
         return;
       }
-      // A first turn the person left may not be in a cached list yet; its
-      // history load below is still owner-checked by the server.
+      // A selected thread from this tab (or an explicit reload + unlock) may not
+      // be in a stale device cache or first focused page yet; load it directly
+      // and let the 404 guard below clear selection if it no longer exists.
       const hasValidSelected =
         Boolean(selectedId) &&
-        (snapshot.conversations.some((item) => item.id === selectedId) ||
-          isAgentTurnWatched(applicationOwnerId, selectedId!));
+        (!refresh ||
+          snapshot.conversations.some((item) => item.id === selectedId) ||
+          isAgentTurnWatched(applicationOwnerId, selectedId!) ||
+          selectedId === conversationIdRef.current);
       const canonicalMainId = snapshotMainId ?? pendingMainChatIdRef.current;
       const targetConversationId = hasValidSelected
         ? selectedId!
@@ -6586,7 +6657,15 @@ export function AgentChatWorkspace({
           setIsLoadingHistory(true);
         }
         if (effectiveCached) {
-          const needsRefresh = !effectiveCached.isFresh || isAgentTurnWatched(applicationOwnerId, selectedInAppChat(applicationOwnerId) || "");
+          const currentSelectedId = selectedInAppChat(applicationOwnerId);
+          const selectedMissingFromCache = Boolean(
+            currentSelectedId &&
+              !effectiveCached.conversations.some((item) => item.id === currentSelectedId),
+          );
+          const needsRefresh =
+            !effectiveCached.isFresh ||
+            selectedMissingFromCache ||
+            isAgentTurnWatched(applicationOwnerId, currentSelectedId || "");
           await applySnapshot(effectiveCached);
           if (!restoreCurrent()) return;
           if (!isAgentChatHistorySnapshotCurrent(applicationOwnerId, effectiveCached)) throw new Error("Chat history was invalidated.");
@@ -9295,11 +9374,34 @@ export function AgentChatWorkspace({
       }
 
       if (toolEvent.actionId === "tasks.remove") {
-        // The Pod only proposed removal. A confirmation tap has no deletion receipt.
-        const summary = "I couldn’t remove this task from Chat.";
-        toast.error(summary);
+        const taskId = String(
+          toolEvent.slots?.taskId ?? toolEvent.slots?.task_id ?? "",
+        ).trim();
+        const title = String(toolEvent.slots?.title ?? "").trim();
+        const removal = await removeChatTaskFromTodoList({
+          taskId: taskId || null,
+          title: title || null,
+          userId,
+          vaultKey,
+          vaultOwnerToken: token,
+        });
+        if (!removal.removed) {
+          // Never report a confirmed removal proposal as a completed deletion
+          // unless a real deletion receipt succeeded.
+          const summary = "I couldn’t remove this task from Chat.";
+          toast.error(summary);
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: summary,
+          };
+        }
+        const summary = title ? `Removed task: ${title}.` : "Task removed.";
+        toast.success(summary);
         return {
-          status: "failed",
+          status: "succeeded",
           actionId: toolEvent.actionId,
           label: toolEvent.label,
           routeBefore: pathname,
@@ -9308,7 +9410,41 @@ export function AgentChatWorkspace({
       }
 
       if (toolEvent.actionId === "tasks.create" || toolEvent.actionId === "tasks.complete") {
+        const rawTaskSlot =
+          toolEvent.slots?.task && typeof toolEvent.slots.task === "object"
+            ? (toolEvent.slots.task as ChatPodTaskPayload)
+            : null;
         const title = String(toolEvent.slots?.title ?? "").trim();
+        if (toolEvent.actionId === "tasks.create") {
+          const podTask: ChatPodTaskPayload = rawTaskSlot ?? {
+            id: typeof toolEvent.slots?.taskId === "string" ? toolEvent.slots.taskId : undefined,
+            task_id: typeof toolEvent.slots?.task_id === "string" ? toolEvent.slots.task_id : undefined,
+            title,
+            due_at: typeof toolEvent.slots?.due_at === "string" ? toolEvent.slots.due_at : undefined,
+            dueAt: typeof toolEvent.slots?.dueAt === "string" ? toolEvent.slots.dueAt : undefined,
+            notes: typeof toolEvent.slots?.notes === "string" ? toolEvent.slots.notes : undefined,
+            priority: typeof toolEvent.slots?.priority === "string" ? toolEvent.slots.priority : undefined,
+          };
+          await syncChatCreatedTaskToTodoList({
+            task: podTask,
+            userId,
+            vaultKey,
+            vaultOwnerToken: token,
+          }).catch(() => undefined);
+        } else {
+          const taskId = String(
+            toolEvent.slots?.taskId ?? toolEvent.slots?.task_id ?? rawTaskSlot?.task_id ?? "",
+          ).trim();
+          const resolvedTitle = title || String(rawTaskSlot?.title ?? "").trim();
+          await syncChatCompletedTaskToTodoList({
+            taskId: taskId || null,
+            title: resolvedTitle || null,
+            completed: toolEvent.slots?.completed !== false,
+            userId,
+            vaultKey,
+            vaultOwnerToken: token,
+          }).catch(() => undefined);
+        }
         const summary =
           toolEvent.actionId === "tasks.create"
             ? title
@@ -10265,14 +10401,14 @@ export function AgentChatWorkspace({
       const rawNextQueue = baseQueue.some((item) => item.id === proposal.id)
         ? baseQueue
         : [...baseQueue, proposal];
-      // Normalize compound [ask, share_live] turns so share_live is primary and ask is its companion
-      // (executes both seamlessly from one single confirmation without a second user tap).
+      // Normalize compound [ask, share_live, ...rest] turns so share_live is primary
+      // and ask is its immediate companion while preserving any 3rd clause (e.g. check_in).
       const hasShareAndAsk =
-        rawNextQueue.length === 2 &&
+        rawNextQueue.length >= 2 &&
         rawNextQueue[0]?.action === "ask" &&
         (rawNextQueue[1]?.action === "share_live" || rawNextQueue[1]?.action === "share_private");
       const orderedQueue = hasShareAndAsk
-        ? [rawNextQueue[1]!, rawNextQueue[0]!]
+        ? [rawNextQueue[1]!, rawNextQueue[0]!, ...rawNextQueue.slice(2)]
         : rawNextQueue;
       turnLocationProposals = orderedQueue;
       const primaryProposal = orderedQueue[0] ?? proposal;
@@ -10309,10 +10445,10 @@ export function AgentChatWorkspace({
           ? msgQueue
           : [...msgQueue, proposal];
         const reorder =
-          merged.length === 2 &&
+          merged.length >= 2 &&
           merged[0]?.action === "ask" &&
           (merged[1]?.action === "share_live" || merged[1]?.action === "share_private");
-        const nextQueue = reorder ? [merged[1]!, merged[0]!] : merged;
+        const nextQueue = reorder ? [merged[1]!, merged[0]!, ...merged.slice(2)] : merged;
         return {
           ...message,
           locationChatProposal: nextQueue[0] ?? proposal,
@@ -10449,6 +10585,11 @@ export function AgentChatWorkspace({
           "Your vault must remain unlocked while One prepares your private memory.",
         );
       }
+
+      // Read-Your-Own-Writes (RYOW) barrier: wait for any pending or in-flight
+      // background memory.md save, correction, or forget to commit before
+      // reading private memory for the next turn.
+      await awaitOwnerChatMemorySettled(userId, 12_000);
 
       const cachedContext = peekAgentPkmContext({
         userId,
@@ -10781,6 +10922,13 @@ export function AgentChatWorkspace({
         locationChatContinuation: (() => {
           const current = locationChatContinuation.current;
           if (!locationChatReviewEnabled || !isVaultUnlocked || !current) return undefined;
+          const isExplicitStopAll =
+            /^(?:please\s+)?(?:(?:stop|end|cancel|revoke|turn off)\s+all(?:\s+my)?\s+(?:active\s+)?location\s+shar(?:ing|es)|stop\s+sharing(?:\s+my\s+location)?\s+with\s+everyone)(?:\s+(?:now|right now|immediately))?[.!?]*$/i.test(
+              text.trim(),
+            );
+          if (isExplicitStopAll && current.context?.step === "receipt") {
+            return undefined;
+          }
           const previousAnswer = messagesRef.current.findLast((message) =>
             message.role === "assistant" && message.id !== assistantMessageId &&
             (message.locationChatProposal || message.text.trim()),
@@ -11162,8 +11310,29 @@ export function AgentChatWorkspace({
             if (isSilentMemoryToolEvent(toolEvent)) return;
             openGmailEmailDraftFromDirective(toolEvent, assistantMessageId);
             const calendarDirective = getCalendarDirectiveFromToolEvent(toolEvent);
-            if (!calendarDirective && ["propose_calendar_event", "propose_calendar_reschedule", "propose_calendar_cancellation"].includes(String(toolEvent.raw?.toolName))) {
+            const rawToolName = String(toolEvent.raw?.toolName ?? "");
+            if (
+              !calendarDirective &&
+              toolEvent.raw?.result !== undefined &&
+              ["propose_calendar_event", "propose_calendar_reschedule", "propose_calendar_cancellation"].includes(
+                rawToolName,
+              )
+            ) {
               setPendingSpecialistDirective(current => current?.delegateAgentId === "agent_calendar" ? null : current);
+            }
+            if (
+              rawToolName === "confirm_prepared_calendar_proposal" &&
+              (toolEvent.adkTrace?.status === "ok" ||
+                (typeof toolEvent.raw?.result === "object" &&
+                  toolEvent.raw?.result !== null &&
+                  (toolEvent.raw.result as Record<string, unknown>).status === "confirmed"))
+            ) {
+              setPendingSpecialistDirective((current) =>
+                current?.delegateAgentId === "agent_calendar" &&
+                current.directive.payload.type === "calendar.execute_proposal"
+                  ? null
+                  : current,
+              );
             }
             if (calendarDirective) {
               setPendingSpecialistDirective({ ...calendarDirective, sourceAssistantMessageId: assistantMessageId });
@@ -13657,6 +13826,82 @@ export function AgentChatWorkspace({
         return true;
       }
     }
+    // Deterministic stop-all location sharing fast-path: guarantees explicit
+    // "stop all location sharing" / "stop sharing with everyone" utterances
+    // execute immediately via LocationChatE2eActions (stopping live shares,
+    // public links, check-ins, and SMS alerts together) even right after a
+    // multi-clause compound turn, instead of risking a stale LLM prose recap.
+    const trimmedStopAll = submittedText.trim();
+    if (
+      directLocationComposer &&
+      locationChatReviewEnabled &&
+      isVaultUnlocked &&
+      submittedText === typedText &&
+      !attachments.length &&
+      locationChatScreenActive.current &&
+      !isStreaming &&
+      !isChatLoading &&
+      !pendingSpecialistDirective &&
+      !pendingMcpReviewsRef.current.length &&
+      isVaultSessionEpochCurrent(vaultSessionEpoch) &&
+      workspaceOwnerIdRef.current === applicationOwnerId &&
+      /^(?:please\s+)?(?:(?:stop|end|cancel|revoke|turn off)\s+all(?:\s+my)?\s+(?:active\s+)?location\s+shar(?:ing|es)|stop\s+sharing(?:\s+my\s+location)?\s+with\s+everyone)(?:\s+(?:now|right now|immediately))?[.!?]*$/i.test(
+        trimmedStopAll,
+      )
+    ) {
+      const stopProposalId = crypto.randomUUID();
+      const stopProposal = {
+        id: stopProposalId,
+        action: "stop" as const,
+        stopAll: true as const,
+        autoExecute: true as const,
+        conversation: true as const,
+      };
+      const sameChat = () =>
+        chatSessionRef.current.isCurrent(chatEpoch) &&
+        isVaultSessionEpochCurrent(vaultSessionEpoch) &&
+        workspaceOwnerIdRef.current === applicationOwnerId;
+      locationChatContinuation.current = null;
+      liveLocationOrigin.current = { id: stopProposalId, current: sameChat };
+      const userStopMsg: AgentMessage = {
+        id: crypto.randomUUID(),
+        role: "user",
+        ...stampNow(),
+        text: trimmedStopAll,
+        status: "done",
+      };
+      const assistantStopMsg: AgentMessage = {
+        id: crypto.randomUUID(),
+        role: "assistant",
+        ...stampNow(),
+        text: "",
+        locationChatText: "Stopping active location sharing…",
+        locationChatProposal: stopProposal,
+        locationComposerProposal: true,
+        status: "done",
+        renderAsPlainAssistantMessage: true,
+      };
+      const appendStopAll = (current: AgentMessage[]) =>
+        current.some((item) => item.id === userStopMsg.id)
+          ? current
+          : [...current, userStopMsg, assistantStopMsg];
+      const activeSession = applicationOwnerId
+        ? peekActiveAgentTurnSession<AgentMessage>(applicationOwnerId, vaultSessionEpoch)
+        : null;
+      if (
+        activeSession &&
+        applicationOwnerId &&
+        (!conversationIdRef.current || activeSession.conversationId === conversationIdRef.current)
+      ) {
+        applyActiveAgentTurnMessages<AgentMessage>(
+          applicationOwnerId,
+          activeSession.turnToken,
+          appendStopAll,
+        );
+      }
+      setMessages(appendStopAll);
+      return true;
+    }
     // An explicit answer to the active Location review keeps its audience snapshot.
     shareSubmission.current = locationShareSubmission ? { id: locationShareSubmission, proposed: false } : null;
     // Hands-free voice & free-text confirmation for a mounted AskProposalCard:
@@ -13996,10 +14241,47 @@ export function AgentChatWorkspace({
       (latestVisibleMessage?.id === scheduleReview.assistantId &&
         latestVisibleMessage.status === "done" && !latestVisibleMessage.restoredFromHistory &&
         !redactedAnswerIds.has(latestVisibleMessage.id)));
+  const isResumableWaitingLocationAction = (action: string | undefined) =>
+    Boolean(action) &&
+    ![
+      "stop",
+      "pause_updates",
+      "sos_stop",
+      "sos_test",
+      "emergency_share",
+      "nearby_check_in",
+      "checkout_nearby",
+      "view_self",
+      "sharing_history",
+      "forget_location_history",
+      "set_geofence",
+      "manage_geofences",
+      "block_location_peer",
+      "refer_location_share",
+      "stop_viewing",
+    ].includes(action!);
+  const isUnsettledLatestLocationMessage = (message: AgentMessage) => {
+    const prop = message.locationChatProposal;
+    if (!prop || message.id !== latestLocationProposalMessageId) return false;
+    if (
+      latestVisibleMessage &&
+      latestVisibleMessage.id !== message.id &&
+      latestVisibleMessage.locationReplyFor !== prop.id
+    ) {
+      return false;
+    }
+    if (message.receiptRedacted || prop.id === settledLocationReview) return false;
+    if (!isResumableWaitingLocationAction(prop.action)) return false;
+    if (isLocationProposalSettled(applicationOwnerId, prop.id)) return false;
+    if (isLocationProposalDismissed(applicationOwnerId, prop.id)) return false;
+    return true;
+  };
   const activeLocationProposal = locationChatReviewEnabled
     ? visibleMessages.findLast(message => message.id === latestLocationProposalMessageId &&
-        (!message.restoredFromHistory || locationSetupReturn?.outcome === "completed" &&
-          locationSetupReturn.proposal.id === message.locationChatProposal?.id))
+        (!message.restoredFromHistory ||
+          (locationSetupReturn?.outcome === "completed" &&
+            locationSetupReturn.proposal.id === message.locationChatProposal?.id) ||
+          isUnsettledLatestLocationMessage(message)))
     : undefined;
   const latestBelongsToLocation = !latestVisibleMessage ||
     latestVisibleMessage.id === activeLocationProposal?.id ||
@@ -17079,10 +17361,13 @@ export function AgentChatWorkspace({
                   (latestLocationAnswer?.id === message.id || latestLocationAnswer?.locationReplyFor === locationSetupReturn.proposal.id) &&
                   message.id === latestLocationProposalMessageId ? locationSetupReturn : null;
                 const resumedLocation = returnedLocation?.outcome === "completed";
+                const resumedUnsettledLocation = isUnsettledLatestLocationMessage(message);
                 const freshLocation = locationSetupReturn?.proposal.id !== message.locationChatProposal?.id &&
                   message.locationComposerProposal && !message.restoredFromHistory &&
                   liveLocationOrigin.current?.id === message.locationChatProposal?.id && liveLocationOrigin.current?.current();
-                const liveLocationConversation = (locationConversation || resumedLocation) && (freshLocation || resumedLocation);
+                const liveLocationConversation =
+                  (locationConversation || resumedLocation || resumedUnsettledLocation) &&
+                  (freshLocation || resumedLocation || resumedUnsettledLocation);
                 if (isHiddenContinuationMessage(message)) {
                   return null;
                 }
@@ -17680,7 +17965,7 @@ export function AgentChatWorkspace({
                     ((locationConversation && Boolean(message.locationChatProposal)) || (!isChatLoading && !isStreaming && message.locationReplyFor))
                     ? <div ref={setLocationSendHost} className="scroll-mb-64 pb-16" /> : null}
                   {locationChatReviewEnabled && message.locationChatProposal && returnedLocation?.outcome !== "cancelled" && !(
-                    (message.restoredFromHistory && !resumedLocation) && (
+                    (message.restoredFromHistory && !resumedLocation && !resumedUnsettledLocation) && (
                       (locationConversation && usesLocationChildConversation(message.locationChatProposal.action)) ||
                       [
                         "pause_updates",
@@ -17712,13 +17997,20 @@ export function AgentChatWorkspace({
                       proposal={resumedLocation ? returnedLocation.proposal : message.locationChatProposal}
                       companionProposals={
                         !resumedLocation && message.locationChatProposals && message.locationChatProposals.length > 1
-                          ? message.locationChatProposals.filter((item) => item.id !== message.locationChatProposal?.id)
+                          ? (() => {
+                              const idx = message.locationChatProposals.findIndex(
+                                (item) => item.id === message.locationChatProposal?.id,
+                              );
+                              return idx >= 0
+                                ? message.locationChatProposals.slice(idx + 1)
+                                : message.locationChatProposals.filter((item) => item.id !== message.locationChatProposal?.id);
+                            })()
                           : undefined
                       }
                       onUnlock={() => setVaultDialogOpen(true)}
                       allowReview={
                         message.id === latestLocationProposalMessageId &&
-                        (!message.restoredFromHistory || resumedLocation) &&
+                        (!message.restoredFromHistory || resumedLocation || resumedUnsettledLocation) &&
                         (!locationConversation || Boolean(liveLocationConversation))
                       }
                       paused={Boolean(locationNeedsReview && message.id === activeLocationProposal?.id && pendingReview !== "location")}
@@ -17736,7 +18028,7 @@ export function AgentChatWorkspace({
                       onNearbyReady={openLiveNearbyCheckIn}
                       onConversationReply={liveLocationConversation ? rememberLocationReply : undefined}
                       onConversationText={
-                        locationConversation || resumedLocation
+                        locationConversation || resumedLocation || resumedUnsettledLocation
                           ? writeLocationConversationText
                           : undefined
                       }
@@ -17836,6 +18128,24 @@ export function AgentChatWorkspace({
                     onCancel={() => {
                       const pending = pendingAppAction;
                       setPendingAppAction(null);
+                      if (pending.anchorMessageId) {
+                        const cancelText =
+                          pending.event.actionId === "circle_chat.send"
+                            ? "Cancelled. No message was sent."
+                            : "Cancelled.";
+                        updateMessage(pending.anchorMessageId, (existing) => {
+                          const baseText = (existing.text ?? "")
+                            .replace(
+                              /\s*(?:Review and (?:tap|confirm)[^.\n]*\.?|Tap [^.!\n]+ to (?:confirm|send|post)[^.\n]*\.?)/gi,
+                              "",
+                            )
+                            .trim();
+                          return {
+                            ...existing,
+                            text: baseText ? `${baseText}\n\n${cancelText}` : cancelText,
+                          };
+                        });
+                      }
                       void pending.cancel?.().catch(() => undefined);
                     }}
                   />

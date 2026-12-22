@@ -192,6 +192,38 @@ def test_library_keeps_recording_notes_both_and_neither(monkeypatch):
     assert result["complete"] is True
 
 
+def test_attendee_without_meet_link_checks_shared_files_on_the_selected_civil_day(monkeypatch):
+    insights, _, _ = setup("second")
+    monkeypatch.setattr(
+        artifacts_module,
+        "inspect_token",
+        AsyncMock(
+            return_value=artifacts_module.MEET_SCOPES
+            | {artifacts_module.CALENDAR_MEET_DRIVE_READ_SCOPE}
+        ),
+    )
+    event = {
+        **GoogleCalendarService._event_summary(EVENT),
+        "conference_id": None,
+        "artifact_refs": [],
+        "attendees": [{"email": "selected@example.test", "self": True}],
+    }
+    insights.calendar.list_events.return_value = {"events": [event], "next_page_token": None}
+    detail = AsyncMock(
+        return_value={
+            "complete": True,
+            "discovery": "checked",
+            "artifacts": [{"kind": "recording", "state": "available"}],
+        }
+    )
+    monkeypatch.setattr(artifacts_module.CalendarMeetingArtifacts, "detail", detail)
+    result = run(insights.library(user_id="owner", date="2026-10-14", time_zone="Asia/Kolkata"))
+    assert result["meetings"][0]["artifact_kinds"] == ["recording"]
+    assert detail.await_args.kwargs["date"] == "2026-10-14"
+    assert detail.await_args.kwargs["time_zone"] == "Asia/Kolkata"
+    assert detail.await_args.kwargs["content"] is False
+
+
 def test_five_meetings_keep_two_available_and_three_unavailable(monkeypatch):
     insights, _, _ = setup()
     monkeypatch.setattr(

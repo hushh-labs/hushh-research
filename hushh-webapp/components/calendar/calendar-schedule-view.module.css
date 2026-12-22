@@ -84,8 +84,8 @@
 
 /* Day strip and month grid */
 .calendar { margin-top: .68rem; overflow: hidden; border: 1px solid var(--s-line); border-radius: 16px; background: var(--s-paper); box-shadow: var(--s-panel-shadow); }
-/* The open day strip: seven tiles on the page, no card. Names are 12px, numbers 14px in 36px squircles. */
-.openStrip { margin-top: .25rem; }
+/* The open day strip: seven tiles on the page, no card. Each selected date has a 34px blue background. */
+.openStrip { margin-top: 8px; }
 /* Weeks in a row that scrolls sideways: seven tiles wide, each one a snap point, no scrollbar, and the sideways drag stays inside. */
 .openStrip .stripScroll { position: relative; display: grid; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: calc((100% - 12px) / 7); overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scroll-snap-type: x proximity; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
 .openStrip .stripScroll::-webkit-scrollbar { display: none; }
@@ -93,22 +93,16 @@
 .openStrip .week { padding: 0; gap: 2px; }
 .openStrip .date { min-height: 60px; gap: 4px; padding: 4px 0; border-radius: 12px; }
 .openStrip .weekday { font-size: var(--one-type-caption-size); line-height: 16px; font-weight: 400; }
-.openStrip .number { width: 36px; height: 36px; aspect-ratio: auto; border-radius: 11px; font-size: var(--one-type-label-size); line-height: 1.4; font-weight: 600; }
+.openStrip .number { width: 34px; height: 34px; aspect-ratio: auto; border-radius: 10px; font-size: 12px; line-height: 1.4; font-weight: 500; }
 .openStrip .date:not([aria-pressed="true"]):hover { background: transparent; }
 .openStrip .date:not([aria-pressed="true"]):hover .number { background: var(--s-wash); }
 .openStrip .date[aria-pressed="true"], .openStrip .week .date[aria-pressed="true"] { background: transparent; }
 .openStrip .week .date[aria-pressed="true"] .weekday { color: var(--s-ink); font-weight: 600; }
-.openStrip .week .date[aria-pressed="true"] .number { background: var(--app-accent); color: var(--app-accent-fg); }
+.openStrip .week .date[aria-pressed="true"] .number { background: #0956cf; color: var(--app-accent-fg); }
 .openStrip .date[aria-current="date"]:not([aria-pressed="true"]) .number { outline: 1.5px solid var(--app-accent); outline-offset: -1.5px; color: var(--app-accent-deep); }
 .openStrip .date[aria-current="date"]:not([aria-pressed="true"]) .weekday { color: var(--app-accent-deep); }
 :global(.dark) .openStrip .week .date[aria-pressed="true"] .number { background: #2f8ff0; color: #fff; }
 :global(.dark) .openStrip .date[aria-current="date"]:not([aria-pressed="true"]) .number { outline-color: #5aa6f4; color: #8ac1ff; }
-/* Inside the hero banner the strip sits on mint: forest ink (the banner re-points --s-ink and --s-muted), a 12px selected tile. */
-/* The sideways strip is wider than the page by design; it must not widen the banner, so it asks for no width of its own and fills the banner. */
-.bannerStrip { margin-top: 0; width: 0; min-width: 100%; }
-.bannerStrip .number { border-radius: 12px; }
-.bannerStrip .date[aria-current="date"]:not([aria-pressed="true"]) .number { outline-color: var(--app-accent); }
-.bannerStrip .week .date[aria-pressed="true"] .weekday { color: var(--s-ink); }
 .week, .month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); align-items: center; margin: 0; text-align: center; }
 .week { padding: 6px; }
 .month { padding: 10px 4px; }
@@ -168,10 +162,8 @@
 .brief :is(button):focus-visible { outline-offset: -2px; outline-color: var(--s-link); }
 
 /* Meetings */
-.agenda { container: day-agenda / inline-size; margin-top: .75rem; min-width: 0; }
-.agendaHead { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .85rem 0 .1rem; }
-.agendaHead span { color: var(--s-muted); font-size: var(--one-type-caption-size); line-height: 1.4; }
-.agendaHead h2, .freeHead h2 { --foundation-title2-size: var(--one-type-title-size); --foundation-title2-line: 22px; --foundation-title2-weight: 700; --foundation-title2-tracking: 0; --foundation-title3-size: var(--one-type-title-size); --foundation-title3-line: 22px; --foundation-title3-weight: 700; --foundation-title3-tracking: 0; --foundation-headline-size: var(--one-type-title-size); --foundation-headline-line: 22px; --foundation-headline-weight: 700; --foundation-headline-tracking: 0; margin: 0; color: var(--s-ink); font-family: var(--font-app-body), Inter, sans-serif; }
+.agenda { container: day-agenda / inline-size; margin-top: 4px; min-width: 0; }
+.freeHead h2 { --foundation-title2-size: var(--one-type-title-size); --foundation-title2-line: 22px; --foundation-title2-weight: 700; --foundation-title2-tracking: 0; --foundation-title3-size: var(--one-type-title-size); --foundation-title3-line: 22px; --foundation-title3-weight: 700; --foundation-title3-tracking: 0; --foundation-headline-size: var(--one-type-title-size); --foundation-headline-line: 22px; --foundation-headline-weight: 700; --foundation-headline-tracking: 0; margin: 0; color: var(--s-ink); font-family: var(--font-app-body), Inter, sans-serif; }
 .allDay { display: flex; flex-wrap: wrap; gap: .4rem; margin: 0 0 .65rem; padding: 0; list-style: none; }
 .allDay li { border: 1px solid var(--s-line); border-radius: 999px; background: var(--s-paper); }
 .chipButton { min-height: 44px; padding: 0 .75rem; border: 0; background: transparent; color: var(--s-muted); font-size: var(--one-type-action-size); line-height: 18px; }
@@ -296,7 +288,7 @@
 /* Full-width day timeline inside the 880px shell (right-side split view removed; meeting details open in a centered dialog). */
 .dayLayout { display: block; margin-top: .5rem; min-width: 0; }
 .dayMain { min-width: 0; }
-.freeToggleRow { display: flex; align-items: center; margin-top: 10px; }
+.freeToggleRow { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; }
 .findFreeToggle {
   display: inline-flex;
   align-items: center;
@@ -319,3 +311,19 @@
 .freeBelow { margin-top: 8px; }
 /* The + Add pill is 36px like the reference; its touch target stays 44px. */
 .addMeeting::after { content: ""; position: absolute; inset: -4px -2px; }
+
+.schedule .findFreeToggle, .schedule .addMeeting {
+  font-size: 14px; font-weight: 600; color: var(--ins-blue, #0755a8); background: transparent;
+}
+.schedule .addMeeting:hover:not(:disabled) { background: var(--s-wash); }
+.requests { margin-top: 6px; border-radius: 18px; overflow: hidden; background: var(--ins-card); color: var(--ins-ink); font-size: 14px; font-weight: 600; }
+.requests header, .request { display: flex; align-items: center; gap: 10px; min-height: 44px; padding-inline: 16px; }
+.requests header { font-size: 16px; background: var(--s-brief-surface); color: var(--s-brief-ink); }
+.requests header button, .requests .connectMail { font-size: 14px; min-height: 44px; color: var(--ins-blue); margin-left: auto; }
+.requests .connectMail { padding-inline: 16px; }
+.requests small { font-size: 12px; line-height: 18px; color: var(--ins-muted); font-weight: 400; }
+.request { width: 100%; justify-content: space-between; min-height: 60px; padding-block: 10px; text-align: start; overflow-wrap: anywhere; }
+.request small { display: block; margin-top: 3px; }
+.request > span:last-child { flex: none; padding: 6px 16px; border-radius: 9px; background: var(--s-brief-surface); color: var(--s-brief-ink); }
+.request:first-of-type > span:last-child { background: #0964c3; color: white; }
+.request:hover { background: var(--ins-soft); }

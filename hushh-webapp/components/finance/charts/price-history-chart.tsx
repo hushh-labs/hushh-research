@@ -15,12 +15,20 @@ import { cn } from "@/lib/utils";
 
 import { formatMoney } from "@/lib/finance/market-value-format";
 
+export interface PriceChartDecision {
+  action: "Buy" | "Hold" | "Sell";
+  label?: string;
+  detail?: string;
+}
+
 /** Shared, non-smoothed area chart: never manufactures candles or a trend. */
 export function PriceHistoryChart({
   data,
   intradayData,
   livePoint,
   isLive = false,
+  officialDayChangePct = null,
+  decision = null,
   label,
   height = 248,
   currency = "USD",
@@ -32,6 +40,8 @@ export function PriceHistoryChart({
   intradayData?: PriceHistoryPoint[];
   livePoint?: PriceHistoryPoint | null;
   isLive?: boolean;
+  officialDayChangePct?: number | null;
+  decision?: PriceChartDecision | null;
   label: string;
   height?: number;
   currency?: string;
@@ -108,8 +118,22 @@ export function PriceHistoryChart({
 
   const first = visible[0];
   const last = visible.at(-1);
-  const delta = first && last ? last.value - first.value : 0;
-  const positive = delta >= 0;
+  const useOfficialPrevClose =
+    showingIntraday &&
+    typeof officialDayChangePct === "number" &&
+    Number.isFinite(officialDayChangePct) &&
+    officialDayChangePct > -99 &&
+    Boolean(last && last.value > 0);
+  const baselineValue = useOfficialPrevClose && last
+    ? last.value / (1 + (officialDayChangePct as number) / 100)
+    : (first?.value ?? 0);
+  const delta = last && baselineValue > 0 ? last.value - baselineValue : 0;
+  const deltaPct = useOfficialPrevClose
+    ? (officialDayChangePct as number)
+    : baselineValue > 0
+      ? (delta / baselineValue) * 100
+      : null;
+  const positive = (deltaPct ?? delta) >= 0;
   const color = positive
     ? "var(--finance-positive, var(--app-success-deep))"
     : "var(--finance-negative, var(--app-destructive-deep))";
@@ -194,18 +218,40 @@ export function PriceHistoryChart({
               Live
             </span>
           ) : null}
+          {decision ? (
+            <span
+              data-testid="price-chart-decision-badge"
+              className={cn(
+                "inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-bold tracking-wide",
+                decision.action === "Buy" && "border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
+                decision.action === "Sell" && "border-rose-500/30 bg-rose-500/15 text-rose-700 dark:text-rose-300",
+                decision.action === "Hold" && "border-amber-500/30 bg-amber-500/15 text-amber-800 dark:text-amber-300",
+              )}
+            >
+              {decision.label ?? decision.action}
+            </span>
+          ) : null}
         </div>
         <p
+          data-testid="price-history-delta"
           className={cn(
             "text-sm font-medium tabular-nums transition-colors duration-300",
             positive ? "text-emerald-700 dark:text-emerald-400" : "text-red-700 dark:text-red-400",
           )}
         >
-          {positive ? "+" : "−"}
+          {positive ? "+" : "-"}
           {money(Math.abs(delta))}
-          {first.value > 0 ? ` (${positive ? "+" : ""}${((delta / first.value) * 100).toFixed(2)}%)` : ""}
+          {deltaPct !== null ? ` (${positive ? "+" : ""}${deltaPct.toFixed(2)}%)` : ""}
         </p>
       </div>
+      {decision?.detail ? (
+        <p
+          data-testid="price-chart-decision-detail"
+          className="mt-1 text-xs leading-relaxed text-muted-foreground"
+        >
+          {decision.detail}
+        </p>
+      ) : null}
       <div
         className="my-3 flex items-center justify-between gap-1 border-y border-border/60 py-1"
         role="group"
@@ -220,7 +266,7 @@ export function PriceHistoryChart({
             className={cn(
               "min-h-11 min-w-11 rounded-full px-3 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               selectedRange === option
-                ? "bg-accent-surface text-accent-strong"
+                ? "bg-accent-surface text-accent-strong ring-1 ring-accent-border"
                 : "text-muted-foreground hover:bg-muted",
             )}
           >
@@ -259,7 +305,7 @@ export function PriceHistoryChart({
             }}
             tickFormatter={(value) => money(Number(value), Number(value) >= 10_000)}
           />
-          <ReferenceLine y={first.value} stroke="var(--muted-foreground)" strokeDasharray="3 4" strokeOpacity={0.5} />
+          <ReferenceLine y={baselineValue > 0 ? baselineValue : first.value} stroke="var(--muted-foreground)" strokeDasharray="3 4" strokeOpacity={0.5} />
           <ChartTooltip
             trigger={CHART_TOOLTIP_TRIGGER}
             cursor={{ stroke: "var(--muted-foreground)", strokeDasharray: "3 4" }}
@@ -288,7 +334,7 @@ export function PriceHistoryChart({
         </AreaChart>
       </ChartContainer>
       <p className="mt-3 text-xs leading-[18px] text-muted-foreground">
-        {dateLabel(first.date)} – {dateLabel(last.date)} · {currency} · Tap a point or use arrow keys to inspect
+        {dateLabel(first.date)} - {dateLabel(last.date)} · {currency} · Tap a point or use arrow keys to inspect
       </p>
     </section>
   );
