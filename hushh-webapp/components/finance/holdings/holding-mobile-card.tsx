@@ -91,6 +91,7 @@ export function HoldingMobileCard({
               name={holding.name}
               isCash={holding.isCash}
               size="sm"
+              loading="eager"
               className={holding.pendingDelete ? "line-through" : undefined}
             />
 

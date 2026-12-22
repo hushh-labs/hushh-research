@@ -3,6 +3,7 @@
 import { useCallback, useMemo, type ReactNode } from "react";
 import { KaiControlSurface } from "@/components/app-ui/finance-control-surface";
 import { StockDetailContent, type StockHistoryLoader } from "@/components/finance/cards/stock-detail-content";
+import { SymbolAvatar } from "@/components/finance/shared/symbol-avatar";
 import financeStyles from "@/components/finance/shared/finance-workspace.module.css";
 import { toMoverQuoteRow, type OneMarketDisplayRow } from "@/lib/finance/market-mover-rows";
 import { useKaiCompanyNews } from "@/lib/finance/use-finance-company-news";
@@ -52,6 +53,17 @@ export function MarketMoverDetailSurface({ selection, userId, onClose, footer, h
     <KaiControlSurface
       open={Boolean(selection)}
       onOpenChange={open => { if (!open) onClose(); }}
+      leading={
+        selection ? (
+          <SymbolAvatar
+            symbol={selection.row.symbol}
+            name={selection.row.companyName}
+            size="lg"
+            loading="eager"
+            logo={market === "US"}
+          />
+        ) : null
+      }
       title={selection?.row.companyName || "Stock detail"}
       description={selection ? selection.row.symbol + (market === "IN" ? " · NSE" : " · US market") : undefined}
       surfaceClassName={financeStyles.detail}
