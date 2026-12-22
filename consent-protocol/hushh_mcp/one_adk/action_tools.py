@@ -2802,7 +2802,7 @@ def _is_definite_connection_match(spoken: str, row: dict[str, Any]) -> bool:
     if "@" in clean and str(row.get("email") or "").strip().casefold() == clean.casefold():
         return True
     display_name = str(row.get("displayName") or row.get("display_name") or "").strip()
-    return is_definite_name_match(clean, display_name)
+    return bool(is_definite_name_match(clean, display_name))
 
 
 def _filter_connections_with_near_matches(
