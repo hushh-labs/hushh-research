@@ -13,6 +13,7 @@ import {
   APP_SHELL_FRAME_CLASSNAME,
   APP_SHELL_MAX_WIDTHS,
 } from "../components/app-ui/app-page-shell";
+import { resolveTopShellFrameMaxWidth } from "../components/app-ui/top-bar-route-extension";
 import {
   resolveSignedInShellContentOffset,
   resolveTopShellGeometryStyle,
@@ -291,6 +292,90 @@ test.describe("connect sticky header", () => {
         expect(geometry.direction).toBe("row");
         expect(geometry.badgeTop).toBeLessThan(geometry.nameBottom);
         expect(geometry.badgeLeft).toBeGreaterThan(geometry.nameRight);
+      }
+    });
+  }
+
+  for (const width of [390, 1280] as const) {
+    test(`Connect top header title aligns left/right edges with attached tabs and search at ${width}px`, async ({
+      page,
+    }) => {
+      const resolvedMaxWidth = resolveTopShellFrameMaxWidth({
+        extensionWidth: "connect",
+        breadcrumbWidth: "content",
+        pathname: "/one/connect",
+      });
+      const css = await buildStylesheet([
+        ...APP_SHELL_FRAME_CLASSNAME.split(" "),
+        APP_SHELL_MAX_WIDTHS.agent,
+        "mx-auto",
+        "w-full",
+        "flex",
+        "flex-col",
+        "items-center",
+        "justify-between",
+        "max-w-[calc(var(--app-shell-agent)-2*var(--page-inline-gutter-standard))]",
+        "pt-1",
+        "pb-2",
+        "space-y-1.5",
+        "rounded-[10px]",
+        "rounded-full",
+        "h-9",
+        "h-11",
+        "bg-background",
+      ]);
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "connect-header-symmetry-"));
+      fs.writeFileSync(path.join(dir, "fixture.css"), css);
+      fs.writeFileSync(
+        path.join(dir, "fixture.html"),
+        `<!doctype html><html data-ambient-chrome-primed="true"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${productFontStyle()}body{margin:0;background:var(--background);}</style><link rel="stylesheet" href="fixture.css"></head><body>
+          <div data-app-top-bar style="position:fixed;inset-inline:0;top:0;z-index:50;">
+            <div class="${APP_SHELL_FRAME_CLASSNAME} app-top-shell-frame flex w-full flex-col" style="max-width: var(--app-workspace-frame-max-width, ${resolvedMaxWidth});">
+              <div data-testid="top-app-bar-header" class="flex h-11 w-full items-center justify-between">
+                <nav data-testid="top-app-bar-breadcrumb-trail" style="font-size:18px;font-weight:600;">Connect</nav>
+                <div data-testid="top-app-bar-actions" style="width:36px;height:36px;border-radius:9999px;background:#cbd5e1;"></div>
+              </div>
+              <div data-testid="top-bar-route-extension" class="w-full">
+                <div data-top-bar-extension-content="true" class="mx-auto w-full max-w-[calc(var(--app-shell-agent)-2*var(--page-inline-gutter-standard))] pt-1 pb-2 space-y-1.5">
+                  <div data-testid="connect-tabs" class="h-9 w-full rounded-[10px]" style="background:#e2e8f0;"></div>
+                  <div data-testid="connect-search" class="h-9 w-full rounded-full" style="background:#e2e8f0;"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </body></html>`,
+      );
+
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto(`file://${path.join(dir, "fixture.html")}`);
+      await awaitProductFont(page);
+
+      const geometry = await page.evaluate(() => {
+        const title = document.querySelector<HTMLElement>('[data-testid="top-app-bar-breadcrumb-trail"]')!.getBoundingClientRect();
+        const actions = document.querySelector<HTMLElement>('[data-testid="top-app-bar-actions"]')!.getBoundingClientRect();
+        const tabs = document.querySelector<HTMLElement>('[data-testid="connect-tabs"]')!.getBoundingClientRect();
+        const search = document.querySelector<HTMLElement>('[data-testid="connect-search"]')!.getBoundingClientRect();
+        return {
+          titleLeft: title.left,
+          tabsLeft: tabs.left,
+          searchLeft: search.left,
+          actionsRight: actions.right,
+          tabsRight: tabs.right,
+          searchRight: search.right,
+        };
+      });
+
+      expect(Math.abs(geometry.titleLeft - geometry.tabsLeft)).toBeLessThanOrEqual(SLACK_PX);
+      expect(Math.abs(geometry.titleLeft - geometry.searchLeft)).toBeLessThanOrEqual(SLACK_PX);
+      expect(Math.abs(geometry.actionsRight - geometry.tabsRight)).toBeLessThanOrEqual(SLACK_PX);
+      expect(Math.abs(geometry.actionsRight - geometry.searchRight)).toBeLessThanOrEqual(SLACK_PX);
+
+      const proofDir = process.env.MOTION_LAYOUT_PROOF_DIR;
+      if (proofDir) {
+        fs.mkdirSync(proofDir, { recursive: true });
+        await page.screenshot({
+          path: path.join(proofDir, `connect-header-symmetry-${width}.png`),
+        });
       }
     });
   }
