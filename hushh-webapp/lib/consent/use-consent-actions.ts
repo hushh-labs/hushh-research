@@ -345,7 +345,7 @@ export function useConsentActions(options: UseConsentActionsOptions = {}) {
   const isScopeBusy = useCallback(
     (scope?: string | null, requestId?: string | null) =>
       activeActions.some((action) => isStoppingGrant(action, scope, requestId)),
-    [activeActions],
+    [activeActions]
   );
 
   const activeAction = useMemo(() => activeActions[0] ?? null, [activeActions]);

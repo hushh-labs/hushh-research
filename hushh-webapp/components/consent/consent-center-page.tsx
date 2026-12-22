@@ -513,7 +513,7 @@ function filterConsentSurfaceEntries(
       entry.kind === "active_grant" &&
       // Never hide by scope a grant that has its own id: it may be someone
       // else's, and still live.
-      [entry.request_id, entry.id, entry.request_id ? null : entry.scope].some(
+      [entry.id, entry.request_id || entry.scope].some(
         (key) => key && stoppedGrants.has(key),
       )
     ) {
@@ -1072,9 +1072,8 @@ function ConsentHistoryLifecycleDetails({
         // names a grant the server can stop.
         const requestId =
           trail.events?.find(
-            (event) =>
-              event.request_id && event.request_id === trail.latest_request_id,
-          )?.request_id ?? undefined;
+            (event) => event.request_id === trail.latest_request_id,
+          )?.request_id || undefined;
         const revokeBusy = isScopeBusy(trail.scope, requestId);
         const trailKey = String(
           trail.id ||
@@ -1510,10 +1509,7 @@ function ConsentEntryDetail({
     requestBusy &&
     activeAction?.kind === "deny" &&
     activeAction.requestId === entryRequestId;
-  const revokeBusy = isScopeBusy(
-    entry.scope,
-    entry.request_id || entry.id,
-  );
+  const revokeBusy = isScopeBusy(entry.scope, entry.request_id || entry.id);
   const allowedNextAction = String(entry.allowed_next_action || "").trim();
   const isPendingKind =
     entry.kind === "incoming_request" || isConnectionRequestEntry(entry);
