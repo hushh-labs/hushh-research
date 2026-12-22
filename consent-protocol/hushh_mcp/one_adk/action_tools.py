@@ -3594,7 +3594,12 @@ def _resolve_person_for_information(
         raise ConsentLifecycleError(
             "PERSON_PROFILE_NOT_READY", "That person's request profile is not ready yet."
         )
-    if confirm_changed_person and not (allow_read_only_switch and not resolution.unresolved):
+    from hushh_mcp.one_adk.person_lookup import is_same_name
+
+    only_close = not is_same_name(spoken, _person_display_name(person))
+    if only_close or (
+        confirm_changed_person and not (allow_read_only_switch and not resolution.unresolved)
+    ):
         raise InformationPersonAmbiguous([person])
     return _remember_information_person(
         tool_context,
