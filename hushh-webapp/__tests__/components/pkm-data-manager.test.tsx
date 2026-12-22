@@ -359,25 +359,12 @@ describe("PkmAccessConnectionDetailPanel", () => {
   it("revokes the exact access shown, not just its kind of information", () => {
     const onRevokeAccess = vi.fn(async () => undefined);
     const domain = buildPkmDomainPresentation({
-      domain: {
-        key: "food",
-        displayName: "Food",
-        icon: "utensils",
-        color: "#000000",
-        attributeCount: 1,
-        summary: {},
-        lastUpdated: null,
-      } as unknown as Parameters<typeof buildPkmDomainPresentation>[0]["domain"],
+      domain: { key: "food", displayName: "Food" } as never,
       activeGrants: [
         {
           id: "grant_alice",
           request_id: "req_alice",
-          kind: "active_grant",
           status: "active",
-          action: "CONSENT_GRANTED",
-          counterpart_type: "person",
-          counterpart_id: "alice",
-          counterpart_label: "Alice Person",
           scope: "attr.food.*",
         } as ConsentCenterEntry,
       ],

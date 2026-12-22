@@ -762,10 +762,7 @@ export function PkmAccessConnectionDetailPanel({
   onRevokeAccess,
 }: {
   connection: PkmAccessConnectionPresentation;
-  onRevokeAccess: (
-    scope: string,
-    requestId?: string | null,
-  ) => Promise<void>;
+  onRevokeAccess: (scope: string, requestId?: string | null) => Promise<void>;
 }) {
   return (
     <SurfaceCard>
