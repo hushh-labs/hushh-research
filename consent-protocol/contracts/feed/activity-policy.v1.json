@@ -1116,7 +1116,22 @@
     },
     "commerce": {
       "hussh_fee_bps": 300,
-      "processing_fee": "provider_actual_after_payment"
+      "processing_fee": "provider_actual_after_payment",
+      "seller_digest_days": 7
+    },
+    "context_windows": {
+      "morning": {
+        "hours": [6, 12],
+        "subagents": ["calendar", "email", "mail"]
+      },
+      "midday": {
+        "hours": [12, 18],
+        "subagents": ["location", "wallet"]
+      },
+      "evening": {
+        "hours": [18, 24],
+        "subagents": ["goals", "finance"]
+      }
     },
     "producers": {
       "calendar_action_failed": { "intent": "calendar_change", "materiality": "blocker", "actionability": "act", "next_action": "Review", "exception": true },
