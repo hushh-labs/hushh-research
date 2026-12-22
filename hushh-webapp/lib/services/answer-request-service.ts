@@ -322,7 +322,6 @@ export interface PendingAnswerRequest {
   cancelledAt?: string | null;
   declinedAt?: string | null;
   ownerDisplayName?: string | null;
-  requesterDisplayName?: string | null;
   currencyLabel?: string;
   remindMonthly?: boolean;
   vaultBlobRef?: OpenEndedVaultBlobRef | null;
