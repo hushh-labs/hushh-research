@@ -195,7 +195,7 @@ describe("circleRowDescription", () => {
     // this row now agrees with it instead of disagreeing by exactly one.
     expect(circleRowDescription(circle("c", "K Family", 4))).toBe("4 people");
     expect(circleRowDescription(circle("c", "K Family", 2))).toBe("2 people");
-    expect(circleRowDescription(circle("c", "K Family", 1))).toBe("Only you");
+    expect(circleRowDescription(circle("c", "K Family", 1))).toBe("Only you — tap to add people");
     expect(circleRowDescription(circle("c", "K Family", 0))).toBe(
       "No members yet",
     );

@@ -397,10 +397,10 @@ for (const width of [390, 1280]) {
   test(`Mail range and inline search at ${width}px`, async ({ page }, testInfo) => {
     const errors = await open(page, width, "light", "full");
     const toolbar = page.getByRole("group", { name: "Mail shortcuts" });
-    await expect(toolbar.getByRole("button", { name: "Inbox" })).toContainText("14");
+    await expect(toolbar.getByRole("button", { name: "Inbox" })).toHaveText("Inbox");
     await expect(toolbar.getByRole("button", { name: "Drafts" })).toContainText("3");
     for (const name of ["Inbox", "Sent", "Drafts", "Compose"]) {
-      await expect(toolbar.getByRole("button", { name })).toHaveCSS("border-radius", "9999px");
+      await expect(toolbar.getByRole("button", { name })).toHaveCSS("border-radius", "9px");
     }
     const range = page.getByRole("button", { name: /Last 7 days synced/ });
     const brief = (await page.getByTestId("mail-brief").boundingBox())!;
@@ -417,13 +417,16 @@ for (const width of [390, 1280]) {
     await expect(history.getByText("How far back should One look for updates?")).toBeVisible();
     await history.getByRole("button", { name: "1 month" }).click();
     await expect(page.getByRole("button", { name: /Last 30 days synced/ })).toBeVisible();
-    await expect(toolbar.getByRole("button", { name: "Inbox" })).toContainText("39");
+    await expect(toolbar.getByRole("button", { name: "Inbox" })).toHaveText("Inbox");
     await expect(toolbar.getByRole("button", { name: "Drafts" })).toContainText("3");
     const search = toolbar.getByRole("searchbox");
     await search.fill("shelving");
     await search.press("Enter");
     const results = page.getByRole("dialog", { name: "Search" });
+    await expect(results.getByRole("heading", { name: "Search", exact: true })).toHaveCSS("font-size", "16px");
     await results.getByRole("button", { name: /Estimate for shelving/ }).click();
+    await expect(results.getByRole("heading", { name: /Estimate for shelving/ })).toHaveCSS("font-size", "14px");
+    await expect(results.getByTestId("brief-message-body")).toHaveCSS("font-size", "12px");
     await expect(results.getByText(/Could you confirm this by Friday/)).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(search).toBeFocused();

@@ -127,6 +127,11 @@ from hushh_mcp.services.person_profile_service import (
     PersonProfileService,
 )
 from hushh_mcp.services.personal_knowledge_model_service import get_pkm_service
+from hushh_mcp.services.phonetic_person_matcher import (
+    TIER_FUZZY,
+    is_definite_name_match,
+    rank_candidates,
+)
 from hushh_mcp.services.requester_identity import looks_technical_label
 from hushh_mcp.services.ria_iam_service import RIAIAMService
 from hushh_mcp.services.spoken_name_resolver import (
@@ -2789,11 +2794,104 @@ def _connections_trace_people(connections: list[dict[str, Any]]) -> list[dict[st
     return people
 
 
-async def list_my_connections(tool_context: ToolContext) -> dict[str, Any]:
+def _is_definite_connection_match(spoken: str, row: dict[str, Any]) -> bool:
+    """Exact email, exact name, whole-word, or start-of-word prefix match only."""
+    clean = spoken.strip()
+    if not clean:
+        return False
+    if "@" in clean and str(row.get("email") or "").strip().casefold() == clean.casefold():
+        return True
+    display_name = str(row.get("displayName") or row.get("display_name") or "").strip()
+    return bool(is_definite_name_match(clean, display_name))
+
+
+def _filter_connections_with_near_matches(
+    connections: list[dict[str, Any]], query: str
+) -> dict[str, Any]:
+    """Match queried person name(s) against active connections and surface close near-matches.
+
+    Only exact, whole-word, and start-of-word prefix matches go in ``connections``.
+    Inner-substring hits (such as "Ian" inside "Brian Lee" or "Sam" inside "Osama Khan")
+    and spelling/phonetic near-matches route to ``near_matches`` so One asks
+    "Did you mean ...?" instead of guessing or claiming the person is missing.
+    """
+    names = split_spoken_names(query) or [query.strip()]
+    matched: list[dict[str, Any]] = []
+    seen_matched: set[tuple[str, str, str]] = set()
+    near_matches: list[dict[str, Any]] = []
+    unmatched: list[str] = []
+    prompt_parts: list[str] = []
+
+    def _row_key(row: dict[str, Any]) -> tuple[str, str, str]:
+        return (
+            str(row.get("connectionId") or ""),
+            str(row.get("userId") or ""),
+            str(row.get("email") or "").casefold(),
+        )
+
+    for spoken in names:
+        clean_name = spoken.strip()
+        if not clean_name:
+            continue
+        definite_rows = [
+            row for row in connections if _is_definite_connection_match(clean_name, row)
+        ]
+        if definite_rows:
+            for row in definite_rows:
+                key = _row_key(row)
+                if key not in seen_matched:
+                    seen_matched.add(key)
+                    matched.append(row)
+            continue
+
+        ranked = rank_candidates(clean_name, connections, limit=5)
+        if ranked:
+            suggestions = [
+                {
+                    "displayName": item.display_name,
+                    **({"email": item.candidate["email"]} if item.candidate.get("email") else {}),
+                    "match_kind": "fuzzy" if item.tier <= TIER_FUZZY else "phonetic",
+                }
+                for item in ranked
+                if item.display_name
+            ]
+            if suggestions:
+                near_matches.append({"query": clean_name, "suggestions": suggestions})
+                spoken_list = join_names_for_speech([s["displayName"] for s in suggestions])
+                prompt_parts.append(f"Did you mean {spoken_list} instead of {clean_name}?")
+                continue
+        unmatched.append(clean_name)
+
+    payload: dict[str, Any] = {
+        "connections": matched,
+        "count": len(matched),
+        "total_connections": len(connections),
+        "query": query.strip(),
+    }
+    if near_matches:
+        payload["near_matches"] = near_matches
+        prefix = "No exact connection matched. " if not matched else ""
+        payload["suggestion_message"] = (
+            prefix
+            + " ".join(prompt_parts)
+            + " Ask the owner to confirm before assuming who they meant."
+        )
+    if unmatched:
+        payload["unmatched_queries"] = unmatched
+    return payload
+
+
+async def list_my_connections(
+    tool_context: ToolContext,
+    query: str = "",
+) -> dict[str, Any]:
     """Look up existing connections and their contact details.
 
     For trusted-person or relationship changes, use ask_consent_agent with
     target="connections" first when offered. Listing people cannot change a relationship.
+    Pass optional query with one or more person names to find matching active connections
+    and surface close spelling or phonetic near-matches ("Did you mean ...?") when no exact
+    match exists, without guessing.
     """
     user_id, blocked = await _information_read_user_id(tool_context)
     if blocked is not None:
@@ -2823,9 +2921,17 @@ async def list_my_connections(tool_context: ToolContext) -> dict[str, Any]:
             lambda: ConnectionsService().list_connections(user_id=user_id),
         )
     if result.get("status") == "ok":
-        # The count is the same total Connect shows; One states it, never infers it.
-        result["count"] = len(result.get("connections") or [])
-        people = _connections_trace_people(result.get("connections") or [])
+        all_connections = list(result.get("connections") or [])
+        clean_query = str(query or "").strip()
+        if clean_query:
+            filtered = _filter_connections_with_near_matches(all_connections, clean_query)
+            result.update(filtered)
+            trace_rows = filtered["connections"]
+        else:
+            # The count is the same total Connect shows; One states it, never infers it.
+            result["count"] = len(all_connections)
+            trace_rows = all_connections
+        people = _connections_trace_people(trace_rows)
         _publish_list_trace(
             tool_context,
             "list_my_connections",

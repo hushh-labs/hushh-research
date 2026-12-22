@@ -642,7 +642,17 @@ async def _run_calendar_read(
 
             served = await _serve_via_door(tool_context, calendar_read)
             if served is not None:
-                return local_read_result(served, display_zone)
+                projected = local_read_result(served, display_zone)
+                if isinstance(projected.get("attendee_availability"), list):
+                    projected["attendee_availability"] = _project_attendee_availability_local(
+                        projected["attendee_availability"], display_zone
+                    )
+                    private_attendees = projected.get("private_attendees") or []
+                    if private_attendees and "attendee_visibility_note" not in projected:
+                        projected["attendee_visibility_note"] = _attendee_visibility_note(
+                            private_attendees
+                        )
+                return projected
             if shared_accounts:
                 from hushh_mcp.services.calendar_account_board_service import (
                     CalendarAccountBoardService,
@@ -721,6 +731,7 @@ async def _run_calendar_read(
                     "calendar_account_mismatch",
                     "calendar_account_unavailable",
                     "calendar_window_too_large",
+                    "calendar_attendee_invalid",
                 }
                 else "I need a valid Calendar date, time, or selection to check that.",
             }
@@ -1631,12 +1642,57 @@ def _bounded_limit(value: object) -> int:
     return bounded
 
 
+def _validate_freebusy_attendee_emails(attendee_emails: list[str] | None) -> list[str]:
+    from hushh_mcp.services.pod_data_door import normalize_freebusy_attendee_emails
+
+    try:
+        return normalize_freebusy_attendee_emails(attendee_emails)
+    except ValueError as exc:
+        raise GoogleConnectionError(
+            str(exc), status_code=422, reason_code="calendar_attendee_invalid"
+        ) from exc
+
+
+def _project_attendee_availability_local(
+    entries: list[dict[str, Any]], time_zone: str
+) -> list[dict[str, Any]]:
+    zone = ZoneInfo(time_zone)
+    projected: list[dict[str, Any]] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        busy_out: list[dict[str, Any]] = []
+        for block in entry.get("busy") or ():
+            if not isinstance(block, dict):
+                continue
+            item = dict(block)
+            for field in ("start", "end"):
+                value = item.get(field)
+                if isinstance(value, str):
+                    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+                    if parsed.tzinfo is not None:
+                        item[f"local_{field}"] = parsed.astimezone(zone).isoformat()
+            busy_out.append(item)
+        projected.append({**entry, "busy": busy_out})
+    return projected
+
+
+def _attendee_visibility_note(private_attendees: list[str]) -> str:
+    joined = ", ".join(private_attendees)
+    noun = "calendar is" if len(private_attendees) == 1 else "calendars are"
+    return (
+        f"Could not see busy times for {joined} because their {noun} private or not shared "
+        "with your Google Calendar account."
+    )
+
+
 async def calendar_availability(
     tool_context: ToolContext,
     start_at: str,
     end_at: str,
     account_id: str | None = None,
     time_zone: str | None = None,
+    attendee_emails: list[str] | None = None,
 ) -> dict[str, Any]:
     """Check busy periods in an exact ISO-8601 interval without changing events.
 
@@ -1644,28 +1700,69 @@ async def calendar_availability(
     An exact date needs no clock lookup. Times without offsets use the turn zone
     unless the person specifies an IANA time_zone. Without either zone, ask for one.
     Never invent an offset. Display local_start/local_end in display_time_zone.
+    Pass up to 10 resolved email addresses in attendee_emails to also check visible
+    Google Calendar free/busy for teammates or shared calendars; readable calendars
+    are reported as calendar_visible in readable_attendees (along with their busy
+    intervals), while private or unshared calendars are reported as calendar_private
+    in private_attendees without failing the check.
     """
 
     async def _call(user_id: str, service: Any, account_id: str) -> dict[str, Any]:
-        return {
+        cleaned_attendees = _validate_freebusy_attendee_emails(attendee_emails)
+        start = _calendar_iso(start_at, tool_context, time_zone)
+        end = _calendar_iso(end_at, tool_context, time_zone)
+        before = await _read_binding(service, user_id) if cleaned_attendees else None
+        owner_result = await service.freebusy(
+            user_id=user_id,
+            start_at=start,
+            end_at=end,
+            **({"expected_binding": before} if before else {}),
+        )
+        if not cleaned_attendees:
+            return {"status": "ok", **owner_result}
+        from hushh_mcp.services.pod_data_door import read_attendee_freebusy
+
+        attendee_entries, _ = await read_attendee_freebusy(
+            service,
+            user_id=user_id,
+            start_at=start,
+            end_at=end,
+            emails=cleaned_attendees,
+            expected_binding=before,
+        )
+        await _check_stable_binding(service, user_id, before)
+        display_zone = normalize_time_zone(_declared_time_zone(tool_context, time_zone))
+        projected_attendees = _project_attendee_availability_local(attendee_entries, display_zone)
+        readable = [a["email"] for a in projected_attendees if a["status"] == "calendar_visible"]
+        private = [a["email"] for a in projected_attendees if a["status"] != "calendar_visible"]
+        response: dict[str, Any] = {
             "status": "ok",
-            **await service.freebusy(
-                user_id=user_id,
-                start_at=_calendar_iso(start_at, tool_context, time_zone),
-                end_at=_calendar_iso(end_at, tool_context, time_zone),
-            ),
+            **owner_result,
+            "attendee_availability": projected_attendees,
+            "readable_attendees": readable,
+            "private_attendees": private,
         }
+        if private:
+            response["attendee_visibility_note"] = _attendee_visibility_note(private)
+        return response
+
+    def _calendar_read_payload() -> dict[str, Any]:
+        cleaned_attendees = _validate_freebusy_attendee_emails(attendee_emails)
+        payload: dict[str, Any] = {
+            "operation": "availability",
+            "start_at": _calendar_iso(start_at, tool_context, time_zone),
+            "end_at": _calendar_iso(end_at, tool_context, time_zone),
+        }
+        if cleaned_attendees:
+            payload["attendee_emails"] = cleaned_attendees
+        return payload
 
     return await _run_calendar_read(
         tool_context,
         _call,
         account_id=account_id,
         display_time_zone=time_zone,
-        calendar_read=lambda: {
-            "operation": "availability",
-            "start_at": _calendar_iso(start_at, tool_context, time_zone),
-            "end_at": _calendar_iso(end_at, tool_context, time_zone),
-        },
+        calendar_read=_calendar_read_payload,
     )
 
 
@@ -1699,6 +1796,7 @@ async def calendar_free_slots(
     limit: int = 3,
     account_id: str | None = None,
     time_zone: str | None = None,
+    attendee_emails: list[str] | None = None,
 ) -> dict[str, Any]:
     """Find the earliest 1–20 open slots in an exact time window.
 
@@ -1707,9 +1805,13 @@ async def calendar_free_slots(
     start_at and end_at: the search starts at the current minute and covers
     the next seven days. Never ask for a time first. duration_minutes defaults
     to 30; say so when the person gave no length.
-    It checks the selected account's Board-included calendars; it does not claim invitee
-    availability. Once a person chooses a slot, use the normal proposal tool
-    so the browser still presents the final explicit confirmation.
+    Pass up to 10 resolved email addresses in attendee_emails to intersect the
+    owner's busy windows with any attendee whose Google Calendar free/busy is
+    visible to this account (reported in readable_attendees); attendees whose
+    calendars are private or unshared are reported in private_attendees without
+    failing the search.
+    Once a person chooses a slot, use the normal proposal tool so the browser
+    still presents the final explicit confirmation.
     Pass the requested IANA ``time_zone``; render the local fields in ``display_time_zone``.
     ``coverage_complete`` describes provider coverage; ``suggestion_limit`` and
     ``suggestions_limited`` describe option counts, never incomplete provider coverage.
@@ -1724,12 +1826,26 @@ async def calendar_free_slots(
         from hushh_mcp.one_adk.pod_connector_tools import owner_cloud_agent
         from hushh_mcp.services.google_connection_service import CALENDAR_LIST_READ_SCOPE
 
+        cleaned_attendees = _validate_freebusy_attendee_emails(attendee_emails)
         before = await _read_binding(service, user_id)
         effective_tz = normalize_time_zone(_declared_time_zone(tool_context, time_zone))
         start, end = _opening_window(start_at, end_at, tool_context, time_zone)
         include_calendars = not owner_cloud_agent() or await service.connections.has_service_scope(
             user_id=user_id, service="calendar", scope=CALENDAR_LIST_READ_SCOPE
         )
+        attendee_entries: list[dict[str, Any]] = []
+        extra_busy: list[tuple[datetime, datetime]] = []
+        if cleaned_attendees:
+            from hushh_mcp.services.pod_data_door import read_attendee_freebusy
+
+            attendee_entries, extra_busy = await read_attendee_freebusy(
+                service,
+                user_id=user_id,
+                start_at=start,
+                end_at=end,
+                emails=cleaned_attendees,
+                expected_binding=before,
+            )
         result = await service.find_openings(
             user_id=user_id,
             start_at=start,
@@ -1738,6 +1854,7 @@ async def calendar_free_slots(
             limit=limit,
             include_subscribed_calendars=include_calendars,
             **({"expected_binding": before} if before else {}),
+            **({"extra_busy_intervals": extra_busy} if extra_busy else {}),
         )
         raw_openings = list(result.get("openings") or [])
         checked_calendars = list(result.get("calendar_ids") or ["primary"])
@@ -1824,6 +1941,19 @@ async def calendar_free_slots(
             response["blocking_events"] = blocking_events
             if conflicts_summary:
                 response["conflicts_summary"] = conflicts_summary
+        if attendee_entries:
+            projected_attendees = _project_attendee_availability_local(
+                attendee_entries, effective_tz
+            )
+            readable = [
+                a["email"] for a in projected_attendees if a["status"] == "calendar_visible"
+            ]
+            private = [a["email"] for a in projected_attendees if a["status"] != "calendar_visible"]
+            response["attendee_availability"] = projected_attendees
+            response["readable_attendees"] = readable
+            response["private_attendees"] = private
+            if private:
+                response["attendee_visibility_note"] = _attendee_visibility_note(private)
         if not include_calendars:
             response["calendar_list_note"] = (
                 "Checked your primary calendar because secondary calendar list access is not "
@@ -1831,12 +1961,9 @@ async def calendar_free_slots(
             )
         return response
 
-    tool_context.state[STATE_OPENING_OFFER] = None
-    return await _run_calendar_read(
-        tool_context,
-        _call,
-        account_id=account_id,
-        calendar_read=lambda: {
+    def _openings_read_payload() -> dict[str, Any]:
+        cleaned_attendees = _validate_freebusy_attendee_emails(attendee_emails)
+        payload: dict[str, Any] = {
             "operation": "openings",
             **dict(
                 zip(
@@ -1847,7 +1974,17 @@ async def calendar_free_slots(
             ),
             "duration_minutes": duration_minutes,
             "limit": limit,
-        },
+        }
+        if cleaned_attendees:
+            payload["attendee_emails"] = cleaned_attendees
+        return payload
+
+    tool_context.state[STATE_OPENING_OFFER] = None
+    return await _run_calendar_read(
+        tool_context,
+        _call,
+        account_id=account_id,
+        calendar_read=_openings_read_payload,
         display_time_zone=time_zone,
     )
 

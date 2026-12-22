@@ -163,6 +163,21 @@ export type CircleSelection = {
   selected_at?: string;
 };
 
+const referralInFlight = new Map<string, Promise<unknown>>();
+
+function dedupeReferralGet<T>(key: string, fetcher: () => Promise<T>): Promise<T> {
+  const existing = referralInFlight.get(key);
+  if (existing) return existing as Promise<T>;
+  const pending = fetcher();
+  referralInFlight.set(key, pending);
+  void pending.finally(() => {
+    if (referralInFlight.get(key) === pending) {
+      referralInFlight.delete(key);
+    }
+  }).catch(() => {});
+  return pending;
+}
+
 export const ReferralService = {
   async recordPresence(opts: {
     idToken: string; client_session_id: string; sequence: number;
@@ -190,17 +205,19 @@ export const ReferralService = {
    * surfaces as "Unable to load".
    */
   async getSummary(opts: { idToken: string }): Promise<ReferralSummary> {
-    const result = await apiJson<ReferralSummary>("/api/one/referrals/summary", {
-      method: "GET",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${opts.idToken}`,
-      },
+    return dedupeReferralGet(`summary:${opts.idToken.slice(-16)}`, async () => {
+      const result = await apiJson<ReferralSummary>("/api/one/referrals/summary", {
+        method: "GET",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${opts.idToken}`,
+        },
+      });
+      if (!Number.isSafeInteger(result.joined_count) || result.joined_count < 0) {
+        throw new Error("Joined referral totals are unavailable");
+      }
+      return result;
     });
-    if (!Number.isSafeInteger(result.joined_count) || result.joined_count < 0) {
-      throw new Error("Joined referral totals are unavailable");
-    }
-    return result;
   },
 
   /** Revoke the presented referral QR; preserve earned referrals and progress. */
@@ -271,15 +288,17 @@ export const ReferralService = {
     if (opts.limit) params.set("limit", String(opts.limit));
     if (opts.snapshotId) params.set("snapshot_id", opts.snapshotId);
     const query = params.toString();
-    return apiJson<LeaderboardPage>(
-      `/api/one/referrals/leaderboard${query ? `?${query}` : ""}`,
-      {
-        method: "GET",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${opts.idToken}`,
+    return dedupeReferralGet(`leaderboard:${opts.idToken.slice(-16)}:${query}`, () =>
+      apiJson<LeaderboardPage>(
+        `/api/one/referrals/leaderboard${query ? `?${query}` : ""}`,
+        {
+          method: "GET",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${opts.idToken}`,
+          },
         },
-      },
+      ),
     );
   },
 
@@ -305,10 +324,12 @@ export const ReferralService = {
 
   /** This person's lifetime milestone progress and earned merchandise. */
   async getPolicy(opts: { idToken: string }): Promise<ReferralPolicy> {
-    return apiJson<ReferralPolicy>("/api/one/referrals/policy", {
-      method: "GET",
-      headers: { Authorization: `Bearer ${opts.idToken}` },
-    });
+    return dedupeReferralGet(`policy:${opts.idToken.slice(-16)}`, () =>
+      apiJson<ReferralPolicy>("/api/one/referrals/policy", {
+        method: "GET",
+        headers: { Authorization: `Bearer ${opts.idToken}` },
+      }),
+    );
   },
 
   async getMilestones(opts: { idToken: string }): Promise<MilestoneProgress> {

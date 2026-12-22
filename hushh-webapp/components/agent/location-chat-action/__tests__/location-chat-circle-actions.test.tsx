@@ -39,10 +39,12 @@ vi.mock("@/components/agent/location-chat-action/location-chat-action-card", () 
     model,
     busy,
     onConfirm,
+    onDismiss,
   }: {
     model: LocationChatActionModel;
     busy?: boolean;
     onConfirm?: (input: Record<string, never>, event: { nativeEvent: { isTrusted: boolean } }) => void;
+    onDismiss?: () => void;
   }) => (
     <div data-testid="location-chat-action-card">
       <h3>{model.title}</h3>
@@ -59,6 +61,7 @@ vi.mock("@/components/agent/location-chat-action/location-chat-action-card", () 
       {model.description ? <p>{model.description}</p> : null}
       {"status" in model && model.status ? <p>{model.status}</p> : null}
       {model.error ? <p role="alert">{model.error}</p> : null}
+      {onDismiss ? <button type="button" onClick={onDismiss}>Not now</button> : null}
       {model.phase === "review" ? (
         <button
           type="button"
@@ -184,6 +187,23 @@ describe("LocationChatE2eActions Circle receipts", () => {
       circleId: "circle-trip",
       inviteeUserIds: ["user-asha", "user-liam"],
     });
+  });
+
+  it("names the Circle on the card left after Not now", async () => {
+    const createSpy = vi.spyOn(OneLocationService, "createNamedCircle");
+    render(
+      <LocationChatE2eActions
+        proposal={{ id: "cancel-home", action: "manage_circles", circleMemberOp: "create", circles: ["Home"], people: ["Asha"] }}
+        ownerId="owner-1"
+        token="tok-1"
+        allowReview
+      />,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
+    expect(await screen.findByRole("heading", { name: "Circle “Home”" })).toBeTruthy();
+    expect(screen.getByText("Cancelled")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Location" })).toBeNull();
+    expect(createSpy).not.toHaveBeenCalled();
   });
 
   it("reports legacy invitations accurately without claiming immediate membership", async () => {

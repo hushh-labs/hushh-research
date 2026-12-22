@@ -1942,3 +1942,4 @@ tests/test_plane_c_wallet_checkout_broker_and_autowriter.py
 tests/test_harness_model_agnostic_kernel.py
 tests/test_wave2b_adk_skill_toolset_and_prefix_cache.py
 tests/test_pod_mail_compose.py
+tests/test_history_replay_yields.py

@@ -321,7 +321,7 @@ function NetworkListSession({ mode, personRef, visitKey, embedded, retainedPages
             key={value ?? "all"}
             type="button"
             aria-pressed={degree === value}
-            className="min-h-11 min-w-0 rounded-full border px-2 py-1.5 text-xs leading-tight [overflow-wrap:anywhere] focus-visible:ring-2 focus-visible:ring-ring aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground min-[360px]:text-sm sm:px-3"
+            className="min-h-11 min-w-0 rounded-full border px-2 py-1.5 text-[12px] leading-tight [overflow-wrap:anywhere] focus-visible:ring-2 focus-visible:ring-ring aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground sm:px-3"
             onClick={() => {
               if (value === degree) return;
               ++requestRef.current;
@@ -343,7 +343,7 @@ function NetworkListSession({ mode, personRef, visitKey, embedded, retainedPages
         ))}
       </div>
     ) : null}
-    {busy && !result ? <p data-connect-role="description" role="status" className="py-3 text-sm text-muted-foreground">Loading connections…</p> : null}
+    {busy && !result ? <p data-connect-role="description" role="status" className="py-3 text-[12px] text-muted-foreground">Loading connections…</p> : null}
     {error ? <div role="alert" className="space-y-2"><p data-connect-role="description">{error}</p><button data-connect-role="action" type="button" className="min-h-11 rounded-full border px-4" onClick={() => setRetry(value => value + 1)}>Try again</button></div> : null}
     {people.length ? <ul className="divide-y rounded-xl border bg-card" aria-busy={busy} aria-label={extended ? "Extended network people" : undefined}>
       {people.map(person => <NetworkPersonRow key={person.publicPersonRef} person={person}
@@ -353,7 +353,7 @@ function NetworkListSession({ mode, personRef, visitKey, embedded, retainedPages
         openPersonProfilePreview({ personRef: person.publicPersonRef }, element);
       }} />)}
     </ul> : null}
-    {result && (!busy || result.page === page) && !people.length ? <div className="py-3 text-sm text-muted-foreground">
+    {result && (!busy || result.page === page) && !people.length ? <div className="py-3 text-[12px] text-muted-foreground">
       <p data-connect-role="description" role="status">{extended && !query.trim()
         ? "No extended network profiles to show yet. Connect with people you know to grow your network."
         : `No profiles to show${query.trim() ? " for this name" : " right now"}.`}</p>
@@ -362,8 +362,8 @@ function NetworkListSession({ mode, personRef, visitKey, embedded, retainedPages
         className="min-h-11 rounded-md text-primary hover:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
         onClick={onDismiss}>Back to Find people</button> : null}
     </div> : null}
-    {result && !result.hasMore && result.totalCount !== undefined && result.items.length < result.totalCount ? <p data-connect-role="description" className="text-sm text-muted-foreground">Some mutual connections are unavailable to view.</p> : null}
-    {extended && result && people.length > 0 && !result.hasMore && !error ? <p data-connect-role="description" role="status" className="text-sm text-muted-foreground">You’ve reached the end of this list.</p> : null}
+    {result && !result.hasMore && result.totalCount !== undefined && result.items.length < result.totalCount ? <p data-connect-role="description" className="text-[12px] text-muted-foreground">Some mutual connections are unavailable to view.</p> : null}
+    {extended && result && people.length > 0 && !result.hasMore && !error ? <p data-connect-role="description" role="status" className="text-[12px] text-muted-foreground">You’ve reached the end of this list.</p> : null}
     {result?.hasMore && !error ? <button data-connect-role="action" type="button" className="min-h-11 rounded-full border px-5" disabled={busy} onClick={() => setPage(result.page + 1)}>{mode === "mutuals" ? "Load more mutual connections" : extended ? "Load more people" : "Load more connections"}</button> : null}
   </section>;
 }

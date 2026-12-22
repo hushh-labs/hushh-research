@@ -914,10 +914,34 @@ if [[ -n "${WEBAPP_URL}" ]]; then
   CORS_ORIGINS="${CORS_ORIGINS},${WEBAPP_URL},${STAGE_WEBAPP_URL}"
 fi
 
-TASK_WORKER_EMAIL=""
-if gcloud iam service-accounts describe "hussh-sandbox-task-worker@${PROJECT_ID}.iam.gserviceaccount.com" --project="${PROJECT_ID}" >/dev/null 2>&1; then
-  TASK_WORKER_EMAIL="hussh-sandbox-task-worker@${PROJECT_ID}.iam.gserviceaccount.com"
-fi
+validate_task_worker_email() {
+  local email="${1:-}"
+  local deploy_env="${2:-unknown}"
+  if [[ -z "${email}" || ! "${email}" =~ ^hussh-sandbox-task-worker@[a-z0-9][a-z0-9-]*\.iam\.gserviceaccount\.com$ ]]; then
+    echo "Sandbox cluster reconcile (${deploy_env}): HUSSH_SANDBOX_TASK_WORKER_EMAIL is empty or invalid (${email:-unset}); refusing to deploy ${EDGE_SERVICE:-sandbox-edge-gateway}." >&2
+    return 1
+  fi
+}
+
+resolve_task_worker_email() {
+  local project_id="${1:-}"
+  local deploy_env="${2:-unknown}"
+  if [[ -z "${project_id}" ]]; then
+    echo "Sandbox cluster reconcile (${deploy_env}): PROJECT_ID is empty; refusing to stamp empty HUSSH_SANDBOX_TASK_WORKER_EMAIL." >&2
+    return 1
+  fi
+  local expected_email="hussh-sandbox-task-worker@${project_id}.iam.gserviceaccount.com"
+  local describe_err=""
+  if ! describe_err="$(gcloud iam service-accounts describe "${expected_email}" --project="${project_id}" 2>&1 >/dev/null)"; then
+    echo "Sandbox cluster reconcile (${deploy_env}): failed to resolve required task worker service account ${expected_email} (${describe_err:-gcloud describe failed}); refusing to stamp empty HUSSH_SANDBOX_TASK_WORKER_EMAIL." >&2
+    return 1
+  fi
+  validate_task_worker_email "${expected_email}" "${deploy_env}" || return 1
+  printf '%s' "${expected_email}"
+}
+
+TASK_WORKER_EMAIL="$(resolve_task_worker_email "${PROJECT_ID}" "${DEPLOY_ENV}")"
+validate_task_worker_email "${TASK_WORKER_EMAIL}" "${DEPLOY_ENV}"
 
 # Calendar private meeting files stay off unless the lane explicitly sends the exact value "true".
 # Only the gateway reads this: it refuses the file doors per request and forwards "true" to warm-pool pods.

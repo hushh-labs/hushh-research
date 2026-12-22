@@ -54,6 +54,17 @@ CATEGORY_LABELS: dict[str, tuple[str, str, str, str]] = {
 # never a judgement about what the message means.
 _ADDRESS = re.compile(r"\S+@\S+")
 _ADDRESS_STAND_IN = "an email address"
+_ENCLOSED_ADDRESS = re.compile(r"\(\s*[^()]*@[^()]*\)|<\s*[^<>]*@[^<>]*>|\[\s*[^\[\]]*@[^\[\]]*\]")
+_UNCLOSED_TRAILING_PAREN_ADDRESS = re.compile(
+    r"\(\s*(?:[^()@]*\b(?:organizer|host|owner|attendee|invitee|from|to|cc|bcc|via|email)\b\s*[:,-]?\s*)?"
+    r"[^\s()]+@[^\s()]+(?:\s*[,;:/-]?\s*(?:organizer|host|owner|attendee|invitee))?\s*$",
+    re.IGNORECASE,
+)
+_EMAIL_TOKEN = re.compile(r"[^\s()<>[\],;:\"'`]+@[^\s()<>[\],;:\"'`]+")
+_ADDRESS_ROLE_WORDS = frozenset(
+    {"organizer", "host", "owner", "attendee", "invitee", "from", "to", "cc", "bcc", "via", "email"}
+)
+_SPACE_BEFORE_PUNCT = re.compile(r"\s+([.,;:!?])")
 _SENDERS_IN_TEXT = 6
 
 
@@ -194,10 +205,37 @@ def _display_name(value: Any) -> str | None:
     return None if not name or _ADDRESS.search(name) else name
 
 
+def _replace_bare_address(match: re.Match[str]) -> str:
+    token = match.group(0)
+    stripped = token.rstrip(".,;:!?")
+    trailing = token[len(stripped) :]
+    if "@" not in stripped or stripped.startswith("@") or stripped.endswith("@"):
+        return token
+    return f"{_ADDRESS_STAND_IN}{trailing}"
+
+
+def _scrub_enclosed_address(match: re.Match[str]) -> str:
+    raw = match.group(0)
+    open_ch, inner, close_ch = raw[0], raw[1:-1], raw[-1]
+    if not _EMAIL_TOKEN.search(inner):
+        return raw
+    remainder = _EMAIL_TOKEN.sub(" ", inner)
+    words = re.findall(r"[A-Za-z0-9]+", remainder.lower())
+    if not words or all(word in _ADDRESS_ROLE_WORDS for word in words):
+        return ""
+    scrubbed_inner = " ".join(_EMAIL_TOKEN.sub(_replace_bare_address, inner).split())
+    return f"{open_ch}{scrubbed_inner}{close_ch}"
+
+
 def _without_addresses(value: Any, limit: int) -> str | None:
     if not isinstance(value, str):
         return None
-    cleaned = " ".join(_ADDRESS.sub(_ADDRESS_STAND_IN, value).split())
+    cleaned = _ENCLOSED_ADDRESS.sub(_scrub_enclosed_address, value)
+    cleaned = _UNCLOSED_TRAILING_PAREN_ADDRESS.sub("", cleaned)
+    cleaned = _EMAIL_TOKEN.sub(_replace_bare_address, cleaned)
+    cleaned = _ADDRESS.sub(_ADDRESS_STAND_IN, cleaned)
+    cleaned = _SPACE_BEFORE_PUNCT.sub(r"\1", cleaned)
+    cleaned = " ".join(cleaned.split())
     return cleaned[:limit] or None
 
 
@@ -412,6 +450,9 @@ def _answer_text(
     if open_items:
         noun = "item needs" if len(open_items) == 1 else "items need"
         lead = f"{len(open_items)} {noun} your attention {scope_phrase}."
+        if closed:
+            closed_noun = "item is" if len(closed) == 1 else "items are"
+            lead = f"{lead} {len(closed)} other {closed_noun} already handled."
     elif coverage.get("may_be_partial"):
         lead = f"{checked_phrase}. The check is incomplete."
     else:

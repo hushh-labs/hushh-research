@@ -186,7 +186,7 @@ export function MutualAvatarStack({
         key={peer.publicPersonRef ?? index}
         size="compact"
         className="!size-5 shrink-0 ring-1 ring-card"
-        fallbackClassName="bg-foreground/10 text-[9px]"
+        fallbackClassName="bg-foreground/10 text-[12px]"
         photoUrl={peer.photoUrl}
         label={connectPersonName(peer)}
       />)}
@@ -236,7 +236,7 @@ export function DirectoryMutualLine({
       data-network-focus="mutual"
       className={cn(
         lineClassName,
-        "min-h-9 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] [@media(pointer:fine)]:min-h-7",
+        "min-h-11 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]",
         className,
       )}
     >
