@@ -46,7 +46,7 @@ import styles from "./mail-brief.module.css";
 import mailStyles from "./mail-workspace.module.css";
 import { MailCardAvatars } from "./mail-card-avatars";
 import { MailOverviewBanner, type OverviewBannerProps } from "./mail-overview-banner";
-import { MailQuickActions } from "./mail-quick-actions";
+import { MailQuickActions, type ShortcutMailbox } from "./mail-quick-actions";
 import { MailReviewDialog } from "./mail-review-dialog";
 import { MailDraftGuidance } from "./mail-draft-guidance";
 import type { FollowupMailbox } from "@/lib/mail/mail-followup-model";
@@ -57,7 +57,7 @@ import { MailOriginTag } from "./mail-origin-tag";
 import type { WhyTarget } from "./mail-brief-why";
 
 /** What a draft button asks for. `key` ties the button to its busy and failure state. */
-export type DraftRequest = { instructions?: string; key: string; sourceId: string; draft: string | null };
+export type DraftRequest = { tone?: import("@/lib/services/mail-followups-service").DraftTone; instructions?: string; key: string; sourceId: string; draft: string | null };
 
 /** How many attention cards the Overview shows before "Show all N". */
 export const OVERVIEW_ATTENTION_LIMIT = 4;
@@ -567,6 +567,7 @@ export type MailBriefSectionsProps = {
   inlineSuggestions?: boolean;
   banner?: OverviewBannerProps;
   verifiedMailbox?: FollowupMailbox;
+  mailboxes?: readonly ShortcutMailbox[];
   onCompose?: () => void;
   brief: BriefPart<MailBrief>;
   receiptUpdates: ReceiptPriceUpdate[];
@@ -633,10 +634,10 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
   const guided = guidance && attention.find(card =>
     card.id === guidance.id && card.action.sourceId === guidance.source
   );
-  const select=(item:AttentionItem,instructions?:string)=>{
+  const select=(item:AttentionItem,instructions?:string,tone?:DraftRequest["tone"])=>{
     setReviewing(false);
     setGuidance(null);
-    props.onDraft({key:item.id,sourceId:item.action.sourceId,draft:item.action.draft,...(instructions ? {instructions}: {})});
+    props.onDraft({key:item.id,sourceId:item.action.sourceId,draft:item.action.draft,...(instructions ? {instructions}: {}), ...(tone ? {tone} : {})});
   };
   const [expanded, setExpanded] = useState(false);
   const [updatesShown, setUpdatesShown] = useState(UPDATES_PAGE_SIZE);
@@ -650,10 +651,11 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
   return (
     <div className={styles.brief} data-testid="mail-brief">
       <MailOverviewBanner {...props.banner} brief={brief.data} failed={!!briefFailure} needsInput={new Set(attention.map(item=>item.action.sourceId)).size} review={()=>setReviewing(true)} />
-      <MailQuickActions mailbox={props.verifiedMailbox} accountEmail={props.mailboxAddress} onCompose={props.onCompose}/>
-      {reviewing && <MailReviewDialog guidance={!!props.verifiedMailbox} items={attention} address={props.mailboxAddress} onClose={()=>setReviewing(false)} onSelect={select}/>}
+      <MailQuickActions mailboxes={props.mailboxes} mailbox={props.verifiedMailbox} accountEmail={props.mailboxAddress} onCompose={props.onCompose}/>
+      {reviewing && <MailReviewDialog mailbox={props.verifiedMailbox} guidance={!!props.verifiedMailbox} items={attention} address={props.mailboxAddress} onClose={()=>setReviewing(false)} onSelect={select}/>}
       {guided && guidance && (
         <MailDraftGuidance
+          mailbox={props.verifiedMailbox}
           item={guided}
           address={guided.origin?.address ?? props.mailboxAddress}
           returnFocus={guidance.trigger}

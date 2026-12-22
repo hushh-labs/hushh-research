@@ -379,8 +379,8 @@ describe("Full in-chat Finance parity", () => {
         onFollowUpPrompt={onFollowUp}
       />,
     );
-    expect(await screen.findByText(/Winners & losers/i)).toBeVisible();
-    expect(screen.getByText(/1 up · 0 flat · 1 down/i)).toBeVisible();
+    expect(await screen.findByText(/Losers & winners/i)).toBeVisible();
+    expect(screen.getByText(/1 down · 0 flat · 1 up/i)).toBeVisible();
     expect(
       screen.getByRole("button", { name: /Open portfolio score, stress test & advisor match/i }),
     ).toBeVisible();
@@ -459,9 +459,13 @@ describe("Full in-chat Finance parity", () => {
       },
     });
     render(<FinancePortfolioCard section="performance" conversationId="thread-1" defaultOpen />);
-    expect(await screen.findByText(/0 up · 0 flat · 2 down/i)).toBeVisible();
-    expect(screen.getByText(/Least down · AAA/i)).toBeVisible();
-    expect(screen.getByText(/Lagging · BBB/i)).toBeVisible();
+    expect(await screen.findByText(/2 down · 0 flat · 0 up/i)).toBeVisible();
+    const smallestLoss = screen.getByText(/Smallest loss · AAA/i);
+    const biggestLoss = screen.getByText(/Biggest loss · BBB/i);
+    expect(smallestLoss).toBeVisible();
+    expect(biggestLoss).toBeVisible();
+    // The biggest loss leads (Finance report R23).
+    expect(biggestLoss.compareDocumentPosition(smallestLoss) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // BBB had cost_basis: 0 so dollar amount should not fabricate +$750; only percentage should appear
     expect(screen.queryByText(/\+\$750/)).toBeNull();
   });

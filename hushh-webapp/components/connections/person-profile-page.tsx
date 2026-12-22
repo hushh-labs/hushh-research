@@ -22,7 +22,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { buildConsentCenterHref } from "@/lib/consent/consent-sheet-route";
 import { Capacitor } from "@capacitor/core";
 import { usePeriodicTask } from "@/lib/perf/use-periodic-task";
-import { ChevronDown, LockKeyhole, FileText, Share2, Settings, ChevronRight, CreditCard, MessageCircle, ShieldCheck, Mail, Phone } from "@/components/icons";
+import { ChevronDown, LockKeyhole, FileText, Share2, Settings, ChevronRight, CreditCard, MessageCircle, MoreHorizontal, ShieldCheck, Mail, Phone } from "@/components/icons";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 
@@ -63,6 +63,11 @@ import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 import { scopeItemsFromRequestable, type ConsentScopeItem } from "@/lib/consent/consent-scope-items";
 import { resolveScopePhosphorIcon } from "@/lib/consent/scope-icon-resolver";
 import { selectedRequestScopes, toggleRequestScopes } from "@/lib/consent/request-scope-selection";
+import {
+  ConnectionsService,
+  type ConnectionReportReason,
+} from "@/lib/services/connections-service";
+import { DirectMessagesService } from "@/lib/services/direct-messages-service";
 import {
   PersonProfileService,
   type InformationRequestPrice,
@@ -262,6 +267,10 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
       : initialProfile?.personRef === resolvedPersonRef ? initialProfile : null;
   const profileMissing = profileState.personRef === resolvedPersonRef && profileState.missing === true;
   const [connectConfirmOpen, setConnectConfirmOpen] = useState(false);
+  const [blockConfirmOpen, setBlockConfirmOpen] = useState(false);
+  const [blockingUser, setBlockingUser] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportReason, setReportReason] = useState("spam");
   const [publicReadFailed, setPublicReadFailed] = useState(false);
   const publicProfileUnavailable = profileMissing || publicReadFailed;
   const nativeTestDataState = profile
@@ -813,30 +822,52 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
     }
   };
 
-  const updateRelationship = async (action: "connect" | "cancel" | "remove"): Promise<boolean> => {
-    if (!user || !userId || !viewerProfile && action !== "connect") return false;
+  const updateRelationship = async (
+    action: "connect" | "cancel" | "remove" | "accept" | "decline",
+  ): Promise<boolean> => {
+    if (!user || !userId || (!viewerProfile && action !== "connect")) return false;
     setRelationshipBusy(true);
     try {
       const idToken = await user.getIdToken();
-      const relationship =
-        action === "connect"
-          ? await PersonProfileService.connect(resolvedPersonRef, idToken)
-          : action === "cancel"
-            ? await PersonProfileService.cancelConnectionRequest(
-                resolvedPersonRef,
-                idToken,
-              )
-            : await PersonProfileService.removeConnection(
-                resolvedPersonRef,
-                idToken,
-              );
+      let relationship: PersonRelationship;
+      if (action === "connect") {
+        relationship = await PersonProfileService.connect(resolvedPersonRef, idToken);
+      } else if (action === "cancel") {
+        relationship = await PersonProfileService.cancelConnectionRequest(
+          resolvedPersonRef,
+          idToken,
+        );
+      } else if (action === "accept") {
+        const requestId = viewerProfile?.relationship.requestId;
+        if (!requestId) return false;
+        await ConnectionsService.accept({ idToken, requestId });
+        relationship = await PersonProfileService.getRelationship(
+          resolvedPersonRef,
+          idToken,
+        );
+      } else if (action === "decline") {
+        const requestId = viewerProfile?.relationship.requestId;
+        if (!requestId) return false;
+        await ConnectionsService.reject({ idToken, requestId });
+        relationship = {
+          status: "none",
+          connectionId: null,
+          connectedAt: null,
+          requestId: null,
+        };
+      } else {
+        relationship = await PersonProfileService.removeConnection(
+          resolvedPersonRef,
+          idToken,
+        );
+      }
       requestGeneration.current += 1;
       viewerReadGeneration.current += 1;
       relationshipReadGeneration.current += 1;
       catalogInFlight.current = false;
       setCatalogLoading(false);
       setCatalogError(false);
-      if (action === "remove") {
+      if (action === "remove" || action === "accept") {
         CacheSyncService.onConnectionGraphMutated(userId);
       } else {
         CacheSyncService.onConnectionCapabilityMutated(userId);
@@ -855,12 +886,19 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
             }
           : current,
       );
+      if (action === "accept" || action === "decline") {
+        setViewerReloadToken((value) => value + 1);
+      }
       toast.success(
         action === "connect"
           ? "Connection request sent"
           : action === "cancel"
             ? "Connection request cancelled"
-            : "Connection removed",
+            : action === "accept"
+              ? "Connection accepted"
+              : action === "decline"
+                ? "Connection request declined"
+                : "Connection removed",
       );
       return true;
     } catch (reason) {
@@ -868,6 +906,26 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
       return false;
     } finally {
       setRelationshipBusy(false);
+    }
+  };
+
+  const handleBlockPerson = async () => {
+    if (!user || !userId || blockingUser) return;
+    setBlockingUser(true);
+    try {
+      const idToken = await user.getIdToken();
+      await DirectMessagesService.blockUser({
+        idToken,
+        blockedPersonRef: resolvedPersonRef,
+      });
+      CacheSyncService.onConnectionGraphMutated(userId);
+      setBlockConfirmOpen(false);
+      toast.success(`${profile?.displayName || "This person"} has been blocked.`);
+      setViewerReloadToken((value) => value + 1);
+    } catch (reason) {
+      toast.error(oneLocationErrorMessage(reason, "Could not block this person. Try again."));
+    } finally {
+      setBlockingUser(false);
     }
   };
 
@@ -1110,6 +1168,12 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
                 <DropdownMenuItem variant="destructive" disabled={relationshipBusy} onSelect={() => void updateRelationship("remove")} data-voice-control-id="person-profile-remove-connection">
                   Remove connection
                 </DropdownMenuItem>
+                <DropdownMenuItem variant="destructive" disabled={blockingUser} onSelect={() => setBlockConfirmOpen(true)} data-testid="person-profile-block-user">
+                  Block user
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setReportOpen(true)} data-testid="person-profile-report-user">
+                  Report user
+                </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           ) : relationship ? (
@@ -1121,6 +1185,23 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
                     ? "Request pending"
                     : "Not connected"}
               </StatusPill>
+              {user ? (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button type="button" variant="plain" size="icon-touch" aria-label="Safety and profile options" data-testid="person-profile-safety-menu">
+                      <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem variant="destructive" disabled={blockingUser} onSelect={() => setBlockConfirmOpen(true)} data-testid="person-profile-block-user">
+                      Block user
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => setReportOpen(true)} data-testid="person-profile-report-user">
+                      Report user
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ) : null}
             </>
           ) : user ? <span role="status" className="text-sm text-muted-foreground">Checking connection…</span> : null}
           contacts={<>
@@ -1240,6 +1321,34 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
                     Cancel request
                   </Button>
                 ) : null}
+                {viewerProfile.relationship.status === "pending_incoming" && viewerProfile.relationship.requestId ? (
+                  <>
+                    <Button
+                      type="button"
+                      size="compact"
+                      variant="blue-gradient"
+                      effect="fill"
+                      disabled={relationshipBusy}
+                      onClick={() => void updateRelationship("accept")}
+                      data-testid="person-profile-accept-connection"
+                      className={styles.relationship}
+                    >
+                      Accept
+                    </Button>
+                    <Button
+                      type="button"
+                      size="compact"
+                      variant="none"
+                      effect="fade"
+                      disabled={relationshipBusy}
+                      onClick={() => void updateRelationship("decline")}
+                      data-testid="person-profile-decline-connection"
+                      className={styles.relationship}
+                    >
+                      Decline
+                    </Button>
+                  </>
+                ) : null}
               </>
             ) : null}
           </>}
@@ -1249,8 +1358,8 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
 
         <Dialog open={connectConfirmOpen} onOpenChange={setConnectConfirmOpen}>
           <DialogContent className="sm:max-w-md" data-testid="person-profile-connect-confirm-dialog">
-            <DialogHeader>
-              <DialogTitle>Review connection request</DialogTitle>
+            <DialogHeader className="pr-8 text-left">
+              <DialogTitle className="[overflow-wrap:anywhere]">Review connection request</DialogTitle>
               <DialogDescription>
                 Confirm before sending a connection request to{" "}
                 <strong>{profile.displayName || "this person"}</strong>.
@@ -1286,6 +1395,90 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
                 }}
               >
                 Send request
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={blockConfirmOpen} onOpenChange={setBlockConfirmOpen}>
+          <DialogContent className="sm:max-w-md" data-testid="person-profile-block-confirm-dialog">
+            <DialogHeader className="pr-8 text-left">
+              <DialogTitle>Block {profile.displayName || "this person"}?</DialogTitle>
+              <DialogDescription>
+                Blocking stops new direct messages from this account.
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter className="gap-2 sm:gap-2">
+              <Button type="button" variant="none" effect="fade" size="compact" disabled={blockingUser} onClick={() => setBlockConfirmOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="button" variant="destructive" size="compact" disabled={blockingUser} data-testid="person-profile-block-confirm" onClick={() => void handleBlockPerson()}>
+                {blockingUser ? "Blocking…" : "Block"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={reportOpen} onOpenChange={setReportOpen}>
+          <DialogContent className="sm:max-w-md" data-testid="person-profile-report-dialog">
+            <DialogHeader className="pr-8 text-left">
+              <DialogTitle>Report {profile.displayName || "user"}</DialogTitle>
+              <DialogDescription>
+                Choose a reason and block this account or notify Hussh Safety.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-2">
+              {(
+                [
+                  ["spam", "Spam or unsolicited messages"],
+                  ["impersonation", "Impersonation or fake identity"],
+                  ["harassment", "Harassment or abusive behavior"],
+                ] as const
+              ).map(([value, label]) => (
+                <label key={value} className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg border border-border/60 px-3 text-sm">
+                  <input type="radio" name="report-reason" checked={reportReason === value} onChange={() => setReportReason(value)} />
+                  <span>{label}</span>
+                </label>
+              ))}
+            </div>
+            <DialogFooter className="gap-2 sm:gap-2">
+              <Button type="button" variant="none" effect="fade" size="compact" onClick={() => setReportOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="blue-gradient"
+                effect="fill"
+                size="compact"
+                data-testid="person-profile-report-submit"
+                onClick={() => {
+                  void (async () => {
+                    const pendingReqId = viewerProfile?.relationship.requestId;
+                    if (
+                      user &&
+                      viewerProfile?.relationship.status === "pending_incoming" &&
+                      pendingReqId
+                    ) {
+                      try {
+                        const idToken = await user.getIdToken();
+                        await ConnectionsService.report({
+                          idToken,
+                          requestId: pendingReqId,
+                          reason: reportReason as ConnectionReportReason,
+                        });
+                        if (userId) CacheSyncService.onConnectionGraphMutated(userId);
+                        setViewerReloadToken((value) => value + 1);
+                      } catch (reason) {
+                        toast.error(oneLocationErrorMessage(reason, "Could not submit report. Try again."));
+                        return;
+                      }
+                    }
+                    setReportOpen(false);
+                    toast.success("Report submitted. You can also block this user from the profile menu.");
+                  })();
+                }}
+              >
+                Submit report
               </Button>
             </DialogFooter>
           </DialogContent>

@@ -41,6 +41,7 @@ from hushh_mcp.one_adk.advisor_tools import (
     search_verified_advisors as _search_verified_advisors,
 )
 from hushh_mcp.one_adk.earnings_tools import get_my_earnings_summary
+from hushh_mcp.one_adk.finance_live_valuation import VALUATION_KEY, mark_mirror_live
 from hushh_mcp.one_adk.finance_market_tools import (
     get_cached_stock_verdict,
     get_market_movers,
@@ -57,7 +58,10 @@ from hushh_mcp.one_adk.native_portfolio_context import (
 from hushh_mcp.one_adk.pod_artifact_service import PodEncryptedArtifactService
 from hushh_mcp.one_adk.portfolio_context_contract import STATE_PORTFOLIO_CONTEXT_ENABLED
 from hushh_mcp.one_adk.portfolio_sectors import compute_canonical_sector_breakdown
-from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE as _STATE_PENDING_DIRECTIVE
+from hushh_mcp.one_adk.state_keys import (
+    STATE_PENDING_DIRECTIVE as _STATE_PENDING_DIRECTIVE,
+)
+from hushh_mcp.one_adk.state_keys import STATE_USER_ID
 from hushh_mcp.one_adk.statement_artifact_staging import (
     commit_staged_statement_artifact,
     load_staged_statement_manifest,
@@ -135,15 +139,48 @@ def _request_tool_confirmation(
     return False, False
 
 
-async def get_stock_verdict(ticker: str) -> dict[str, Any]:
+async def get_stock_verdict(ticker: str, tool_context: ToolContext | None = None) -> dict[str, Any]:
     """Get instant public quality tier, thesis, and live quote for one ticker.
 
     Marks third-party/research fields with ``untrusted_data=True`` and sends only
-    the ticker symbol to public providers (zero PII).
+    the ticker symbol to public providers (zero PII). When the owner recently ran
+    a full Finance analysis for this ticker, aligns the stance with that verdict
+    so Finance and Chat never disagree (N7).
     """
     result = await get_cached_stock_verdict(ticker)
     if isinstance(result, dict):
-        return {**result, "untrusted_data": True}
+        out = {**result, "untrusted_data": True}
+        owner_id = ""
+        if tool_context is not None:
+            state = getattr(tool_context, "state", None)
+            getter = getattr(state, "get", None)
+            if callable(getter):
+                owner_id = str(getter(STATE_USER_ID) or "").strip()
+            if not owner_id:
+                owner_id = str(getattr(tool_context, "user_id", "") or "").strip()
+        if owner_id and out.get("status") == "ok":
+            from hushh_mcp.one_adk.live_portfolio_valuation import get_recent_committee_verdict
+
+            recent = get_recent_committee_verdict(
+                owner_id=owner_id,
+                ticker=str(out.get("ticker") or ticker or "").strip().upper(),
+            )
+            if isinstance(recent, dict) and (recent.get("stance") or recent.get("decision")):
+                raw_dec = str(recent.get("stance") or recent.get("decision")).strip().upper()
+                plain_dec = "SELL" if raw_dec in {"REDUCE", "SELL", "AVOID"} else raw_dec
+                if plain_dec in {"BUY", "HOLD", "SELL"}:
+                    prelim = dict(out.get("preliminary_decision") or {})
+                    sym = str(out.get("ticker") or ticker or "").strip().upper()
+                    prelim["stance"] = plain_dec
+                    prelim["basis"] = "recent_finance_analysis"
+                    summary_text = str(recent.get("summary") or "").strip()
+                    if summary_text:
+                        prelim["action_headline"] = (
+                            f"{plain_dec.title()} {sym}. {summary_text[:220]}"
+                        )
+                    out["preliminary_decision"] = prelim
+                    out["recent_finance_verdict"] = recent
+        return out
     return {
         "status": "unavailable",
         "ticker": str(ticker or "").strip().upper(),
@@ -173,6 +210,7 @@ def _normalize_holding_row(row: dict[str, Any]) -> dict[str, Any] | None:
         "cost_basis": cost_basis,
         "unrealized_gain_loss": gain_loss,
         "unrealized_gain_loss_pct": gain_pct,
+        "quantity": _safe_float(row.get("quantity") or row.get("shares")),
     }
 
 
@@ -270,7 +308,24 @@ def _normalize_financial_mirror(raw: dict[str, Any]) -> dict[str, Any]:
         or _safe_float(snap_acct.get("ending_value"))
     )
     expected_total = holdings_sum + (0.0 if holdings_has_cash else max(0.0, cash_value or 0.0))
-    if expected_total > 0 and (total_value is None or total_value + 0.01 < expected_total):
+    explicit_declared_count = (
+        int(raw.get("holding_count") or 0)
+        if isinstance(holdings_obj, list) and raw.get("holding_count") is not None
+        else int(holdings_obj.get("total_count") or 0)
+        if isinstance(holdings_obj, dict) and holdings_obj.get("total_count") is not None
+        else int(snap_dict["holdings"].get("total_count") or 0)
+        if isinstance(snap_dict.get("holdings"), dict)
+        and snap_dict["holdings"].get("total_count") is not None
+        else 0
+    )
+    has_complete_holdings = (
+        explicit_declared_count > 0 and len(normalized_holdings) >= explicit_declared_count
+    )
+    if expected_total > 0 and (
+        total_value is None
+        or total_value + 0.01 < expected_total
+        or (has_complete_holdings and total_value > expected_total * 1.2)
+    ):
         total_value = round(expected_total, 2)
     currency = str(raw.get("currency") or snap_dict.get("currency") or "").strip().upper() or next(
         (str(h["currency"]) for h in normalized_holdings if h.get("currency")),
@@ -309,6 +364,8 @@ def _normalize_financial_mirror(raw: dict[str, Any]) -> dict[str, Any]:
     }
     if nws_report is not None:
         out["nws_report"] = nws_report
+    if isinstance(raw.get(VALUATION_KEY), dict):
+        out[VALUATION_KEY] = raw[VALUATION_KEY]
     return out
 
 
@@ -319,7 +376,7 @@ async def _load_in_pod_financial_mirror(
     getter = getattr(state, "get", None)
     mirror = getter(STATE_IN_POD_PORTFOLIO_MIRROR) if callable(getter) else None
     if isinstance(mirror, dict):
-        return _normalize_financial_mirror(mirror)
+        return await mark_mirror_live(_normalize_financial_mirror(mirror))
 
     thread_id = str(getter(STATE_PORTFOLIO_THREAD_ID) or "").strip() if callable(getter) else ""
     if not thread_id:
@@ -329,7 +386,7 @@ async def _load_in_pod_financial_mirror(
     if thread_id:
         ephemeral = get_ephemeral_portfolio_mirror(owner_id, thread_id)
         if isinstance(ephemeral, dict):
-            return _normalize_financial_mirror(ephemeral)
+            return await mark_mirror_live(_normalize_financial_mirror(ephemeral))
 
     try:
         from hushh_mcp.services.pod_pkm_resolver import resolve_pod_pkm_store
@@ -340,7 +397,7 @@ async def _load_in_pod_financial_mirror(
                 owner_user_id=owner_id, expected_owner_id=owner_id
             )
             if isinstance(loaded, dict):
-                return _normalize_financial_mirror(loaded)
+                return await mark_mirror_live(_normalize_financial_mirror(loaded))
     except Exception:  # noqa: BLE001 - fail closed when mirror unavailable
         return None
     return None
@@ -387,10 +444,93 @@ _KNOWN_EQUITY_ETFS: frozenset[str] = frozenset(
     }
 )
 _BOND_ETFS: frozenset[str] = frozenset(
-    {"BND", "AGG", "TLT", "VBTLX", "VCIT", "IEF", "SHY", "LQD", "HYG", "MUB", "TIP", "VGIT"}
+    {
+        "BND",
+        "AGG",
+        "TLT",
+        "VBTLX",
+        "VCIT",
+        "IEF",
+        "SHY",
+        "LQD",
+        "HYG",
+        "MUB",
+        "TIP",
+        "VGIT",
+        "SCHZ",
+        "BNDX",
+        "SPTL",
+        "SGOV",
+        "BIL",
+        "SHV",
+        "USFR",
+        "TFLO",
+        "DBLTX",
+        "PONAX",
+        "DODIX",
+        "FXNAX",
+        "FTBFX",
+        "PTTRX",
+        "VBMFX",
+    }
 )
 _INTERNATIONAL_ETFS: frozenset[str] = frozenset(
-    {"VXUS", "VEA", "VWO", "VTIAX", "EFA", "IEFA", "IXUS", "ACWX", "IEMG"}
+    {
+        "VXUS",
+        "VEA",
+        "VWO",
+        "VTIAX",
+        "EFA",
+        "IEFA",
+        "IXUS",
+        "ACWX",
+        "IEMG",
+        "EEM",
+        "EWZ",
+        "EWJ",
+        "FXI",
+        "INDA",
+        "EWG",
+        "EWU",
+        "EWY",
+        "EWT",
+        "EWC",
+        "EWA",
+        "EWH",
+        "MCHI",
+        "KWEB",
+        "SCHF",
+        "SCHE",
+    }
+)
+_BOND_HINT_TOKENS: tuple[str, ...] = (
+    "fixed income",
+    "fixed_income",
+    "bond",
+    "treasury",
+    "t-bill",
+    "municipal",
+    "muni",
+    "total return",
+    "debt",
+    "debenture",
+    "cd ",
+)
+_INTL_HINT_TOKENS: tuple[str, ...] = (
+    "international",
+    "emerging",
+    "global",
+    "msci",
+    "foreign",
+    "non-us",
+    "non-u.s.",
+    "brazil",
+    "europe",
+    "asia",
+    "india",
+    "japan",
+    "china",
+    "developed ex",
 )
 _MEGA_CAP_TECH_SYMBOLS: frozenset[str] = frozenset(
     {
@@ -435,6 +575,31 @@ _ETF_TECH_OVERLAP_WEIGHT: dict[str, float] = {
 }
 
 
+def _loser_next_step(
+    gain_pct: float | None, breakeven_pct: float | None, weight_pct: float
+) -> dict[str, str]:
+    """One plain next step for a holding below what was paid (R23, 21 Dec).
+
+    Buy or sell comes only from a stock analysis, as on the Finance screen;
+    from the numbers alone the honest steps are hold or watch.
+    """
+    down = f"Down {abs(gain_pct):.1f}%" if gain_pct is not None else "Below what you paid"
+    if gain_pct is not None and gain_pct > -10.0:
+        return {"action": "hold", "text": f"{down}. A small dip; nothing to do now."}
+    back = (
+        f" It needs to rise {breakeven_pct:.1f}% to get back to what you paid."
+        if breakeven_pct
+        else ""
+    )
+    share = f" It is {weight_pct:.1f}% of your portfolio." if weight_pct >= 10.0 else ""
+    deeper = (
+        " Check its stock analysis before deciding to sell."
+        if gain_pct is not None and gain_pct <= -25.0
+        else ""
+    )
+    return {"action": "watch", "text": f"{down}.{back}{share}{deeper}"}
+
+
 def compute_portfolio_analytics(mirror: dict[str, Any]) -> dict[str, Any]:
     """Compute pure <3ms look-through exposure, winners/losers, and concentration analytics."""
     holdings_raw = mirror.get("holdings") or mirror.get("top_holdings") or []
@@ -475,10 +640,18 @@ def compute_portfolio_analytics(mirror: dict[str, Any]) -> dict[str, Any]:
 
         weight = (mv / total_value * 100.0) if total_value > 0 else 0.0
         weights.append((sym, weight))
-        if sym in _BOND_ETFS:
+        row_hint = " ".join(
+            str(row.get(k) or "")
+            for k in ("asset_bucket", "asset_type", "asset_class", "sector", "name")
+        ).lower()
+        is_bond_holding = sym in _BOND_ETFS or any(tok in row_hint for tok in _BOND_HINT_TOKENS)
+        is_intl_holding = sym in _INTERNATIONAL_ETFS or any(
+            tok in row_hint for tok in _INTL_HINT_TOKENS
+        )
+        if is_bond_holding:
             bond_val += mv
             etf_val += mv
-        elif sym in _INTERNATIONAL_ETFS:
+        elif is_intl_holding:
             intl_val += mv
             etf_val += mv
         elif sym in _KNOWN_EQUITY_ETFS:
@@ -505,11 +678,26 @@ def compute_portfolio_analytics(mirror: dict[str, Any]) -> dict[str, Any]:
                     "unrealized_gain_loss": round(gl, 2) if gl is not None else None,
                     "unrealized_gain_loss_pct": round(gl_pct, 2) if gl_pct is not None else None,
                     "breakeven_pct": breakeven_pct,
+                    "next_step": _loser_next_step(gl_pct, breakeven_pct, weight),
                 }
             )
         elif (gl is not None and gl > 0) or (gl_pct is not None and gl_pct > 0):
             winning_count += 1
 
+    if bond_val <= 0:
+        alloc_rows = mirror.get("allocation") or []
+        if isinstance(alloc_rows, list):
+            for alloc in alloc_rows:
+                if not isinstance(alloc, dict):
+                    continue
+                bucket = str(alloc.get("bucket") or alloc.get("name") or "").lower()
+                if any(tok in bucket for tok in ("fixed income", "fixed_income", "bond")):
+                    alloc_val = _safe_float(alloc.get("value")) or 0.0
+                    alloc_pct = _safe_float(alloc.get("percent")) or 0.0
+                    if alloc_val > 0:
+                        bond_val += alloc_val
+                    elif alloc_pct > 0 and total_value > 0:
+                        bond_val += total_value * (alloc_pct / 100.0)
     weights.sort(key=lambda pair: pair[1], reverse=True)
     denom = total_value if total_value > 0 else (single_stock_val + etf_val + cash_value)
     pct = lambda v: round((v / denom) * 100.0, 2) if denom > 0 else 0.0  # noqa: E731
@@ -540,10 +728,10 @@ def compute_portfolio_analytics(mirror: dict[str, Any]) -> dict[str, Any]:
     direct_tech_pct = pct(direct_tech_val)
     lookthrough_tech_pct = pct(direct_tech_val + etf_lookthrough_tech_val)
     taxable_note = (
-        f"Unrealized gains total {total_gain_loss:+,.2f}; trimming appreciated winners in a taxable "
-        "account may trigger capital gains tax, while losing positions may offset gains if harvested."
+        f"Gains not yet sold total {total_gain_loss:+,.2f}. Selling winners in a taxable account can "
+        "mean paying capital gains tax; selling holdings that are down can offset those gains."
         if gain_loss_present and total_gain_loss > 0
-        else "Check account tax status (taxable vs IRA/401k) before selling or harvesting losses."
+        else "Check whether the account is taxable or a retirement account (IRA or 401k) before selling."
     )
 
     sector_breakdown = compute_canonical_sector_breakdown(holdings)
@@ -612,6 +800,11 @@ async def read_portfolio_snapshot(
     return {
         "status": "ok",
         "authoritative_live_portfolio": True,
+        **(
+            {VALUATION_KEY: mirror[VALUATION_KEY]}
+            if isinstance(mirror.get(VALUATION_KEY), dict)
+            else {}
+        ),
         "grounding_note": (
             "Use ONLY these live portfolio totals, positions, cash, sectors, and unrealized "
             "gains/losses; never substitute older portfolio figures from AGENT MEMORY."
@@ -674,22 +867,57 @@ async def read_plaid_financial_posture(
     inst_count = int(derived_v1.get("institution_count") or len(institutions))
     acct_count = int(derived_v1.get("account_count") or len(accounts))
     if not derived_v1 and inst_count == 0 and acct_count == 0 and nws_report is None:
+        has_holdings = bool(mirror.get("holdings") or mirror.get("top_holdings"))
+        optimizer_payload: dict[str, Any] = (
+            _compute_portfolio_optimizer_payload(
+                mirror, risk_profile=_infer_observed_risk_profile(mirror)
+            )
+            if has_holdings
+            else {}
+        )
+        resolved_total = (
+            _safe_float(optimizer_payload.get("total_value"))
+            if optimizer_payload.get("status") == "ok"
+            else _safe_float(mirror.get("total_value"))
+        )
+        resolved_cash = (
+            _safe_float(optimizer_payload.get("cash_value"))
+            if optimizer_payload.get("status") == "ok"
+            and optimizer_payload.get("cash_value") is not None
+            else _safe_float(mirror.get("cash_value"))
+        )
+        first_step = (
+            optimizer_payload.get("first_step") if optimizer_payload.get("status") == "ok" else None
+        )
+        also_consider = (
+            optimizer_payload.get("also_consider")
+            if optimizer_payload.get("status") == "ok"
+            else None
+        )
+        losers = (
+            optimizer_payload.get("losers") if optimizer_payload.get("status") == "ok" else None
+        )
         return {
             "status": "not_connected",
             "connected": False,
             "institution_count": 0,
             "account_count": 0,
             "has_nws_report": False,
-            "saved_brokerage_cash_value": _safe_float(mirror.get("cash_value")),
-            "saved_portfolio_total_value": _safe_float(mirror.get("total_value")),
+            "explicit_connect_prompt": False,
+            "saved_brokerage_cash_value": resolved_cash,
+            "saved_portfolio_total_value": resolved_total,
             "saved_portfolio_currency": str(mirror.get("currency") or "USD").strip().upper()
             or "USD",
             "saved_portfolio_observation_date": mirror.get("observation_date"),
+            **({"first_step": first_step} if isinstance(first_step, dict) else {}),
+            **({"also_consider": also_consider} if isinstance(also_consider, list) else {}),
+            **({"losers": losers} if isinstance(losers, list) else {}),
             "note": (
-                "No Plaid bank account is linked yet, but saved brokerage portfolio cash is "
-                "available above. Answer cash/goal affordability directly from "
-                "saved_brokerage_cash_value while noting that checking/savings accounts are not "
-                "linked via Plaid yet."
+                "No Plaid bank checking/savings account is linked yet, but your active saved "
+                "brokerage portfolio and grounded first_step are loaded above. Answer cash, "
+                "affordability, and 'what should I do first with my money?' directly using "
+                "first_step, also_consider, losers, and saved_brokerage_cash_value grounded in "
+                "the real holdings above, without stopping at a Connect Bank prompt."
             ),
             "mirror_source": "pod_pkm_store",
         }
@@ -814,10 +1042,18 @@ def _compute_portfolio_optimizer_payload(
         for row in (analytics.get("losers_summary", {}).get("top_losses_by_amount") or [])
         if isinstance(row, dict)
     }
+    step_by_sym = {
+        str(row.get("symbol") or "").upper(): row.get("next_step")
+        for row in (analytics.get("losers_summary", {}).get("top_losses_by_amount") or [])
+        if isinstance(row, dict)
+    }
     for loser in losers:
         be = breakeven_by_sym.get(str(loser.get("symbol") or "").upper())
         if be is not None:
             loser["breakeven_pct"] = be
+        step = step_by_sym.get(str(loser.get("symbol") or "").upper())
+        if step:
+            loser["next_step"] = step
 
     top5_weight = float(analytics.get("top5_weight_pct") or 0.0)
     lookthrough_tech_pct = float(analytics.get("lookthrough_tech_pct") or 0.0)
@@ -891,18 +1127,18 @@ def _compute_portfolio_optimizer_payload(
     if top_weight >= 22.0 and weights:
         plans.append(
             {
-                "title": f"Trim concentration in {weights[0][0]}",
-                "detail": f"{weights[0][0]} represents {top_weight:.1f}% of portfolio value; consider staging trims toward <=15%.",
+                "title": f"Lower your stake in {weights[0][0]}",
+                "detail": f"{weights[0][0]} is {top_weight:.1f}% of your portfolio. Selling part of it over time would bring it under 15%.",
                 "priority": "high",
             }
         )
     if lookthrough_tech_pct >= 42.0:
         plans.append(
             {
-                "title": "Address look-through mega-cap tech overlap",
+                "title": "Too much in big tech",
                 "detail": (
-                    f"Direct tech ({analytics['direct_mega_cap_tech_pct']:.1f}%) plus ETF overlap puts "
-                    f"estimated tech exposure near {lookthrough_tech_pct:.1f}%. "
+                    f"Big tech stocks you own ({analytics['direct_mega_cap_tech_pct']:.1f}%) plus the tech "
+                    f"inside your funds come to about {lookthrough_tech_pct:.1f}% of your money. "
                     f"{analytics['taxable_rebalancing_note']}"
                 ),
                 "priority": "high",
@@ -912,27 +1148,37 @@ def _compute_portfolio_optimizer_payload(
         top_loser = losers[0]
         plans.append(
             {
-                "title": f"Review losing holding {top_loser['symbol']} with a fiduciary advisor",
-                "detail": "Evaluate tax-loss harvesting vs. thesis hold before realizing losses.",
+                "title": f"Review {top_loser['symbol']}, which is down, with an advisor",
+                "detail": "Decide whether to sell it to offset taxes on gains, or keep holding it.",
                 "priority": "high",
             }
         )
     if cash_pct > 20.0:
         plans.append(
             {
-                "title": "Deploy excess idle cash gradually",
-                "detail": f"Cash sits at {cash_pct:.1f}% ({currency}); dollar-cost averaging can reduce cash drag.",
+                "title": "Put idle cash to work over time",
+                "detail": f"Cash is {cash_pct:.1f}% ({currency}). Investing a fixed amount each month avoids putting it all in at once.",
                 "priority": "medium",
             }
         )
     if not plans:
         plans.append(
             {
-                "title": "Maintain periodic rebalancing cadence",
-                "detail": "Portfolio concentration and drawdown posture sit within healthy bands.",
+                "title": "Keep checking your mix every few months",
+                "detail": "No single holding or loss stands out right now.",
                 "priority": "normal",
             }
         )
+
+    first_step, also_consider = _first_money_steps(
+        analytics,
+        top_symbol=weights[0][0] if weights else None,
+        top_weight=top_weight,
+        cash_pct=cash_pct,
+        losers=losers,
+        is_stale=is_stale_gt_30d,
+        observation_date=observation_date,
+    )
 
     advisor_brief = (
         {
@@ -967,11 +1213,95 @@ def _compute_portfolio_optimizer_payload(
         "cash_value": round(cash_value, 2),
         "cash_pct": round(cash_pct, 2),
         "health_radar": health_radar,
+        "first_step": first_step,
+        "also_consider": also_consider,
         "losers": losers[:6],
         "plans": plans[:4],
         "advisor_brief": advisor_brief,
         "analytics": analytics,
+        **(
+            {VALUATION_KEY: mirror[VALUATION_KEY]}
+            if isinstance(mirror.get(VALUATION_KEY), dict)
+            else {}
+        ),
     }
+
+
+def _first_money_steps(
+    analytics: dict[str, Any],
+    *,
+    top_symbol: str | None,
+    top_weight: float,
+    cash_pct: float,
+    losers: list[dict[str, Any]],
+    is_stale: bool,
+    observation_date: str | None,
+) -> tuple[dict[str, str], list[str]]:
+    """The single first step for "what should I do first with my money?" (R24, 21 Dec).
+
+    Ordered by how much of the person's money each one touches: a single
+    holding that dominates, then how much sits in stocks, then the biggest
+    loss, then an old statement. The rest are returned as also-consider lines.
+    """
+    bond_pct = float(analytics.get("bond_pct") or 0.0)
+    equity_pct = float(analytics.get("single_stock_pct") or 0.0) + max(
+        0.0, float(analytics.get("etf_pct") or 0.0) - bond_pct
+    )
+    candidates: list[dict[str, str]] = []
+    if top_symbol and top_weight >= 25.0:
+        candidates.append(
+            {
+                "kind": "one_holding",
+                "text": (
+                    f"{top_symbol} is {top_weight:.1f}% of your portfolio. Decide how much of it you "
+                    "want to keep, since that one stock drives most of your result."
+                ),
+            }
+        )
+    if equity_pct >= 85.0 and cash_pct + bond_pct < 10.0:
+        candidates.append(
+            {
+                "kind": "stock_share",
+                "text": (
+                    f"{equity_pct:.1f}% of your money is in stocks, with {cash_pct + bond_pct:.1f}% "
+                    "in cash or bonds. Decide whether some of it should be somewhere steadier."
+                ),
+            }
+        )
+    worst = next(
+        (
+            row
+            for row in sorted(losers, key=lambda r: r.get("unrealized_gain_loss") or 0.0)
+            if (row.get("unrealized_gain_loss_pct") or 0.0) <= -15.0
+        ),
+        None,
+    )
+    if worst is not None:
+        candidates.append(
+            {
+                "kind": "biggest_loss",
+                "text": (
+                    f"{worst['symbol']} is down {abs(float(worst['unrealized_gain_loss_pct'])):.1f}%, "
+                    "your biggest loss. Look at it first and decide whether to keep it."
+                ),
+            }
+        )
+    if is_stale:
+        candidates.append(
+            {
+                "kind": "old_statement",
+                "text": (
+                    f"Your statement is from {observation_date or 'over a month ago'}. Upload a newer "
+                    "one so the holdings are current."
+                ),
+            }
+        )
+    if not candidates:
+        return {
+            "kind": "nothing_urgent",
+            "text": "Nothing urgent stands out. Keep things as they are and check again next month.",
+        }, []
+    return candidates[0], [item["text"] for item in candidates[1:3]]
 
 
 def _infer_observed_risk_profile(

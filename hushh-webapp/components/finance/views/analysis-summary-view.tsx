@@ -32,6 +32,10 @@ import {
   readAnalysisMarketSnapshot,
   type TickerMarketSnapshot,
 } from "@/lib/finance/market-snapshot";
+import {
+  peekCachedPublicStockQuote,
+  subscribePublicStockQuotes,
+} from "@/lib/finance/public-quote-cache";
 
 import { formatNativeCompactNumber, formatNativeCurrency } from "@/lib/finance/market-value-format";
 import { ROUTES } from "@/lib/navigation/routes";
@@ -74,9 +78,20 @@ function sanitizeInvestorProse(text: string): string {
     .replace(/\bRenaissance\s+screening\s+signals?\b/gi, "quantitative screening signals")
     .replace(/\bRenaissance\s+screen(?:ing)?\b/gi, "quantitative screen")
     .replace(/\bRenaissance\b/gi, "screened")
-    .replace(/\b(?:ACE|KING|QUEEN|JACK|CORE)[- ]tier\s+STRONG[_ ]BUY\b/gi, "high-conviction Buy signal")
-    .replace(/\b(?:ACE|KING|QUEEN|JACK|CORE)[- ]tier\b/gi, "high-conviction")
+    .replace(/\b(?:ACE|KING|QUEEN|JACK|CORE)[- ]tier\s+STRONG[_ ]BUY\b/gi, "strong Buy signal")
+    .replace(/\b(?:ACE|KING|QUEEN|JACK|CORE)[- ]tier\b/gi, "strong")
     .replace(/\bSTRONG[_ ]BUY\b/g, "Strong Buy")
+    .replace(/\bquantitative\s+CAUTION\s+bias\b/g, "neutral baseline")
+    .replace(/\bCAUTION\s+bias\b/g, "cautious baseline")
+    .replace(/\bCAUTION\b/g, "cautious")
+    .replace(/\bhigh[- ]conviction\b/gi, "strong")
+    .replace(/\bconviction\b/gi, "confidence")
+    .replace(/\bcommittee\s+debate\b/gi, "full analysis")
+    .replace(/\bthe\s+committee\b/gi, "this analysis")
+    .replace(/\bspecialist\s+desks?\b/gi, "review")
+    .replace(/\bstaged\s+(?:adds?|entry(?:\s+level)?|buys?|tranches?)\b/gi, "buying gradually")
+    .replace(/\btrimming\b/gi, "selling part of")
+    .replace(/\bReduce\s+your\b/g, "Sell part or all of your")
     .replace(/\s{2,}/g, " ")
     .trim();
 }
@@ -126,7 +141,11 @@ interface OwnedHoldingSnapshot {
   statementDate: string | null;
 }
 
-function resolveOwnedHoldingSnapshot(entry: AnalysisHistoryEntry, userId?: string): OwnedHoldingSnapshot | null {
+function resolveOwnedHoldingSnapshot(
+  entry: AnalysisHistoryEntry,
+  userId?: string,
+  liveCurrentPrice?: number | null,
+): OwnedHoldingSnapshot | null {
   if (!userId) return null;
   const cache = CacheService.getInstance();
   const cachedPortfolio =
@@ -153,11 +172,46 @@ function resolveOwnedHoldingSnapshot(entry: AnalysisHistoryEntry, userId?: strin
     if (!isRecord(row)) continue;
     const symbol = String(row.symbol || "").trim().toUpperCase();
     if (!targetVariants.has(symbol)) continue;
+    const stmtPrice = readNumber(row.price);
+    const stmtMv = readNumber(row.market_value);
+    const stmtGl = readNumber(row.unrealized_gain_loss);
+    const stmtGlPct = readNumber(row.unrealized_gain_loss_pct);
+    const qty = readNumber(row.quantity) ?? (stmtMv && stmtPrice && stmtPrice > 0 ? stmtMv / stmtPrice : null);
+    let costBasis = readNumber(row.cost_basis);
+    if ((costBasis === null || costBasis <= 0) && stmtMv !== null && stmtGl !== null) {
+      const derived = stmtMv - stmtGl;
+      if (derived > 0) costBasis = derived;
+    } else if ((costBasis === null || costBasis <= 0) && stmtMv !== null && stmtMv > 0 && stmtGlPct !== null && stmtGlPct > -99) {
+      const derived = stmtMv / (1 + stmtGlPct / 100);
+      if (derived > 0) costBasis = derived;
+    }
+
+    if (
+      typeof liveCurrentPrice === "number" &&
+      Number.isFinite(liveCurrentPrice) &&
+      liveCurrentPrice > 0 &&
+      qty !== null &&
+      qty > 0 &&
+      costBasis !== null &&
+      costBasis > 0
+    ) {
+      const liveMv = qty * liveCurrentPrice;
+      const liveGl = liveMv - costBasis;
+      const liveGlPct = (liveGl / costBasis) * 100;
+      return {
+        symbol,
+        price: liveCurrentPrice,
+        gainLoss: liveGl,
+        gainLossPct: liveGlPct,
+        statementDate,
+      };
+    }
+
     return {
       symbol,
-      price: readNumber(row.price),
-      gainLoss: readNumber(row.unrealized_gain_loss),
-      gainLossPct: readNumber(row.unrealized_gain_loss_pct),
+      price: stmtPrice,
+      gainLoss: stmtGl,
+      gainLossPct: stmtGlPct,
       statementDate,
     };
   }
@@ -402,8 +456,30 @@ export function AnalysisSummaryView({
   }, [rawCardSnapshot, entry.ticker]);
 
   useEffect(() => {
-    if (!showHeader || !userId) return;
     let cancelled = false;
+
+    const applySharedPublicQuote = () => {
+      const publicQuote = peekCachedPublicStockQuote(entry.ticker);
+      if (!cancelled && publicQuote && Number.isFinite(publicQuote.price) && publicQuote.price > 0) {
+        const publicSnap: TickerMarketSnapshot = {
+          ticker: entry.ticker.toUpperCase(),
+          last_price: publicQuote.price,
+          change_pct: publicQuote.changePct,
+          observed_at: publicQuote.quotedAt || new Date().toISOString(),
+          source: publicQuote.source || "public_quote",
+        };
+        setMarketSnapshot((prev) => pickPreferredMarketSnapshot(prev, publicSnap, entry.ticker));
+      }
+    };
+    applySharedPublicQuote();
+    const unsubscribePublic = subscribePublicStockQuotes(applySharedPublicQuote);
+
+    if (!userId) {
+      return () => {
+        cancelled = true;
+        unsubscribePublic();
+      };
+    }
 
     const cached = getLatestMarketSnapshotFromCache(userId, entry.ticker);
     if (!cancelled) {
@@ -413,6 +489,7 @@ export function AnalysisSummaryView({
     if (!vaultOwnerToken) {
       return () => {
         cancelled = true;
+        unsubscribePublic();
       };
     }
 
@@ -434,8 +511,9 @@ export function AnalysisSummaryView({
 
     return () => {
       cancelled = true;
+      unsubscribePublic();
     };
-  }, [entry.ticker, showHeader, userId, vaultOwnerToken]);
+  }, [entry.ticker, userId, vaultOwnerToken]);
 
   const companyStrength = readNumber(rawCard.company_strength_score);
   const contextIntegrity = isRecord(rawCard.context_integrity) ? rawCard.context_integrity : {};
@@ -524,7 +602,7 @@ export function AnalysisSummaryView({
     ? null
     : (shownGapPct >= 0 ? "+" : "") + shownGapPct.toFixed(1) + "% vs "
       + (targetUpsidePct !== null ? "analyst target at analysis" : "fair value at analysis");
-  const ownedHolding = useMemo(() => resolveOwnedHoldingSnapshot(entry, userId), [entry, userId]);
+  const ownedHolding = resolveOwnedHoldingSnapshot(entry, userId, currentPrice);
   const ownsPosition = resolveOwnsPosition(entry, userId);
   const degradedAgents = readStringArray(rawCard.degraded_agents, 8);
   // Enforce strict consistency: if 2+ non-degraded specialists voted HOLD, never display a contradictory BUY/REDUCE badge.
@@ -746,7 +824,7 @@ export function AnalysisSummaryView({
     confidencePct === null
       ? null
       : confidencePct >= 75
-        ? "Strong specialist agreement"
+        ? "Strong agreement"
         : confidencePct >= 55
           ? "Moderate agreement"
           : "Mixed signals · review carefully";
@@ -828,7 +906,7 @@ export function AnalysisSummaryView({
             <div className="flex flex-wrap items-center gap-2">
               {!decisionPresentation.recommendationUnavailable && confidencePct !== null ? (
                 <span className="inline-flex items-center gap-1.5 text-xs font-medium tabular-nums text-muted-foreground">
-                  <span>{confidencePct}% conviction</span>
+                  <span>{confidencePct}% confidence</span>
                   {confidencePlainLabel ? (
                     <span
                       data-testid="confidence-plain-meaning"
@@ -903,7 +981,7 @@ export function AnalysisSummaryView({
           </div>
 
           {!compact && agentVotes.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-1.5" aria-label="Committee votes">
+            <div className="flex flex-wrap items-center gap-1.5" aria-label="Analysis checks">
               {agentVotes.map((item) => (
                 <span
                   key={item.agent}
@@ -985,12 +1063,12 @@ export function AnalysisSummaryView({
           {!compact && !embedded && onOpenDebate ? (
             <details className="rounded-xl border border-border/60 bg-background/60 px-3.5 py-2">
               <summary className="cursor-pointer select-none text-xs font-semibold text-muted-foreground hover:text-foreground">
-                Specialist transcripts &amp; debate log
+                Detailed research notes
               </summary>
               <div className="pt-2">
                 <Button type="button" variant="none" effect="fade" size="sm" onClick={onOpenDebate}>
                   <Icon icon={Scale} size="sm" className="mr-1" aria-hidden="true" />
-                  Open Full Specialist Notes
+                  Open Detailed Research Notes
                 </Button>
               </div>
             </details>

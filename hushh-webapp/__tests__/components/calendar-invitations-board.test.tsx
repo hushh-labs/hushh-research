@@ -618,13 +618,12 @@ const dayInvite = (id: string, day: string, over: Partial<CalendarInvitation> = 
   invite({ calendar_id: "primary", id, title: `Meeting ${id}`, start: { dateTime: at("10:00", day) }, end: { dateTime: at("10:30", day) }, ...over });
 
 describe("Day navigation", () => {
-  it("opens on today showing all upcoming pending invitations with date labels, and filters cleanly when another day is picked", async () => {
+  it("opens on today and only shows the chosen day's pending invitations", async () => {
     load("shared", [dayInvite("today", "14"), dayInvite("next", "15"), dayInvite("later", "17")], free, new Map(), true);
     board();
-    // All upcoming pending invitations are immediately visible on Today with their date columns (Screenshot 9 & Image 13 fix).
     expect(await screen.findByRole("heading", { name: "Meeting today" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Meeting next" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Meeting later" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Meeting next" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Meeting later" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "14 October 2030" })).toHaveAttribute("aria-haspopup", "dialog");
     for (const gone of ["Next day", "Previous day", "Back to today", "Go to today"]) expect(screen.queryByRole("button", { name: gone })).not.toBeInTheDocument();
     await openDay("2030-10-15");
@@ -651,32 +650,33 @@ describe("Day navigation", () => {
   });
 
   it("goes by the meeting's own time in the owner's zone and labels its local date cleanly", async () => {
-    // 23:30 UTC on the 14th is already the 15th, 05:00 AM, in Kolkata; shown in upcoming list with "15 Oct" date label.
+    // 23:30 UTC on the 14th is already the 15th, 05:00 AM, in Kolkata.
     load("shared", [dayInvite("late", "14", { start: { dateTime: at("23:30", "14") }, end: { dateTime: at("23:59", "14") } })], free, new Map(), true);
     board(false, "Asia/Kolkata");
-    expect(await screen.findByRole("heading", { name: "Meeting late" })).toBeInTheDocument();
-    expect(screen.getByText("15 Oct")).toBeInTheDocument();
+    expect(await screen.findByText("No invitations today.")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Meeting late" })).toBeNull();
     await openDay("2030-10-15");
     expect(await screen.findByRole("heading", { name: "Meeting late" })).toBeInTheDocument();
     expect(screen.queryByText(/UTC|IST|GMT/)).not.toBeInTheDocument();
   });
 
-  it("shows recurring invitations across upcoming dates and filters to one instance when a specific day is picked", async () => {
+  it("shows only the selected instance of a recurring invitation", async () => {
     load("shared", [dayInvite("weekly-1014", "14", { recurring_event_id: "series" }), dayInvite("weekly-1021", "21", { recurring_event_id: "series" })], free, new Map(), true);
     board();
     expect(await screen.findByRole("heading", { name: "Meeting weekly-1014" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Meeting weekly-1021" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Meeting weekly-1021" })).not.toBeInTheDocument();
     await openDay("2030-10-21");
     expect(await screen.findByRole("heading", { name: "Meeting weekly-1021" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Meeting weekly-1014" })).not.toBeInTheDocument();
   });
 
-  it("keeps an open offer, and its withdrawal, reachable from every day", async () => {
+  it("keeps withdrawal on the invitation date", async () => {
     const hold = { holdId: "h".repeat(32), startAt: at("15:00", "18"), endAt: at("15:30", "18"), expiresAt: at("23:00", "17") };
     load("shared", [dayInvite("offered", "16", { response_status: "declined" })], free, new Map([["primary:offered", hold]]), true);
     board();
+    expect(await screen.findByText("No invitations today.")).toBeInTheDocument();
+    await openDay("2030-10-16");
     expect(await screen.findByRole("heading", { name: "Waiting for Maya" })).toBeInTheDocument();
-    await openDay("2030-10-20");
     expect(await screen.findByRole("button", { name: "Withdraw offer" })).toBeInTheDocument();
   });
 

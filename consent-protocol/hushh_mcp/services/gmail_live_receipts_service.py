@@ -58,7 +58,9 @@ from hushh_mcp.operons.mail.money_normalizer import (
     parse_model_amount_value,
 )
 from hushh_mcp.operons.mail.receipt_grounding_plugin import (
+    amount_source_fields,
     grounded_money_enabled,
+    receipt_source_pools,
     verify_grounded_money,
 )
 from hushh_mcp.operons.mail.receipt_jsonld import (
@@ -96,12 +98,21 @@ from hushh_mcp.services.gmail_receipt_continuity import (
     should_scan_delta,
 )
 from hushh_mcp.services.gmail_receipt_documents import (
+    INVOICE_FORMATS,
     MAX_PDF_BYTES,
     html_fallback,
+    invoice_candidates,
+    invoice_currency,
+    invoice_excerpt,
     pdf_candidates,
     resolvable_attachments,
 )
 from hushh_mcp.services.gmail_receipt_history import HistoryPorts, scan_history_page
+from hushh_mcp.services.gmail_receipt_settlement import (
+    current_receipt_text,
+    is_test_document,
+    owner_settlement,
+)
 from hushh_mcp.services.gmail_receipts_service import (
     GmailApiError,
     GmailReceiptsService,
@@ -149,6 +160,12 @@ _QUERY = (
     '"thank you for your order" OR "order confirmation" OR "order total" '
     'OR "amount paid" OR "payment received") '
     "-in:spam -in:trash"
+)
+# Keep the original signed query identity for existing history checkpoints.
+# Page continuations pin the exact Gmail listing they started with.
+_INVOICE_QUERY = _QUERY.replace(
+    "category:purchases OR",
+    "category:purchases OR filename:invoice OR filename:receipt OR",
 )
 _DEFAULT_RUN_EMAIL_GENE = run_email_gene
 _MAX_PAGE = 50
@@ -262,6 +279,12 @@ _TOTAL_PRIORITY = {
     "total amount": 3,
     "amount charged": 3,
     "amount due": 2,
+    "balance due": 2,
+    "total due": 2,
+    "total payable": 2,
+    "amount payable": 2,
+    "net payable": 2,
+    "invoice amount": 4,
     "payment total": 2,
     "total": 1,
 }
@@ -436,10 +459,17 @@ def _evidence(message: dict[str, Any]) -> dict[str, Any]:
             code="GMAIL_RECEIPT_INVALID_RESPONSE",
         ) from None
     email_body = body
+    fixture = is_test_document(subject, current_receipt_text(body or snippet))
     attachment_text = message.get("_receipt_pdf_text")
     pdf_text = attachment_text if isinstance(attachment_text, str) and attachment_text else ""
-    if pdf_text:
-        body = "\n\n".join((cap_utf8(body, 3_900)[0], "Attached receipt document:\n" + pdf_text))
+    pdf_parts = message.get("_receipt_pdf_parts") or ([pdf_text] if pdf_text else [])
+    docx_parts = message.get("_receipt_docx_parts", [])
+    txt_parts = message.get("_receipt_txt_parts", [])
+    document_parts = [*pdf_parts, *docx_parts, *txt_parts]
+    documents = invoice_excerpt("\n\nAttached receipt document:\n".join(document_parts))
+    if documents:
+        fixture = fixture or any(is_test_document("", part) for part in document_parts)
+        body = "\n\n".join((cap_utf8(body, 3_900)[0], "Attached receipt document:\n" + documents))
     bounded_body, body_truncated = cap_utf8(body, _BODY_EVIDENCE_BYTES)
     # Gmail applies the candidate query to the whole message. Search the full,
     # response-budget-bounded text for small evidence candidates, while keeping
@@ -468,6 +498,10 @@ def _evidence(message: dict[str, Any]) -> dict[str, Any]:
             {"id": "receipt:subject", "kind": "subject", "excerpt": subject[:320]}
         )
     body_match = _RECEIPT_BODY.search(f"{snippet}\n{body}")
+    if not body_match and documents:
+        # The filename only admits a document for reading. Its own text must
+        # still supply a signal, and the receipt extractor must verify the event.
+        body_match = re.search(r"\b(?:tax invoice|invoice|receipt)\b", documents, re.I)
     if body_match:
         receipt_signals.append(
             {"id": "receipt:body", "kind": "content", "excerpt": body_match.group(0)}
@@ -493,12 +527,18 @@ def _evidence(message: dict[str, Any]) -> dict[str, Any]:
     total_candidates: list[dict[str, Any]] = []
     for index, match in enumerate(_TOTAL.finditer(combined)):
         currency = _currency(match.group(2), match.group(3), match.group(5))
+        if not currency and document_parts:
+            codes = {invoice_currency(part) for part in document_parts if match.group(0) in part}
+            currency = codes.pop() if len(codes) == 1 else None
         if not currency:
             continue
         parsed_dec = parse_locale_decimal(match.group(4), currency=currency)
         if parsed_dec is None:
             continue
         amount = float(parsed_dec)
+        # A zero balance after a payment says nothing about its amount.
+        if parsed_dec == 0 and " ".join(match.group(1).lower().split()) == "balance due":
+            continue
         key = (currency, amount, match.group(1).casefold())
         if any(
             (item["currency"], item["amount"], item["label"].casefold()) == key
@@ -508,7 +548,7 @@ def _evidence(message: dict[str, Any]) -> dict[str, Any]:
         total_candidates.append(
             {
                 "id": f"total:{index}",
-                "label": _text(match.group(1), 80),
+                "label": " ".join(match.group(1).split())[:80],
                 "amount": amount,
                 "currency": currency,
                 "excerpt": _text(match.group(0), 180),
@@ -620,6 +660,9 @@ def _evidence(message: dict[str, Any]) -> dict[str, Any]:
         "body": bounded_body,
         "email_body": cap_utf8(email_body, _BODY_EVIDENCE_BYTES)[0],
         "pdf_text": pdf_text,
+        "pdf_parts": pdf_parts,
+        "docx_parts": docx_parts,
+        "txt_parts": txt_parts,
         "structured_jsonld": structured_jsonld,
         "structured_jsonld_text": structured_jsonld_text,
         "body_truncated": body_truncated,
@@ -637,7 +680,9 @@ def _evidence(message: dict[str, Any]) -> dict[str, Any]:
             if merchant
             else None
         ),
-        "receipt_signals": receipt_signals,
+        "receipt_signals": [] if fixture else receipt_signals,
+        "test_document": fixture,
+        "sent_by_owner": "SENT" in labels,
         "order_candidates": order_candidates,
         "total_candidates": total_candidates,
         "event_candidates": event_candidates,
@@ -1011,17 +1056,18 @@ def _validated_projection(
         meta_outcome = verify_grounded_money({"line_items": model.get("line_items")}, evidence)
         line_items = list(meta_outcome.line_items)
         extraction_tier = meta_outcome.extraction_tier
-        pdf_text = str(evidence.get("pdf_text") or "")
-        jsonld_text = str(evidence.get("structured_jsonld_text") or "")
-        if amount_excerpt and jsonld_text and amount_excerpt in jsonld_text:
-            amount_provenance = "structured_jsonld"
+        # A candidate total can appear in an attachment table split over lines.
+        # The candidate alone never proves payment.
+        amount_provenance = next(
+            (
+                kind
+                for kind, text in receipt_source_pools(evidence)
+                if amount_excerpt and amount_excerpt in text
+            ),
+            None,
+        )
+        if amount_provenance == "structured_jsonld":
             extraction_tier = "tier0_structured"
-        elif amount_excerpt and pdf_text and amount_excerpt in pdf_text:
-            amount_provenance = "pdf_attachment"
-        elif amount_excerpt:
-            amount_provenance = "email_body"
-        else:
-            amount_provenance = None
 
     headers = evidence["headers"]
     message_id = str(message["id"])
@@ -1091,8 +1137,9 @@ def _validated_projection(
         "currency": currency,
         "line_items": line_items,
         "extraction_tier": extraction_tier,
-        "amount_provenance": amount_provenance,
+        **amount_source_fields(amount_provenance),
         "resolvable_signals": resolvable_signals,
+        "invoice_pdf_count": len(pdf_candidates(message.get("payload"), allow_generic=True)),
         "receipt_date": _iso_date(message, headers),
         "gmail_internal_date": _iso_date(message, headers),
         "subject": evidence["subject"] or None,
@@ -1102,6 +1149,16 @@ def _validated_projection(
         "classification_source": "agent",
         "event_type": event_type,
         **enrichment,
+        "owner_settlement": owner_settlement(
+            model,
+            evidence,
+            status=enrichment.get("status"),
+            # Legacy candidate IDs are useful for display but cannot establish
+            # a settlement without the independently verified model quote.
+            amount_quote=amount_excerpt if has_grounded_money else None,
+            provenance=amount_provenance,
+            needs_review=enrichment.get("attention_state") == "needs_review",
+        ),
         "_source_evidence": source_evidence,
     }
 
@@ -1404,14 +1461,17 @@ class GmailLiveReceiptsService:
             "Resolve merchant and document identifiers using your authored quote-backed contract. A non-null order must "
             "exactly match one order_candidate. Extract the final total directly into amount_value, currency_code "
             "(ISO-4217 or literal '$' when bare '$' has no stated jurisdiction), and verbatim amount_quote from "
-            "structured_jsonld, attached PDF text, body_excerpt, snippet, or subject (plus optional subtotal_quote, "
+            "structured_jsonld, attached document text, body_excerpt, snippet, or subject (plus optional subtotal_quote, "
             "tax_quote, discount_quote, and plain-text line_items); also supply amount_evidence_id if a matching "
             "total_candidate exists. Return null when evidence is absent or conflicting. Shipping "
             "and delivery updates are fulfillment, but shipping fees, shipping addresses, return "
             "policies, and instructions about how to cancel do not change a purchase into another "
             "event. Actual refunds and cancellations remain their own events. "
             "When the subject or core transaction message explicitly states a lifecycle outcome, "
-            "return that normalized status and its exact quote. In particular, an invoice explicitly "
+            "return that normalized status and its exact quote. Independently give payer_role and "
+            "payer_evidence from this message. A payment by a customer is not the mailbox owner's "
+            "spending. sent_by_owner indicates Gmail's SENT label, not who paid. A tax invoice "
+            "can state a total without proving payment or a renewal date. An invoice explicitly "
             "described as overdue must return overdue; a failed charge must return payment_failed; "
             "and a service explicitly suspended because a payment failed must return suspended as "
             "the current outcome. Do not leave an explicit current lifecycle state null. "
@@ -1926,6 +1986,7 @@ class GmailLiveReceiptsService:
         message_ids: list[str],
         budget: list[int],
         missing: list[str] | None = None,
+        preview: dict[int, bytes] | None = None,
     ) -> list[dict[str, Any]]:
         semaphore = asyncio.Semaphore(_FETCH_CONCURRENCY)
         document_semaphore = asyncio.Semaphore(2)
@@ -1951,7 +2012,8 @@ class GmailLiveReceiptsService:
         messages = [message for message in await self._await_tasks(tasks) if message is not None]
         # Mandatory messages finish first. Optional documents can spend only a
         # reserved remainder; exhausting it cannot poison the page's receipts.
-        document_budget = [min(max(0, budget[0]), 2 * 1024 * 1024)]
+        # Gmail attachment bodies are base64 encoded inside JSON.
+        document_budget = [min(max(0, budget[0]), MAX_PDF_BYTES * 4 // 3 + 4096)]
 
         async def supplement(message: dict[str, Any]) -> None:
             if document_budget[0] > 0:
@@ -1961,22 +2023,61 @@ class GmailLiveReceiptsService:
                     for entry in evidence.get("structured_jsonld") or []
                 )
                 if (
-                    evidence["receipt_signals"]
-                    and not evidence["total_candidates"]
+                    not evidence["test_document"]
                     and not has_structured_total
+                    and not _preferred_total(evidence["total_candidates"])
                 ):
-                    await self._receipt_pdf_fallback(
+                    await self._receipt_document_fallback(
                         message=message,
                         client=client,
                         authority=authority,
                         budget=document_budget,
                         semaphore=document_semaphore,
+                        has_signal=bool(evidence["receipt_signals"]),
+                        preview=preview,
                     )
 
         await self._await_tasks([asyncio.create_task(supplement(message)) for message in messages])
         return messages
 
-    async def _receipt_pdf_fallback(
+    async def _receipt_document_bytes(
+        self,
+        *,
+        client: httpx.AsyncClient,
+        authority: _ReadAuthority,
+        message_id: str,
+        body: dict[str, Any],
+        budget: list[int],
+        mime_type: str = "application/pdf",
+    ) -> bytes:
+        """Read only a bounded part enumerated by Gmail for this exact message."""
+        data = body.get("data")
+        if not data:
+            attachment = body.get("attachmentId")
+            if not isinstance(attachment, str) or not re.fullmatch(
+                r"[A-Za-z0-9_-]{1,2048}", attachment
+            ):
+                return b""
+            fetched = await self._get(
+                client=client,
+                authority=authority,
+                path=f"/messages/{message_id}/attachments/{attachment}",
+                params={},
+                budget=budget,
+            )
+            data = fetched.get("data")
+        if not isinstance(data, str) or len(data) > MAX_PDF_BYTES * 4 // 3 + 4:
+            return b""
+        content = base64.b64decode(data + "=" * (-len(data) % 4), altchars=b"-_", validate=True)
+        if len(content) > MAX_PDF_BYTES:
+            return b""
+        if mime_type == "application/pdf" and not content.startswith(b"%PDF-"):
+            return b""
+        if mime_type == "text/plain" and b"\x00" in content:
+            return b""
+        return content
+
+    async def _receipt_document_fallback(
         self,
         *,
         message: dict[str, Any],
@@ -1984,8 +2085,12 @@ class GmailLiveReceiptsService:
         authority: _ReadAuthority,
         budget: list[int],
         semaphore: asyncio.Semaphore,
+        has_signal: bool = True,
+        preview: dict[int, bytes] | None = None,
     ) -> None:
-        candidates = pdf_candidates(message.get("payload"))
+        candidates = invoice_candidates(
+            message.get("payload"), allow_generic=has_signal, named_only=not has_signal
+        )
         if not candidates:
             return
         from hushh_mcp.services.drive_document_processor import (
@@ -1993,51 +2098,55 @@ class GmailLiveReceiptsService:
         )
         from hushh_mcp.services.google_drive_adapter import DriveReadError
 
-        extracted_parts: list[str] = []
+        extracted_parts: list[tuple[str, str]] = []
+        pdf_slot = -1
         try:
             async with asyncio.timeout(10):
                 async with semaphore:
-                    for body in candidates:
+                    for mime, body in candidates:
+                        if mime == "application/pdf":
+                            pdf_slot += 1
                         if budget[0] <= 0:
                             break
-                        data = body.get("data")
-                        if not data:
-                            attachment_id = body.get("attachmentId")
-                            if not isinstance(attachment_id, str) or not re.fullmatch(
-                                r"[A-Za-z0-9_-]{1,2048}", attachment_id
-                            ):
-                                continue
-                            fetched = await self._get(
+                        try:
+                            content = await self._receipt_document_bytes(
                                 client=client,
                                 authority=authority,
-                                path=f"/messages/{message['id']}/attachments/{attachment_id}",
-                                params={},
+                                message_id=message["id"],
+                                body=body,
                                 budget=budget,
+                                mime_type=mime,
                             )
-                            data = fetched.get("data")
-                        if not isinstance(data, str) or len(data) > (MAX_PDF_BYTES * 4 // 3 + 4):
+                        except (binascii.Error, ValueError):
                             continue
-                        content = base64.b64decode(
-                            data + "=" * (-len(data) % 4), altchars=b"-_", validate=True
-                        )
-                        if not 0 < len(content) <= MAX_PDF_BYTES or not content.startswith(
-                            b"%PDF-"
+                        if not content:
+                            continue
+                        if (
+                            mime == "application/pdf"
+                            and preview is not None
+                            and pdf_slot in preview
                         ):
-                            continue
+                            preview[pdf_slot] = content
                         # Parse inside the isolated document parser directly; main
                         # API instances and owner pods do not run a local ClamAV
                         # sidecar (#9736 Phase 1).
-                        parsed = await IsolatedDocumentParser().parse(
-                            content=content, mime_type="application/pdf"
-                        )
+                        try:
+                            parsed = await IsolatedDocumentParser().parse(
+                                content=content, mime_type=mime, live=mime != "application/pdf"
+                            )
+                            if mime != "application/pdf" and parsed.truncated:
+                                # Missing headers, images or a clipped text file may
+                                # hide a different total or payment qualification.
+                                continue
+                        except (DriveReadError, ValueError, OSError):
+                            continue
                         chunk = "\n\n".join(parsed.pages).strip()
                         if chunk:
-                            extracted_parts.append(chunk)
-                            joined = "\n\n".join(extracted_parts)
+                            extracted_parts.append((INVOICE_FORMATS[mime], invoice_excerpt(chunk)))
                             if (
-                                len(joined.encode("utf-8")) >= 8_000
-                                or _TOTAL.search(joined)
-                                or _SUFFIX_TOTAL.search(joined)
+                                len(chunk.encode("utf-8")) >= 8_000
+                                or _TOTAL.search(chunk)
+                                or _SUFFIX_TOTAL.search(chunk)
                             ):
                                 break
         except (TimeoutError, httpx.HTTPError, DriveReadError, binascii.Error, ValueError):
@@ -2047,14 +2156,16 @@ class GmailLiveReceiptsService:
             if error.code == "GMAIL_REAUTH_REQUIRED":
                 raise
             _logger.info("live_receipt_attachment_unavailable")
-        if extracted_parts:
-            message["_receipt_pdf_text"] = cap_utf8("\n\n".join(extracted_parts), 8_000)[0]
+        # Preserve separate proof per document, even for two of the same type.
+        for fmt, part in extracted_parts:
+            message.setdefault(f"_receipt_{fmt}_parts", []).append(part)
 
     @staticmethod
     def _build_model_input(evidence: dict[str, Any]) -> dict[str, Any]:
         preferred_total = _preferred_total(evidence["total_candidates"])
         payload: dict[str, Any] = {
             "subject": evidence["subject"],
+            "sent_by_owner": evidence["sent_by_owner"],
             "sender": {
                 "name": evidence["from_name"],
                 "email": evidence["from_email"],
@@ -2669,6 +2780,10 @@ class GmailLiveReceiptsService:
                         window_end,
                     )
                     window_start = window_end - 365 * 86400
+                    invoice_files = (
+                        continuation is None or continuation.get("invoice_files") is True
+                    )
+                    listing_query = _INVOICE_QUERY if invoice_files else _QUERY
                     page_token: str | None = continuation["token"] if continuation else None
                     seen_token_hashes = set(continuation.get("seen", [])) if continuation else set()
                     if page_token:
@@ -2680,7 +2795,7 @@ class GmailLiveReceiptsService:
                     listing_pages = 1 if continuation else page
                     for page_index in range(listing_pages):
                         params: dict[str, Any] = {
-                            "q": f"{_QUERY} after:{window_start} before:{window_end}",
+                            "q": f"{listing_query} after:{window_start} before:{window_end}",
                             "maxResults": per_page,
                             "includeSpamTrash": "false",
                             "fields": "messages(id,threadId),nextPageToken,resultSizeEstimate",
@@ -2844,6 +2959,7 @@ class GmailLiveReceiptsService:
                             "page": page % _MAX_PAGE + 1 if incremental else page + 1,
                             "per_page": per_page,
                             "before": window_end,
+                            "invoice_files": invoice_files,
                             "token": page_token if deferred else next_page_token,
                             "seen": sorted(seen_token_hashes),
                             **({"sync_baseline": baseline} if baseline else {}),
@@ -2961,6 +3077,7 @@ class GmailLiveReceiptsService:
         consent_token: str,
         require_access: RequireAccess,
         account_id: str = "default",
+        invoice_index: int | None = None,
     ) -> dict[str, Any]:
         sealed_locator = source_id.startswith("grs1_")
         gmail_message_id = None if sealed_locator else self._message_id_from_source(source_id)
@@ -2995,28 +3112,63 @@ class GmailLiveReceiptsService:
                     timeout=10,
                     follow_redirects=False,
                 ) as client:
+                    preview = {invoice_index: b""} if invoice_index is not None else {}
                     messages = await self._fetch_messages(
                         client=client,
                         authority=authority,
                         message_ids=[gmail_message_id],
                         budget=budget,
+                        **({"preview": preview} if preview else {}),
                     )
                     projected = await self._project_messages(
                         messages=messages,
                         authority=authority,
                         consent_token=consent_token,
                     )
-                await self._require_current(authority=authority, require_access=require_access)
-                if (
-                    len(projected) != 1
-                    or projected[0][0] is None
-                    or projected[0][0]["source_id"] != self._source_id(authority, gmail_message_id)
-                ):
-                    raise GmailApiError(
-                        "The selected message is not a verified receipt.",
-                        status_code=404,
-                        code="GMAIL_RECEIPT_NOT_FOUND",
-                    )
+                    await self._require_current(authority=authority, require_access=require_access)
+                    if (
+                        len(projected) != 1
+                        or projected[0][0] is None
+                        or projected[0][0]["source_id"]
+                        != self._source_id(authority, gmail_message_id)
+                    ):
+                        raise GmailApiError(
+                            "The selected message is not a verified receipt.",
+                            status_code=404,
+                            code="GMAIL_RECEIPT_NOT_FOUND",
+                        )
+                    invoice_pdf = None
+                    if invoice_index is not None:
+                        candidates = pdf_candidates(messages[0].get("payload"), allow_generic=True)
+                        content = b""
+                        if type(invoice_index) is int and 0 <= invoice_index < len(candidates):
+                            try:
+                                content = preview[invoice_index]
+                                if not content:
+                                    content = await self._receipt_document_bytes(
+                                        client=client,
+                                        authority=authority,
+                                        message_id=gmail_message_id,
+                                        body=candidates[invoice_index],
+                                        budget=budget,
+                                    )
+                            except (binascii.Error, ValueError):
+                                content = b""
+                        await self._require_current(
+                            authority=authority, require_access=require_access
+                        )
+                        if not content:
+                            raise GmailApiError(
+                                "The selected invoice is not available.",
+                                status_code=404,
+                                code="GMAIL_RECEIPT_NOT_FOUND",
+                            )
+                        # Never include the attachment bytes in scan items, model
+                        # input, enrichment, or a durable receipt snapshot.
+                        invoice_pdf = {
+                            "index": invoice_index,
+                            "base64": base64.b64encode(content).decode("ascii"),
+                        }
                 item, evidence, _reason = projected[0]
                 public_item = dict(item)
                 if sealed_locator:
@@ -3029,6 +3181,7 @@ class GmailLiveReceiptsService:
                 excerpt = item.get("cleaned_preview")
                 return {
                     "item": public_item,
+                    **({"invoice_pdf": invoice_pdf} if invoice_pdf else {}),
                     "source_evidence": source_evidence,
                     "email_excerpt": (
                         {

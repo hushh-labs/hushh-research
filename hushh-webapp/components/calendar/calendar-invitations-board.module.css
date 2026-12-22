@@ -201,19 +201,23 @@
 .card {
   --iv-card: #ffffff;
   --iv-card-line: rgb(230 234 240 / 0.85);
-  border: 1px solid var(--iv-card-line);
-  border-radius: 20px;
+  border: 0;
+  border-radius: 18px;
   background: var(--iv-card);
-  box-shadow: 0 2px 10px rgb(15 23 42 / 0.035);
+  box-shadow: none;
 }
 :global(.dark) .card {
+  border: 1px solid var(--iv-card-line);
   --iv-card: var(--app-card-surface-default-solid, #1c1c1f);
   --iv-card-line: rgb(255 255 255 / 0.1);
   box-shadow: none;
 }
 .card .decision { display: grid; gap: 10px; padding: 16px 20px; }
 
-/* 4-zone horizontal row on desktop >= 720px, cleanly stacked on mobile */
+/* The day picker already identifies today. Other dates keep their column. */
+@media (min-width: 720px) {
+  .rowGrid[data-dated="false"] { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1.15fr) auto; }
+}
 .rowGrid {
   display: grid;
   grid-template-columns: minmax(0, 1.5fr) auto minmax(0, 1.15fr) auto;
@@ -230,6 +234,7 @@
       "actions actions";
     gap: 10px 12px;
   }
+  .rowGrid[data-dated="false"] .zoneInfo { grid-column: 1 / -1; }
   .zoneInfo { grid-area: info; }
   .zoneDate { grid-area: date; justify-self: end; }
   .zoneOffer { grid-area: offer; }
@@ -415,7 +420,7 @@
   min-width: 92px;
   padding: 8px 20px;
   border: 0;
-  border-radius: 999px;
+  border-radius: 9px;
   font-size: var(--one-type-label-size, 14px);
   line-height: 1.3;
   font-weight: 600;
@@ -425,19 +430,26 @@
 .card .rsvp .decline { background: #feecee; color: #c81e3a; }
 .card .rsvp .decline:hover:not(:disabled) { background: #fdd9df; }
 :global(.dark) .card .rsvp .decline { background: rgb(244 63 94 / 0.18); color: #fda4af; }
-.card .rsvp .accept { background: var(--app-accent); color: var(--app-accent-fg); }
+.card .rsvp .accept { background: #0864be; color: #fff; }
 .card .rsvp .accept:hover:not(:disabled) { background: #0062c4; }
 .card .rsvp button:disabled { opacity: 0.55; cursor: not-allowed; }
 
 .card .guidance { display: grid; gap: 4px; padding: 0; background: transparent; }
 .card .guidance > strong { font-size: var(--one-type-label-size, 14px); line-height: 20px; }
 .card .guidance > p { margin: 0; color: var(--iv-muted); font-size: var(--one-type-caption-size, 12px); line-height: 16px; }
-.card .outcome { display: inline-flex; align-items: center; gap: 8px; padding: 0; }
+.card .outcome { display: flex; align-items: center; gap: 10px; padding: 0; }
+.card .outcome .rsvp { display: flex; width: auto; }
+.card .outcome .replyState { font-size: 14px; font-weight: 600; }
+.card .outcome[data-response="accepted"] .replyState { color: #08734d; }
+:global(.dark) .card .outcome[data-response="accepted"] .replyState { color: #75e1b5; }
+.card .outcome .replyState svg { color: currentColor; }
+.card .outcome .rsvp .accept { background: #08734d; }
+.card .outcome .rsvp .accept:hover:not(:disabled) { background: #055b3c; }
 .declineForm { display: grid; gap: 8px; padding-top: 8px; border-top: 1px solid var(--iv-card-line); }
 .declineForm input { width: 100%; min-width: 0; min-height: 44px; padding: 0 12px; border: 1px solid #fecdd3; border-radius: 12px; background: var(--iv-paper); color: var(--iv-ink); font: inherit; font-size: var(--one-type-label-size, 14px); }
 .declineForm input:focus-visible { outline: 2px solid #c81e3a; outline-offset: 1px; }
 .declineActions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
-.declineActions button { min-height: 40px; padding: 8px 18px; border-radius: 999px; font-size: var(--one-type-label-size, 14px); font-weight: 600; cursor: pointer; }
+.declineActions button { min-height: 40px; padding: 8px 18px; border-radius: 9px; font-size: var(--one-type-label-size, 14px); font-weight: 600; cursor: pointer; }
 .sendDecline { border: 0; background: #c81e3a; color: #ffffff; }
 .sendDecline:disabled { opacity: 0.5; cursor: default; }
 .mailInstead { justify-self: start; min-height: 36px; padding: 0; border: 0; background: none; color: var(--iv-link); font-size: var(--one-type-caption-size, 12px); font-weight: 600; cursor: pointer; }

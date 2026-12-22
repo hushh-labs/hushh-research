@@ -8,7 +8,7 @@ they delete their account.
 The rules match the private path:
 
 * A mailbox that has a window keeps it: the one its owner picked while that choice existed, or the 21
-  days a mailbox read before there was a choice keeps. Nothing here ever changes it.
+  days a mailbox read before there was a choice keeps. Only an explicit history choice changes it.
 * A mailbox with none (a new connection, or another Google account) is read over 7 days, and nobody is
   asked.
 * A deployment whose database does not have the columns yet reads the long-standing brief window: a
@@ -44,6 +44,18 @@ _SET_WINDOW = """
 """
 
 
+_CHANGE_WINDOW = """
+    UPDATE kai_gmail_connections
+       SET overview_scan_window_days = :days,
+           overview_scan_window_account = :account,
+           overview_scan_window_chosen_at = NOW()
+     WHERE user_id = :user_id
+       AND google_sub = :account
+       AND status = 'connected' AND revoked = FALSE
+ RETURNING overview_scan_window_days
+"""
+
+
 def _stored_window(row: dict[str, Any], account: str) -> int | None:
     days = row.get(_COLUMN)
     if row.get("overview_scan_window_account") == account and type(days) is int and days in _STORED:
@@ -52,6 +64,9 @@ def _stored_window(row: dict[str, Any], account: str) -> int | None:
 
 
 class WindowStore(Protocol):
+    async def change(self, user_id: str, account: str, days: int) -> int:
+        """Change the lookback for this verified account only."""
+
     async def load(
         self, user_id: str, account: str, *, initial_days: int = BRIEF_FIRST_WINDOW_DAYS
     ) -> int:
@@ -64,6 +79,25 @@ class ConnectionRowStore:
     def __init__(self, gmail: Any) -> None:
         self._gmail = gmail
 
+    async def change(self, user_id: str, account: str, days: int) -> int:
+        if type(days) is not int or days not in (7, 30, 90):
+            raise MailOverviewError("INVALID_MAIL_RANGE", "Choose a valid range.", 422)
+        row = await asyncio.to_thread(self._gmail._fetch_connection_row, user_id=user_id)
+        if not row or row.get("google_sub") != account:
+            raise MailOverviewError("ACCOUNT_CHANGED", "Your Mail account changed.", 409)
+        if _COLUMN not in row:
+            raise MailOverviewError(
+                "MAIL_RANGE_UNAVAILABLE", "This mailbox cannot save a range yet.", 503
+            )
+        result = await asyncio.to_thread(
+            self._gmail.db.execute_raw,
+            _CHANGE_WINDOW,
+            {"days": days, "account": account, "user_id": user_id},
+        )
+        if not result.data:
+            raise MailOverviewError("ACCOUNT_CHANGED", "Your Mail account changed.", 409)
+        return days
+
     async def load(
         self, user_id: str, account: str, *, initial_days: int = BRIEF_FIRST_WINDOW_DAYS
     ) -> int:
@@ -72,7 +106,7 @@ class ConnectionRowStore:
             raise MailOverviewError("ACCOUNT_CHANGED", "Your Mail account changed.", 409)
         if _COLUMN not in row:
             # An older database cannot look up or save any mailbox window.
-            return BRIEF_WINDOW_DAYS
+            return int(BRIEF_WINDOW_DAYS)
         existing = _stored_window(row, account)
         if existing is not None:
             return existing

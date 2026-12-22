@@ -4,6 +4,7 @@ import { useSyncExternalStore } from "react";
 
 export type InteractionIntentSource =
   | "tap"
+  | "back"
   | "voice"
   | "search"
   | "native_back"
@@ -158,6 +159,7 @@ const MAX_FINISHED_INTENTS = 40;
  * us the first attempt did not happen. Answer it.
  */
 const NAVIGATION_COALESCE_WINDOW_MS = 400;
+const SAME_FRAME_COMMITTING_COALESCE_MS = 80;
 
 function createId(prefix: string): string {
   const random = globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2);
@@ -371,17 +373,24 @@ export class InteractionIntentCoordinator {
   }
 
   /**
-   * A repeat request folds into the one in flight only while that one is still
-   * a live, pre-commit attempt at the same destination. Once it has committed,
-   * or once the window has passed, the request is a retry and must navigate.
+   * A repeat request folds into the one in flight while it is still an
+   * accepted pre-commit attempt, or within a tight 80 ms same-frame double-tap
+   * window after synchronous Frame-0 commit. Past that window, the request is
+   * a retry and must navigate so Back can never deadlock.
    */
   private canCoalesceNavigation(
     active: NavigationRecord,
     target: string,
   ): boolean {
     if (active.intent.target !== target) return false;
-    if (active.intent.status !== "accepted") return false;
-    return Date.now() - active.intent.createdAtMs <= NAVIGATION_COALESCE_WINDOW_MS;
+    const elapsed = Date.now() - active.intent.createdAtMs;
+    if (active.intent.status === "accepted") {
+      return elapsed <= NAVIGATION_COALESCE_WINDOW_MS;
+    }
+    if (active.intent.status === "committing") {
+      return elapsed <= SAME_FRAME_COMMITTING_COALESCE_MS;
+    }
+    return false;
   }
 
   markNavigationCommitting(intentId: string): void {

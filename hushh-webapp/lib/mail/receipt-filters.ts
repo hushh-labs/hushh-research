@@ -181,7 +181,7 @@ function matchesType(row: RecentReceiptRow, type: TypeFilter, filed?: ReadonlySe
   switch (type) {
     case "all": return true;
     case "filed": return row.sourceReceiptKeys.some(key => filed?.has(key));
-    case "paid": return row.status === "paid" || row.status === "delivered" || kind === "payment";
+    case "paid": return kind === "payment";
     case "recurring": return row.recurrence === "recurring";
     case "refunds": return kind === "refund";
     case "overdue": return row.status === "overdue";

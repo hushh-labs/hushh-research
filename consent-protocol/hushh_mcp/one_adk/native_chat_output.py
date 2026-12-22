@@ -105,6 +105,8 @@ _CLIENT_DIRECTIVE_EXACT_IDS = frozenset(
         "pkm.add",
         "gmail.connect",
         "calendar.connect",
+        "calendar.execute_proposal",
+        "calendar.invitations",
         "calendar.review_booking",
         "calendar.booking_requests",
         "drive.connect",
@@ -114,6 +116,10 @@ _CLIENT_DIRECTIVE_EXACT_IDS = frozenset(
         "finance.commit_portfolio_artifact",
     }
 )
+_CALENDAR_STATE_PROVENANCE_DIRECTIVES: dict[str, str] = {
+    "calendar.execute_proposal": f"{STATE_PENDING_DIRECTIVE}:calendar",
+    "calendar.invitations": f"{STATE_PENDING_DIRECTIVE}:calendar_invitations",
+}
 _STATE_PROVENANCE_DIRECTIVE_ACTIONS = frozenset(
     {
         "finance.review_portfolio_import",
@@ -223,6 +229,12 @@ def _validate_client_directive(
     # Mail metadata belongs only to the private review staged by the tool. Never
     # accept this capability from an inline model result or a generic action.
     mail_review = payload.get("type") == "gmail.create_todos"
+    raw_type = payload.get("type")
+    calendar_state_type = (
+        raw_type
+        if isinstance(raw_type, str) and raw_type in _CALENDAR_STATE_PROVENANCE_DIRECTIVES
+        else None
+    )
     action_key: str | None = None
     if mail_review:
         if (
@@ -232,9 +244,21 @@ def _validate_client_directive(
             or "actionId" in payload
         ):
             return None
+    elif calendar_state_type is not None:
+        # Calendar proposal execution and invitation directives must originate
+        # strictly from server-authored session state_delta keys, never from
+        # inline tool function_response payloads or arbitrary actionIds.
+        if (
+            state_key != _CALENDAR_STATE_PROVENANCE_DIRECTIVES[calendar_state_type]
+            or raw.get("delegateAgentId") != "agent_calendar"
+            or kind != "action"
+            or "actionId" in payload
+        ):
+            return None
+        action_key = calendar_state_type
     else:
         action_key = _extract_directive_action_key(payload)
-        if action_key is None:
+        if action_key is None or action_key in _CALENDAR_STATE_PROVENANCE_DIRECTIVES:
             return None
         # Finance statement review and commit directives must originate strictly
         # from server-authored session state_delta keys, never from inline MCP
@@ -470,6 +494,7 @@ _PROVIDER_BY_TOOL_PREFIX: tuple[tuple[str, str], ...] = (
     ("calendar_", "calendar"),
     ("open_calendar_", "calendar"),
     ("propose_calendar_", "calendar"),
+    ("confirm_prepared_calendar_", "calendar"),
     ("ask_documents_agent", "drive"),
     ("propose_drive_", "drive"),
     ("create_drive_", "drive"),
@@ -651,6 +676,13 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
             "owner_cloud_required",
             "unsupported_custody",
         }:
+            if (
+                tool_name == "read_plaid_financial_posture"
+                and status == "not_connected"
+                and isinstance(payload.get("first_step"), dict)
+                and payload.get("explicit_connect_prompt") is False
+            ):
+                return []
             provider = _infer_provider_for_tool(tool_name, payload)
             if provider:
                 normalized_status = (
@@ -1353,22 +1385,31 @@ def _finance_tool_a2ui_surfaces(
             quality_badge: str | None = None
             tier = screening.get("tier")
             rec_bias = str(screening.get("recommendation_bias") or "").strip().upper()
+            raw_prelim = payload.get("preliminary_decision")
+            prelim_stance = (
+                str(raw_prelim.get("stance") or "").strip().upper()
+                if isinstance(raw_prelim, dict)
+                else ""
+            )
             verdict = str(
                 screening.get("quality_verdict")
                 or payload.get("decision")
                 or payload.get("verdict")
                 or ""
             ).strip()
-            if isinstance(tier, str) and tier.strip().upper() in _INTERNAL_CARD_TIERS:
-                if rec_bias in {"BUY", "STRONG_BUY"}:
-                    quality_badge = "Buy"
-                elif rec_bias == "HOLD":
-                    quality_badge = "Hold"
-                elif rec_bias in {"REDUCE", "SELL"}:
-                    quality_badge = "Reduce"
-                elif rec_bias == "AVOID":
-                    quality_badge = "Avoid"
-                elif verdict:
+            effective_stance = (
+                prelim_stance
+                if prelim_stance in {"BUY", "STRONG_BUY", "HOLD", "REDUCE", "SELL", "AVOID"}
+                else rec_bias
+            )
+            if effective_stance in {"BUY", "STRONG_BUY"}:
+                quality_badge = "Buy"
+            elif effective_stance == "HOLD":
+                quality_badge = "Hold"
+            elif effective_stance in {"REDUCE", "SELL", "AVOID"}:
+                quality_badge = "Sell"
+            elif isinstance(tier, str) and tier.strip().upper() in _INTERNAL_CARD_TIERS:
+                if verdict:
                     quality_badge = verdict.replace("_", " ").title()
             elif tier:
                 quality_badge = f"Tier {tier}"

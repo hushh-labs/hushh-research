@@ -9,39 +9,40 @@ describe("One setup hub terminal action contract", () => {
       join(process.cwd(), "components/onboarding/setup/one-setup-hub.tsx"),
       "utf8",
     );
+    const a2uiStep = readFileSync(
+      join(
+        process.cwd(),
+        "components/onboarding/setup/value-first-a2ui-onboarding.tsx",
+      ),
+      "utf8",
+    );
 
-    expect(source).toContain('const masterActionLabel = "Continue"');
-    expect(source).toContain('data-voice-action-id="setup.hub_continue"');
+    expect(a2uiStep).toContain('data-voice-action-id="setup.hub_continue"');
     expect(source).toContain("FinanceSetupDraftService.finalizeForVault");
     expect(
       source.lastIndexOf("FinanceSetupDraftService.finalizeForVault"),
     ).toBeLessThan(source.indexOf("const completion = acknowledgeOneSetupExit"));
   });
 
-  it("uses the same responsive in-flow terminal action as a capability workspace", () => {
+  it("uses the canonical A2UI commitment footer and preserves root prerequisites", () => {
     const source = readFileSync(
       join(process.cwd(), "components/onboarding/setup/one-setup-hub.tsx"),
       "utf8",
     );
+    const a2uiStep = readFileSync(
+      join(
+        process.cwd(),
+        "components/onboarding/setup/value-first-a2ui-onboarding.tsx",
+      ),
+      "utf8",
+    );
 
-    expect(source).toContain('data-testid="one-setup-master-ack"');
-    // Cloud, verified phone, and AI choice gate the exit together.
-    expect(source).toContain("disabled={!setupPrerequisitesComplete}");
+    expect(a2uiStep).toContain('data-testid="one-setup-master-ack"');
+    expect(a2uiStep).toContain("disabled={!canFinish}");
     expect(source).toContain(
       "cloudComplete && phoneVerified && runtimeChoiceComplete",
     );
-    // Hosting and AI share one wizard; neither durable prerequisite is removed.
-    expect(source.indexOf('id="cloud"')).toBeLessThan(
-      source.indexOf('title="Verify your phone"'),
-    );
-    expect(source).toContain(
-      "hasReadyRuntimeChoice({",
-    );
-    expect(source).toContain('data-testid="one-setup-master-ack"');
-    expect(source).toContain("<div className={styles.flatChecklist}>");
-    expect(source.indexOf('data-testid="one-setup-master-ack"')).toBeGreaterThan(
-      source.indexOf("<div className={styles.flatChecklist}>"),
-    );
+    expect(source).toContain("hasReadyRuntimeChoice({");
   });
 
   it("leaves fixed-chrome clearance to the shared app scroll root", () => {
@@ -57,26 +58,18 @@ describe("One setup hub terminal action contract", () => {
     expect(styles).not.toContain("--app-bottom-inset");
   });
 
-  it("marks the one mandatory row as required rather than leaving it a quiet grey status", () => {
-    const hub = readFileSync(
-      join(process.cwd(), "components/onboarding/setup/one-setup-hub.tsx"),
+  it("keeps phone and custom AI guardrails visible and keeps tile status styling intact", () => {
+    const a2uiStep = readFileSync(
+      join(
+        process.cwd(),
+        "components/onboarding/setup/value-first-a2ui-onboarding.tsx",
+      ),
       "utf8",
     );
     const tile = readFileSync(join(process.cwd(), "components/onboarding/setup/capability-setup-tile.tsx"), "utf8");
 
-    // "Required" in the same muted grey as every other trailing label reads as
-    // one more optional status. The blocking row takes the accent pill and the
-    // current-step role so it is legible as the thing to do first. The cloud
-    // row's label is dynamic now (it reads "Setting up (step N of 6)" while
-    // the background job runs), and "Required" stays its resting default.
-    // The cloud row is pinned first in both states; its label walks
-    // The combined row stays required until both durable choices are saved.
-    expect(hub).toContain("? cloudSetupStageLabel");
-    expect(hub).toContain(
-      'statusTone={cloudComplete && runtimeChoiceComplete ? undefined : "required"}',
-    );
-    expect(hub).toContain("isCurrent={!cloudComplete || !runtimeChoiceComplete}");
-    expect(hub).toContain("isComplete={cloudComplete && runtimeChoiceComplete}");
+    expect(a2uiStep).toContain('data-testid="one-setup-phone-guardrail"');
+    expect(a2uiStep).toContain('data-testid="one-setup-byok-guardrail"');
     expect(tile).toContain('statusTone === "required"');
     expect(tile).toContain("bg-[var(--app-accent-tint)]");
     expect(tile).toContain('aria-current={isCurrent ? "step" : undefined}');
@@ -108,18 +101,16 @@ describe("One setup hub terminal action contract", () => {
     expect(source).toContain("setupPrerequisitesComplete");
   });
 
-  it("does not publish the master action before the pod prerequisites settle", () => {
+  it("renders frame-1 immediately without a skeleton and gates the finish action on prerequisites", () => {
     const source = readFileSync(
       join(process.cwd(), "components/onboarding/setup/one-setup-hub.tsx"),
       "utf8",
     );
 
     expect(source).toContain('runtimeChoiceState === "loading"');
-    expect(source).toContain('cloudComplete && phoneVerified && runtimeChoiceComplete');
-    expect(source).toContain("<SetupHubLoadingState />");
+    expect(source).toContain("cloudComplete && phoneVerified && runtimeChoiceComplete");
     expect(source).not.toContain("<Skeleton");
-    expect(source).toContain("Checking your setup…");
-    expect(source).toContain('dismissing || !setupPrerequisitesComplete');
+    expect(source).toContain("<ValueFirstA2uiOnboarding");
   });
 
   it("spends the accent only on a finish that can actually go through", () => {
@@ -259,17 +250,22 @@ describe("One setup hub terminal action contract", () => {
     expect(source).toContain("isOneSetupSurfaceRoute(path) ? null : raw");
   });
 
-  it("keeps the master action in the shared in-flow footer on mobile and desktop", () => {
-    const source = readFileSync(
+  it("keeps the master action inside the in-flow A2UI footer on mobile and desktop", () => {
+    const hub = readFileSync(
       join(process.cwd(), "components/onboarding/setup/one-setup-hub.tsx"),
       "utf8",
     );
+    const a2uiStep = readFileSync(
+      join(
+        process.cwd(),
+        "components/onboarding/setup/value-first-a2ui-onboarding.tsx",
+      ),
+      "utf8",
+    );
 
-    // One primary setup action should stay in the shared footer; the footer owns
-    // bottom-safe-area clearance, so mobile does not need a separate header CTA.
-    expect(source).not.toContain('data-testid="one-setup-master-ack-mobile"');
-    expect(source).not.toContain('<div className="hidden sm:block">');
-    expect(source).toContain('data-testid="one-setup-master-ack"');
+    expect(hub).not.toContain('data-testid="one-setup-master-ack-mobile"');
+    expect(hub).not.toContain('<div className="hidden sm:block">');
+    expect(a2uiStep).toContain('data-testid="one-setup-master-ack"');
   });
 
   it("does not reserve header space for a duplicate mobile action", () => {
@@ -442,51 +438,39 @@ describe("One setup hub terminal action contract", () => {
   });
 });
 
-describe("One setup hub reaches the cloud choice", () => {
-  // Pins the defect `firstrun-person-reaches-cloud-choice` was opened for. Measured
-  // on 2026-08-28: the hub painted eight capability tiles and one_setup_tile_cloud
-  // was in NEITHER the Remaining nor the Complete group, so nothing in the app
-  // routed to /one/setup/cloud and the whole BYOC path -- a finished backend, a
-  // mounted card, a live route -- was unreachable by a person.
-  //
-  // WHAT THIS DOES AND DOES NOT PROVE. It proves the tile is rendered, pinned, and
-  // aimed at the canonical route. It does NOT prove a brand-new person REACHES it;
-  // only first-run-reachability.mjs settles that, and it needs maintainer-only
-  // credentials. So this is a floor under the regression, never the receipt.
-  const source = () =>
+describe("One setup hub reaches advanced hosting cleanly without interrogating new users", () => {
+  const a2uiSource = () =>
     readFileSync(
-      join(process.cwd(), "components/onboarding/setup/one-setup-hub.tsx"),
+      join(
+        process.cwd(),
+        "components/onboarding/setup/value-first-a2ui-onboarding.tsx",
+      ),
+      "utf8",
+    );
+  const surfaceSource = () =>
+    readFileSync(
+      join(process.cwd(), "lib/onboarding/value-first-a2ui-surfaces.ts"),
       "utf8",
     );
 
-  it("renders a cloud tile aimed at the canonical setup route", () => {
-    expect(source()).toContain('id="cloud"');
-    expect(source()).toContain("href={buildOneSetupCloudRoute(returnTo)}");
-    expect(source()).toContain('voiceControlId="one_setup_tile_cloud"');
+  it("exposes a quiet Advanced hosting link aimed at the canonical cloud setup route", () => {
+    const src = a2uiSource();
+    expect(src).toContain('data-testid="one-setup-advanced-hosting-link"');
+    expect(src).toContain("buildOneSetupCloudRoute(returnTo)");
+    expect(src).toContain('data-voice-control-id="one_setup_tile_cloud"');
+    expect(src).toContain("Advanced hosting");
   });
 
-  it("keeps the cloud tile unconditional, which is the half that broke", () => {
-    // The tile existing in the file was never the question -- it can exist and
-    // still render for nobody. This asserts nothing gates it between the group it
-    // belongs to and its own tag, so a future `{cloudEnabled && (` reintroducing
-    // the 2026-08-28 defect fails here rather than in somebody's first run.
-    const src = source();
-    const group = src.indexOf('testId="one-setup-foundation"');
-    const tile = src.indexOf('id="cloud"', group);
-    expect(group).toBeGreaterThan(-1);
-    expect(tile).toBeGreaterThan(group);
-    const between = src.slice(group, tile);
-    expect(between).not.toMatch(/&&\s*\(/);
-    expect(between).not.toMatch(/\?\s*\(/);
-  });
-
-  it("pins the cloud choice above the capability lists", () => {
-    // Founder direction 2026-09-02: where the agent lives decides what can be
-    // chosen after it, so it leads in both states rather than sinking into
-    // "Complete" once connected.
-    const src = source();
-    expect(src.indexOf('testId="one-setup-foundation"')).toBeLessThan(
-      src.indexOf("{item.copy.href}"),
-    );
+  it("keeps zero internal jargon and zero em/en dashes across the onboarding A2UI copy", () => {
+    const combined = `${a2uiSource()}\n${surfaceSource()}`;
+    expect(combined).not.toMatch(/[—–]/);
+    for (const banned of [
+      "Choose your AI",
+      "Choose where Agent One works for you",
+      "PKM",
+      "agent home",
+    ]) {
+      expect(combined).not.toContain(banned);
+    }
   });
 });

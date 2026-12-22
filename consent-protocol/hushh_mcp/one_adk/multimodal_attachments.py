@@ -108,6 +108,11 @@ def parse_hussh_reference_uri(uri: Any) -> tuple[Literal["core", "wiki"], str]:
     raise ValueError("Unsupported hussh:// reference authority; expected core or wiki.")
 
 
+# One typed or pasted chat message. Pasted documents (a few pages of notes) fit;
+# the app checks this limit from capabilities before it sends.
+CHAT_MESSAGE_MAX_CHARS = 64_000
+
+
 class NativeChatAttachmentRef(BaseModel):
     """Compact owner-verified reference to a staged blob or native ``hussh://`` document."""
 

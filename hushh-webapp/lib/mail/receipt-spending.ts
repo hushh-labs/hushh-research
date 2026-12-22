@@ -1,3 +1,4 @@
+import { groupSettlement } from "./receipt-settlement";
 import { parseReceiptDate } from "./receipt-date";
 import { formatMinor } from "./receipt-money";
 import { summarizeMonth, type MonthReceipt, type MonthSummary } from "./receipt-month-summary";
@@ -36,7 +37,7 @@ export function receiptSpending(snapshot: ReceiptSnapshot | null): Breakdown {
       status: row.status,
       attentionReason: row.attention_reason,
       eventTimeline: row.events.map(event => ({ eventKind: event.kind })),
-      paymentConfirmed: row.events.some(e => e.status === "paid"),
+      ...groupSettlement(row.events.filter(e => !unavailable.has(e.ref)), row),
       amount: null,
       amountDecimal: row.amount,
       currency: row.currency,
@@ -56,8 +57,8 @@ export function receiptSpending(snapshot: ReceiptSnapshot | null): Breakdown {
     const complete = !partial && !unknownAmountCount && paymentCount && amounts.length &&
       amounts.length <= 2 && net.every(amount => amount.minor >= 0);
     title = complete
-      ? `You spent ${amounts.join(" and ")} in ${first.label}`
-      : `Receipts for ${first.label}`;
+      ? `${amounts.join(" and ")} spent`
+      : empty.title;
   }
   const result = { title, months, partial };
   bySnapshot.set(snapshot, result);

@@ -100,3 +100,23 @@ it("uses a non-streaming summary and sends the older boundary only on an explici
   pod.mockResolvedValueOnce(Response.json({ ...snapshot, account: "other" }));
   await expect(MailFollowupsService.overviewBanner(mailbox, signal())).rejects.toThrow();
 });
+
+it("keeps explicit preference changes separate from one-time backfill and legacy setup", async () => {
+  const coverage = { ...wire(30).coverage, sync_complete: true, may_be_partial: true };
+  const message = { ...wire(30), coverage, incomplete: ["attention"] };
+  pod.mockImplementation(async () => stream(message));
+  const brief = await MailFollowupsService.brief(mailbox, signal(), undefined, { days: 30 });
+  expect(brief.coverage).toMatchObject({ syncComplete: true, mayBePartial: true });
+  await MailFollowupsService.brief(mailbox, signal(), undefined, { since: 200 });
+  await MailFollowupsService.brief(mailbox, signal());
+  expect(requests()).toEqual([{ ...selected, history_days: 30 }, { ...selected, history_since: 200 }, selected]);
+});
+
+it("keeps only lifetime drafts on older pods and accepts scoped Inbox counts without changing the account request", async () => {
+  const scoped = { inbox: 7, drafts: 2, inbox_after: 1700000000, inbox_days: 30 };
+  pod.mockResolvedValueOnce(Response.json({ ...selected, counts: { inbox: 987, drafts: 2 } }))
+    .mockResolvedValueOnce(Response.json({ ...selected, counts: scoped }));
+  expect(await MailFollowupsService.folderCounts(mailbox, signal())).toEqual({ inbox: null, drafts: 2 });
+  expect(await MailFollowupsService.folderCounts(mailbox, signal())).toEqual(scoped);
+  expect(requests()).toEqual(Array(2).fill({ ...selected, folder_counts: true }));
+});

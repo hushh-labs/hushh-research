@@ -42,7 +42,6 @@ from hushh_mcp.one_adk.plaid_connector_tools import (
 )
 from hushh_mcp.one_adk.portfolio_context_contract import (
     PORTFOLIO_CONTEXT_TOOL,
-    PRIVATE_PORTFOLIO_ANSWER,
     STATE_NATIVE_PORTFOLIO_READ,
     STATE_PORTFOLIO_CONTEXT_ENABLED,
     STATE_PORTFOLIO_CONTEXT_PRIVATE,
@@ -463,14 +462,22 @@ def durable_external_read_projection(session: Session) -> Session:
                 )
                 part.function_response.response = creation or {"content_redacted": True}
             if event.author != "user" and event.invocation_id in receipt_invocations and part.text:
-                placeholder = (
-                    PRIVATE_ACCOUNT_ANSWER
-                    if event.invocation_id in account_invocations
-                    else PRIVATE_PORTFOLIO_ANSWER
-                    if event.invocation_id in portfolio_invocations
-                    else PRIVATE_RECEIPT_ANSWER
-                )
-                part.text = None if part.thought else placeholder
+                if (
+                    event.invocation_id in portfolio_invocations
+                    and event.invocation_id not in account_invocations
+                ):
+                    # Private Pods store sessions encrypted under the owner's key; preserve the
+                    # owner's finished portfolio answer across reload (matching Mail/Calendar/Drive)
+                    # while keeping raw tool arguments/results and thoughts strictly redacted.
+                    if part.thought:
+                        part.text = None
+                else:
+                    placeholder = (
+                        PRIVATE_ACCOUNT_ANSWER
+                        if event.invocation_id in account_invocations
+                        else PRIVATE_RECEIPT_ANSWER
+                    )
+                    part.text = None if part.thought else placeholder
             # Keep SDK call names, IDs, associations and opaque thought
             # signatures. Only tool arguments/results are redacted. Ordinary
             # user requests and the encrypted assistant answer are preserved.

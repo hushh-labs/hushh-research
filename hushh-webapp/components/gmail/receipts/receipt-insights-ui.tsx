@@ -7,7 +7,7 @@ import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import { ChevronRight } from "@/components/icons";
 import { formatMinor } from "@/lib/mail/receipt-money";
 import { type ReceiptInsight, buildReceiptInsights, findCancellationProof } from "@/lib/mail/receipt-insights";
-import { type NoticeEvidence, noticeInsight, noticePlanKey, providerCancellationFor } from "@/lib/mail/receipt-notice";
+import { type NoticeEvidence, type NoticePlan, noticeInsight, noticePlanKey, providerCancellationFor } from "@/lib/mail/receipt-notice";
 import { riseFacts, shortDate } from "@/lib/mail/receipt-tracking-present";
 import { parseReceiptDate } from "@/lib/mail/receipt-date";
 import { confirmCancellation, confirmedSavings, pendingCancellations, recordInsightReviewed, savePlanReview } from "@/lib/mail/receipt-tracking";
@@ -98,9 +98,15 @@ export function useCancellationConfirmation(rows: readonly RecentReceiptRow[]): 
   }, [doc, apply, rows]);
 }
 
+function planEvidence(plan: NoticePlan): NoticeEvidence {
+  return { evidenceId: plan.evidenceId, openKey: plan.openKey, role: "paid", quote: `${plan.label} · ${formatMinor(plan.amountMinor, plan.currency)}`, on: plan.paidOn, subject: plan.label, from: plan.label, domain: plan.domain };
+}
+
 export function InsightCard({
-  insight, total, onSeeAll, onReview, waitingNote, caption, onTryAgain,
+  insight, total, onSeeAll, onReview, waitingNote, caption, onTryAgain, rows = [], onOpenReceipt,
 }: {
+  rows?: readonly RecentReceiptRow[];
+  onOpenReceipt?: (row: RecentReceiptRow, trigger: HTMLButtonElement) => void;
   insight: ReceiptInsight | null;
   total: number;
   onSeeAll: () => void;
@@ -112,8 +118,12 @@ export function InsightCard({
   onTryAgain?: (() => void) | null;
 }) {
   const [source, setSource] = useState<NoticeEvidence | null>(null);
-  const evidence = insight?.notice?.evidence;
-  const linked = evidence?.find((item) => ["provider_notice", "refund_promise", "announcement"].includes(item.role)) ?? evidence?.[0];
+  const [expanded, setExpanded] = useState(false);
+  const evidence = insight?.notice?.evidence ?? [];
+  const plans = insight?.notice?.plans ?? [];
+  const supporting = onOpenReceipt && !insight?.notice
+    ? rows.filter(row => insight?.rowIds.includes(row.id))
+    : [];
   if (!insight && !waitingNote) return null;
   return (
     <section aria-label="From One" className="rounded-[20px] bg-[color:var(--app-card-surface-default-solid)] px-4 pb-4 pt-2" data-testid="insight-card">
@@ -137,15 +147,37 @@ export function InsightCard({
         </p>
       ) : null}
       {insight ? (
-        <div className="mt-2 flex flex-wrap items-center gap-x-4">
-          <button type="button" onClick={() => onReview(insight)} className={styles.insightAction}>
-            {insight.action.label}
-          </button>
-          {linked ? (
-            <button type="button" onClick={() => setSource(linked)} className={mailStyles.utilityAction}>
-              View email
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-x-4">
+          {evidence.length || plans.length || supporting.length ? (
+            <button
+              type="button" aria-expanded={expanded}
+              onClick={() => setExpanded(value => !value)}
+              className={mailStyles.utilityAction}
+            >
+              <ChevronRight aria-hidden="true" className={cn("size-3", expanded && "rotate-90")} />
+              View emails
             </button>
           ) : null}
+          <button type="button" onClick={() => onReview(insight)} className={cn(styles.insightAction, "ml-auto")}>
+            {insight.action.label}
+          </button>
+        </div>
+      ) : null}
+      {expanded ? (
+        <div className="mt-2 divide-y divide-border/60">
+          {evidence.length ? <EvidenceList evidence={evidence} onOpen={setSource} /> : null}
+          {plans.map(plan => (
+            <button type="button" key={plan.evidenceId} className="block min-h-11 w-full text-left text-[12px] text-primary"
+              onClick={() => setSource(planEvidence(plan))}>
+              {plan.label} · {shortDate(plan.paidOn)} · View email
+            </button>
+          ))}
+          {supporting.map(row => (
+            <button type="button" key={row.id} className="block min-h-11 w-full text-left text-[12px] text-primary"
+              onClick={event => onOpenReceipt?.(row, event.currentTarget)}>
+              {row.merchantName}{row.receiptDate ? ` · ${shortDate(row.receiptDate)}` : ""} · View receipt
+            </button>
+          ))}
         </div>
       ) : null}
       <NoticeSourceSheet target={source} onClose={() => setSource(null)} />
@@ -187,12 +219,12 @@ export function InsightsSheet({
             </p>
           ) : null}
           {savings.length ? (
-            <p className="rounded-xl bg-emerald-500/10 px-4 py-3 text-[14px] leading-[21px] text-foreground" role="status">
+            <p className="rounded-xl bg-emerald-500/10 px-4 py-3 text-[12px] leading-[18px] text-foreground" role="status">
               Saved {savings.map(([currency, minor]) => `${formatMinor(minor, currency)} a month`).join(" and ")}, confirmed by the provider.
             </p>
           ) : null}
           {waiting.length ? (
-            <p className="rounded-xl bg-muted/60 px-4 py-3 text-[14px] leading-[21px] text-muted-foreground" role="status">
+            <p className="rounded-xl bg-muted/60 px-4 py-3 text-[12px] leading-[18px] text-muted-foreground" role="status">
               Waiting for {waiting.map((item) => item.plan.label).join(", ")} to confirm the cancellation. Savings count only after they do.
             </p>
           ) : null}
@@ -209,7 +241,7 @@ export function InsightsSheet({
               </span>
               <span className="flex shrink-0 items-center gap-1 text-one-action font-medium text-[color:var(--app-accent)]">{insight.action.label}<ChevronRight aria-hidden="true" className="size-4" /></span>
             </button>
-          )) : <p className="text-[14px] leading-[21px] text-muted-foreground" role="status">Nothing needs a look. One checks again when your mail changes.</p>}
+          )) : <p className="text-[12px] leading-[18px] text-muted-foreground" role="status">Nothing needs a look. One checks again when your mail changes.</p>}
           {settled.length ? (
             <div className="space-y-2 pt-1" data-testid="insights-settled">
               <p className="text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">Settled</p>
@@ -217,7 +249,7 @@ export function InsightsSheet({
                 <div key={item.priorId} className="rounded-2xl border border-[color:var(--app-card-border-standard)] px-4 py-3">
                   <p className="text-[14px] leading-[21px] text-foreground">{item.headline}</p>
                   <p className="text-[12px] leading-[18px] text-muted-foreground">{item.evidence.from} wrote on {shortDate(item.evidence.on)}: “{item.evidence.quote}”</p>
-                  <button type="button" onClick={() => setSource(item.evidence)} className="min-h-11 text-[14px] font-medium text-[color:var(--app-accent)]">View email</button>
+                  <button type="button" onClick={() => setSource(item.evidence)} className="min-h-11 text-[12px] font-medium text-[color:var(--app-accent)]">View email</button>
                 </div>
               ))}
             </div>
@@ -331,7 +363,7 @@ function NoticeInsightReview({ insight, onClose }: { insight: ReceiptInsight; on
               {finding.plans.map((plan) => {
                 const choice = choices[planKey(plan.domain)] ?? "keep";
                 const label = status(plan.domain);
-                const evidence: NoticeEvidence = { evidenceId: plan.evidenceId, openKey: plan.openKey, role: "paid", quote: `${plan.label} · ${formatMinor(plan.amountMinor, plan.currency)}`, on: plan.paidOn, subject: plan.label, from: plan.label, domain: plan.domain };
+                const evidence = planEvidence(plan);
                 return (
                   <li key={plan.domain} className="space-y-2 px-4 py-3" data-testid="insight-plan">
                     <div className="flex items-center justify-between gap-3">
@@ -443,7 +475,7 @@ function ReceiptsInsightReview({
         <div className="space-y-4" data-testid="insight-review">
           {insight.kind === "overlapping_plans" && insight.plans ? (
             <>
-              <p className="text-[14px] leading-[21px] text-muted-foreground">Choose what to keep. Each plan links its latest receipt.</p>
+              <p className="text-[12px] leading-[18px] text-muted-foreground">Choose what to keep. Each plan links its latest receipt.</p>
               <ul className="divide-y divide-border/60 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)]">
                 {insight.plans.map((plan) => {
                   const choice = choices[plan.key] ?? "keep";
@@ -484,7 +516,7 @@ function ReceiptsInsightReview({
                   {riseFacts(insight.rise).map((fact) => <div key={fact.label} className="flex justify-between gap-3 py-2"><dt className="text-muted-foreground">{fact.label}</dt><dd className="font-medium tabular-nums">{fact.value}</dd></div>)}
                 </dl>
               ) : null}
-              <p className="text-[14px] leading-[21px] text-muted-foreground">These are the receipts behind this. Open one to see its source email.</p>
+              <p className="text-[12px] leading-[18px] text-muted-foreground">These are the receipts behind this. Open one to see its source email.</p>
               <ul className="divide-y divide-border/60 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)]">
                 {supporting.map((row) => (
                   <li key={row.id}>

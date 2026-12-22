@@ -21,7 +21,7 @@ import { taskCapabilitySchema, type TaskCapability } from "@/lib/todos/task-sugg
 
 import { appendFindings, applyReply, type ReplyDecision } from "@/lib/mail/mail-followup-transitions";
 import { followupSchema, type MailFollowup } from "@/lib/mail/mail-followup-model";
-import { mailItemTaskId, mailReminderSchema, type MailReminder } from "@/lib/mail/mail-reminder-model";
+import { attentionAllowed, mailItemTaskId, mailReminderSchema, type MailReminder } from "@/lib/mail/mail-reminder-model";
 
 export const TODO_LIST_PKM_DOMAIN = "one_todos" as const;
 
@@ -611,9 +611,18 @@ function mailTask(item: MailFollowup) {
 
 export const TodoListPkmService = {
   promoteMail(persistence: TodoWriteParams, box: Pick<MailFollowup, "account" | "connection">,
-    findings: MailFollowup[], isCurrent: () => boolean, verifyAuthority: () => Promise<void>) {
+    findings: MailFollowup[], isCurrent: () => boolean, verifyAuthority: () => Promise<void>,
+    origins?: ReadonlyMap<string, { id: string; stamp: string }>) {
     return write(persistence, "one_todo_list_mail_watch", `one_todo_list:promote:${crypto.randomUUID()}`,
-      current => appendFindings(current.tasks, box, findings, mailTask), undefined, isCurrent, verifyAuthority);
+      current => {
+        // The owner may have dismissed a card while its source was being verified.
+        const allowed = attentionAllowed(current.tasks, box, new Date());
+        const live = origins ? findings.filter(item => {
+          const origin = origins.get(item.key);
+          return origin && allowed(origin.id, origin.stamp);
+        }) : findings;
+        return appendFindings(current.tasks, box, live, mailTask);
+      }, undefined, isCurrent, verifyAuthority);
   },
 
   applyMailReply(persistence: TodoWriteParams, expected: TodoItem, decision: ReplyDecision,
@@ -764,6 +773,7 @@ export const TodoListPkmService = {
         if (autoDraft && (row.status !== "pending" || item.account !== expected.account || item.connection !== expected.connection ||
           item.source !== expected.source || item.thread !== expected.thread || !expected.draftPlan || !item.draftPlan ||
           item.draftPlan.dueAt !== expected.draftPlan.dueAt || item.draftPlan.instruction !== expected.draftPlan.instruction ||
+          item.draftPlan.tone !== expected.draftPlan.tone ||
           Date.parse(item.draftPlan.dueAt) > Date.now() || item.received || item.draft)) throw new Error("The draft plan changed.");
         if ("draftPlan" in change && (row.status !== "pending" || item.received || item.draft ||
           (change.draftPlan && !(Date.parse(change.draftPlan.dueAt) > Date.now())))) throw new Error("Choose a future time for an open follow-up.");

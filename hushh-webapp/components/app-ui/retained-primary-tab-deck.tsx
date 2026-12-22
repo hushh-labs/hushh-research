@@ -4,6 +4,8 @@ import {
   Activity,
   Suspense,
   memo,
+  startTransition,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -18,6 +20,7 @@ import OneHomePage from "@/app/one/page";
 import { AgentChatWorkspace } from "@/components/agent/agent-chat-workspace";
 import { PhoneMandateGuard } from "@/components/auth/phone-mandate-guard";
 import { NativeTestBeacon } from "@/components/app-ui/native-test-beacon";
+import { RetainedTabActiveProvider } from "@/components/app-ui/retained-tab-activity-context";
 import { WorkspaceSurfaceErrorBoundary } from "@/components/app-ui/route-error-boundary";
 import {
   resolveSignedInShellContentOffset,
@@ -47,6 +50,15 @@ const PREWARM_ORDER: readonly PrimaryRetainedTabSlot[] = [
   "connect",
   "feed",
 ];
+
+const RETAINED_SLOT_INDEX: Readonly<Record<PrimaryRetainedTabSlot, number>> = {
+  chat: 0,
+  dashboard: 1,
+  connect: 2,
+  feed: 3,
+};
+
+const PEER_TAB_GLIDE_SETTLE_MS = 160;
 
 const INITIAL_PREWARM_QUIET_MS = 450;
 const INTER_SLOT_PREWARM_MS = 220;
@@ -164,6 +176,7 @@ const SLOT_SURFACE_LABELS: Record<PrimaryRetainedTabSlot, string> = {
 function RetainedTabSlotPane({
   paneId,
   active,
+  resolveGlideDirection,
   baseStyle,
   scrollMode,
   scrollClassName,
@@ -173,6 +186,7 @@ function RetainedTabSlotPane({
 }: {
   paneId: PrimaryRetainedTabSlot;
   active: boolean;
+  resolveGlideDirection: (paneId: PrimaryRetainedTabSlot) => "forward" | "back" | null;
   baseStyle: CSSProperties;
   scrollMode: "fullscreen-flow" | "standard";
   scrollClassName: string;
@@ -181,8 +195,11 @@ function RetainedTabSlotPane({
   children: ReactNode;
 }) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
   const savedScrollTopRef = useRef(0);
   const wasActiveRef = useRef(active);
+  const hasMountedRef = useRef(false);
+  const glideCleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     const scroller = scrollRef.current;
@@ -196,13 +213,58 @@ function RetainedTabSlotPane({
     return () => scroller.removeEventListener("scroll", onScroll);
   }, [scrollMode]);
 
+  useEffect(() => {
+    return () => {
+      glideCleanupRef.current?.();
+      glideCleanupRef.current = null;
+    };
+  }, []);
+
   useLayoutEffect(() => {
+    const firstMount = !hasMountedRef.current;
+    hasMountedRef.current = true;
     const becameActive = !wasActiveRef.current && active;
     wasActiveRef.current = active;
     if (becameActive && scrollMode === "standard" && scrollRef.current) {
       scrollRef.current.scrollTop = savedScrollTopRef.current;
     }
-  }, [active, scrollMode]);
+
+    const content = contentRef.current;
+    if (!content) return;
+    if (!active) {
+      glideCleanupRef.current?.();
+      glideCleanupRef.current = null;
+      delete content.dataset.retainedTabGlide;
+      return;
+    }
+    const glideDirection = resolveGlideDirection(paneId);
+    if (!glideDirection || (!becameActive && !firstMount)) return;
+
+    const reduced =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced) {
+      glideCleanupRef.current?.();
+      glideCleanupRef.current = null;
+      delete content.dataset.retainedTabGlide;
+      return;
+    }
+
+    glideCleanupRef.current?.();
+    content.dataset.retainedTabGlide = glideDirection;
+    const clearGlide = () => {
+      window.clearTimeout(timer);
+      content.removeEventListener("animationend", clearGlide);
+      delete content.dataset.retainedTabGlide;
+      if (glideCleanupRef.current === clearGlide) {
+        glideCleanupRef.current = null;
+      }
+    };
+    const timer = window.setTimeout(clearGlide, PEER_TAB_GLIDE_SETTLE_MS);
+    content.addEventListener("animationend", clearGlide, { once: true });
+    glideCleanupRef.current = clearGlide;
+  }, [active, paneId, resolveGlideDirection, scrollMode]);
 
   const combinedStyle = useMemo<CSSProperties>(
     () => ({
@@ -235,17 +297,20 @@ function RetainedTabSlotPane({
             <div data-app-shell-top-spacer="true" aria-hidden />
           ) : null}
           <div
+            ref={contentRef}
             data-app-shell-content={active ? "true" : undefined}
             className={contentClassName}
           >
-            <Activity mode={active ? "visible" : "hidden"}>
-              <WorkspaceSurfaceErrorBoundary
-                surfaceId={`tab-${paneId}`}
-                surfaceLabel={SLOT_SURFACE_LABELS[paneId]}
-              >
-                {children}
-              </WorkspaceSurfaceErrorBoundary>
-            </Activity>
+            <RetainedTabActiveProvider active={active}>
+              <Activity mode={active ? "visible" : "hidden"}>
+                <WorkspaceSurfaceErrorBoundary
+                  surfaceId={`tab-${paneId}`}
+                  surfaceLabel={SLOT_SURFACE_LABELS[paneId]}
+                >
+                  {children}
+                </WorkspaceSurfaceErrorBoundary>
+              </Activity>
+            </RetainedTabActiveProvider>
           </div>
         </div>
       </div>
@@ -382,6 +447,23 @@ export const RetainedPrimaryTabDeck = memo(function RetainedPrimaryTabDeck({
   showNotificationPermissionDialog,
 }: RetainedPrimaryTabDeckProps) {
   useRedeemReferralAttribution();
+  const previousActiveSlotRef = useRef<PrimaryRetainedTabSlot | null>(activeSlot);
+  const resolveGlideDirection = useCallback(
+    (paneId: PrimaryRetainedTabSlot): "forward" | "back" | null => {
+      const previous = previousActiveSlotRef.current;
+      if (previous === null || previous === paneId) return null;
+      return RETAINED_SLOT_INDEX[paneId] > RETAINED_SLOT_INDEX[previous]
+        ? "forward"
+        : "back";
+    },
+    [],
+  );
+
+  useLayoutEffect(() => {
+    previousActiveSlotRef.current = activeSlot;
+  }, [activeSlot]);
+
+  const [prewarmEpoch, setPrewarmEpoch] = useState(0);
   const [warmed, setWarmed] = useState<Record<PrimaryRetainedTabSlot, boolean>>(
     () => ({
       chat: activeSlot === "chat",
@@ -414,6 +496,8 @@ export const RetainedPrimaryTabDeck = memo(function RetainedPrimaryTabDeck({
 
     let cancelled = false;
     let idleHandle: number | null = null;
+    let unsubscribeNav: (() => void) | null = null;
+    let waitingForVisibility = false;
     const win = window as Window & {
       requestIdleCallback?: (
         cb: IdleRequestCallback,
@@ -422,14 +506,59 @@ export const RetainedPrimaryTabDeck = memo(function RetainedPrimaryTabDeck({
       cancelIdleCallback?: (id: number) => void;
     };
 
+    const retryLater = () => {
+      if (cancelled) return;
+      setPrewarmEpoch((epoch) => epoch + 1);
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+        waitingForVisibility = false;
+        retryLater();
+      }
+    };
+
+    const scheduleVisibilityRetry = () => {
+      if (waitingForVisibility) return;
+      waitingForVisibility = true;
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    };
+
+    const scheduleNavRetry = () => {
+      if (unsubscribeNav) return;
+      unsubscribeNav = appInteractionCoordinator.subscribe(() => {
+        const stillInFlight = appInteractionCoordinator
+          .getSnapshot()
+          .some(
+            (intent) =>
+              intent.kind === "navigation" &&
+              (intent.status === "accepted" || intent.status === "committing"),
+          );
+        if (!stillInFlight) {
+          unsubscribeNav?.();
+          unsubscribeNav = null;
+          retryLater();
+        }
+      });
+    };
+
     const warmedCount = Object.values(effectiveWarmed).filter(Boolean).length;
     const delayMs =
       warmedCount <= 1 ? INITIAL_PREWARM_QUIET_MS : INTER_SLOT_PREWARM_MS;
 
     const timer = window.setTimeout(() => {
-      if (cancelled || document.visibilityState === "hidden") return;
+      if (cancelled) return;
+      if (document.visibilityState === "hidden") {
+        scheduleVisibilityRetry();
+        return;
+      }
       const admit = () => {
-        if (cancelled || document.visibilityState === "hidden") return;
+        if (cancelled) return;
+        if (document.visibilityState === "hidden") {
+          scheduleVisibilityRetry();
+          return;
+        }
         const hasInFlightNav = appInteractionCoordinator
           .getSnapshot()
           .some(
@@ -437,10 +566,15 @@ export const RetainedPrimaryTabDeck = memo(function RetainedPrimaryTabDeck({
               intent.kind === "navigation" &&
               (intent.status === "accepted" || intent.status === "committing"),
           );
-        if (hasInFlightNav) return;
-        setWarmed((prev) =>
-          prev[nextSlot] ? prev : { ...prev, [nextSlot]: true },
-        );
+        if (hasInFlightNav) {
+          scheduleNavRetry();
+          return;
+        }
+        startTransition(() => {
+          setWarmed((prev) =>
+            prev[nextSlot] ? prev : { ...prev, [nextSlot]: true },
+          );
+        });
       };
       if (typeof win.requestIdleCallback === "function") {
         idleHandle = win.requestIdleCallback(admit, { timeout: 1200 });
@@ -455,8 +589,12 @@ export const RetainedPrimaryTabDeck = memo(function RetainedPrimaryTabDeck({
       if (idleHandle !== null && typeof win.cancelIdleCallback === "function") {
         win.cancelIdleCallback(idleHandle);
       }
+      unsubscribeNav?.();
+      if (waitingForVisibility) {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
     };
-  }, [effectiveWarmed, enabled]);
+  }, [effectiveWarmed, enabled, prewarmEpoch]);
 
   useEffect(() => {
     if (!enabled || activeSlot === null) return;
@@ -471,6 +609,7 @@ export const RetainedPrimaryTabDeck = memo(function RetainedPrimaryTabDeck({
         <RetainedTabSlotPane
           paneId="chat"
           active={activeSlot === "chat"}
+          resolveGlideDirection={resolveGlideDirection}
           baseStyle={CHAT_SLOT_CONTAIN_STYLE}
           scrollMode="fullscreen-flow"
           scrollClassName="flex-1 overflow-hidden relative z-10 min-h-0 flex flex-col h-full"
@@ -488,6 +627,7 @@ export const RetainedPrimaryTabDeck = memo(function RetainedPrimaryTabDeck({
         <RetainedTabSlotPane
           paneId="dashboard"
           active={activeSlot === "dashboard"}
+          resolveGlideDirection={resolveGlideDirection}
           baseStyle={STANDARD_ONE_SLOT_STYLE}
           scrollMode="standard"
           scrollClassName="flex-1 overflow-y-auto overflow-x-hidden overscroll-x-none touch-pan-y pb-[var(--app-scroll-bottom-pad,var(--app-bottom-content-clearance))] relative z-10 min-h-0"
@@ -506,6 +646,7 @@ export const RetainedPrimaryTabDeck = memo(function RetainedPrimaryTabDeck({
         <RetainedTabSlotPane
           paneId="connect"
           active={activeSlot === "connect"}
+          resolveGlideDirection={resolveGlideDirection}
           baseStyle={STANDARD_ONE_SLOT_STYLE}
           scrollMode="standard"
           scrollClassName="flex-1 overflow-y-auto overflow-x-hidden overscroll-x-none touch-pan-y pb-[var(--app-scroll-bottom-pad,var(--app-bottom-content-clearance))] relative z-10 min-h-0"
@@ -524,6 +665,7 @@ export const RetainedPrimaryTabDeck = memo(function RetainedPrimaryTabDeck({
         <RetainedTabSlotPane
           paneId="feed"
           active={activeSlot === "feed"}
+          resolveGlideDirection={resolveGlideDirection}
           baseStyle={STANDARD_ONE_SLOT_STYLE}
           scrollMode="standard"
           scrollClassName="flex-1 overflow-y-auto overflow-x-hidden overscroll-x-none touch-pan-y pb-[var(--app-scroll-bottom-pad,var(--app-bottom-content-clearance))] relative z-10 min-h-0"

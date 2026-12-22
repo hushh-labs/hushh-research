@@ -230,7 +230,7 @@ export function VaultUnlockDialog({
             top: "max(calc(var(--app-safe-area-top-effective, 0px) + 1.5rem), 6svh)",
             left: "50%",
             width: "calc(100% - 2rem)",
-            maxWidth: "560px",
+            maxWidth: "28rem",
             maxHeight: "var(--vault-available-height)",
             transform: "translateX(-50%)",
             overflow: "visible",

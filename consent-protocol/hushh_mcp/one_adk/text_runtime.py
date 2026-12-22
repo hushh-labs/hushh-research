@@ -365,6 +365,7 @@ _SPECIALIST_TOOL_SOURCES: dict[str, tuple[str, str]] = {
     "propose_calendar_event": ("agent_calendar", "Calendar"),
     "propose_calendar_reschedule": ("agent_calendar", "Calendar"),
     "propose_calendar_cancellation": ("agent_calendar", "Calendar"),
+    "confirm_prepared_calendar_proposal": ("agent_calendar", "Calendar"),
     "gmail_search_mail": ("agent_email", "Email"),
     "gmail_scan_receipts": ("agent_email", "Email"),
     "gmail_read_thread": ("agent_email", "Email"),

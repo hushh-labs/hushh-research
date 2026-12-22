@@ -97,5 +97,10 @@ export function toHoldingViewModel(
     sector: resolvedSector || null,
     isCash: holding.is_cash_equivalent === true,
     pendingDelete: Boolean(holding.pending_delete),
+    priceBasis: holding.price_basis,
+    statementPrice: finiteNumber(holding.statement_price),
+    statementMarketValue: finiteNumber(holding.statement_market_value),
+    statementGainLossValue: finiteNumber(holding.statement_unrealized_gain_loss),
+    statementGainLossPct: finiteNumber(holding.statement_unrealized_gain_loss_pct),
   };
 }

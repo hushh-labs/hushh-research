@@ -627,7 +627,7 @@ function MailPageContent({
   }, [receiptDisplayScope]);
 
   const loadReceiptDetail = useCallback(
-    async (sourceId: string, signal: AbortSignal) => {
+    async (sourceId: string, signal: AbortSignal, invoiceIndex?: number) => {
       if (!user || !userId || !vaultOwnerToken || !isVaultUnlocked) {
         throw new Error("Open your private vault to view this receipt.");
       }
@@ -660,7 +660,7 @@ function MailPageContent({
       const scanned = evidence.find(
         (receipt) => (String(receipt.source_id || "").trim() === sourceId || receipt.event_id === sourceId),
       );
-      if (scanned && Array.isArray(scanned.source_evidence)) {
+      if (invoiceIndex === undefined && scanned && Array.isArray(scanned.source_evidence)) {
         ensureCurrent();
         return {
           item: scanned,
@@ -696,6 +696,7 @@ function MailPageContent({
         userId: detailOwnerId,
         privateMailbox: privateMailbox ?? undefined,
         sourceId: locator ?? sourceId,
+        ...(invoiceIndex === undefined ? {} : { invoiceIndex }),
         signal,
       }).catch(error => { ensureCurrent(); if (saved && !signal?.aborted) return savedDetail(); throw error; });
       ensureCurrent();
@@ -2323,6 +2324,7 @@ function MailPageContent({
 
           {hasSealedReceiptAccess && (hasVerifiedReceiptSnapshot || visibleReceipts.length > 0 || Boolean(visibleSavedRows?.length)) ? (
             <GmailRecentReceipts
+              mailboxEmail={mailboxAddress}
               key={JSON.stringify([userId, receiptAccountKey, privateMailbox?.credentialId, snapshotVaultSessionEpoch()])}
               openRequest={openReceiptRequest}
               reviewRequest={findingRequest}
@@ -2702,14 +2704,25 @@ function MailPageContent({
                     {!isConnected ? mailStatusPanel : null}
                     {isConnected ? (
                       <>
-                        <MailBriefPanel {...briefProps} banner={{name:user?.displayName}} onCompose={handleComposeMail}/>
+                        <MailBriefPanel {...briefProps} banner={{name:user?.displayName, changeHistory:mailBrief.changeHistory}} onCompose={handleComposeMail}/>
                       </>
                     ) : null}
                   </>
                 ),
                 followups: mailSession?.resolving ? <MailHero variant="followups"><h2>Follow-ups</h2></MailHero> : privateMail ? (privateMailbox && userId && vaultKey && vaultOwnerToken ?
-                  <MailFollowupsScreen key={privateMailbox.credentialId} savedTasks={mailSession?.savedTasks} account={privateMailbox.accountId} connection={privateMailbox.credentialId} verifiedAddress={privateMailbox.email ?? undefined} ownerName={ownerSignatureName(user, privateMailbox.email)}
-                    overviewAttentionCount={mailSession?.attentionCounts[privateMailbox.accountId] ?? 0}
+                  <MailFollowupsScreen
+                    key={JSON.stringify([privateMailbox.credentialId, mailSession?.viewAll])}
+                    savedTasks={mailSession?.viewAll ? mailSession.allMailTasks : mailSession?.savedTasks}
+                    allMailAccounts={mailSession?.viewAll ? mailSession.accounts.map(row => ({
+                      ...row, ownerName: ownerSignatureName(user, row.email),
+                    })) : undefined}
+                    account={privateMailbox.accountId}
+                    connection={privateMailbox.credentialId}
+                    verifiedAddress={privateMailbox.email ?? undefined}
+                    ownerName={ownerSignatureName(user, privateMailbox.email)}
+                    overviewAttentionCount={mailSession?.viewAll
+                      ? Object.values(mailSession.attentionCounts).reduce((sum, count) => sum + count, 0)
+                      : mailSession?.attentionCounts[privateMailbox.accountId] ?? 0}
                     onOpenOverview={() => setWorkspace("overview")}
                     session={{ userId, vaultKey, vaultOwnerToken }} /> :
                   privateMailbox ? <PrivateMailState cause="checking" onReconnect={() => {}} onAdd={addPrivateMailbox} onRetry={() => mailSession?.refresh()} /> : privateMailState) : (
@@ -2765,7 +2778,7 @@ function MailPageContent({
       {draftRequest && privateMailbox && userId && vaultKey && vaultOwnerToken &&
         draftRequest.scope === JSON.stringify([userId, privateMailbox.credentialId, snapshotVaultSessionEpoch()]) && (
           <AdaptiveDetailSurface open title="Review draft" eyebrow={draftRequest.title} headerTextOverflow="wrap"
-            surfaceClassName={briefStyles.composerSurface} desktopMaxWidthClassName="sm:!max-w-[600px]"
+            surfaceClassName={`${mailStyles.typography} ${mailStyles.portal} ${briefStyles.composerSurface}`} desktopMaxWidthClassName="sm:!max-w-[600px]"
             mobilePresentation="sheet" showCloseButton={!draftSaving} onOpenChange={open => { if (!open && !draftSaving) setDraftRequest(undefined); }}>
             <MailFollowupsScreen key={draftRequest.id} account={privateMailbox.accountId} connection={privateMailbox.credentialId}
               verifiedAddress={privateMailbox.email ?? undefined} ownerName={ownerSignatureName(user, privateMailbox.email)} savedTasks={mailSession?.savedTasks}

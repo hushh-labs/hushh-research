@@ -1286,6 +1286,7 @@ export function LocationImmersiveMap({
       maxAgeMs?: number;
       fresh?: boolean;
       requireMeasurement?: boolean;
+      fastNetworkFallback?: boolean;
     }): Promise<PlainLocationPoint> => {
       // A caller demanding a genuinely fresh fix must not be handed the
       // in-flight one this ref is holding — that is how the check-in anchor
@@ -1321,7 +1322,12 @@ export function LocationImmersiveMap({
   // dropped a caller's `maxAgeMs: 0` — TypeScript accepts the narrower arity, so
   // it compiled clean while the check-in anchor quietly used a cached fix.
   const captureAndRememberCurrentLocation = useCallback(
-    async (options?: { maxAgeMs?: number; fresh?: boolean; requireMeasurement?: boolean }) => {
+    async (options?: {
+      maxAgeMs?: number;
+      fresh?: boolean;
+      requireMeasurement?: boolean;
+      fastNetworkFallback?: boolean;
+    }) => {
       const point = await captureCurrentLocation(options);
       if (auth.userId) {
         const workspace = readLocationWorkspaceMemory(auth.userId);
@@ -4135,7 +4141,7 @@ export function LocationImmersiveMap({
         className="pointer-events-none absolute inset-x-0 top-0 z-30 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 p-4 pt-[max(1rem,env(safe-area-inset-top))] sm:grid-cols-[1fr_auto_1fr]"
       >
         <div className="col-start-1 row-start-1 flex min-w-0 items-center">
-          {!framed ? (
+          {!framed || (isCheckInSurface && !nearbyCheckInOpen) ? (
             <LocationMapCloseControl owner={auth.userId} surface={surface} toneClassName={MAP_ACCENT_CONTROL_CLASSNAME} closing={closing} onClose={closeMap} />
           ) : null}
         </div>

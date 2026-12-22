@@ -43,7 +43,6 @@ import { OneAgentPresence } from "@/components/dashboard/one-agent-presence";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   APP_SHELL_FRAME_CLASSNAME,
-  APP_SHELL_FRAME_STYLE,
   APP_MEASURE_STYLES,
 } from "@/components/app-ui/app-page-shell";
 import { HushhMark } from "@hushh/morphy/ui/hushh-mark";
@@ -378,7 +377,7 @@ function TopShellBreadcrumbTrail({
                   requestInternalAppNavigation({
                     href: item.href!,
                     scroll: false,
-                    source: "tap",
+                    source: "back",
                     transitionMode: "full",
                   })
                 }
@@ -909,7 +908,7 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
           href: action.href,
           replace: action.mode === "replace",
           scroll: false,
-          source: "tap",
+          source: "back",
           transitionMode: action.transitionMode,
           feedback: "light",
         });
@@ -1051,17 +1050,19 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
         <div
           className={cn(
             APP_SHELL_FRAME_CLASSNAME,
-            "pointer-events-none relative flex w-full flex-col",
+            "app-top-shell-frame pointer-events-none relative flex w-full flex-col",
           )}
-          style={
-            topShellBreadcrumb?.width === "agent"
-              ? APP_MEASURE_STYLES.agent
-              : topShellBreadcrumb?.width === "profile"
-                ? APP_MEASURE_STYLES.reading
-                : topShellBreadcrumb?.width === "mutuals"
-                  ? { maxWidth: "70rem" }
-                  : { ...APP_SHELL_FRAME_STYLE, maxWidth: "80rem" }
-          }
+          style={{
+            maxWidth: `var(--app-workspace-frame-max-width, ${
+              topShellBreadcrumb?.width === "agent"
+                ? APP_MEASURE_STYLES.agent.maxWidth
+                : topShellBreadcrumb?.width === "profile"
+                  ? APP_MEASURE_STYLES.reading.maxWidth
+                  : topShellBreadcrumb?.width === "mutuals"
+                    ? "70rem"
+                    : "80rem"
+            })`,
+          }}
         >
           <div
             data-testid="top-app-bar-header"

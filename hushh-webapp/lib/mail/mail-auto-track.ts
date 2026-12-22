@@ -1,3 +1,4 @@
+import { attentionAllowed, cardStamp } from "./mail-reminder-model";
 import type { MailBrief } from "./mail-brief-client";
 import type { FollowupMailbox, MailFollowup } from "./mail-followup-model";
 import { MailFollowupsService } from "@/lib/services/mail-followups-service";
@@ -10,25 +11,33 @@ export async function promoteBrief(
   box: FollowupMailbox,
   session: TodoWriteParams,
   signal: AbortSignal,
-  current: () => boolean,
+  sessionCurrent: () => boolean,
 ) {
+  const current = () => !signal.aborted && sessionCurrent();
+  // New pods verify live sync independently of analysis. Only a complete sync can
+  // lend authority to verified threads while unrelated conversations are retried.
+  const synced = brief.coverage?.syncComplete ?? (
+    !brief.coverage?.mayBePartial && !brief.verification?.recovering && !brief.incomplete?.includes("attention")
+  );
   if (
     !current() ||
     brief.account !== box.account ||
     brief.scanInProgress ||
     brief.scanPaused ||
-    brief.coverage?.mayBePartial ||
-    brief.verification?.recovering ||
-    brief.incomplete?.includes("attention")
+    !synced
   )
     return;
   const eligible = brief.attention.flatMap((card) =>
     card.askedRole === "cc_only"
       ? []
-      : card.obligations.filter((ask) => ask.autoTrack === true && ask.status === "open" && !ask.resolution),
+      : card.obligations
+          .filter((ask) => ask.autoTrack === true && ask.status === "open" && !ask.resolution)
+          .map(ask => ({ ask, id: card.id, stamp: cardStamp(card) })),
   );
   if (!eligible.length) return;
   const saved = await TodoListPkmService.load(session);
+  const allowed = attentionAllowed(saved.tasks, box, new Date());
+  const origins = new Map<string, { id: string; stamp: string }>();
   const seen = new Set<string>();
   for (const { mailFollowup: item } of saved.tasks) {
     if (!item || item.account !== box.account || item.connection !== box.connection) continue;
@@ -51,8 +60,9 @@ export async function promoteBrief(
   }
   const findings: MailFollowup[] = [];
   let incomplete = false;
-  for (const ask of eligible) {
+  for (const { ask, id, stamp } of eligible) {
     if (!current()) return;
+    if (!allowed(id, stamp)) continue;
     const evidence = ask.evidence[0];
     if (!evidence || evidence.quote.length < 3 || evidence.quote.length > 500) continue;
     const key = JSON.stringify([evidence.sourceId, evidence.quote]);
@@ -86,6 +96,7 @@ export async function promoteBrief(
         incomplete = true;
         continue;
       }
+      origins.set(finding.key, { id, stamp });
       findings.push(finding);
     } catch {
       if (!current()) return;
@@ -94,7 +105,7 @@ export async function promoteBrief(
   }
   if (findings.length && current()) {
     await verify();
-    const result = await TodoListPkmService.promoteMail(session, box, findings, current, verify);
+    const result = await TodoListPkmService.promoteMail(session, box, findings, current, verify, origins);
     if (!result.success) incomplete = true;
   }
   if (incomplete) throw new Error("Some follow-ups could not be verified.");

@@ -305,10 +305,7 @@ class DebateEngine:
                 "event": "kai_thinking",
                 "data": {
                     "phase": "round1",
-                    "message": (
-                        "All 3 specialist desks reached unanimous high-conviction alignment in "
-                        "Round 1; fast-tracking final synthesis."
-                    ),
+                    "message": ("All three reviews agree, so the final answer is ready sooner."),
                     "tokens": [
                         "Unanimous",
                         "Round",
@@ -936,32 +933,69 @@ class DebateEngine:
                 else 0
             )
             total_value = (
-                portfolio_snapshot.get("total_value")
-                if isinstance(portfolio_snapshot, dict)
-                else self.user_context.get("total_value")
+                (
+                    portfolio_snapshot.get("total_value")
+                    if isinstance(portfolio_snapshot, dict)
+                    else None
+                )
+                or self.user_context.get("total_value")
+                or (
+                    self.user_context.get("portfolio_snapshot", {}).get("total_value")
+                    if isinstance(self.user_context.get("portfolio_snapshot"), dict)
+                    else None
+                )
             )
             cash_balance = (
                 portfolio_snapshot.get("cash_balance")
                 if isinstance(portfolio_snapshot, dict)
+                and portfolio_snapshot.get("cash_balance") is not None
                 else self.user_context.get("cash_balance")
+                if self.user_context.get("cash_balance") is not None
+                else (
+                    self.user_context.get("portfolio_snapshot", {}).get("cash_value")
+                    if isinstance(self.user_context.get("portfolio_snapshot"), dict)
+                    else None
+                )
             )
             allocation_summary = "n/a"
             if isinstance(port_alloc, dict) and port_alloc:
                 allocation_entries: list[str] = []
-                preferred_keys = ("equities", "cash", "fixed_income", "other")
+                preferred_keys = (
+                    "equities",
+                    "cash",
+                    "fixed_income",
+                    "real_assets",
+                    "receivables",
+                    "other",
+                )
                 for key in preferred_keys:
                     parsed = _safe_float(port_alloc.get(key))
-                    if parsed is None:
+                    if parsed is None or parsed <= 0:
                         continue
                     allocation_entries.append(f"{key}:{parsed:.1f}%")
                 if not allocation_entries:
-                    for key, raw_value in list(port_alloc.items())[:4]:
+                    for key, raw_value in list(port_alloc.items())[:6]:
                         parsed = _safe_float(raw_value)
                         if parsed is None:
                             continue
                         allocation_entries.append(f"{key}:{parsed:.1f}%")
                 if allocation_entries:
                     allocation_summary = ", ".join(allocation_entries)
+
+            target_live = self.user_context.get("target_holding_live_position")
+            target_live_line = ""
+            if isinstance(target_live, dict) and target_live.get("owned"):
+                live_p = _format_currency(target_live.get("live_price"))
+                live_mv = _format_currency(target_live.get("live_market_value"))
+                avg_c = _format_currency(target_live.get("average_cost"))
+                live_gl = _format_currency(target_live.get("live_unrealized_gain_loss"))
+                live_gl_pct = _format_percent(target_live.get("live_unrealized_gain_loss_pct"))
+                target_live_line = (
+                    f"\n        - Live Position in {target_live.get('symbol')}: "
+                    f"Live price {live_p}, Live value {live_mv}, Avg cost {avg_c}, "
+                    f"Live unrealized P&L {live_gl} ({live_gl_pct}). "
+                    "ALWAYS use these live numbers, never stale statement figures."
+                )
 
             top_position_lines: list[str] = []
             if isinstance(top_positions, list):
@@ -1004,7 +1038,7 @@ class DebateEngine:
         - Statement Signals: Investment Results {_format_currency(statement_signals.get("investment_gain_loss") if isinstance(statement_signals, dict) else None)}, Income {_format_currency(statement_signals.get("total_income_period") if isinstance(statement_signals, dict) else None)}, Fees {_format_currency(statement_signals.get("total_fees") if isinstance(statement_signals, dict) else None)}
         - Eligible Symbol Sample: {", ".join(eligible_preview) if eligible_preview else "n/a"}
         - Top Positions: {", ".join(top_position_lines) if top_position_lines else "n/a"}
-        - Allocation Snapshot: {allocation_summary}
+        - Allocation Snapshot: {allocation_summary}{target_live_line}
         
         MANDATE: You MUST personalize your argument.
         Example: "Since you own [Holding], adding [Ticker] increases/decreases risk..."

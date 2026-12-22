@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { PriceHistoryChart } from "./price-history-chart";
+import { PriceHistoryChart, type PriceChartDecision } from "./price-history-chart";
 import type { PriceHistoryPoint, StockPriceHistory } from "@/lib/finance/price-history";
 import type { StockHistoryLoader } from "@/lib/finance/stock-history-resource";
 import { isMarketSessionOpen } from "@/lib/finance/use-live-market-quotes";
@@ -18,8 +18,18 @@ type PanelProps = {
   market?: "US" | "IN";
   liveQuote?: PublicStockQuote | null;
   enableLiveIntraday?: boolean;
+  decision?: PriceChartDecision | null;
   onLatestPoint?: (point: { price: number; date: string; isLive: boolean } | null) => void;
 };
+
+function formatUserFacingHistorySource(raw: string | null | undefined): string | null {
+  const text = String(raw || "").trim();
+  if (!text) return null;
+  if (/yahoo|yfinance|finnhub|pmp|fmp|\(batch\)|\(intraday\)/i.test(text)) {
+    return "Market data";
+  }
+  return text;
+}
 
 export function StockHistoryPanel({
   active = true,
@@ -28,6 +38,7 @@ export function StockHistoryPanel({
   loadHistory,
   liveQuote,
   enableLiveIntraday = false,
+  decision = null,
   onLatestPoint,
 }: PanelProps) {
   if (!active) return null;
@@ -39,6 +50,7 @@ export function StockHistoryPanel({
       loadHistory={loadHistory}
       liveQuote={liveQuote}
       enableLiveIntraday={enableLiveIntraday}
+      decision={decision}
       onLatestPoint={onLatestPoint}
     />
   );
@@ -50,6 +62,7 @@ function ActiveStockHistory({
   market = "US",
   liveQuote,
   enableLiveIntraday = false,
+  decision = null,
   onLatestPoint,
 }: PanelProps) {
   const [attempt, setAttempt] = useState(0);
@@ -248,6 +261,8 @@ function ActiveStockHistory({
         intradayData={mergedIntradayPoints}
         livePoint={livePoint}
         isLive={sessionLive}
+        officialDayChangePct={liveQuote?.changePct ?? null}
+        decision={decision}
         label="Price history"
         stockDetail
         currency={market === "IN" ? "INR" : "USD"}
@@ -255,7 +270,9 @@ function ActiveStockHistory({
       />
       <p className="text-xs leading-[18px] text-muted-foreground">
         {[
-          intradayHistory?.points.length && sessionLive ? intradayHistory.source || history.source : history.source,
+          formatUserFacingHistorySource(
+            intradayHistory?.points.length && sessionLive ? intradayHistory.source || history.source : history.source,
+          ),
           history.historyBasis === "provider_continuity"
             ? "Provider symbol history may include a predecessor listing"
             : null,

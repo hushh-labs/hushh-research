@@ -322,7 +322,7 @@ def _advisor_call_script(
     focus: str,
     is_synthetic: bool = False,
 ) -> str:
-    topic = focus or "portfolio concentration, losing holdings, and a hold, trim, or exit plan"
+    topic = focus or "portfolio concentration, losing holdings, and a buy, hold, or sell plan"
     synthetic_clause = (
         " I am currently using a sample file for planning and will share my real brokerage statement after engagement."
         if is_synthetic
@@ -456,6 +456,9 @@ async def search_verified_advisors(
     eff_focus = _clean_text(portfolio_focus, limit=80)
 
     tech_pct = 0.0
+    equity_pct: float | None = None
+    largest_weight_pct: float | None = None
+    losing_count = 0
     is_synthetic = False
     if isinstance(mirror, dict):
         from hushh_mcp.one_adk.finance_domain_toolset import (
@@ -467,8 +470,37 @@ async def search_verified_advisors(
         analytics = compute_portfolio_analytics(norm_mirror)
         tech_pct = float(analytics.get("lookthrough_tech_pct") or 0.0)
         is_synthetic = _is_synthetic_mirror(mirror)
+        losers_summary = analytics.get("losers_summary") or {}
+        top_losses = losers_summary.get("top_losses_by_amount") or []
+        losing_count = int(losers_summary.get("losing_count") or len(top_losses))
+        alloc_rows = norm_mirror.get("allocation") or []
+        if isinstance(alloc_rows, list):
+            for alloc in alloc_rows:
+                if (
+                    isinstance(alloc, dict)
+                    and "equit" in str(alloc.get("bucket") or alloc.get("name") or "").lower()
+                ):
+                    raw_pct = alloc.get("percent")
+                    if raw_pct is not None:
+                        try:
+                            equity_pct = float(raw_pct)
+                        except (TypeError, ValueError):
+                            pass
+                    break
+        if equity_pct is None:
+            total_val = float(norm_mirror.get("total_value") or 0.0)
+            cash_val = float(norm_mirror.get("cash_value") or 0.0)
+            if total_val > 0:
+                equity_pct = max(0.0, min(100.0, ((total_val - cash_val) / total_val) * 100.0))
+        top_positions = analytics.get("top_positions") or []
+        if top_positions and isinstance(top_positions[0], dict):
+            raw_weight = top_positions[0].get("weight_pct")
+            if raw_weight is not None:
+                try:
+                    largest_weight_pct = float(raw_weight)
+                except (TypeError, ValueError):
+                    largest_weight_pct = None
         if not eff_focus:
-            top_losses = analytics.get("losers_summary", {}).get("top_losses_by_amount") or []
             if top_losses and isinstance(top_losses[0], dict):
                 eff_focus = str(top_losses[0].get("symbol") or "").strip().upper()
 
@@ -477,89 +509,139 @@ async def search_verified_advisors(
     spec_lower = clean_specialty.lower()
     loc_lower = eff_locality.lower()
 
-    aggressive_kws = ("equity", "concentration", "rsu", "stock", "tax", "growth", "direct indexing")
-    conservative_kws = (
-        "retirement",
-        "income",
-        "estate",
-        "fixed income",
-        "preservation",
-        "planning",
+    from hushh_mcp.services.advisor_review_directory import (
+        normalize_advisor_persona_key,
+        score_advisor_for_persona,
     )
+
+    canonical_persona = normalize_advisor_persona_key(eff_persona)
+    is_cross_border = any(
+        p in eff_persona for p in ("cross", "nri", "intl", "international", "global", "india")
+    )
+    inferred_persona = canonical_persona
+    if inferred_persona is None and not is_cross_border and tech_pct < 35.0:
+        if (equity_pct is not None and equity_pct >= 80.0) or losing_count > 0:
+            inferred_persona = "careful"
+        else:
+            inferred_persona = "balanced"
+    aggressive_kws = ("equity", "concentration", "rsu", "stock", "tax", "growth", "direct indexing")
     cross_border_kws = ("cross-border", "international", "nri", "global", "india", "lrs", "tax")
 
-    scored: list[tuple[int, list[str], dict[str, Any]]] = []
-    for adv in raw_advisors:
-        loc_label = _advisor_locality_label(adv)
-        searchable = " ".join(
-            [
-                str(adv.get("name") or ""),
-                str(adv.get("firm") or ""),
-                str(adv.get("crd") or ""),
-                str(adv.get("secNumber") or ""),
-                str(adv.get("bio") or ""),
-                loc_label,
-                " ".join(str(s) for s in (adv.get("specialties") or [])),
-            ]
-        ).lower()
-        spec_text = " ".join(str(s) for s in (adv.get("specialties") or [])).lower()
-        if spec_lower and spec_lower not in spec_text and spec_lower not in searchable:
-            continue
-        if q_lower:
-            tokens = [tok for tok in q_lower.split() if tok]
-            if not all(tok in searchable for tok in tokens):
-                continue
-        score = 0
-        factors: list[str] = []
-        if adv.get("connected"):
-            score += 25
-            factors.append("Existing One connection")
-        if adv.get("ready"):
-            score += 8
-        if spec_lower and spec_lower in spec_text:
-            score += 22
-            factors.append(f"Specialty match ({clean_specialty})")
-        if q_lower and q_lower in str(adv.get("name") or "").lower():
-            score += 15
-
-        # Multi-factor persona + portfolio concentration + locality ranking (#9451).
-        # Evaluate explicit investor personas BEFORE falling back to tech_pct >= 35.0
-        # so conservative/retirement investors are never overridden on tech-heavy books.
-        if any(
-            p in eff_persona for p in ("cross", "nri", "intl", "international", "global", "india")
-        ):
-            hits = sum(1 for kw in cross_border_kws if kw in searchable)
-            if hits:
-                score += min(32, hits * 11)
-                factors.append("Cross-border / global fit")
-        elif any(p in eff_persona for p in ("conservative", "income", "retire")):
-            hits = sum(1 for kw in conservative_kws if kw in searchable)
-            if hits:
-                score += min(28, hits * 9)
-                factors.append("Retirement & capital-preservation fit")
-        elif any(p in eff_persona for p in ("aggressive", "growth")) or tech_pct >= 35.0:
-            hits = sum(1 for kw in aggressive_kws if kw in searchable)
-            if hits:
-                score += min(28, hits * 9)
-                factors.append("Equity concentration & tax fit")
-
-        if eff_focus and any(
-            kw in searchable for kw in ("equity", "tax", "concentration", "portfolio")
-        ):
-            score += 8
-            factors.append(f"Holdings review fit ({eff_focus})")
-
-        if loc_lower:
-            if loc_lower in loc_label.lower():
-                score += 18
-                factors.append(f"Locality match ({eff_locality})")
-            elif "virtual" in loc_label.lower() or "nationwide" in loc_label.lower():
+    def _score_advisors(
+        candidates: list[dict[str, Any]], *, apply_filters: bool
+    ) -> list[tuple[int, list[str], dict[str, Any]]]:
+        items: list[tuple[int, list[str], dict[str, Any]]] = []
+        for adv in candidates:
+            loc_label = _advisor_locality_label(adv)
+            searchable = " ".join(
+                [
+                    str(adv.get("name") or ""),
+                    str(adv.get("firm") or ""),
+                    str(adv.get("crd") or ""),
+                    str(adv.get("secNumber") or ""),
+                    str(adv.get("bio") or ""),
+                    loc_label,
+                    " ".join(str(s) for s in (adv.get("specialties") or [])),
+                ]
+            ).lower()
+            spec_text = " ".join(str(s) for s in (adv.get("specialties") or [])).lower()
+            if apply_filters:
+                if spec_lower and spec_lower not in spec_text and spec_lower not in searchable:
+                    continue
+                if q_lower:
+                    tokens = [tok for tok in q_lower.split() if tok]
+                    if not all(tok in searchable for tok in tokens):
+                        continue
+            score = 0
+            factors: list[str] = []
+            raw_crd = str(adv.get("crd") or "").strip()
+            raw_firm = str(adv.get("firm") or adv.get("firmName") or "").strip()
+            if raw_crd and any(ch.isdigit() for ch in raw_crd):
+                score += 20
+            elif not raw_firm:
+                score -= 50
+            if adv.get("connected"):
                 score += 6
-                factors.append("Virtual availability")
+                factors.append("Existing One connection")
+            if adv.get("ready"):
+                score += 4
+            if spec_lower and spec_lower in spec_text:
+                score += 22
+                factors.append(f"Specialty match ({clean_specialty})")
+            if q_lower and q_lower in str(adv.get("name") or "").lower():
+                score += 15
 
-        scored.append((score, factors, adv))
+            # Canonical persona scoring shared with Finance Advisor discovery (R25 parity).
+            if is_cross_border:
+                hits = sum(1 for kw in cross_border_kws if kw in searchable)
+                if hits:
+                    score += min(32, hits * 11)
+                    factors.append("Cross-border / global fit")
+            elif inferred_persona is not None:
+                persona_pts = score_advisor_for_persona(
+                    adv,
+                    inferred_persona,
+                    equity_pct=equity_pct,
+                    largest_weight_pct=largest_weight_pct,
+                    losing_count=losing_count,
+                    locality=eff_locality,
+                )
+                score += persona_pts
+                if inferred_persona == "careful" and persona_pts > 0:
+                    factors.append("Careful tax, estate & downside fit")
+                elif inferred_persona == "growth" and persona_pts > 0:
+                    factors.append("Equity concentration & growth fit")
+                elif inferred_persona == "balanced" and persona_pts > 0:
+                    factors.append("Balanced retirement & rebalancing fit")
+            elif tech_pct >= 35.0:
+                hits = sum(1 for kw in aggressive_kws if kw in searchable)
+                if hits:
+                    score += min(28, hits * 9)
+                    factors.append("Equity concentration & tax fit")
 
-    scored.sort(key=lambda item: (item[0], str(item[2].get("name") or "")), reverse=True)
+            if eff_focus and any(
+                kw in searchable for kw in ("equity", "tax", "concentration", "portfolio")
+            ):
+                score += 4
+                factors.append(f"Holdings review fit ({eff_focus})")
+
+            if loc_lower:
+                if loc_lower in loc_label.lower():
+                    if inferred_persona is None:
+                        score += 18
+                    factors.append(f"Locality match ({eff_locality})")
+                elif "virtual" in loc_label.lower() or "nationwide" in loc_label.lower():
+                    score += 6
+                    factors.append("Virtual availability")
+
+            items.append((score, factors, adv))
+        return items
+
+    scored = _score_advisors(raw_advisors, apply_filters=True)
+    filter_fallback = False
+    if not scored and raw_advisors and (q_lower or spec_lower):
+        # Never hide available directory advisors when an inferred specialty or
+        # multi-word query does not literally match an advisor's listed tags (R25).
+        scored = _score_advisors(raw_advisors, apply_filters=False)
+        filter_fallback = True
+
+    if inferred_persona == "careful":
+        scored.sort(
+            key=lambda item: (
+                item[0],
+                1 if item[2].get("ready", True) else 0,
+                str(item[2].get("name") or "").lower(),
+            ),
+            reverse=True,
+        )
+    else:
+        scored.sort(
+            key=lambda item: (
+                -item[0],
+                0 if item[2].get("ready", True) else 1,
+                str(item[2].get("name") or "").lower(),
+            )
+        )
     results: list[dict[str, Any]] = []
     for _, factors, adv in scored[:bounded_max]:
         crd = adv.get("crd")
@@ -622,6 +704,17 @@ async def search_verified_advisors(
         "investor_persona": eff_persona or None,
         "locality": eff_locality or None,
         "count": len(results),
+        "filter_fallback": filter_fallback,
+        **(
+            {
+                "filter_note": (
+                    "No exact specialty or keyword tag match; returning top-ranked "
+                    "advisors from the One directory."
+                )
+            }
+            if filter_fallback
+            else {}
+        ),
         "advisors": results,
         "regulator_verify_reminder": REGULATOR_VERIFY_REMINDER,
     }

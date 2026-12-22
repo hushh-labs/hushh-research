@@ -710,6 +710,9 @@ def receipt_before_model(callback_context: Any, llm_request: Any) -> None:
                             "unrealized_gain_loss": row.get("unrealized_gain_loss"),
                             "unrealized_gain_loss_pct": row.get("unrealized_gain_loss_pct"),
                             "breakeven_pct": row.get("breakeven_pct"),
+                            "price_basis": row.get("price_basis") or "statement",
+                            "plain_action": row.get("plain_action"),
+                            "plain_action_reason": row.get("plain_action_reason"),
                         }
                         for row in (opt_payload.get("losers") or [])[:6]
                         if isinstance(row, dict)
@@ -724,8 +727,16 @@ def receipt_before_model(callback_context: Any, llm_request: Any) -> None:
                         ):
                             harvest_total += float(loss_val)
                     harvest_pool = round(harvest_total, 2)
+                    live_priced_rows = sum(
+                        1
+                        for p in sector_positions
+                        if isinstance(p, dict) and p.get("price_basis") == "live"
+                    )
+                    pricing_basis = "live" if live_priced_rows > 0 else "statement"
                     optimizer_digest = {
                         "observation_date": opt_payload.get("observation_date"),
+                        "pricing_basis": pricing_basis,
+                        "live_priced_holdings": live_priced_rows,
                         "currency": opt_payload.get("currency"),
                         "total_value": opt_payload.get("total_value"),
                         "cash_value": opt_payload.get("cash_value"),
@@ -741,7 +752,11 @@ def receipt_before_model(callback_context: Any, llm_request: Any) -> None:
                     ephemeral_optimizer_note = (
                         "\nLive portfolio optimizer analytics (matches the inline Portfolio Health "
                         "& Optimizer card; answer directly from these exact figures without "
-                        "calling any additional tools):\n" + json.dumps(optimizer_digest)
+                        "calling any additional tools. For losers and tax-loss harvesting, state "
+                        "explicitly whether figures use live prices or saved statement prices, "
+                        "never treat a holding with a live gain as a tax-loss candidate, and give "
+                        "a plain Sell / Hold / Watch action for each losing holding):\n"
+                        + json.dumps(optimizer_digest)
                     )
             except Exception:  # noqa: BLE001 - optional enrichment never breaks receipt delivery
                 ephemeral_optimizer_note = ""

@@ -22,6 +22,17 @@ const DARK_BACKING_LOGO_SYMBOLS = new Set([
   "MCD",
   "BA",
   "IBM",
+  "QQQ",
+  "QQQM",
+  "VOO",
+  "VTI",
+  "IVV",
+  "DIA",
+  "IWM",
+  "SCHD",
+  "BND",
+  "VNQ",
+  "GLD",
 ]);
 
 
@@ -114,7 +125,11 @@ export function getCompanyLogoUrl({
   const normalized = String(symbol || "")
     .trim()
     .toUpperCase();
-  if (!normalized || !/^[A-Z0-9][A-Z0-9.-]{0,15}$/.test(normalized)) return null;
+  // Skip remote logo fetches for CUSIPs, 529 plan IDs (e.g. NHX105509), and OCC option contracts.
+  const isStandardPublicTicker =
+    /^[A-Z]{1,5}(?:[.-][A-Z]{1,3})?$/.test(normalized) ||
+    /^[A-Z0-9&_-]{1,15}\.(?:NS|BO)$/.test(normalized);
+  if (!normalized || !isStandardPublicTicker) return null;
   return buildFirstPartyLogoUrl(normalized);
 }
 

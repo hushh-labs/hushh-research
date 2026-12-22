@@ -10,6 +10,7 @@ import {
   resolveRetainedPrimaryTabSlot,
 } from "@/components/app-ui/retained-primary-tab-deck";
 import { runCompositorTransformSpring } from "@hushh/morphy/physics/closed-form-spring";
+import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
 import { stripTransientOverlaySearchString } from "@/lib/navigation/route-query-without-overlays";
 
 const mountCounts = vi.hoisted(() => ({
@@ -313,6 +314,130 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
     } finally {
       mountCounts.throwFeed = false;
       errorSpy.mockRestore();
+    }
+  });
+
+  it("resumes background tab prewarming once an in-flight navigation settles", async () => {
+    vi.useFakeTimers();
+    let activeIntentId: string | null = null;
+    try {
+      appInteractionCoordinator.requestNavigation({
+        target: "/one/connect",
+        source: "tap",
+        transitionMode: "contextual",
+        start: (intent) => {
+          activeIntentId = intent.id;
+          appInteractionCoordinator.markNavigationCommitting(intent.id);
+          return () => undefined;
+        },
+      });
+
+      const view = render(
+        <RetainedPrimaryTabDeck
+          enabled
+          activeSlot="chat"
+          showFeedNotificationBanner={false}
+          showNotificationPermissionDialog={false}
+        />,
+      );
+
+      // Initial quiet delay fires while navigation is in flight: prewarm defers.
+      act(() => {
+        vi.advanceTimersByTime(600);
+      });
+      expect(screen.queryByTestId("retained-one-surface")).toBeNull();
+
+      // Settling the navigation resumes prewarming automatically.
+      act(() => {
+        if (activeIntentId) {
+          appInteractionCoordinator.settleNavigation(activeIntentId, "test_settled");
+          activeIntentId = null;
+        }
+      });
+      act(() => {
+        vi.advanceTimersByTime(600);
+      });
+      expect(screen.getByTestId("retained-one-surface")).toBeInTheDocument();
+
+      view.unmount();
+    } finally {
+      if (activeIntentId) {
+        appInteractionCoordinator.cancelNavigation(activeIntentId, "test_cleanup");
+      }
+      vi.useRealTimers();
+    }
+  });
+
+  it("applies subtle directional peer-tab glide on retained tab swaps and disables it under prefers-reduced-motion", async () => {
+    const originalMatchMedia = window.matchMedia;
+    let reduced = false;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === "(prefers-reduced-motion: reduce)" ? reduced : false,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    try {
+      const view = render(
+        <RetainedPrimaryTabDeck
+          enabled
+          activeSlot="chat"
+          showFeedNotificationBanner={false}
+          showNotificationPermissionDialog={false}
+        />,
+      );
+
+      // Forward swap: chat (0) -> connect (2)
+      view.rerender(
+        <RetainedPrimaryTabDeck
+          enabled
+          activeSlot="connect"
+          showFeedNotificationBanner={false}
+          showNotificationPermissionDialog={false}
+        />,
+      );
+      const connectContent = view.container.querySelector<HTMLElement>(
+        '[data-retained-tab-pane="connect"] [data-app-shell-content="true"]',
+      );
+      expect(connectContent?.dataset.retainedTabGlide).toBe("forward");
+
+      // Backward swap: connect (2) -> dashboard (1)
+      view.rerender(
+        <RetainedPrimaryTabDeck
+          enabled
+          activeSlot="dashboard"
+          showFeedNotificationBanner={false}
+          showNotificationPermissionDialog={false}
+        />,
+      );
+      const dashboardContent = view.container.querySelector<HTMLElement>(
+        '[data-retained-tab-pane="dashboard"] [data-app-shell-content="true"]',
+      );
+      expect(dashboardContent?.dataset.retainedTabGlide).toBe("back");
+
+      // Reduced motion: instant 0ms swap with zero glide attribute.
+      reduced = true;
+      view.rerender(
+        <RetainedPrimaryTabDeck
+          enabled
+          activeSlot="feed"
+          showFeedNotificationBanner={false}
+          showNotificationPermissionDialog={false}
+        />,
+      );
+      const feedContent = view.container.querySelector<HTMLElement>(
+        '[data-retained-tab-pane="feed"] [data-app-shell-content="true"]',
+      );
+      expect(feedContent?.dataset.retainedTabGlide).toBeUndefined();
+
+      view.unmount();
+    } finally {
+      window.matchMedia = originalMatchMedia;
     }
   });
 });
