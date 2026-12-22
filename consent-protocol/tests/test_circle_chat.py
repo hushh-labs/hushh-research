@@ -2217,3 +2217,43 @@ def test_initial_owner_join_is_hidden_but_real_membership_events_remain(chat_db)
     assert (
         sum(e["subjectName"] == "Alice" for e in service.messages("alice", circle)["events"]) == 1
     )
+
+
+def test_inbox_projects_only_current_membership_visible_messages_and_unread(chat_db):
+    service = CircleChatService(chat_db)
+    circle = _seed(chat_db)
+    first = service.send("alice", circle, _payload(service, circle))
+    latest = service.send("alice", circle, _payload(service, circle))
+    rows = service.inbox("bob", [circle])["items"]
+    assert len(rows) == 1 and rows[0]["circleId"] == circle
+    assert rows[0]["latest"]["id"] == latest["id"]
+    assert rows[0]["unreadCount"] == 2
+    assert rows[0]["latest"]["envelope"] == service.messages("bob", circle)["items"][-1]["envelope"]
+    assert service.inbox("outsider", [circle])["items"] == []
+    service.read("bob", circle, first["sequence"])
+    assert service.inbox("bob", [circle])["items"][0]["unreadCount"] == 1
+    service.mutate("bob", circle, latest["id"], {}, scope="me")
+    row = service.inbox("bob", [circle])["items"][0]
+    assert row["latest"]["id"] == first["id"] and row["unreadCount"] == 0
+    with chat_db.engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE one_location_circle_memberships SET joined_at=clock_timestamp() WHERE circle_id=CAST(:circle AS uuid) AND user_id='bob'"
+            ),
+            {"circle": circle},
+        )
+    assert service.inbox("bob", [circle])["items"] == []
+    with chat_db.engine.begin() as conn:
+        conn.execute(
+            text("UPDATE one_location_circles SET status='deleted' WHERE id=CAST(:circle AS uuid)"),
+            {"circle": circle},
+        )
+    assert service.inbox("alice", [circle])["items"] == []
+
+
+def test_inbox_rejects_unbounded_batches_before_database_access():
+    service = CircleChatService(SimpleNamespace())
+    for ids in [[], [str(uuid.uuid4()) for _ in range(51)]]:
+        with pytest.raises(CircleChatError) as error:
+            service.inbox("alice", ids)
+        assert error.value.status == 422

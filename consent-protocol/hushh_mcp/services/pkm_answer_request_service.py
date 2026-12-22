@@ -78,6 +78,7 @@ from hushh_mcp.services.pkm_answer_receiving_queries import (
     STAGE_RECIPIENT_DELIVERY,
 )
 from hushh_mcp.services.pkm_answer_work_worker import file_refund
+from hushh_mcp.services.requester_identity import label_from_identity_row
 from hushh_mcp.services.shared_cipher_relay_service import (
     LEGACY_INLINE_MAX_PLAINTEXT_BYTES,
     MAX_UNIFIED_PLAINTEXT_BYTES,
@@ -2041,10 +2042,50 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
             )
             if row is None:
                 raise AnswerRequestError("request_unavailable")
+            effective_status = row["status"]
+            expires_at = row.get("expires_at")
+            if (
+                effective_status
+                in {"awaiting_owner_engagement", "pending_resolution", "awaiting_owner"}
+                and expires_at is not None
+                and expires_at <= datetime.now(UTC)
+            ):
+                effective_status = "expired"
+            owner_display_name = (
+                label_from_identity_row(
+                    {
+                        "user_id": row.get("owner_user_id"),
+                        "display_name": row.get("owner_display_name"),
+                        "email": row.get("owner_email"),
+                    },
+                    allow_email_handle=True,
+                )
+                or None
+            )
+            requester_display_name = (
+                label_from_identity_row(
+                    {
+                        "user_id": row.get("requester_user_id"),
+                        "display_name": row.get("requester_display_name"),
+                        "email": row.get("requester_email"),
+                    },
+                    allow_email_handle=True,
+                )
+                or None
+            )
             result = {
                 "role": "owner" if row["owner_user_id"] == user_id else "requester",
-                "requestStatus": row["status"],
+                "requestStatus": effective_status,
                 "question": row["question"],
+                "createdAt": row["created_at"].isoformat() if row.get("created_at") else None,
+                "expiresAt": expires_at.isoformat() if expires_at else None,
+                "answeredAt": row["answered_at"].isoformat() if row.get("answered_at") else None,
+                "cancelledAt": (
+                    row["cancelled_at"].isoformat() if row.get("cancelled_at") else None
+                ),
+                "declinedAt": row["declined_at"].isoformat() if row.get("declined_at") else None,
+                "ownerDisplayName": owner_display_name,
+                "requesterDisplayName": requester_display_name,
                 "engagementMode": row.get("engagement_mode") or "immediate",
                 "formatPreference": row.get("format_preference") or "either",
                 "remindMonthly": bool(row.get("remind_monthly")),
@@ -2807,22 +2848,31 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                 raise AnswerRequestError("answer_already_delivered")
             if request["status"] in TERMINAL_STATUSES:
                 raise AnswerRequestError("request_not_cancellable")
-            connection.execute(
-                text(
-                    """UPDATE pkm_answer_requests
+            updated = (
+                connection.execute(
+                    text(
+                        """UPDATE pkm_answer_requests
                        SET status = 'cancelled', cancelled_at = clock_timestamp(),
                            updated_at = clock_timestamp()
-                       WHERE request_id = :request"""
-                ),
-                {"request": request_id},
+                       WHERE request_id = :request
+                       RETURNING cancelled_at"""
+                    ),
+                    {"request": request_id},
+                )
+                .mappings()
+                .first()
             )
             if request.get("escrow_id") is not None:
                 refund_escrow(connection, request_id=request_id)
             file_refund(connection, request_id, "requester_cancelled")
-            return request["status"]
+            return updated["cancelled_at"] if updated else None
 
-        await self._transaction(write)
-        return {"cancelled": True}
+        cancelled_at = await self._transaction(write)
+        return {
+            "cancelled": True,
+            "requestStatus": "cancelled",
+            "cancelledAt": cancelled_at.isoformat() if cancelled_at else None,
+        }
 
     async def expire_overdue(self, *, limit: int = 20) -> dict[str, Any]:
         """Timeout sweep: a paid answer past its deadline refunds in full.

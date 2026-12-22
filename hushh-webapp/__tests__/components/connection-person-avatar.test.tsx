@@ -155,4 +155,10 @@ describe("canonical person avatar", () => {
     expect(container.querySelector("img")).toBeNull();
     await waitFor(() => expect(screen.getByText("AP")).toBeInTheDocument());
   });
+
+  it("produces identical initials for three-word names across surfaces", () => {
+    expect(connectionAvatarInitials("ROOPMANN V 23AD052")).toBe("R2");
+    expect(connectionAvatarInitials("Manish Kumar Gupta")).toBe("MG");
+    expect(connectionAvatarInitials("Elena Vance, CFA")).toBe("EV");
+  });
 });

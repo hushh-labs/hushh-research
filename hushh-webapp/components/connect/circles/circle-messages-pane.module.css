@@ -67,3 +67,7 @@
 
 .pane :is(.notice, .empty) { font-size: 13px; line-height: 18px; font-weight: 400; }
 .pane .listHeader { font-size: 17px; line-height: 22px; }
+
+.preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rowMeta { display: flex; flex: none; align-items: flex-end; flex-direction: column; gap: 4px; color: var(--chat-muted); font-size: 12px; }
+.unread { min-width: 20px; min-height: 20px; display: grid; place-items: center; padding-inline: 5px; border-radius: 999px; color: var(--chat-surface); background: var(--chat-accent); }
