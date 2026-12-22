@@ -116,6 +116,8 @@ _PRIVATE_STATE_KEYS = frozenset(
         "hussh:calendar_opening_read_offer",
         "hussh:calendar_guest_clarification",
         "hussh:calendar_guest_roster",
+        "hussh:chat_task_state",
+        "temp:hussh:chat_trace",
         "temp:hussh:calendar_guest_recovery",
         "temp:hussh:calendar_request_scope",
         "temp:hussh:turn_started_at",

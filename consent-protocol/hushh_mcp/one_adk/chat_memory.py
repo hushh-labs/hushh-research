@@ -186,9 +186,16 @@ def estimate_request_tokens(request: Any) -> int:
     return len(_json(material).encode("utf-8"))
 
 
+def _is_gemini(model: Any) -> bool:
+    return isinstance(model, str) and model.rsplit("/", 1)[-1].startswith("gemini-")
+
+
 def _calibration_ratio(request: Any, state: Any) -> float:
     prior = state.get(_CALIBRATION_KEY)
-    if not isinstance(prior, dict) or prior.get("model") != request.model:
+    if not isinstance(prior, dict):
+        return 1.0
+    switched = prior.get("model") != request.model
+    if switched and not (_is_gemini(prior.get("model")) and _is_gemini(request.model)):
         return 1.0
     byte_count, tokens = prior.get("bytes"), prior.get("tokens")
     if (
@@ -200,7 +207,11 @@ def _calibration_ratio(request: Any, state: Any) -> float:
         return 1.0
     # Density can change. Keep a margin, label this an estimate, and reconcile
     # against authoritative provider usage after every completed model call.
-    return min(1.0, max(0.25, tokens / byte_count * 1.15))
+    # After a switch between Gemini models the density is still a close guide.
+    # Counting every byte as a token instead would drop most of a long chat on
+    # the switch alone, so use the same estimate with a wider margin.
+    margin = 1.15 * (1.25 if switched else 1.0)
+    return min(1.0, max(0.25, tokens / byte_count * margin))
 
 
 def _event_identity(event: Any) -> str:

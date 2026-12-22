@@ -3031,6 +3031,13 @@ def _scope_location_chat_review(callback_context: Any, llm_request: Any) -> None
             tools_dict.pop(excluded_name, None)
 
 
+def _after_one_tool(tool: Any, args: dict, tool_context: Any, tool_response: Any) -> None:
+    from hushh_mcp.one_adk.chat_task_state import record_chat_task_facts
+
+    record_chat_task_facts(tool, tool_context, tool_response)
+    return after_external_read_tool(tool, args, tool_context, tool_response)
+
+
 def _before_one_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
     """One's tool gate: a consent answer or feed-attention turn runs no tools; then the read boundary.
 
@@ -3154,6 +3161,7 @@ def build_one_text_agent(
     google_search_model = search_model_for_text_head(text_model, google_search_model)
     from hushh_mcp.agents.calendar.guest_clarification import guest_before_model
     from hushh_mcp.one_adk.chat_memory import chat_memory_after_model, chat_memory_before_model
+    from hushh_mcp.one_adk.chat_task_state import log_turn_trace
     from hushh_mcp.one_adk.finance_share_context import finance_model_callbacks
     from hushh_mcp.one_adk.plaid_connector_tools import plaid_after_model, plaid_before_model
     from hushh_mcp.one_adk.receipt_client_tools import receipt_after_model, receipt_before_model
@@ -3209,7 +3217,8 @@ def build_one_text_agent(
             record_hidden_continuation_turn,
         ],
         before_tool_callback=_before_one_tool,
-        after_tool_callback=after_external_read_tool,
+        after_tool_callback=_after_one_tool,
+        after_agent_callback=log_turn_trace,
         # Queued messages join at a step boundary; last, so only a real model
         # call that no earlier callback answered takes them (queued_input.py).
         before_model_callback=[
