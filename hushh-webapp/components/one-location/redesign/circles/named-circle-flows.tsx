@@ -1665,13 +1665,7 @@ function CircleMemberRow({
             that offer nothing, so the kebab column exists on every row. */}
         <CircleMemberActionsMenu
           displayName={memberName}
-          profileHref={
-            member.publicPersonRef
-              ? buildPersonProfileRoute(member.publicPersonRef, {
-                  from: memberProfileOrigin,
-                })
-              : null
-          }
+          profileHref={memberProfileHref}
           messageHref={
             relationship === "connected" && member.publicPersonRef
               ? buildDirectMessageRoute({
