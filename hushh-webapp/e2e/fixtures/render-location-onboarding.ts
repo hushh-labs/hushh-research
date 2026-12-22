@@ -23,7 +23,7 @@ export async function buildOnboardingFixture() {
     "@/lib/one-location/use-current-location": "export const useCurrentLocation = () => ({ snapshot: null });",
     "@/components/app-ui/native-test-beacon": "export const NativeTestBeacon = () => null;",
     "@/lib/observability/client": "export const trackEvent = () => {}; export const toDurationBucket = () => 'fast'; export const trackApiRequestCompleted = () => {}; export const trackCacheResourceResolved = () => {}; export const trackWarmupCompleted = () => {}; export const trackRouteReadinessCompleted = () => {}; export const trackRouteRefreshCompleted = () => {};",
-    "@/lib/observability/growth": "export const trackLocationFunnelStepCompleted = () => {}; export const trackLocationActivationCompleted = () => {};",
+    "@/lib/observability/growth": "export const trackLocationFunnelStepCompleted = () => {}; export const trackLocationActivationCompleted = () => {}; export const trackGrowthFunnelStepCompleted = () => {};",
     "../redesign/native-location-workspace": "export const useNativeLocationEnabled = () => false; export const NativeLocationLayer = ({ children }) => children;",
   };
   try {
@@ -45,9 +45,7 @@ export async function buildOnboardingFixture() {
   });
   fixtureScript = readBrowserFixtureModule(outDir);
   } finally {
-    const script = path.join(outDir, "fixture.js");
-    if (fs.existsSync(script)) fs.unlinkSync(script);
-    fs.rmdirSync(outDir);
+    fs.rmSync(outDir, { recursive: true, force: true });
   }
   const { compile } = await import("tailwindcss");
   const compiler = await compile(fs.readFileSync(path.join(root, "app/globals.css"), "utf8").replace(/^@source\s+[^;]+;\s*$/gm, ""), {
@@ -60,14 +58,14 @@ export async function buildOnboardingFixture() {
   fixtureCss = stripAppFontFaces(compiler.build([...candidates])) + productFontStyle();
 }
 
-export async function openFixture(page: Page, { ready = false, dark = false, banner = false } = {}) {
+export async function openFixture(page: Page, { ready = false, dark = false, banner = false, locationUnavailable = false } = {}) {
   await page.goto("about:blank");
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.route("**/one-location/onboarding/*.webp", route => route.fulfill({ contentType: "image/webp", body: fs.readFileSync(path.join("public/one-location/onboarding", path.basename(new URL(route.request().url()).pathname))) }));
   await page.route("**/one-location/onboarding/check-in-location-pin.svg", route => route.fulfill({ contentType: "image/svg+xml", body: fs.readFileSync("public/one-location/onboarding/check-in-location-pin.svg") }));
   await page.setContent(`<html class="${dark ? "dark" : ""}"><head><base href="http://fixture.invalid/"><style>${fixtureCss}</style></head><body><div id="root"></div></body></html>`);
-  await page.evaluate(flags => { window.onboardingFixture = flags; }, { ready, banner });
+  await page.evaluate(flags => { window.onboardingFixture = flags; }, { ready, banner, locationUnavailable });
   await mountBrowserFixtureModule(page, fixtureScript);
   await expect.poll(() => errors.length ? errors : page.getByTestId(banner ? "saved-places-banner" : "one-location-onboarding").count()).toBe(1);
   await awaitProductFont(page);
