@@ -366,10 +366,16 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
         requestState.role === "owner"
           ? await AnswerRequestService.inbox(token).catch(() => { inboxFailed = true; return []; })
           : [];
-      const paid =
+      const rawPayment =
         requestState.role === "owner"
           ? null
           : await AnswerRequestService.payment(token, requestId).catch(() => null);
+      // Participant state applies expiry before the background sweep persists it.
+      // Do not let an unswept pending payment row restore expired actions.
+      const paid = rawPayment && requestState.requestStatus === "expired" &&
+        !["answered", "cancelled", "declined", "expired", "revoked", "not_found"].includes(rawPayment.requestStatus)
+        ? { ...rawPayment, requestStatus: "expired" as const }
+        : rawPayment;
       const quote =
         requestState.role === "requester" &&
         paid?.requestStatus === "approved" &&
@@ -779,6 +785,7 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
     if (isOpenEndedVaultLane) {
       return (
         <div className="space-y-3">
+          {state ? <RequestStatusHeader state={state} effectiveStatus={state.requestStatus} /> : null}
           <OpenEndedOwnerFulfillmentCard
             key={pending.requestId}
             request={pending}
@@ -814,10 +821,11 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
       pending.resolutionMode === "agent" && pending.proposedScopes.length > 0;
     return (
       <div className="space-y-3">
+        {state ? <RequestStatusHeader state={state} effectiveStatus={state.requestStatus} /> : null}
         <AnswerRequestReview
           key={pending.requestId}
           request={pending}
-          requesterLabel="The requester"
+          requesterLabel={state?.requesterDisplayName || "The requester"}
           onResolved={() => {
             dispatchConsentStateChanged({ userId, requestId: `answer_request:${requestId}` });
             void load();
