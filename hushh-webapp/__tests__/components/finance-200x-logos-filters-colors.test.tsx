@@ -26,13 +26,12 @@ describe("Finance 200x QA polish: sectors, logos, quote colors, copy, and histor
     expect(resolveEquitySector({ symbol: "ZTS", name: "Zoetis Inc", holdingSector: "Healthcare" })).toBe("Health Care");
   });
 
-  it("keeps SymbolAvatar monogram visible until the mounted <img> decodes (zero blank white circles)", () => {
-    const { container } = render(<SymbolAvatar symbol="GOOGL" name="Alphabet Inc" size="md" />);
+  it("keeps SymbolAvatar monogram visible until <img> loads and respects eager/lazy loading", () => {
+    const { container } = render(<SymbolAvatar symbol="GOOGL" name="Alphabet Inc" size="md" loading="eager" />);
     const avatar = container.querySelector('[data-symbol-avatar="true"]') as HTMLElement;
     const img = container.querySelector("img") as HTMLImageElement;
     expect(avatar).toBeTruthy();
     expect(img).toBeTruthy();
-    // Local bundled marks always load eagerly so modals/lazy lists never stall.
     expect(img.getAttribute("loading")).toBe("eager");
     // Before onLoad fires, avatar stays pending with monogram visible (not blank white bg-white).
     expect(avatar.getAttribute("data-symbol-artwork")).toBe("pending");

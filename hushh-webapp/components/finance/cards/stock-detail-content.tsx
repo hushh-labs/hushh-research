@@ -121,14 +121,14 @@ export function StockDetailContent({ row, facts = row.company_facts, factsLoadin
           ? `${thesisFirstSentence}${effectiveChangePct !== null ? ` Session move: ${effectiveChangePct >= 0 ? "+" : ""}${effectiveChangePct.toFixed(2)}%.` : ""}`
           : effectiveChangePct !== null
             ? effectiveChangePct >= 2
-              ? `${row.company_name || symbol} is up ${effectiveChangePct.toFixed(2)}% today; wait for a calmer entry or run full analysis below.`
+              ? `${row.company_name || symbol} is up +${effectiveChangePct.toFixed(2)}% today; wait for a calmer entry or run full analysis below.`
               : effectiveChangePct <= -2
                 ? `${row.company_name || symbol} is down ${Math.abs(effectiveChangePct).toFixed(2)}% today; review full analysis below before adding.`
                 : `${row.company_name || symbol} is trading steady (${effectiveChangePct >= 0 ? "+" : ""}${effectiveChangePct.toFixed(2)}% today); run full analysis below for a full Buy, Hold, or Sell call.`
             : `${row.company_name || symbol} is priced at ${formatMoney(effectivePrice, { region: market === "IN" ? "IN" : "US", rate: null }, { source: market === "IN" ? "INR" : "USD" })}; run full analysis below for a full Buy, Hold, or Sell call.`
         : hasEffectivePrice
           ? effectiveChangePct !== null
-            ? `${row.company_name || symbol} is ${effectiveChangePct >= 0 ? `up ${effectiveChangePct.toFixed(2)}%` : `down ${Math.abs(effectiveChangePct).toFixed(2)}%`} today. Preliminary Hold view; run full analysis below for a full Buy, Hold, or Sell call.`
+            ? `${row.company_name || symbol} is ${effectiveChangePct >= 0 ? `up +${effectiveChangePct.toFixed(2)}%` : `down ${Math.abs(effectiveChangePct).toFixed(2)}%`} today. Preliminary Hold view; run full analysis below for a full Buy, Hold, or Sell call.`
             : `Preliminary Hold view on ${row.company_name || symbol}; run full analysis below for a full Buy, Hold, or Sell call.`
           : null;
   const showHistoryWithDecision = Boolean(
