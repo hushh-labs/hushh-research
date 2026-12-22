@@ -280,35 +280,34 @@ class ConnectionsChatService:
                         for row in pool
                         if isinstance(row, dict) and _is_definite_row(spoken_name, row)
                     ]
-                    definite_keys = {_row_key(row) for row in definite_rows}
-                    for row in definite_rows:
-                        key = _row_key(row)
-                        if key not in seen_matched:
-                            seen_matched.add(key)
-                            matched_items.append(row)
-                    ranked = rank_candidates(spoken_name, pool, limit=max(len(pool), 5))
-                    near_items = [
-                        item for item in ranked if _row_key(item.candidate) not in definite_keys
-                    ][:5]
-                    if not near_items:
+                    if definite_rows:
+                        for row in definite_rows:
+                            key = _row_key(row)
+                            if key not in seen_matched:
+                                seen_matched.add(key)
+                                matched_items.append(row)
+                        continue
+                    ranked = rank_candidates(spoken_name, pool, limit=5)
+                    if not ranked:
                         continue
                     suggestions = [
                         _suggestion_from_row(
                             item.candidate,
                             match_kind="fuzzy" if item.tier <= TIER_FUZZY else "phonetic",
                         )
-                        for item in near_items
+                        for item in ranked
                         if item.display_name
                     ]
                     if suggestions:
                         near_matches.append({"query": spoken_name, "suggestions": suggestions})
                         names = join_names_for_speech([s["displayName"] for s in suggestions])
-                        if definite_rows:
-                            prompt_parts.append(f"Did you also mean {names} for {spoken_name}?")
-                        else:
-                            prompt_parts.append(f"Did you mean {names} instead of {spoken_name}?")
+                        prompt_parts.append(f"Did you mean {names} instead of {spoken_name}?")
                 if matched_items or near_matches:
                     updated = {**page_result, "items": matched_items[:clean_limit]}
+                    if "total" in updated and isinstance(updated["total"], int):
+                        updated["total"] = len(matched_items)
+                    if "totalCount" in updated and isinstance(updated["totalCount"], int):
+                        updated["totalCount"] = len(matched_items)
                     if near_matches:
                         prefix = "No exact connection matched. " if not matched_items else ""
                         updated["near_matches"] = near_matches
