@@ -258,6 +258,14 @@ export function formatCalendarConfirmationMessage(
   return "Added to your calendar.";
 }
 
+export const CALENDAR_PROPOSAL_ID_RE = /^gcal_[A-Za-z0-9_-]{16,64}$/;
+
+export function normalizeValidatedCalendarProposalId(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return CALENDAR_PROPOSAL_ID_RE.test(trimmed) ? trimmed : undefined;
+}
+
 export function isPendingCalendarProposalSurface(
   surface: A2uiSurface | null | undefined,
   proposalId?: string | null,
@@ -280,10 +288,10 @@ export function isPendingCalendarProposalSurface(
     }
   }
   if (kind !== "calendar_proposal" && !hasCalendarConfirmAction) return false;
-  const normalizedProposalId = typeof proposalId === "string" ? proposalId.trim() : "";
-  if (!normalizedProposalId) return true;
+  const normalizedProposalId = normalizeValidatedCalendarProposalId(proposalId);
+  if (!normalizedProposalId) return false;
   const surfaceProposalId = stringDataField(surface, "proposalId").trim() || actionProposalId;
-  return !surfaceProposalId || surfaceProposalId === normalizedProposalId;
+  return Boolean(surfaceProposalId) && surfaceProposalId === normalizedProposalId;
 }
 
 export function createSettledCalendarProposalSurface(
