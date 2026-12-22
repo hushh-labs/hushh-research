@@ -151,7 +151,7 @@ def build_background_agency_push(
     elif clean_kind == "circle_rule_fulfilled":
         count_label = _bounded_count_label(count, "receipt", "receipts")
         body = f"Trusted circle rule fulfilled · {count_label}"
-        deep_link = "/one/consent?tab=history"
+        deep_link = "/consents?tab=receipts"
     elif clean_kind == "information_request_ready":
         _bounded_count_label(count, "request", "requests")
         body = "Document request ready to allow"
