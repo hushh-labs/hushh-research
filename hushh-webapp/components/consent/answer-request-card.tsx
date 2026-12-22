@@ -73,6 +73,7 @@ import {
   verifyDecryptedVaultBlobPayload,
   type DecryptedVaultBlobDocument,
 } from "@/lib/vault/vault-blob-fulfillment";
+import type { DirectMessageAnswerRequestPresentation } from "@/lib/services/direct-messages-service";
 
 export interface AnswerRequestCardProps {
   requestId: string;
@@ -80,6 +81,7 @@ export interface AnswerRequestCardProps {
   messagesLane?: boolean;
   onClose?: () => void;
   onSearchTextChange?: (text: string | null) => void;
+  initialPresentation?: DirectMessageAnswerRequestPresentation | null;
 }
 
 type RefreshLease = { pending: boolean; current: () => boolean; before: string | null };
@@ -196,10 +198,12 @@ function RequestStatusHeader({
           ? formatRequestShortDate(state.answeredAt)
           : effectiveStatus === "revoked"
             ? formatRequestShortDate(state.revokedAt)
-            : null;
+            : effectiveStatus === "expired"
+              ? expires
+              : null;
   const metaParts = [
     counterpart,
-    !isTerminal && created ? `Sent ${created}` : null,
+    created ? `Sent ${created}` : null,
     !isTerminal && expires ? `Expires ${expires}` : null,
     isTerminal && terminalStamp ? `${pill.label} ${terminalStamp}` : null,
   ].filter(Boolean);
@@ -241,7 +245,35 @@ function latestNegotiationNote(
   return null;
 }
 
-export function AnswerRequestCard({ requestId, embedded = false, messagesLane = false, onClose, onSearchTextChange }: AnswerRequestCardProps) {
+function stateFromPresentation(
+  presentation: DirectMessageAnswerRequestPresentation | null | undefined,
+): AnswerRequestState | null {
+  if (!presentation) return null;
+  const fmt = presentation.formatPreference;
+  return {
+    role: presentation.role,
+    requestStatus: presentation.requestStatus,
+    question: presentation.question,
+    formatPreference: fmt === "pdf" || fmt === "structured" || fmt === "either" ? fmt : undefined,
+    ownerDisplayName: presentation.ownerDisplayName ?? null,
+    requesterDisplayName: presentation.requesterDisplayName ?? null,
+    createdAt: presentation.createdAt ?? null,
+    expiresAt: presentation.expiresAt ?? null,
+    answeredAt: presentation.answeredAt ?? null,
+    cancelledAt: presentation.cancelledAt ?? null,
+    declinedAt: presentation.declinedAt ?? null,
+    revokedAt: presentation.revokedAt ?? null,
+  };
+}
+
+export function AnswerRequestCard({
+  requestId,
+  embedded = false,
+  messagesLane = false,
+  onClose,
+  onSearchTextChange,
+  initialPresentation,
+}: AnswerRequestCardProps) {
   const router = useRouter();
   const { user, userId } = useAuth();
   const { isVaultUnlocked, vaultKey, vaultOwnerToken } = useVault();
@@ -254,13 +286,14 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
   const [showReqCounter, setShowReqCounter] = useState(false);
   const identity = `${userId ?? ""}:${requestId}`;
   const initialCached = readLedgerAnswerCard(sharedLedger, identity, requestId);
-  const [state, setState] = useState<AnswerRequestState | null>(() => initialCached?.state ?? null);
+  const initialHydrated = initialCached?.state ?? stateFromPresentation(initialPresentation);
+  const [state, setState] = useState<AnswerRequestState | null>(() => initialHydrated);
   const ownerRef = useRef(userId);
   ownerRef.current = userId;
   const requestRef = useRef(requestId);
   requestRef.current = requestId;
   const [loadedIdentity, setLoadedIdentity] = useState<string | null>(
-    () => (initialCached ? identity : null),
+    () => (initialHydrated ? identity : null),
   );
   const loadSequence = useRef(0);
   const optimisticCancellation = useRef<string | null>(null);
