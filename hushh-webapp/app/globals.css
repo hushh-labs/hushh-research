@@ -6596,36 +6596,60 @@ body:has([data-voice-mode="typing"]) .one-siri-edge-glow .one-siri-edge-pools {
      foundation heading lock, by the same mechanism as the hero title (same
      layer, higher specificity, important). Without it an answer's "## Plan"
      rendered at the app's title2 size, as large as the page's own title. The
-     scale tops out at 17px and every line box is 24px, the body rhythm. */
-  .agent-markdown :is(h2, h3, h4, h5) {
+     scale tops out at 18px and every line box sits cleanly on the 4px grid. */
+  .agent-markdown :is(h2, h3, h4, h5, h6) {
     letter-spacing: normal;
   }
 
   .agent-markdown h2 {
-    font-size: 17px !important;
-    line-height: 23px !important;
+    font-size: 18px !important;
+    line-height: 24px !important;
+    font-weight: 600 !important;
+    letter-spacing: -0.02em;
+  }
+
+  .agent-markdown h2[data-agent-sources-label] {
+    font-size: 12px !important;
+    line-height: 20px !important;
+    font-weight: 600 !important;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .agent-markdown h3 {
+    font-size: 16px !important;
+    line-height: 24px !important;
     font-weight: 600 !important;
     letter-spacing: -0.015em;
   }
 
-  .agent-markdown h3 {
-    font-size: 15.5px !important;
-    line-height: 22px !important;
+  .agent-markdown h4 {
+    font-size: 15px !important;
+    line-height: 24px !important;
     font-weight: 600 !important;
     letter-spacing: -0.01em;
-  }
-
-  .agent-markdown h4 {
-    font-size: 14.5px !important;
-    line-height: 21px !important;
-    font-weight: 600 !important;
-    letter-spacing: -0.005em;
   }
 
   .agent-markdown h5 {
     font-size: 14px !important;
     line-height: 20px !important;
     font-weight: 600 !important;
+    letter-spacing: -0.005em;
+  }
+
+  .agent-markdown h6 {
+    font-size: 13px !important;
+    line-height: 20px !important;
+    font-weight: 600 !important;
+    letter-spacing: 0.005em;
+  }
+
+  .agent-markdown h6[data-md-heading-level="6"] {
+    font-size: 12px !important;
+    line-height: 16px !important;
+    font-weight: 600 !important;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
   }
 
   .agent-markdown h2[data-agent-sources-label] {
@@ -8599,10 +8623,130 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
   --agent-md-quote: color-mix(in oklab, var(--foreground) 80%, transparent);
   --agent-md-link: color-mix(in oklab, var(--app-accent-deep) 76%, black);
   --agent-md-link-rule: color-mix(in oklab, var(--agent-md-link) 35%, transparent);
+  /* Syntax highlighting tokens (>= 6.3:1 WCAG AA contrast on Light well). */
+  --agent-md-tok-keyword: #5b21b6;
+  --agent-md-tok-string: #065f46;
+  --agent-md-tok-comment: #525b6b;
+  --agent-md-tok-number: #9a3412;
+  --agent-md-tok-function: #1d4ed8;
+  --agent-md-tok-type: #115e59;
+  --agent-md-tok-property: #9d174d;
+  --agent-md-tok-operator: #374151;
+  --agent-md-tok-punctuation: #4b5563;
+  --agent-md-tok-tag: #1d4ed8;
+  --agent-md-tok-attr: #9d174d;
+  --agent-md-tok-variable: #7c2d12;
+  /* Restrained Callout / Admonition palette (Light). */
+  --agent-md-callout-note-bg: color-mix(in oklab, var(--app-accent) 7%, var(--agent-md-surface));
+  --agent-md-callout-note-border: color-mix(in oklab, var(--app-accent) 26%, transparent);
+  --agent-md-callout-note-ink: var(--agent-md-link);
+  --agent-md-callout-tip-bg: rgba(16, 185, 129, 0.08);
+  --agent-md-callout-tip-border: rgba(5, 150, 105, 0.28);
+  --agent-md-callout-tip-ink: #065f46;
+  --agent-md-callout-important-bg: rgba(124, 58, 237, 0.07);
+  --agent-md-callout-important-border: rgba(109, 40, 217, 0.26);
+  --agent-md-callout-important-ink: #5b21b6;
+  --agent-md-callout-warning-bg: rgba(217, 119, 6, 0.09);
+  --agent-md-callout-warning-border: rgba(180, 83, 9, 0.28);
+  --agent-md-callout-warning-ink: #92400e;
+  --agent-md-callout-caution-bg: rgba(220, 38, 38, 0.08);
+  --agent-md-callout-caution-border: rgba(185, 28, 28, 0.28);
+  --agent-md-callout-caution-ink: #991b1b;
 }
 
 .dark .agent-markdown {
   --agent-md-link: var(--app-accent-bright);
+  /* Syntax highlighting tokens (>= 7.7:1 WCAG AA contrast on Dark #0A0A0C). */
+  --agent-md-tok-keyword: #c4b5fd;
+  --agent-md-tok-string: #6ee7b7;
+  --agent-md-tok-comment: #9ca3af;
+  --agent-md-tok-number: #fdba74;
+  --agent-md-tok-function: #93c5fd;
+  --agent-md-tok-type: #5eead4;
+  --agent-md-tok-property: #f9a8d4;
+  --agent-md-tok-operator: #cbd5e1;
+  --agent-md-tok-punctuation: #94a3b8;
+  --agent-md-tok-tag: #93c5fd;
+  --agent-md-tok-attr: #f9a8d4;
+  --agent-md-tok-variable: #fde68a;
+  /* Restrained Callout / Admonition palette (Dark). */
+  --agent-md-callout-note-bg: color-mix(in oklab, var(--app-accent) 12%, #0a0a0c);
+  --agent-md-callout-note-border: color-mix(in oklab, var(--app-accent-bright) 30%, transparent);
+  --agent-md-callout-note-ink: var(--app-accent-bright);
+  --agent-md-callout-tip-bg: rgba(16, 185, 129, 0.11);
+  --agent-md-callout-tip-border: rgba(52, 211, 153, 0.28);
+  --agent-md-callout-tip-ink: #6ee7b7;
+  --agent-md-callout-important-bg: rgba(139, 92, 246, 0.12);
+  --agent-md-callout-important-border: rgba(167, 139, 250, 0.3);
+  --agent-md-callout-important-ink: #c4b5fd;
+  --agent-md-callout-warning-bg: rgba(245, 158, 11, 0.12);
+  --agent-md-callout-warning-border: rgba(251, 191, 36, 0.3);
+  --agent-md-callout-warning-ink: #fcd34d;
+  --agent-md-callout-caution-bg: rgba(239, 68, 68, 0.12);
+  --agent-md-callout-caution-border: rgba(248, 113, 113, 0.3);
+  --agent-md-callout-caution-ink: #fca5a5;
+}
+
+.agent-markdown .agent-md-tok-keyword { color: var(--agent-md-tok-keyword); }
+.agent-markdown .agent-md-tok-string { color: var(--agent-md-tok-string); }
+.agent-markdown .agent-md-tok-comment { color: var(--agent-md-tok-comment); font-style: italic; }
+.agent-markdown .agent-md-tok-number { color: var(--agent-md-tok-number); }
+.agent-markdown .agent-md-tok-function { color: var(--agent-md-tok-function); }
+.agent-markdown .agent-md-tok-type { color: var(--agent-md-tok-type); }
+.agent-markdown .agent-md-tok-property { color: var(--agent-md-tok-property); }
+.agent-markdown .agent-md-tok-operator { color: var(--agent-md-tok-operator); }
+.agent-markdown .agent-md-tok-punctuation { color: var(--agent-md-tok-punctuation); }
+.agent-markdown .agent-md-tok-tag { color: var(--agent-md-tok-tag); }
+.agent-markdown .agent-md-tok-attr { color: var(--agent-md-tok-attr); }
+.agent-markdown .agent-md-tok-variable { color: var(--agent-md-tok-variable); }
+
+.agent-markdown .agent-md-callout-note {
+  background: var(--agent-md-callout-note-bg);
+  border-color: var(--agent-md-callout-note-border);
+}
+.agent-markdown .agent-md-callout-note .agent-md-callout-title { color: var(--agent-md-callout-note-ink); }
+.agent-markdown .agent-md-callout-tip {
+  background: var(--agent-md-callout-tip-bg);
+  border-color: var(--agent-md-callout-tip-border);
+}
+.agent-markdown .agent-md-callout-tip .agent-md-callout-title { color: var(--agent-md-callout-tip-ink); }
+.agent-markdown .agent-md-callout-important {
+  background: var(--agent-md-callout-important-bg);
+  border-color: var(--agent-md-callout-important-border);
+}
+.agent-markdown .agent-md-callout-important .agent-md-callout-title { color: var(--agent-md-callout-important-ink); }
+.agent-markdown .agent-md-callout-warning {
+  background: var(--agent-md-callout-warning-bg);
+  border-color: var(--agent-md-callout-warning-border);
+}
+.agent-markdown .agent-md-callout-warning .agent-md-callout-title { color: var(--agent-md-callout-warning-ink); }
+.agent-markdown .agent-md-callout-caution {
+  background: var(--agent-md-callout-caution-bg);
+  border-color: var(--agent-md-callout-caution-border);
+}
+.agent-markdown .agent-md-callout-caution .agent-md-callout-title { color: var(--agent-md-callout-caution-ink); }
+
+.agent-markdown .agent-md-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.agent-markdown .agent-md-details[open] [data-agent-details-chevron] {
+  transform: rotate(180deg);
+}
+
+.agent-markdown .agent-md-math-inline math {
+  font-size: 1.04em;
+}
+
+.agent-markdown .agent-md-math-block math {
+  font-size: 1.18em;
+}
+
+.agent-markdown .agent-md-mermaid svg {
+  display: block;
+  margin-inline: auto;
+  max-width: 100%;
+  height: auto;
 }
 
 @media (min-width: 640px) {

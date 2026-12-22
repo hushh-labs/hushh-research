@@ -84,4 +84,65 @@ describe("AgentMarkdown", () => {
     expect(ol).not.toHaveClass("pl-5");
     expect(container.querySelectorAll("ol > li")).toHaveLength(12);
   });
+
+  it("renders H1-H6 hierarchy, explicit table alignment, inline styles, and soft line breaks", () => {
+    const md = [
+      "# Heading 1",
+      "## Heading 2",
+      "### Heading 3",
+      "#### Heading 4",
+      "##### Heading 5",
+      "###### Heading 6",
+      "",
+      "Line one",
+      "Line two with *italic*, **bold**, ***both***, and ~~removed~~.",
+      "",
+      "| Metric | Status | Target |",
+      "|:---|:---:|---:|",
+      "| Latency | 12 | 24 |",
+    ].join("\n");
+
+    const { container } = render(<AgentMarkdown text={md} />);
+    for (let level = 1; level <= 6; level += 1) {
+      expect(container.querySelector(`[data-md-heading-level="${level}"]`)).not.toBeNull();
+    }
+    expect(container.querySelector("p br")).not.toBeNull();
+    expect(container.querySelector("del")?.textContent).toBe("removed");
+    const cells = [...container.querySelectorAll("tbody td")];
+    expect(cells[0]).toHaveStyle({ textAlign: "left" });
+    expect(cells[1]).toHaveStyle({ textAlign: "center" });
+    expect(cells[2]).toHaveStyle({ textAlign: "right" });
+  });
+
+  it("renders callouts, collapsible details safely, currency without math misparse, and streaming mermaid placeholder", () => {
+    const md = [
+      "> [!NOTE]",
+      "> Synced from your private vault.",
+      "",
+      "> [!WARNING]",
+      "> Fares change frequently.",
+      "",
+      "Nonstop is **$842.60** and one-stop is $796.10, while energy is $E = mc^2$.",
+      "",
+      ":::details Diagnostic log",
+      "Status: **OK**",
+      ":::",
+      "",
+      "```mermaid",
+      "graph TD",
+      "  A[Start] --> B[Finish]",
+    ].join("\n");
+
+    const { container } = render(<AgentMarkdown text={md} />);
+    expect(container.querySelector('[data-agent-callout="note"]')).not.toBeNull();
+    expect(container.querySelector('[data-agent-callout="warning"]')).not.toBeNull();
+    expect(container.textContent).toContain("$842.60");
+    expect(container.textContent).toContain("$796.10");
+    expect(container.querySelectorAll('[data-agent-math-rendered="inline"]')).toHaveLength(1);
+    expect(container.querySelector("details[data-agent-details] summary")?.textContent).toBe(
+      "Diagnostic log",
+    );
+    expect(container.querySelector('[data-agent-mermaid-state="streaming"]')).not.toBeNull();
+    expect(container.querySelector("[data-agent-mermaid-placeholder]")).not.toBeNull();
+  });
 });
