@@ -7,59 +7,48 @@ import path from "node:path";
 import test from "node:test";
 import { evaluateDeadCode } from "./verify-dead-code.mjs";
 
-function makeTempFixture(files, allowlistFiles = []) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "verify-dead-code-"));
-  for (const [rel, content] of Object.entries(files)) {
-    const full = path.join(dir, rel);
-    fs.mkdirSync(path.dirname(full), { recursive: true });
-    fs.writeFileSync(full, content, "utf8");
-  }
-  const allowlistPath = path.join(dir, "allowlist.json");
-  fs.writeFileSync(allowlistPath, JSON.stringify({ files: allowlistFiles }), "utf8");
-  return { dir, allowlistPath };
-}
+const ORPHAN = { "components/orphan-widget.tsx": "export function OrphanWidget() { return null; }" };
 
-test("rejects a newly added unreferenced component", () => {
-  const { dir, allowlistPath } = makeTempFixture({
-    "app/page.tsx": `import { LiveCard } from "@/components/live-card"; export default () => <LiveCard />;`,
-    "components/live-card.tsx": `export function LiveCard() { return null; }`,
-    "components/orphan-widget.tsx": `export function OrphanWidget() { return null; }`,
-  });
-  try {
-    const res = evaluateDeadCode({ webRoot: dir, allowlistPath, extraDirs: [] });
-    assert.deepEqual(res.newDeadFiles, ["components/orphan-widget.tsx"]);
-    assert.deepEqual(res.staleAllowlist, []);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("flags stale allowlist entries once a dead file is removed or wired", () => {
-  const { dir, allowlistPath } = makeTempFixture(
-    {
-      "app/page.tsx": `import { WiredHelper } from "@/lib/wired-helper"; export default WiredHelper;`,
-      "lib/wired-helper.ts": `export const WiredHelper = () => null;`,
+for (const { name, files, allowlist = [], newDeadFiles = [], staleAllowlist = [] } of [
+  {
+    name: "rejects a newly added unreferenced component",
+    files: {
+      ...ORPHAN,
+      "app/page.tsx": `import { LiveCard } from "@/components/live-card"; export default LiveCard;`,
+      "components/live-card.tsx": "export function LiveCard() { return null; }",
     },
-    ["lib/wired-helper.ts", "components/already-deleted.tsx"]
-  );
-  try {
-    const res = evaluateDeadCode({ webRoot: dir, allowlistPath, extraDirs: [] });
-    assert.deepEqual(res.newDeadFiles, []);
-    assert.deepEqual(res.staleAllowlist, ["components/already-deleted.tsx", "lib/wired-helper.ts"]);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("a file named only in another allowlist is still dead", () => {
-  const { dir, allowlistPath } = makeTempFixture({
-    "components/orphan-widget.tsx": `export function OrphanWidget() { return null; }`,
-    "scripts/design/motion-token-allowlist.json": `{"rule":{"components/orphan-widget.tsx":1}}`,
+    newDeadFiles: ["components/orphan-widget.tsx"],
+  },
+  {
+    name: "flags stale allowlist entries once a dead file is removed or wired",
+    files: {
+      "app/page.tsx": `import { WiredHelper } from "@/lib/wired-helper"; export default WiredHelper;`,
+      "lib/wired-helper.ts": "export const WiredHelper = () => null;",
+    },
+    allowlist: ["lib/wired-helper.ts", "components/already-deleted.tsx"],
+    staleAllowlist: ["components/already-deleted.tsx", "lib/wired-helper.ts"],
+  },
+  {
+    name: "a file named only in another allowlist is still dead",
+    files: {
+      ...ORPHAN,
+      "scripts/design/motion-token-allowlist.json": `{"rule":{"components/orphan-widget.tsx":1}}`,
+    },
+    newDeadFiles: ["components/orphan-widget.tsx"],
+  },
+]) {
+  test(name, (t) => {
+    const webRoot = fs.mkdtempSync(path.join(os.tmpdir(), "verify-dead-code-"));
+    t.after(() => fs.rmSync(webRoot, { recursive: true }));
+    const allowlistPath = path.join(webRoot, "allowlist.json");
+    const written = { ...files, "allowlist.json": JSON.stringify({ files: allowlist }) };
+    for (const [file, content] of Object.entries(written)) {
+      fs.mkdirSync(path.dirname(path.join(webRoot, file)), { recursive: true });
+      fs.writeFileSync(path.join(webRoot, file), content);
+    }
+    assert.deepEqual(evaluateDeadCode({ webRoot, allowlistPath, extraDirs: [] }), {
+      newDeadFiles,
+      staleAllowlist,
+    });
   });
-  try {
-    const res = evaluateDeadCode({ webRoot: dir, allowlistPath, extraDirs: [] });
-    assert.deepEqual(res.newDeadFiles, ["components/orphan-widget.tsx"]);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
+}

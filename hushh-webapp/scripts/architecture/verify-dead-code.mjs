@@ -12,188 +12,68 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-export const DEFAULT_WEB_ROOT = path.resolve(__dirname, "../..");
-export const DEFAULT_ALLOWLIST_PATH = path.join(__dirname, "dead-code-allowlist.json");
+const WEB_ROOT = path.resolve(import.meta.dirname, "../..");
+const SKIPPED_DIR =
+  /^(node_modules|\.next(-.*)?|out|tmp|\.turbo|coverage|playwright-report|test-results|Pods|\.gradle|build)$/;
+// Allowlists name files as debt; being listed there is not a use.
+const NOT_A_USE = /^(package-lock|dead-code-allowlist|motion-token-allowlist)\.json$/;
+const CANDIDATE = /^(components|lib)\/.*\.tsx?$/;
+const EXEMPT =
+  /\/(__tests__|generated)\/|\.(test|spec|generated)\.[^/]*$|\.d\.ts$|\/index\.tsx?$/;
 
-const SKIP_DIRS = new Set([
-  "node_modules",
-  ".next",
-  ".next-prod",
-  ".next-native-uat",
-  "out",
-  "tmp",
-  ".turbo",
-  "coverage",
-  "playwright-report",
-  "test-results",
-  "Pods",
-  ".gradle",
-  "build",
-]);
-
-const CORPUS_EXTS = new Set([
-  ".ts",
-  ".tsx",
-  ".js",
-  ".jsx",
-  ".mjs",
-  ".cjs",
-  ".json",
-  ".css",
-  ".md",
-  ".swift",
-  ".kt",
-  ".sh",
-]);
-
-const EXTRA_EXTS = new Set([".py", ".sh", ".mjs", ".js", ".json"]);
-
-function walkFiles(dir, exts, results, skipFileNames = new Set()) {
-  if (!fs.existsSync(dir)) return;
+function* listFiles(dir, extensions) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const file = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      if (SKIP_DIRS.has(entry.name) || entry.name.startsWith(".next-")) continue;
-      walkFiles(path.join(dir, entry.name), exts, results, skipFileNames);
-      continue;
+      if (!SKIPPED_DIR.test(entry.name)) yield* listFiles(file, extensions);
+    } else if (entry.isFile() && extensions.test(entry.name) && !NOT_A_USE.test(entry.name)) {
+      if (fs.statSync(file).size < 2_000_000) yield file;
     }
-    if (!entry.isFile()) continue;
-    if (skipFileNames.has(entry.name)) continue;
-    const ext = path.extname(entry.name);
-    if (!exts.has(ext)) continue;
-    const full = path.join(dir, entry.name);
-    const stat = fs.statSync(full);
-    if (stat.size >= 2_000_000) continue;
-    results.push(full);
   }
 }
 
-function isCandidateSource(relPosix) {
-  const parts = relPosix.split("/");
-  if (parts.includes("__tests__") || parts.includes("generated")) return false;
-  const base = path.posix.basename(relPosix);
-  if (!base.endsWith(".ts") && !base.endsWith(".tsx")) return false;
-  if (
-    base.includes(".test.") ||
-    base.includes(".spec.") ||
-    base.endsWith(".d.ts") ||
-    base.includes(".generated.")
-  ) {
-    return false;
-  }
-  const stem = base.replace(/\.tsx?$/, "");
-  if (stem === "index") return false;
-  return true;
-}
+export function evaluateDeadCode({
+  webRoot = WEB_ROOT,
+  allowlistPath = path.join(import.meta.dirname, "dead-code-allowlist.json"),
+  extraDirs = ["../scripts", "../consent-protocol/scripts"].map((dir) => path.join(webRoot, dir)),
+} = {}) {
+  const webFiles = [...listFiles(webRoot, /\.([cm]?js|jsx|tsx?|json|css|md|swift|kt|sh)$/)];
+  const extraFiles = extraDirs.flatMap((dir) => [...listFiles(dir, /\.(py|sh|m?js|json)$/)]);
 
-export function findUnreferencedFiles(webRoot, extraDirs = []) {
-  const corpusPaths = [];
-  walkFiles(
-    webRoot,
-    CORPUS_EXTS,
-    corpusPaths,
-    // Allowlists name files as debt; being listed there is not a use.
-    new Set([
-      "package-lock.json",
-      "tsconfig.tsbuildinfo",
-      "dead-code-allowlist.json",
-      "motion-token-allowlist.json",
-    ])
-  );
-  for (const extraDir of extraDirs) {
-    walkFiles(extraDir, EXTRA_EXTS, corpusPaths);
-  }
-
-  const tokenToFiles = new Map();
-  for (const filePath of corpusPaths) {
-    for (const [token] of fs.readFileSync(filePath, "utf8").matchAll(/[A-Za-z0-9_.-]+/g)) {
-      for (const name of [token, token.split(".")[0]]) {
-        if (!tokenToFiles.has(name)) tokenToFiles.set(name, new Set());
-        tokenToFiles.get(name).add(filePath);
+  const filesByWord = new Map();
+  for (const file of [...webFiles, ...extraFiles]) {
+    for (const [word] of fs.readFileSync(file, "utf8").matchAll(/[\w.-]+/g)) {
+      for (const name of [word, word.split(".")[0]]) {
+        if (!filesByWord.has(name)) filesByWord.set(name, new Set());
+        filesByWord.get(name).add(file);
       }
     }
   }
 
-  const candidates = [];
-  for (const sub of ["components", "lib"]) {
-    const subRoot = path.join(webRoot, sub);
-    const files = [];
-    walkFiles(subRoot, new Set([".ts", ".tsx"]), files);
-    for (const filePath of files) {
-      const relPosix = path.relative(webRoot, filePath).split(path.sep).join("/");
-      if (!isCandidateSource(relPosix)) continue;
-      candidates.push({ filePath, relPosix, stem: path.posix.basename(relPosix).replace(/\.tsx?$/, "") });
-    }
-  }
-
-  const unreferenced = [];
-  for (const candidate of candidates) {
-    const hits = tokenToFiles.get(candidate.stem);
-    const referenced = hits ? (hits.size > 1 || (hits.size === 1 && !hits.has(candidate.filePath))) : false;
-    if (!referenced) {
-      unreferenced.push(candidate.relPosix);
-    }
-  }
-
-  return unreferenced.sort();
-}
-
-export function evaluateDeadCode({
-  webRoot = DEFAULT_WEB_ROOT,
-  allowlistPath = DEFAULT_ALLOWLIST_PATH,
-  extraDirs = null,
-} = {}) {
-  const repoRoot = path.resolve(webRoot, "..");
-  const resolvedExtra =
-    extraDirs ?? [path.join(repoRoot, "scripts"), path.join(repoRoot, "consent-protocol/scripts")];
-  const allowlistRaw = fs.existsSync(allowlistPath)
-    ? JSON.parse(fs.readFileSync(allowlistPath, "utf8"))
-    : { files: [] };
-  const allowlisted = new Set(allowlistRaw.files ?? []);
-  const observed = findUnreferencedFiles(webRoot, resolvedExtra);
-  const observedSet = new Set(observed);
-
-  const newDeadFiles = observed.filter((f) => !allowlisted.has(f));
-  const staleAllowlist = [...allowlisted].filter((f) => !observedSet.has(f)).sort();
-
-  return { observed, newDeadFiles, staleAllowlist, allowlistCount: allowlisted.size };
-}
-
-function main() {
-  const result = evaluateDeadCode();
-
-  let failed = false;
-  if (result.newDeadFiles.length > 0) {
-    failed = true;
-    console.error("Unreferenced web source files detected (new dead code):");
-    for (const file of result.newDeadFiles) {
-      console.error(`  - ${file}`);
-    }
-    console.error(
-      "Fix: Wire the module to an active caller/route or delete it."
-    );
-  }
-
-  if (result.staleAllowlist.length > 0) {
-    failed = true;
-    console.error(
-      "Stale entries in scripts/architecture/dead-code-allowlist.json (remove them to tighten the ratchet):"
-    );
-    for (const file of result.staleAllowlist) {
-      console.error(`  - ${file}`);
-    }
-  }
-
-  if (failed) {
-    process.exitCode = 1;
-    return;
-  }
-
-  console.log(
-    `Dead-code check passed (0 new unreferenced files; ${result.allowlistCount} allowlisted legacy file(s)).`
-  );
+  const dead = webFiles
+    .map((file) => path.relative(webRoot, file))
+    .filter((file) => CANDIDATE.test(file) && !EXEMPT.test(file))
+    .filter((file) => {
+      const users = new Set(filesByWord.get(path.parse(file).name));
+      users.delete(path.join(webRoot, file));
+      return users.size === 0;
+    })
+    .sort();
+  const allowlist = JSON.parse(fs.readFileSync(allowlistPath, "utf8")).files;
+  return {
+    newDeadFiles: dead.filter((file) => !allowlist.includes(file)),
+    staleAllowlist: allowlist.filter((file) => !dead.includes(file)).sort(),
+  };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main();
+  const { newDeadFiles, staleAllowlist } = evaluateDeadCode();
+  for (const file of newDeadFiles) {
+    console.error(`Unreferenced web source file: ${file}. Wire it to a caller or delete it.`);
+  }
+  for (const file of staleAllowlist) {
+    console.error(`Stale entry in dead-code-allowlist.json: ${file}. Remove it.`);
+  }
+  if (newDeadFiles.length + staleAllowlist.length > 0) process.exitCode = 1;
+  else console.log("Dead-code check passed.");
 }
