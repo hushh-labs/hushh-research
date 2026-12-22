@@ -1692,6 +1692,11 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const selectedInboxItem = !threadError ? inboxItems.find((item) => requestedConversationId
     ? item.id === requestedConversationId : requestedPersonRef && item.peerPersonRef === requestedPersonRef) : undefined;
   const selectedLabel = displayThread.peerDisplayName || displayThread.conversation?.peerDisplayName || selectedInboxItem?.peerDisplayName || "Conversation";
+  const currentSendAttempt = sendAttempts.current.get(draftScope);
+  const pendingOutgoing = currentSendAttempt && (sending || currentSendAttempt.unconfirmed) ? currentSendAttempt : null;
+  useLayoutEffect(() => {
+    if (sending && lane === "people") bottomRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [sending, lane]);
   const peerPhotoUrl = displayThread.peerPhotoUrl || selectedInboxItem?.peerPhotoUrl || null;
   const peerProfileHref = thread.peerPersonRef
     ? buildPersonProfileRoute(thread.peerPersonRef, { from: ROUTES.ONE_MESSAGES })
@@ -2937,9 +2942,9 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     </span>
                     {email ? <span className="text-xs text-muted-foreground">{email}</span> : null}
                     <span className={styles.conversationPreview}>
-                      {conversation.latestMessage?.senderIsViewer && !conversation.latestMessage.deletedForEveryoneAt && !conversation.latestMessageRemoval
+                      {!(active && pendingOutgoing) && conversation.latestMessage?.senderIsViewer && !conversation.latestMessage.deletedForEveryoneAt && !conversation.latestMessageRemoval
                         ? <MessageDeliveryStatus message={conversation.latestMessage} className={styles.inboxDeliveryState} /> : null}
-                      <span>{conversationPreview(conversation)}</span>
+                      <span>{active && pendingOutgoing ? `${sending ? "Sending" : "Not confirmed"}: ${pendingOutgoing.content || pendingOutgoing.attachment?.name || "Attachment"}` : conversationPreview(conversation)}</span>
                     </span>
                   </span>
                   <span className={styles.conversationMeta}>
@@ -3644,6 +3649,13 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     </div>
                   );
                 })}
+                {pendingOutgoing ? <div className="flex w-full justify-end" data-pending-message={pendingOutgoing.id}>
+                  <OneChatBubble tone="user" className={styles.messageBubble}>
+                    {pendingOutgoing.content ? <p className={styles.messageText}>{pendingOutgoing.content}</p> : null}
+                    {pendingOutgoing.attachment ? <p className="text-xs">{pendingOutgoing.attachment.name || "Attachment"}</p> : null}
+                    <span role="status" className="block text-xs opacity-75">{sending ? "Sending" : "Not confirmed"}</span>
+                  </OneChatBubble>
+                </div> : null}
                 <div ref={bottomRef} className={styles.bottomMarker} />
               </div>
 

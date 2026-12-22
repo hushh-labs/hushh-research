@@ -1919,12 +1919,20 @@ describe("DirectMessagesPage", () => {
   it("keeps the inbox disabled when a pending send finishes after leaving its chat", async () => {
     let finishSend!: (value: unknown) => void;
     mocks.sendMessage.mockImplementationOnce(() => new Promise((resolve) => { finishSend = resolve; }));
+    mocks.listConversations.mockResolvedValue({ items: [{ ...mocks.conversation,
+      latestMessage: { ...visibleMessage, senderIsViewer: true, readAt: "2026-10-06T10:02:00Z" } }], unreadCount: 0 });
     const view = renderConnectionThread();
     const input = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
     await waitFor(() => expect(input).toBeEnabled());
     fireEvent.change(input, { target: { value: "Hello Ankit" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledTimes(1));
+    const feed = screen.getByTestId("direct-message-list");
+    expect(within(feed).getByText("Hello Ankit")).toBeVisible();
+    expect(within(feed).getByRole("status")).toHaveTextContent("Sending");
+    expect(within(feed).queryByRole("button", { name: "Message options" })).not.toBeInTheDocument();
+    const pendingRow = screen.getByRole("group", { name: "Ankit Kumar Singh chat" });
+    expect(within(pendingRow).queryByRole("img", { name: "Read" })).not.toBeInTheDocument();
     mocks.search = "";
     view.rerender(<ConnectionThread />);
     const group = await screen.findByRole("group", { name: "Ankit Kumar Singh chat" });
