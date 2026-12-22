@@ -263,6 +263,7 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
     () => (initialCached ? identity : null),
   );
   const loadSequence = useRef(0);
+  const optimisticCancellation = useRef<string | null>(null);
   const [pending, setPending] = useState<PendingAnswerRequest | null>(
     () => initialCached?.pending ?? null,
   );
@@ -341,6 +342,7 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
     const epoch = snapshotVaultSessionEpoch();
     const authGeneration = getAuthSessionGeneration();
     const valid = () =>
+      optimisticCancellation.current !== `${owner ?? ""}:${requestId}` &&
       mounted.current && authGeneration === getAuthSessionGeneration() &&
       sequence === loadSequence.current &&
       ownerRef.current === owner &&
@@ -485,6 +487,7 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
 
   useEffect(() => {
     const cached = readLedgerAnswerCard(sharedLedgerRef.current, identity, requestId);
+    optimisticCancellation.current = null;
     refreshLease.current = null;
     projection.current = cached ? JSON.stringify([cached.state, cached.payment]) : null;
     setManualRefresh(null);
@@ -545,6 +548,18 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
     }, 3000);
     return () => window.clearInterval(timer);
   }, [load, state?.role, state?.requestStatus, payment?.requestStatus]);
+
+  useEffect(() => {
+    const retireCancellation = () => {
+      if (!optimisticCancellation.current) return;
+      optimisticCancellation.current = null;
+      setLoadedIdentity(null);
+      setLoading(true);
+    };
+    const stopAuth = subscribeAuthSessionGeneration(retireCancellation);
+    const stopVault = subscribeVaultSessionEpoch(retireCancellation);
+    return () => { stopAuth(); stopVault(); };
+  }, []);
 
   const run = useAnswerRequestAction({ userId, requestId, load, setBusy, setError });
   const { deviceKeyReady, openCheckout, setupReceiving } = useAnswerRequestReceiving({
@@ -1505,8 +1520,10 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
               className="h-9 min-h-9 w-full rounded-full border border-border/80 [@media(pointer:coarse)]:min-h-10"
               disabled={busy}
               onClick={() =>
-                void run(async (token) => {
+                void run(async (token, _epoch, current) => {
                   const result = await AnswerRequestService.cancel(token, requestId);
+                  if (!current()) return;
+                  optimisticCancellation.current = null;
                   const cancelledAt = result?.cancelledAt ?? new Date().toISOString();
                   setState((prev) =>
                     prev
@@ -1524,6 +1541,18 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
                       payments,
                     });
                   }
+                }, {
+                  optimistic: () => {
+                    optimisticCancellation.current = identity;
+                    ++loadSequence.current;
+                    setState(prev => prev ? { ...prev, requestStatus: "cancelled" } : prev);
+                    setPayment(prev => prev ? { ...prev, requestStatus: "cancelled" } : prev);
+                  },
+                  rollback: () => {
+                    optimisticCancellation.current = null;
+                    setState(state);
+                    setPayment(payment);
+                  },
                 })
               }
             >
